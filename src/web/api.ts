@@ -1,0 +1,170 @@
+import { useEffect } from "react";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import type {
+  ChatSession,
+  Execution,
+  Message,
+  Snapshot,
+  TaskEvent,
+  TaskView,
+  TextDelta,
+} from "../shared/contracts";
+import { useUI } from "./state";
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(
+    path,
+    body === undefined
+      ? undefined
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.message ?? "请求未成功");
+  return value as T;
+}
+export const useSnapshot = () =>
+  useQuery({
+    queryKey: ["snapshot"],
+    queryFn: () => api<Snapshot>("/api/snapshot"),
+    staleTime: 1000,
+  });
+export const useMessages = (id: string | null) =>
+  useQuery({
+    queryKey: ["messages", id],
+    queryFn: () => api<Message[]>(`/api/sessions/${id}/messages`),
+    enabled: !!id,
+  });
+export const useTask = (id: string | null) =>
+  useQuery({
+    queryKey: ["task", id],
+    queryFn: () => api<TaskView>(`/api/tasks/${id}`),
+    enabled: !!id,
+    structuralSharing: (previous, incoming) =>
+      mergeTaskView(previous as TaskView | undefined, incoming as TaskView),
+  });
+
+// Merge server query responses with newer SSE facts, including responses that
+// were already in flight when those facts arrived. This is one Query cache.
+export function mergeTaskView(
+  previous: TaskView | undefined,
+  incoming: TaskView,
+): TaskView {
+  if (!previous || previous.id !== incoming.id) return incoming;
+  const events = [
+    ...new Map(
+      [...previous.events, ...incoming.events].map((event) => [
+        event.seq,
+        event,
+      ]),
+    ).values(),
+  ]
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-500);
+  const executions = new Map(
+    incoming.executions.map((execution) => [execution.id, execution]),
+  );
+  for (const execution of previous.executions) {
+    const row = executions.get(execution.id);
+    if (!row || execution.updatedAt > row.updatedAt)
+      executions.set(execution.id, execution);
+  }
+  const incomingSeq = incoming.events.at(-1)?.seq ?? 0;
+  for (const event of events) {
+    const execution = event.data.execution as Execution | undefined;
+    if (execution?.taskId === incoming.id && event.seq > incomingSeq)
+      executions.set(execution.id, execution);
+  }
+  return {
+    ...incoming,
+    events,
+    executions: [...executions.values()].sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt),
+    ),
+  };
+}
+
+export function applyTaskEvent(query: QueryClient, event: TaskEvent) {
+  if (!event.taskId) return;
+  query.setQueryData<TaskView>(["task", event.taskId], (current) => {
+    if (!current) return undefined;
+    const execution = event.data.execution as Execution | undefined;
+    const executions =
+      execution?.taskId === current.id
+        ? [
+            ...current.executions.filter((row) => row.id !== execution.id),
+            execution,
+          ].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        : current.executions;
+    const patch = event.data.task as TaskView | undefined;
+    const incoming = {
+      ...current,
+      ...(patch?.id === current.id ? patch : {}),
+      executions,
+      events: [event],
+    };
+    // Duplicate replay events must not roll a newer execution back.
+    if (current.events.some((row) => row.seq === event.seq)) return current;
+    return mergeTaskView(current, incoming);
+  });
+}
+export function cacheSession(query: QueryClient, session: ChatSession) {
+  query.setQueryData<Snapshot>(["snapshot"], (current) =>
+    current
+      ? {
+          ...current,
+          sessions: current.sessions.some((row) => row.id === session.id)
+            ? current.sessions
+            : [...current.sessions, session],
+        }
+      : current,
+  );
+}
+export function useEvents(after: number | undefined) {
+  const query = useQueryClient();
+  useEffect(() => {
+    if (after === undefined) return;
+    const events = new EventSource(`/api/events?after=${after}`);
+    events.addEventListener("change", (message) => {
+      const event = JSON.parse(message.data) as TaskEvent;
+      applyTaskEvent(query, event);
+      const chatMessage = event.data.message as Message | undefined;
+      const incremental =
+        event.data.phase === "update" || event.data.phase === "start";
+      if (!incremental && event.kind !== "tool" && event.kind !== "error")
+        void query.invalidateQueries({ queryKey: ["snapshot"] });
+      if (event.sessionId && chatMessage && !event.data.logOnly) {
+        if (chatMessage.role !== "user")
+          useUI.getState().clearStream(event.sessionId);
+        void query.invalidateQueries({
+          queryKey: ["messages", event.sessionId],
+        });
+      }
+      if (
+        event.taskId &&
+        !incremental &&
+        !event.data.execution &&
+        !event.data.logOnly
+      )
+        void query.invalidateQueries({ queryKey: ["task", event.taskId] });
+    });
+    events.addEventListener("delta", (message) => {
+      const event = JSON.parse(message.data) as TextDelta;
+      useUI.getState().delta(event.sessionId, event.text);
+    });
+    events.onopen = () => {
+      void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({
+        queryKey: ["task"],
+        refetchType: "active",
+      });
+    };
+    return () => events.close();
+  }, [after === undefined, query]);
+}

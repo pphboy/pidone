@@ -1,0 +1,103 @@
+import React from "react";
+import { Slot } from "@radix-ui/react-slot";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { cva, type VariantProps } from "class-variance-authority";
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+import { X } from "lucide-react";
+export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
+const styles = cva("btn", {
+  variants: {
+    variant: {
+      ghost: "btn-ghost",
+      primary: "btn-primary",
+      outline: "btn-outline",
+    },
+    size: { icon: "btn-icon", small: "btn-small", default: "" },
+  },
+  defaultVariants: { variant: "ghost", size: "icon" },
+});
+export function Button({
+  asChild,
+  variant,
+  size,
+  className,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> &
+  VariantProps<typeof styles> & { asChild?: boolean }) {
+  const Component = asChild ? Slot : "button";
+  return (
+    <Component
+      className={cn(styles({ variant, size }), className)}
+      {...props}
+    />
+  );
+}
+export function Sheet({
+  open,
+  onOpenChange,
+  title,
+  children,
+  wide = false,
+  className,
+}: {
+  open: boolean;
+  onOpenChange(value: boolean): void;
+  title: string;
+  children: React.ReactNode;
+  wide?: boolean;
+  className?: string;
+}) {
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="sheet-overlay" />
+        <DialogPrimitive.Content
+          className={cn("sheet", wide && "sheet-wide", className)}
+        >
+          <DialogPrimitive.Title className="sr-only">
+            {title}
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Description className="sr-only">
+            {title}，按 Escape 关闭。
+          </DialogPrimitive.Description>
+          <DialogPrimitive.Close asChild>
+            <Button className="sheet-close" aria-label="关闭详情" title="关闭">
+              <X size={18} />
+            </Button>
+          </DialogPrimitive.Close>
+          {children}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  );
+}
+const palettes = ["#648cc8", "#9b79c6", "#5a9e87", "#c78c58", "#bc7e91"];
+export function Avatar({
+  seed,
+  small = false,
+}: {
+  seed: string;
+  small?: boolean;
+}) {
+  const color =
+    palettes[
+      [...seed].reduce((n, c) => n + c.charCodeAt(0), 0) % palettes.length
+    ];
+  return (
+    <span
+      className={cn("pixel-avatar", small && "pixel-small")}
+      style={{ color }}
+      aria-label="像素 Agent 头像"
+    >
+      <svg viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M7 1h2v3H7zM4 4h8v1h2v2h1v6h-2v2H3v-2H1V7h1V5h2z"
+        />
+        <path fill="#fff" d="M4 7h8v5H4z" />
+        <path fill="currentColor" d="M5 8h2v2H5zm4 0h2v2H9zM6 12h4v1H6z" />
+      </svg>
+    </span>
+  );
+}

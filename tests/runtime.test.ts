@@ -1,0 +1,451 @@
+import { it, expect, vi } from "vitest";
+import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Runtime } from "../src/server/runtime.js";
+import { Store, newId, now } from "../src/server/store.js";
+import { loadSettings, serverConfig } from "../src/server/config.js";
+import { controlledFactory, invoke, waitFor } from "./fakes.js";
+import { taskFixture, tempDir } from "./helpers.js";
+
+it("confirms once, delegates actual scope work and pauses all workers without coupling Main stop", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let runtime: Runtime;
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, _text, signal) => {
+      if (input.role === "main") return "Main summary";
+      if (input.role === "taskLead") {
+        await invoke(
+          input,
+          "delegate_worker",
+          {
+            name: "Coder",
+            assignment: "Wait for task cancellation",
+            mode: "write",
+          },
+          signal,
+        );
+        return "Waiting";
+      }
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        ),
+      );
+      return "unreachable";
+    },
+  );
+  runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, {
+      worktree: root,
+      changeRoot: join(root, "change"),
+      baseSha: "base",
+      baseBranch: "main",
+    }),
+  );
+  const a = store.sessions()[0]!,
+    b = store.createSession("Main B");
+  const goal = { title: "Goal", goal: "Build a page", criteria: ["Works"] };
+  runtime.proposal(a.id, goal);
+  expect(store.listTasks()).toHaveLength(0);
+  const task = await runtime.confirm(
+    a.id,
+    store.session(a.id).pendingProposal!.id,
+  );
+  expect("id" in task).toBe(true);
+  const id = store.listTasks()[0]!.id;
+  await waitFor(() => runtime.scope(id).workers.size === 1);
+  expect(controlled.inputs.filter((i) => i.role === "taskLead")).toHaveLength(
+    1,
+  );
+  const worker = controlled.inputs.find((i) => i.role === "worker")!;
+  expect(worker.tools.map((t) => t.name)).not.toContain("finish_task");
+  const read = await invoke(worker, "read_scope", { taskId: "not-this-scope" });
+  expect(JSON.stringify(read)).toContain(id);
+  expect(JSON.stringify(read)).not.toContain("not-this-scope");
+  await runtime.stopMain(a.id);
+  expect(store.task(id).status).toBe("running");
+  await runtime.pause(id, "Scope-wide pause");
+  expect(store.task(id).status).toBe("paused");
+  expect(
+    store
+      .executions(id)
+      .filter((e) => e.role === "worker")
+      .every((e) => e.status === "paused"),
+  ).toBe(true);
+  await waitFor(() =>
+    store.messages(a.id).some((m) => m.content === "Main summary"),
+  );
+  expect(store.messages(b.id)).toEqual([]);
+  await expect(runtime.confirm(a.id, "expired-confirmation")).rejects.toThrow(
+    "摘要已变化",
+  );
+  await runtime.close();
+  store.close();
+});
+
+it("shares worker results, preserves task identity and rejects stale goal updates", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Response"),
+    runtime = new Runtime(config, store, controlled.factory);
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      goalRevision: 2,
+      worktree: root,
+      changeRoot: join(root, "change"),
+    }),
+  );
+  store.putExecution({
+    id: newId("W"),
+    taskId: task.id,
+    sessionId: task.originMainSessionId,
+    role: "worker",
+    name: "A",
+    model: "fixture",
+    status: "completed",
+    assignment: "Build",
+    result: "Artifact is in app.js",
+    createdAt: now(),
+    updatedAt: now(),
+  });
+  expect(runtime.readScope(task.id).results[0]?.result).toBe(
+    "Artifact is in app.js",
+  );
+  await expect(
+    runtime.changeGoal(task.originMainSessionId, task.id, 1, {
+      title: "New",
+      goal: "Different",
+      criteria: ["New behavior"],
+    }),
+  ).rejects.toThrow("版本 2");
+  expect(store.task(task.id).confirmedGoal).toBe(task.confirmedGoal);
+  const a = store.createSession("Task A", task.id),
+    b = store.createSession("Task B", task.id);
+  expect(a.id).toBe(b.id);
+  await runtime.send(a.id, "Inspect");
+  await runtime.send(b.id, "Inspect again");
+  await waitFor(() =>
+    controlled.inputs.some((input) => input.role === "taskLead"),
+  );
+  expect(
+    controlled.inputs.filter((input) => input.role === "taskLead"),
+  ).toHaveLength(1);
+  await runtime.close();
+  store.close();
+});
+
+it("applies a goal change only after stopped work and successful artifact validation", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, _text, signal) => {
+      if (input.name.includes("目标更新")) {
+        await writeFile(
+          join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
+          "Updated confirmed goal",
+        );
+        await invoke(
+          input,
+          "complete_plan_update",
+          { summary: "Updated" },
+          signal,
+        );
+      }
+      return "Updated";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory),
+    changeRoot = join(root, "openspec", "changes", "existing");
+  await mkdir(changeRoot, { recursive: true });
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      worktree: root,
+      changeName: "existing",
+      changeRoot,
+    }),
+  );
+  vi.spyOn(runtime.engineering, "cli").mockResolvedValue("{}");
+  vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () =>
+    store.task(task.id),
+  );
+  vi.spyOn(runtime, "resume").mockResolvedValue({
+    taskId: task.id,
+    accepted: true,
+  });
+  const updated = await runtime.changeGoal(
+    task.originMainSessionId,
+    task.id,
+    1,
+    {
+      title: "Revised",
+      goal: "New confirmed behavior",
+      criteria: ["Revised works"],
+    },
+  );
+  expect(updated.id).toBe(task.id);
+  expect(updated.goalRevision).toBe(2);
+  expect(updated.confirmedGoal).toBe("New confirmed behavior");
+  const broken = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      worktree: root,
+      changeName: "existing",
+      changeRoot,
+    }),
+  );
+  vi.mocked(runtime.engineering.cli).mockRejectedValue(
+    new Error("Invalid artifact"),
+  );
+  await expect(
+    runtime.changeGoal(broken.originMainSessionId, broken.id, 1, {
+      title: "Bad update",
+      goal: "New goal",
+      criteria: ["New"],
+    }),
+  ).rejects.toThrow();
+  expect(store.task(broken.id).status).toBe("paused");
+  expect(store.task(broken.id).goalRevision).toBe(1);
+  await runtime.close();
+  store.close();
+});
+
+it("does not accept self-reports or stale evidence and retains completed deliveries on feedback", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+      config,
+      store,
+      async () => "Delivery summary",
+    ),
+    runtime = new Runtime(config, store, controlled.factory);
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "running",
+      worktree: root,
+      commitSha: "current",
+      mergeSha: "current",
+    }),
+  );
+  vi.spyOn(runtime.engineering, "git").mockImplementation(
+    async (_id, _cwd, args) => (args[0] === "rev-parse" ? "current" : ""),
+  );
+  vi.spyOn(runtime.engineering, "todos").mockResolvedValue([
+    { id: "1", text: "Works", done: true },
+  ]);
+  vi.spyOn(runtime.previews, "get").mockReturnValue({
+    ready: true,
+    codeSha: "current",
+    goalRevision: 1,
+    url: "http://127.0.0.1:9999",
+  } as never);
+  await expect(runtime.finish(task.id, "Worker says done")).rejects.toThrow(
+    "缺少真实测试",
+  );
+  for (const kind of ["test", "browser"] as const)
+    store.check({
+      id: newId("check"),
+      taskId: task.id,
+      name: kind,
+      kind,
+      command: "fixture",
+      codeSha: "stale",
+      goalRevision: 1,
+      exitCode: 0,
+      output: "pass",
+      createdAt: now(),
+    });
+  await expect(runtime.finish(task.id, "Old checks")).rejects.toThrow(
+    "缺少真实测试",
+  );
+  for (const kind of ["test", "browser"] as const)
+    store.check({
+      id: newId("check"),
+      taskId: task.id,
+      name: kind,
+      kind,
+      command: "fixture",
+      codeSha: "current",
+      goalRevision: 1,
+      exitCode: 0,
+      output: "pass",
+      createdAt: now(),
+    });
+  await runtime.finish(task.id, "Verified result");
+  expect(store.task(task.id).status).toBe("completed");
+  expect(
+    store
+      .messages(task.originMainSessionId)
+      .some((m) => m.delivery?.url === "http://127.0.0.1:9999"),
+  ).toBe(true);
+  await expect(runtime.resume(task.id)).rejects.toThrow("完成后的修改");
+  runtime.proposal(task.originMainSessionId, {
+    title: "Iteration",
+    goal: "Improve the delivery",
+    criteria: ["Improved"],
+    relatedTaskId: task.id,
+  });
+  vi.spyOn(runtime.engineering, "prepare").mockRejectedValue(
+    new Error("Controlled iteration setup"),
+  );
+  await runtime.confirm(
+    task.originMainSessionId,
+    store.session(task.originMainSessionId).pendingProposal!.id,
+  );
+  const iteration = store.listTasks().find((t) => t.relatedTaskId === task.id)!;
+  expect(iteration.id).not.toBe(task.id);
+  expect(iteration.changeName).not.toBe(task.changeName);
+  expect(store.task(task.id).result?.summary).toBe("Verified result");
+  await runtime.close();
+  store.close();
+});
+
+it("serializes code writers while making completed results available to another worker", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let release!: () => void;
+  const gate = new Promise<void>((accept) => {
+    release = accept;
+  });
+  let consumed = false;
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, _text, signal) => {
+      if (input.role === "main") return "Summary";
+      if (input.role === "worker") {
+        if (input.name === "A") {
+          await gate;
+          return "Result A: app.js";
+        }
+        const result = await invoke(input, "read_scope", {}, signal);
+        consumed = JSON.stringify(result).includes("Result A");
+        return "Reviewed A";
+      }
+      await invoke(
+        input,
+        "delegate_worker",
+        { name: "A", assignment: "Write code", mode: "write" },
+        signal,
+      );
+      await invoke(
+        input,
+        "delegate_worker",
+        { name: "B", assignment: "Review result A", mode: "read" },
+        signal,
+      );
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        ),
+      );
+      return "";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, {
+      worktree: root,
+      changeRoot: join(root, "change"),
+    }),
+  );
+  const session = store.sessions()[0]!;
+  runtime.proposal(session.id, {
+    title: "Shared",
+    goal: "Collaborate",
+    criteria: ["Done"],
+  });
+  await runtime.confirm(
+    session.id,
+    store.session(session.id).pendingProposal!.id,
+  );
+  const task = store.listTasks()[0]!;
+  await waitFor(() => runtime.scope(task.id).writer);
+  const lead = controlled.inputs.find((input) => input.role === "taskLead")!;
+  await expect(
+    invoke(lead, "delegate_worker", {
+      name: "Concurrent",
+      assignment: "Also write",
+      mode: "write",
+    }),
+  ).rejects.toThrow("已有写代码 Worker");
+  release();
+  await waitFor(() => consumed);
+  expect(
+    store.executions(task.id).filter((e) => e.role === "worker"),
+  ).toHaveLength(2);
+  await runtime.pause(task.id);
+  await runtime.close();
+  store.close();
+});
+
+it("pauses when the configured execution allowance is reached", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310),
+    settings = await loadSettings(config);
+  settings.limits.modelTurns = 1;
+  await writeFile(config.settingsFile, JSON.stringify(settings));
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, _text, signal) => {
+      if (input.role === "main") return "Budget is exhausted.";
+      if (input.role === "taskLead")
+        await invoke(
+          input,
+          "delegate_worker",
+          { name: "Coder", assignment: "Work", mode: "write" },
+          signal,
+        );
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        ),
+      );
+      return "";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, {
+      worktree: root,
+      changeRoot: join(root, "change"),
+    }),
+  );
+  const main = store.sessions()[0]!;
+  runtime.proposal(main.id, {
+    title: "Limited",
+    goal: "Use a bounded allowance",
+    criteria: ["Done"],
+  });
+  await runtime.confirm(main.id, store.session(main.id).pendingProposal!.id);
+  const task = store.listTasks()[0]!;
+  await waitFor(() => store.task(task.id).status === "paused");
+  expect(store.task(task.id).pauseReason).toContain("轮数上限");
+  await runtime.close();
+  store.close();
+});

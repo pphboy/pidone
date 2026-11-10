@@ -1,0 +1,1155 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="color-scheme" content="light"/>
+<meta name="theme-color" content="#f6f6f7"/>
+<meta name="description" content="Pi Agent Team · Task-first, Session-based command deck · Linear-inspired prototype"/>
+<title>Pi Agent Team · Integrated Composer v18</title>
+<style>
+:root{color-scheme:light;--bg:#f6f6f7;--surface:#fff;--soft:#fafafa;--soft-2:#f4f5f6;--line:#e7e7e9;--line-dark:#d7d9dd;--text:#202127;--sub:#45474e;--muted:#84868d;--softtext:#acadb4;--ink:#27282d;--green:#238b69;--amber:#ac7b30;--shadow:0 22px 70px #1c1d2617,0 4px 18px #2526300b;--sans:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{font-family:var(--sans);color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;font-size:13px}button,input,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button,input,textarea{outline:0}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #92969d;outline-offset:2px}svg{vertical-align:middle}button{color:inherit}h1,h2,h3,h4,p{margin:0}.hidden{display:none!important}.muted{color:var(--muted)}.app{min-height:100vh} .header{height:62px;position:sticky;top:0;z-index:9;display:flex;align-items:center;justify-content:space-between;gap:22px;background:#ffffffed;border-bottom:1px solid var(--line);padding:0 34px;backdrop-filter:blur(12px)}.header-left,.header-right{display:flex;align-items:center;gap:16px;min-width:0}.brand{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:770;white-space:nowrap}.brand-mark{display:grid;place-items:center;width:29px;height:29px;border-radius:8px;background:#28292c;color:#fff;font-size:17px;font-weight:800;line-height:1}.top-sep{height:19px;width:1px;background:var(--line-dark)}.project-name{display:flex;align-items:center;gap:8px;max-width:220px;background:none;border:0;padding:7px 9px;border-radius:8px;font-weight:630;font-size:12px;white-space:nowrap}.project-name:hover,.iconbtn:hover,.text-btn:hover{background:#f1f2f4}.project-glyph{width:18px;height:18px;border:1px solid #bfc3ca;border-radius:5px;display:grid;place-items:center;font-size:9px;font-weight:800;color:#545862}.searchbar{height:34px;width:min(344px,30vw);border:1px solid var(--line);background:#fbfbfc;border-radius:8px;display:flex;align-items:center;padding:0 11px;gap:8px;color:#a0a3a9;transition:border .14s}.searchbar:focus-within{border-color:#acafb5;background:#fff}.searchbar input{background:none;flex:1;border:0;min-width:0;font-size:12px;color:var(--text)}.searchbar kbd{font:500 10px var(--sans);border:1px solid #e5e5e8;padding:2px 5px;border-radius:4px;color:#a5a6ab;background:#fff}.top-status{font-size:11px;color:#81838b;display:flex;align-items:center;gap:8px}.header-badge{font-size:10px;border:1px solid #e4e4e5;color:#82838a;border-radius:5px;padding:5px 7px;background:#fafafa;letter-spacing:.02em}.workspace{max-width:1680px;margin:0 auto;padding:38px 42px 320px}.title-row{display:flex;justify-content:space-between;align-items:flex-end;gap:20px}.eyebrow{display:flex;align-items:center;gap:8px;margin-bottom:9px;text-transform:uppercase;letter-spacing:1px;font-weight:700;font-size:10px;color:#999a9e}.eyebrow .tiny-square{background:#7f8390;width:6px;height:6px}.page-title{font-size:27px;font-weight:720;letter-spacing:-1.2px}.page-sub{font-size:12px;color:#878990;margin-top:9px}.counts{display:flex;gap:6px;align-items:center}.count{padding:7px 10px;background:#fff;border:1px solid var(--line);border-radius:8px;color:#747780;white-space:nowrap;font-size:11.5px}.count strong{font-size:12px;color:#3a3b40;margin-right:5px}.count.active{color:#3e806a}.toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:30px 0 14px}.tools-left,.tools-right{display:flex;align-items:center;gap:7px}.section-title{font-size:12px;color:#4b4d53;display:flex;gap:9px;align-items:center;font-weight:700}.section-count{background:#ebebec;color:#70727a;font-size:10px;padding:3px 7px;border-radius:5px}.toolbar-tabs{display:flex;gap:3px;border:1px solid var(--line);padding:3px;background:#fff;border-radius:8px}.filter{border:0;border-radius:5px;padding:7px 11px;color:#888990;background:transparent;font-size:11px}.filter.active{color:#34363c;background:#eeeeef;font-weight:730}.toolbar-btn{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;color:#62646c;font-size:11.5px;display:flex;align-items:center;gap:7px}.toolbar-btn:hover{background:#f2f2f3}.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;align-items:start}.column{min-width:0;border:1px solid #e5e5e7;background:#f2f2f3;border-radius:11px;padding:12px;min-height:440px}.column-header{display:flex;justify-content:space-between;align-items:center;padding:5px 6px 14px}.column-title{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:720;color:#5c5e63}.status-mark{width:12px;height:12px;border-radius:50%;border:1.5px solid #a5a6a9}.status-mark.running{border:2px solid #5aa78f;border-right-color:transparent;animation:spin 2s linear infinite}.status-mark.done{border:0;background:#63a58f;position:relative}.status-mark.done:after{content:'✓';position:absolute;inset:0;text-align:center;color:#fff;font-size:9px;line-height:12px}.column-num{font-size:11px;color:#8e8f96}.task-stack{display:flex;flex-direction:column;gap:9px}.task-card{border:1px solid #e3e3e6;border-radius:10px;background:#fff;padding:15px;cursor:pointer;box-shadow:0 1px 2px #00000005;transition:box-shadow .17s,border-color .17s,transform .17s}.task-card:hover{border-color:#c9cbd0;box-shadow:0 4px 12px #1d1e240a}.card-head{display:flex;gap:11px;align-items:flex-start}.avatar{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;background:#f1f1f1;border:1px solid #e4e4e7;border-radius:8px;width:40px;height:40px}.avatar.px-sm{width:27px;height:27px;border-radius:6px}.avatar.px-tiny{width:23px;height:23px;border-radius:5px}.avatar.px-lg{width:46px;height:46px;border-radius:10px}.avatar svg{width:100%;height:100%;image-rendering:pixelated;shape-rendering:crispEdges}.card-heading{min-width:0;flex:1}.card-title{font-size:13px;font-weight:710;line-height:1.45;letter-spacing:-.14px;min-height:20px}.card-desc{font-size:11px;line-height:1.55;color:#8a8c94;margin-top:5px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.card-idline{display:flex;align-items:center;gap:6px;margin:11px 0 11px}.id-tag{font-size:10.5px;color:#646770;border:1px solid #ececef;background:#f8f8f9;border-radius:5px;padding:4px 6px;letter-spacing:.05px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.iconbtn{display:inline-flex;align-items:center;justify-content:center;background:transparent;border:0;border-radius:6px;color:#90929a;width:26px;height:26px}.iconbtn svg{width:15px;height:15px}.iconbtn.sm{width:23px;height:23px}.iconbtn.emphasis{background:#f3f3f4;border:1px solid #ebebef}.card-team{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid #f1f1f3;border-bottom:1px solid #f1f1f3}.team-info{display:flex;align-items:center;gap:7px;color:#7c7d85;font-size:10.5px}.team-faces{display:flex;padding-left:2px}.team-faces .avatar{margin-left:-3px;border:2px solid #fff;width:24px;height:24px;border-radius:6px}.card-bottom{display:flex;align-items:center;gap:8px;color:#8d8f97;font-size:11px;line-height:1.4;padding-top:11px}.card-bottom .last-worker{font-weight:690;color:#5d616b;white-space:nowrap}.card-bottom .last-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card-bottom .mini-arrow{font-size:16px;color:#9a9da5}.card-progress{height:3px;background:#eceef0;border-radius:4px;margin-top:13px;overflow:hidden}.card-progress span{display:block;height:100%;background:#65a991;border-radius:4px}.card-foot{display:flex;align-items:center;justify-content:space-between;margin-top:8px;color:#90939b;font-size:10.5px}.worktree{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:75%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px}.empty{padding:28px 12px;text-align:center;font-size:11.5px;color:#9698a0;border:1px dashed #d6d7db;border-radius:8px}
+/* FLOATING COMMAND DECK */
+.deck{position:fixed;z-index:20;left:50%;bottom:16px;transform:translateX(-50%);width:min(1250px,calc(100vw - 40px));height:var(--deck-height,264px);border-radius:16px;background:#ffffffed;border:1px solid #dfe0e3;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden;backdrop-filter:blur(20px);transition:height .2s ease,width .2s ease}.deck.resizing{transition:none;user-select:none}.deck.maximized{width:min(1570px,calc(100vw - 24px))}.resize-handle{height:12px;flex:0 0 12px;display:flex;align-items:center;justify-content:center;cursor:ns-resize;touch-action:none}.resize-handle:before{content:'';height:4px;width:40px;background:#d3d4d7;border-radius:999px}.resize-handle:hover:before{background:#7d8088}.deck-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:1px 14px 10px;flex:0 0 auto;border-bottom:1px solid #f0f0f1;min-height:46px}.deck-identity{display:flex;align-items:center;gap:9px;min-width:0}.deck-symbol{display:grid;place-items:center;background:#303237;color:#fff;font-size:13px;font-weight:800;height:28px;width:28px;border-radius:7px}.deck-name{font-size:12.5px;font-weight:770;white-space:nowrap}.deck-target-label{font-size:10.5px;color:#898b92;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}.deck-head-controls{display:flex;align-items:center;gap:5px;min-width:0}.deck-current{display:flex;align-items:center;gap:7px;height:31px;border:1px solid #e9e9ec;border-radius:7px;background:#fafafa;padding:0 8px;font-size:11px;color:#63656e;white-space:nowrap;min-width:0;max-width:220px}.deck-current span.title{min-width:0;overflow:hidden;text-overflow:ellipsis}.deck-control{height:30px;border:1px solid #e8e8ea;background:#fff;border-radius:7px;padding:0 9px;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#62646c;white-space:nowrap}.deck-control:hover{background:#f4f4f5}.deck-control.icononly{width:31px;justify-content:center;padding:0}.deck-control svg,.deck-current svg{width:14px;height:14px}.deck-main{display:flex;flex:1;min-height:0}.session-sidebar{display:none;min-width:235px;max-width:280px;flex:0 0 250px;background:#fafafa;border-right:1px solid #eeeef0;overflow:hidden;flex-direction:column;padding:14px 10px 10px}.deck.large .session-sidebar{display:flex}.side-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 6px 11px}.side-name{font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:#84868e;font-weight:750}.session-search{height:34px;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #e8e8ea;border-radius:8px;padding:0 9px;margin-bottom:11px;color:#8f9299}.session-search input{border:0;background:transparent;min-width:0;width:100%;font-size:11px;color:#373940}.session-list{overflow:auto;min-height:0;flex:1;display:flex;flex-direction:column;gap:4px;padding-right:2px}.session-group{margin:9px 7px 4px;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#a2a3a8;font-weight:720}.session-item{border:1px solid transparent;background:transparent;display:flex;align-items:center;gap:9px;text-align:left;width:100%;border-radius:8px;padding:7px;min-width:0}.session-item.active{border-color:#e1e1e3;background:#fff;box-shadow:0 1px 3px #20212a08}.session-item:hover{background:#f0f0f1}.session-meta{flex:1;min-width:0}.session-title{font-size:11.5px;font-weight:680;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#45474e}.session-sub{font-size:10px;color:#9a9ba1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}.session-item .session-actions{display:none;align-items:center}.session-item:hover .session-actions,.session-item.active .session-actions{display:flex}.session-actions button{width:21px;height:21px;border-radius:4px;border:0;color:#999;background:none}.session-actions button:hover{background:#e7e7e9;color:#42444b}.side-foot{padding:10px 6px 0;border-top:1px solid #eaeaec;font-size:10px;color:#a0a1a7}.thread{min-width:0;flex:1;display:flex;flex-direction:column}.chat-context{height:42px;flex:0 0 42px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 16px;border-bottom:1px solid #f0f0f1}.chat-context-left{display:flex;align-items:center;gap:8px;min-width:0}.chat-context-title{font-size:11.5px;color:#464950;font-weight:690;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-context-sub{font-size:10px;color:#9a9ba2;white-space:nowrap}.context-action{display:flex;gap:2px;align-items:center}.msg-scroll{padding:11px 17px;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:15px;scrollbar-color:#dcdcde transparent;scrollbar-width:thin}.message{display:flex;gap:10px;max-width:100%;align-items:flex-start}.message.mine{flex-direction:row-reverse}.msgbody{min-width:0;max-width:min(690px,80%);display:flex;flex-direction:column;align-items:flex-start}.message.mine .msgbody{align-items:flex-end}.msg-meta{display:flex;gap:8px;align-items:center;font-size:10px;color:#989aa1;margin-bottom:5px}.message.mine .msg-meta{flex-direction:row-reverse}.msg-bubble{border-radius:11px;border:1px solid #ededee;padding:9px 12px;line-height:1.66;font-size:12px;color:#3e4149;background:#fff;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}.mine .msg-bubble{background:#f0f0f2;border-color:#e8e8ea;color:#25262b}.msg-bubble code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#ececef;border-radius:3px;padding:2px 4px;font-size:.91em}.msg-bubble strong{font-weight:740}.msg-actions{display:flex;gap:3px;opacity:0;margin-top:4px}.message:hover .msg-actions{opacity:1}.msg-action{border:0;background:none;border-radius:5px;color:#92949a;padding:3px 5px;font-size:10px;display:flex;gap:4px;align-items:center}.msg-action:hover{background:#f1f1f2;color:#51535a}.msg-action svg{width:13px;height:13px}.chat-attachments{display:flex;gap:7px;flex-wrap:wrap;max-width:100%;margin-top:7px}.file-pill{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #e9e9ec;border-radius:8px;padding:7px;min-width:0;max-width:260px;text-align:left}.file-pill .file-ext{font-size:9px;font-weight:800;border-radius:5px;min-width:29px;height:27px;background:#f0f1f3;color:#666970;display:grid;place-items:center}.file-pill img{width:36px;height:36px;object-fit:cover;border-radius:4px}.file-pill-main{display:flex;flex-direction:column;min-width:0}.file-pill b{font-size:10.5px;font-weight:690;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file-pill small{font-size:10px;color:#97999e;margin-top:2px}.model-thinking{display:flex;align-items:center;gap:6px;color:#888a91;font-size:11px}.typing-dots{display:flex;gap:3px}.typing-dots i{width:4px;height:4px;background:#a0a2a9;border-radius:50%;animation:typing 1s infinite alternate}.typing-dots i:nth-child(2){animation-delay:.16s}.typing-dots i:nth-child(3){animation-delay:.3s}@keyframes typing{to{opacity:.25;transform:translateY(-2px)}}.empty-chat{margin:auto;display:flex;flex-direction:column;align-items:center;gap:10px;color:#97999e;text-align:center;padding:20px}.empty-chat h3{font-size:14px;color:#484950}.empty-chat p{font-size:11.5px;line-height:1.6;max-width:350px}.composer-box{border-top:1px solid #eeeeef;background:#fff;flex:0 0 auto;padding:11px 15px 12px}.drop-hint{display:none}.composer-box.dragover{background:#f5f9f9;outline:2px dashed #75a58e;outline-offset:-4px}.composer-box.dragover .drop-hint{display:block;font-size:12px;color:#498969;padding:6px}.pending-files{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px}.pending-file{display:flex;align-items:center;gap:7px;background:#f6f6f7;border:1px solid #e7e7ea;border-radius:7px;padding:5px 6px 5px 8px;min-width:0;max-width:270px}.pending-file img{width:26px;height:26px;object-fit:cover;border-radius:4px}.pending-file-info{font-size:10.5px;max-width:160px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pending-file button{border:0;background:transparent;color:#96989e;border-radius:5px;padding:2px;display:grid;place-items:center}.pending-file button:hover{color:#35383e;background:#eeeef0}.composer-input{display:flex;align-items:flex-end;gap:8px;background:#fafafa;border:1px solid #e6e6e9;border-radius:10px;padding:8px 9px 8px 10px}.composer-input:focus-within{border-color:#b4b6ba;background:#fff}.composer-input textarea{flex:1;border:0;background:transparent;font-size:12px;line-height:1.55;color:#2e3036;min-height:38px;max-height:190px;resize:none;padding:5px 2px;overflow-y:auto}.composer-input textarea::placeholder{color:#a6a8ad}.send-button{width:34px;height:34px;border-radius:8px;border:0;background:#2c2d31;color:#fff;display:grid;place-items:center;flex:0 0 34px;align-self:flex-end}.send-button:hover{background:#48494e}.send-button.stop{background:#9a4e48}.send-button svg{width:16px;height:16px}.composer-footer{display:flex;align-items:center;justify-content:space-between;gap:9px;margin-top:7px}.composer-toolrow{display:flex;align-items:center;gap:5px}.composer-tool{border:0;background:none;border-radius:6px;padding:5px 7px;color:#777a81;font-size:10.5px;display:inline-flex;gap:6px;align-items:center}.composer-tool:hover{background:#f1f1f2;color:#303238}.composer-tool svg{width:15px;height:15px}.composer-hint{font-size:10px;color:#aaaab0;white-space:nowrap}.deck.compact .chat-context{height:34px;flex-basis:34px}.deck.compact .msg-scroll{padding:8px 15px;gap:6px}.deck.compact .message:not(:last-child){display:none}.deck.compact .message .avatar{display:none}.deck.compact .msg-meta,.deck.compact .msg-actions,.deck.compact .chat-attachments{display:none}.deck.compact .msg-bubble{font-size:11.5px;padding:6px 9px}.deck.compact .composer-box{padding:8px 12px 10px}.deck.compact .composer-input textarea{min-height:35px;max-height:90px}.deck.compact .composer-footer{margin-top:3px}.deck.compact .msgbody{max-width:96%}.deck.large .msg-scroll{padding:14px 25px}.deck.maximized .msg-scroll{padding:22px max(24px,calc((100% - 920px)/2))}.deck.maximized .msg-bubble{font-size:13px;padding:11px 14px}.deck.maximized .composer-box{padding:14px max(20px,calc((100% - 920px)/2))}.deck.maximized .session-sidebar{flex-basis:285px;max-width:285px}
+/* DRAWER AND DIALOG */
+.scrim{position:fixed;inset:0;background:#1f202747;z-index:29;opacity:0;pointer-events:none;transition:opacity .18s}.scrim.open{opacity:1;pointer-events:auto}.drawer{position:fixed;z-index:30;top:0;right:0;height:100dvh;width:min(580px,100vw);background:#fff;border-left:1px solid #dddfe2;box-shadow:-18px 0 50px #14151b10;transform:translateX(101%);transition:transform .2s;display:flex;flex-direction:column}.drawer.open{transform:translateX(0)}.drawer-head{padding:23px 24px 18px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start;justify-content:space-between}.drawer-title{display:flex;gap:11px;align-items:flex-start}.drawer-title h2{font-size:17px;line-height:1.4;letter-spacing:-.4px}.drawer-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:7px;color:#989aa1;font-size:10.5px}.drawer-scroll{overflow:auto;flex:1;padding:23px 26px 35px}.detail-section{margin-bottom:28px}.detail-section h3{font-size:11px;font-weight:790;text-transform:uppercase;letter-spacing:.8px;color:#a2a3a8;margin-bottom:12px}.detail-copy{font-size:12px;line-height:1.7;color:#61646d}.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.detail-tile{background:#fafafa;border:1px solid #eeeeef;border-radius:8px;padding:11px}.detail-tile .label{font-size:10px;color:#9a9ca3;margin-bottom:6px}.detail-tile .value{font-size:11.5px;font-weight:650;overflow-wrap:anywhere;line-height:1.5}.checkrow{display:flex;align-items:flex-start;gap:9px;padding:10px 0;border-bottom:1px solid #f0f0f1;font-size:11.7px;line-height:1.5;color:#595c65}.checkrow .bullet{border:1px solid #bfc1c6;border-radius:4px;width:15px;height:15px;flex:0 0 15px;display:grid;place-items:center;color:#65a58d}.worker-row{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid #ededee;border-radius:9px;margin-bottom:8px}.worker-main{flex:1;min-width:0}.worker-name{font-size:11.8px;font-weight:710;color:#404148}.worker-sub{font-size:10.5px;color:#989aa2;margin-top:4px}.worker-activity{font-size:10.5px;color:#696b73;margin-top:5px}.worker-right{display:flex;align-items:center;gap:4px}.log-controls{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}.log-filter{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 8px;font-size:10px;color:#777a82}.log-filter.active{background:#eeeeef;color:#35363c;font-weight:720}.log-row{border-bottom:1px solid #f1f1f2;padding:11px 0}.log-top{display:flex;gap:9px;align-items:center;flex-wrap:wrap;color:#9b9da3;font-size:10px;margin-bottom:5px}.log-top strong{font-weight:710;color:#656870}.log-text{color:#535761;font-size:11.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.log-type{border-radius:4px;padding:2px 5px;font-size:9px;font-weight:720;background:#eceef0;color:#63666d}.log-type.model{background:#eeeafb;color:#8e6fd3}.log-type.tool{background:#ebf5ff;color:#5a8da5}.log-type.verify{background:#e8f5ed;color:#5b9778}.drawer-foot{padding:14px 22px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:9px;align-items:center}.btn{border:1px solid var(--line);background:#fff;color:#51535a;height:33px;padding:0 11px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:11px;font-weight:680}.btn:hover{background:#f2f2f3}.btn.dark{background:#303136;border-color:#303136;color:#fff}.btn.dark:hover{background:#505158}.btn.danger{color:#b35252}.btn svg{width:14px;height:14px}.modal-backdrop{position:fixed;inset:0;z-index:50;background:#22232866;display:flex;align-items:center;justify-content:center;padding:20px}.modal{width:min(480px,calc(100vw - 30px));background:#fff;border:1px solid #e4e4e7;border-radius:13px;box-shadow:0 26px 90px #13141c36;padding:22px}.modal h2{font-size:17px;margin-bottom:6px}.modal p{font-size:12px;line-height:1.6;color:#898b93;margin-bottom:17px}.modal .form-label{display:block;font-size:11px;font-weight:690;margin-bottom:7px;color:#70737b}.modal .text-input{border:1px solid #dfe0e3;border-radius:8px;padding:10px 11px;width:100%;font-size:12px;color:#31333a;margin-bottom:14px}.choice-list{max-height:230px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:16px}.choice{border:1px solid #ececee;background:#fafafa;border-radius:8px;padding:10px;display:flex;align-items:center;gap:9px;text-align:left;font-size:12px;width:100%}.choice.active{border-color:#aaaeb3;background:#eeeef0}.modal-actions{display:flex;justify-content:flex-end;gap:8px}.toast-stack{position:fixed;z-index:70;left:50%;bottom:40px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;pointer-events:none}.toast{background:#303136;color:#fff;border-radius:8px;padding:9px 14px;font-size:12px;box-shadow:0 8px 24px #0003}.pre{white-space:pre-wrap;word-break:break-word}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:1150px){.workspace{padding-left:22px;padding-right:22px}.board{gap:10px}.column{padding:9px}.card-title{font-size:12px}.deck{width:calc(100vw - 28px)}.deck.large .session-sidebar{flex-basis:215px;min-width:215px}.header{padding:0 21px}}
+@media(max-width:850px){.header{padding:0 12px;gap:10px}.top-status,.header-badge,.top-sep{display:none}.header-left{gap:8px}.project-name{max-width:130px}.project-name .project-label{max-width:96px;overflow:hidden;text-overflow:ellipsis}.searchbar{width:160px}.workspace{padding:25px 16px 310px}.page-title{font-size:23px}.title-row{flex-direction:column;align-items:flex-start;gap:13px}.counts{flex-wrap:wrap}.toolbar{flex-wrap:wrap}.board{display:flex;overflow:auto;scroll-snap-type:x mandatory;padding-bottom:12px}.column{min-width:min(330px,83vw);width:min(330px,83vw);flex:0 0 min(330px,83vw);scroll-snap-align:start;min-height:380px}.deck{bottom:8px;width:calc(100vw - 12px)}.deck .session-sidebar{flex:0 0 200px;min-width:200px}.deck.maximized .session-sidebar{flex-basis:200px;max-width:200px}.deck-head{padding-left:9px;padding-right:9px}.deck-current{max-width:110px}.deck-target-label{display:none}.header-right{display:none}}
+@media(max-width:620px){.brand span{display:none}.searchbar{width:min(180px,40vw)}.page-sub{line-height:1.6}.deck-head-controls{gap:3px}.deck-control{padding:0 7px}.deck-control .word{display:none}.deck-current{max-width:100px}.deck.large .session-sidebar{position:absolute;z-index:4;top:50px;left:0;bottom:0;width:min(270px,75vw);max-width:none;background:#fff;box-shadow:12px 0 28px #2222;display:none}.deck.large.show-sessions .session-sidebar{display:flex}.chat-context{padding:0 10px}.msg-scroll{padding:10px}.message .avatar{display:none}.msgbody{max-width:95%}.composer-box{padding:9px}.composer-hint{display:none}.drawer-head{padding:15px}.drawer-scroll{padding:20px 16px}.drawer-foot{padding:10px}.detail-grid{grid-template-columns:1fr}.deck .deck-symbol{height:25px;width:25px}}
+
+
+/* v6: one-line header + compact Task teams + per-card streaming Worker feeds */
+.header{height:52px;min-height:52px;padding:0 24px;gap:12px;position:sticky;top:0}
+.header-left{gap:10px;min-width:0;flex:0 0 auto}.header-right{gap:10px;min-width:0;flex:1;justify-content:flex-end}
+.brand{font-size:12px;gap:8px}.brand-mark{width:25px;height:25px;border-radius:7px;font-size:14px}
+.project-name{font-size:11px;padding:5px 7px;max-width:162px}
+.header-task-name{font-size:13px;font-weight:760;letter-spacing:-.1px;white-space:nowrap;display:flex;align-items:center;gap:7px}
+.header-task-count{display:inline-grid;place-items:center;min-width:19px;height:19px;padding:0 5px;border-radius:5px;background:#ededef;color:#7b7d84;font-weight:660;font-size:10px}
+.header .toolbar-tabs{padding:2px;flex-shrink:0;gap:0;border-radius:8px}
+.header .filter{padding:6px 10px;font-size:10.8px;white-space:nowrap}
+.header .searchbar{height:32px;width:clamp(160px,20vw,280px);flex-shrink:1}
+.header .top-status{font-size:10.5px;white-space:nowrap}
+.header .toolbar-btn{height:32px;padding:0 10px;font-size:11px;white-space:nowrap;flex-shrink:0}
+.workspace{max-width:1680px;padding:20px 26px 320px}
+.board{gap:13px}.column{min-height:500px;background:#f2f3f4;padding:10px 10px 12px;border-radius:11px;border-color:#e4e5e8}
+.column-header{padding:2px 5px 12px}.column-title{font-size:11.5px;color:#5c5e68}
+.task-stack{gap:10px}
+.task-card{padding:12px 12px 11px;overflow:hidden;border-radius:10px;cursor:pointer}
+.card-head{display:flex;gap:9px;align-items:flex-start;min-height:37px}
+.avatar.px-card{width:23px;height:23px;border-radius:5px}
+.avatar.px-micro{width:19px;height:19px;border-radius:4px}
+.avatar.px-nano{width:16px;height:16px;border-radius:3px;border:0}
+.card-heading{padding-top:1px;min-width:0}
+.card-title{font-size:12.4px;line-height:1.34;min-height:unset;font-weight:730;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-desc{font-size:10.5px;margin-top:3px;line-height:1.35;-webkit-line-clamp:1}
+.card-id-control{display:flex;gap:3px;align-items:center;margin-left:auto;flex-shrink:0}
+.card-id-control .id-tag{font-size:10px;padding:4px 5px;white-space:nowrap}
+.card-id-control .iconbtn{width:19px;height:23px}
+.worker-strip{display:flex;align-items:center;gap:10px;padding:9px 1px 10px;border-bottom:1px solid #edeef0;min-width:0}
+.worker-strip .team-faces{display:flex;gap:3px;padding:0;flex:0 0 auto}
+.face-button{display:grid;place-items:center;padding:0;border:0;background:transparent;cursor:pointer;border-radius:5px}
+.face-button:hover{outline:2px solid #c8cbd1}
+.worker-activity-text{display:flex;align-items:center;gap:7px;overflow:hidden;white-space:nowrap;color:#888b94;font-size:10.5px;min-width:0}
+.worker-activity-text strong{color:#636670;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px}
+.worker-activity-text span{overflow:hidden;text-overflow:ellipsis}
+.command-shortcut{margin-left:auto;flex-shrink:0}
+.card-end{padding-top:10px}
+.card-end .card-progress{margin-top:0;height:3px}
+.card-end .card-foot{font-size:10px;margin-top:7px}
+.card-end .worktree{max-width:82%;font-size:9.7px}
+.drawer-title .avatar{width:27px;height:27px;border-radius:6px}
+.log-type.message{background:#eaf1ed;color:#518273}
+.log-type.model{background:#efedf5;color:#897997}
+@media(max-width:1300px){.header .top-status{display:none}.header .searchbar{width:clamp(145px,18vw,220px)}.header{padding:0 15px}.header-left{gap:6px}.header-right{gap:7px}}
+@media(max-width:1050px){.brand span{display:none}.header .toolbar-tabs{gap:0}.header .filter{padding:6px 7px}.workspace{padding:14px 16px 315px}.board{gap:9px}.column{padding:8px}.task-card{padding:9px}.feed-time{display:none}.card-title{font-size:11.5px}.header .searchbar{width:165px}}
+@media(max-width:760px){.header{height:48px;min-height:48px;padding:0 10px}.header .project-name{max-width:112px}.header .project-label{max-width:80px}.header-task-name{font-size:12px}.header-task-count{display:none}.header .toolbar-tabs{display:none}.header .searchbar{width:min(160px,32vw)}.header .new-task-btn span{display:none}.header .new-task-btn{padding:0 8px}.workspace{padding:12px 12px 310px}.board{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px}.column{min-width:min(360px,84vw);width:min(360px,84vw);flex:0 0 min(360px,84vw)}.card-title{font-size:12.3px}.feed-time{display:inline}}
+@media(max-width:450px){.header .project-name{max-width:105px}.header .searchbar{width:36px;flex:0 0 36px;padding:0 10px}.header .searchbar input,.header .searchbar kbd{display:none}.header-task-name{display:none}.header .section-separator{display:none}.workspace{padding:12px 10px 310px}.column{min-width:88vw;flex-basis:88vw;width:88vw}}
+
+
+/* v9 — one-line vertical work ticker. No previous/next controls.
+   Running tasks continuously scroll upward: CMD / THINK / MSG / TEST / SYS. */
+.header .top-status{color:#92949a;font-size:10px;white-space:nowrap}
+.card-head{gap:6px;min-height:32px}
+.card-heading{padding-top:1px;flex:1}
+.task-card{transform:none!important;cursor:pointer;-webkit-user-drag:none}
+.task-card[draggable="true"]{cursor:default}
+.drawer-title{gap:0}
+.activity-ticker{position:relative;height:46px;min-width:0;margin-top:10px;padding:0 6px;background:#f8f8fa;border:1px solid #ececf0;border-radius:9px;overflow:hidden}
+.activity-ticker:hover,.activity-ticker:focus-within{border-color:#dedfe5;background:#f7f7f9}
+.activity-viewport{position:relative;height:100%;overflow:hidden}
+.activity-line{position:absolute;inset:0;border:0;background:transparent;display:flex;align-items:center;gap:7px;padding:0 5px;min-width:0;text-align:left;cursor:pointer;opacity:1;transform:translateY(0);transition:transform .34s ease, opacity .34s ease}
+.activity-line:focus-visible{outline-offset:-4px;border-radius:5px}
+.activity-line.enter{transform:translateY(100%);opacity:.25}
+.activity-line.leave{transform:translateY(-100%);opacity:.12;pointer-events:none}
+.activity-line.active{transform:translateY(0);opacity:1}
+.activity-symbol{flex:0 0 12px;font-size:13px;color:#8d849c;text-align:center}
+.activity-type{flex:0 0 auto;font-size:10px;font-weight:790;color:#665e75;letter-spacing:.01em;min-width:31px}
+.activity-type.tool{color:#536e83}
+.activity-type.message{color:#487b67}
+.activity-type.verify{color:#397d64}
+.activity-type.system{color:#7f838c}
+.activity-face{width:17px;height:17px;flex:0 0 17px;display:grid;place-items:center}
+.activity-face .avatar{width:17px;height:17px}
+.activity-worker{font:650 9.8px ui-monospace,SFMono-Regular,Consolas,monospace;color:#8c8f9a;white-space:nowrap}
+.activity-text{min-width:0;flex:1;font-size:10.9px;color:#5c5e69;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activity-line.tool .activity-text{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.3px;color:#525c67}
+@media(prefers-reduced-motion:reduce){.activity-line{transition:none}}
+@media(max-width:1050px){.activity-line{gap:5px;padding:0 2px}.activity-text{font-size:10.4px}}
+@media(max-width:450px){.activity-ticker{height:44px}.activity-type{font-size:9.5px}.activity-worker{font-size:9.2px}}
+
+/* v10 — real multi-line command composer. Enter inserts a line break, Ctrl/⌘+Enter sends. */
+.deck .composer-box{padding:10px 14px 12px;background:#fff;min-height:0}
+.deck .composer-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:0 2px 9px}
+.composer-heading-left,.composer-heading-actions{display:flex;align-items:center;gap:8px;min-width:0}
+.composer-heading-mark{font-size:16px;font-weight:600;color:#6b6e77}
+.composer-heading-left strong{font-size:11.5px;font-weight:750;color:#34373f}
+.composer-target{font-size:10.5px;color:#91949d;border-left:1px solid #e7e7ea;padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+.draft-meta{font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums;color:#a0a2aa}
+.editor-size-btn{height:28px;display:inline-flex;align-items:center;gap:6px;background:#fafafa;border:1px solid #e8e8eb;border-radius:7px;padding:0 8px;font-size:10.5px;color:#62656d;white-space:nowrap}
+.editor-size-btn:hover{background:#f2f2f3;color:#303137}
+.deck .composer-input{display:block;padding:0;border:1px solid #dcdde2;background:#fcfcfd;border-radius:11px;transition:border-color .16s,box-shadow .16s}
+.deck .composer-input:focus-within{border-color:#9ea2aa;background:#fff;box-shadow:0 0 0 3px #b7bac21c}
+.deck .composer-input textarea{display:block;box-sizing:border-box;width:100%;min-height:106px;max-height:min(43vh,330px);padding:12px 14px 13px;font-size:13px;line-height:1.7;color:#282b33;resize:vertical;outline:none;background:transparent;white-space:pre-wrap;overflow-y:auto;tab-size:2;caret-color:#262931}
+.deck.compact .composer-input textarea{min-height:106px;max-height:min(43vh,252px)}
+.deck.editor-focus .composer-input textarea{min-height:210px;max-height:min(57vh,520px);font-size:13.5px}
+.deck .composer-input textarea:focus{outline:0}
+.deck .composer-input textarea::placeholder{color:#a8abb2}
+.deck .composer-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px;flex-wrap:wrap}
+.composer-footer-right{display:flex;align-items:center;gap:11px;margin-left:auto}
+.deck .send-button{width:auto;min-width:84px;height:36px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;flex:0 0 auto;font-size:11.5px;font-weight:700;align-self:auto}
+.deck .composer-hint{font-size:10px;color:#999ba4;white-space:nowrap}
+.deck.compact .composer-box{padding:8px 12px 10px}
+.deck.compact .composer-footer{margin-top:7px}
+.deck.compact .composer-hint{display:inline}
+@media(max-width:940px){.deck .composer-hint{display:none!important}}
+@media(max-width:580px){.deck .composer-box{padding:8px}.deck .composer-heading{gap:8px}.composer-target,.draft-meta{display:none}.deck .composer-input textarea{font-size:12.5px;padding:10px 12px}.deck .send-button{min-width:44px;padding:0 10px}.deck .send-button span{display:none}}
+
+/* v11 — true minimal collapsed Chat. Only the Agent bubble + multi-line editor. */
+.deck.compact{width:min(980px,calc(100vw - 34px));background:#fff;border-radius:17px;box-shadow:0 22px 55px #1b1d271e,0 3px 12px #2b2c320c}
+.deck.compact .resize-handle{height:13px;flex-basis:13px}
+.deck.compact .resize-handle:before{width:38px;height:4px;background:#d2d4d9}
+.compact-chat{display:flex;flex-direction:column;flex:1;min-height:0;padding:5px 14px 14px;gap:10px}
+.compact-agent-line{display:flex;align-items:flex-start;gap:9px;flex:0 0 auto;min-width:0}
+.compact-agent-line>.avatar{width:24px;height:24px;border-radius:6px;flex:0 0 24px}
+.compact-agent-bubble{background:#f4f5f7;border:1px solid #eceef1;border-radius:11px 11px 11px 4px;display:block;max-width:min(95%,790px);padding:9px 12px;color:#525762;text-align:left;font-size:11.7px;line-height:1.55;min-width:0;cursor:pointer}
+.compact-agent-bubble:hover{background:#f0f1f4;border-color:#e3e5ea}
+.compact-agent-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.deck.compact .compact-editor{border:0;padding:0;background:transparent;display:block;flex:1;min-height:0;position:relative}
+.compact-input-wrap{position:relative;border:1px solid #dfe1e6;background:#fbfbfc;border-radius:12px;height:100%;display:flex;min-height:0}
+.compact-input-wrap:focus-within{background:#fff;border-color:#9ca1ab;box-shadow:0 0 0 3px #777c8612}
+.deck.compact .compact-editor textarea{width:100%;flex:1;min-height:80px;max-height:min(22vh,166px);padding:12px 60px 12px 13px;font-size:12.5px;line-height:1.6;border:0;background:transparent;resize:none;color:#2f333c;overflow:auto}
+.deck.compact .compact-editor textarea::placeholder{color:#a2a5af}
+.compact-send{position:absolute;right:9px;bottom:10px;width:34px;height:34px;border:0;border-radius:9px;background:#2e3037;color:#fff;display:grid;place-items:center;transition:background .15s}
+.compact-send:hover{background:#484b54}
+.compact-send.stop{background:#a4534e}
+.deck.compact .drop-hint{position:absolute;z-index:5;background:#f0f6f1;color:#417e5e;border:1px dashed #86b698;inset:0;display:none;align-items:center;justify-content:center;border-radius:12px}
+.deck.compact .drop-hint:empty{display:none}
+.deck.compact .compact-editor.dragover .drop-hint{display:flex}
+@media(max-width:760px){.deck.compact{bottom:9px;width:calc(100vw - 16px)}.compact-chat{padding:4px 9px 9px;gap:8px}.compact-agent-bubble{font-size:11px;padding:8px 10px}.deck.compact .compact-editor textarea{font-size:12px}}
+
+/* v12 — compact ChatGPT-style composer: starts at ONE LINE, grows with content.
+   The command deck stays compact; Session/tools appear only after explicit expansion. */
+.deck.compact .compact-chat{justify-content:flex-end;min-height:0;gap:9px;padding:4px 13px 12px}
+.deck.compact .compact-editor{flex:0 0 auto!important;height:auto;min-height:0}
+.deck.compact .compact-input-wrap{height:auto;min-height:46px;align-items:flex-end;border-radius:14px}
+.deck.compact .compact-editor textarea{display:block;flex:0 0 auto;width:100%;height:44px;min-height:44px;max-height:min(34vh,220px);padding:11px 54px 10px 14px;line-height:23px;font-size:13px;resize:none;overflow-y:hidden;box-sizing:border-box;overflow-wrap:anywhere}
+.deck.compact .compact-editor textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.deck.compact .compact-send{right:7px;bottom:6px;width:32px;height:32px;border-radius:10px}
+.deck.compact .compact-agent-line{align-items:center}
+@media(max-width:760px){.deck.compact .compact-chat{padding:4px 9px 10px;gap:8px}.deck.compact .compact-editor textarea{font-size:12.5px;padding:11px 49px 10px 12px}}
+
+/* v13: focused floating command desk. Only expanded mode exposes controls. */
+.deck{will-change:left,top;touch-action:auto}
+.deck.dragging{transition:none!important;user-select:none!important}
+.deck .resize-handle{cursor:grab;touch-action:none}
+.deck .resize-handle:active,.deck.dragging .resize-handle{cursor:grabbing}
+.deck.large .deck-head{cursor:grab;touch-action:none;user-select:none}
+.deck.large .deck-head button{cursor:pointer;touch-action:auto}
+.deck.large.dragging .deck-head{cursor:grabbing}
+.worker-overflow{display:grid;place-items:center;margin-left:3px;height:21px;min-width:25px;padding:0 5px;border:1px solid #e1e3e7;background:#f3f4f6;border-radius:6px;color:#636875;font:700 10px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;flex:none}
+.deck.compact .compact-agent-bubble{max-width:calc(100% - 34px)}
+@media(max-width:650px){.deck{max-width:calc(100vw - 12px)}.deck.large .deck-head{touch-action:none}}
+
+/* v14 — compact activity ticker: a quiet inline work status, not a large log box. */
+.task-card{padding:11px 12px 10px}
+.worker-strip{padding:7px 1px 4px;border-bottom:0;gap:8px}
+.activity-ticker{height:28px;margin-top:4px;padding:0 4px;border:1px solid #efeff1;background:#fafafb;border-radius:6px}
+.activity-ticker:hover,.activity-ticker:focus-within{border-color:#dfe0e4;background:#f7f7f9}
+.activity-line{gap:5px;padding:0 3px;transition:transform .30s ease,opacity .30s ease}
+.activity-symbol{flex:0 0 9px;font-size:11px}
+.activity-type{font-size:9.2px;min-width:27px;letter-spacing:0}
+.activity-face{width:14px;height:14px;flex-basis:14px}
+.activity-face .avatar{width:14px;height:14px}
+.activity-worker{font-size:9px}
+.activity-text{font-size:10.5px}
+.activity-line.tool .activity-text{font-size:10px}
+.card-end{padding-top:8px}
+.card-end .card-foot{margin-top:6px}
+@media(max-width:1050px){.task-card{padding:10px}.activity-text{font-size:10px}}
+@media(max-width:450px){.activity-ticker{height:27px}.activity-type{font-size:9px}.activity-worker{font-size:8.5px}}
+
+/* v15: focus-first, only one current repository. No switching between Projects. */
+.header{height:49px;min-height:49px;padding:0 22px}
+.header-task-name{font-size:12px}
+.app.command-expanded .workspace{opacity:.80;filter:saturate(.80);transition:opacity .20s,filter .20s}
+.workspace{transition:opacity .20s,filter .20s}
+.deck{width:min(840px,calc(100vw - 32px));background:#fff;border-color:#e0e1e5;border-radius:14px;box-shadow:0 12px 34px #1b1c2117,0 2px 8px #1b1c2109;transition:height .17s ease,width .17s ease;isolation:isolate}
+.deck.compact{width:min(760px,calc(100vw - 32px));border-radius:13px;box-shadow:0 11px 32px #25263018,0 2px 6px #25263009}
+.deck.large{width:min(840px,calc(100vw - 32px))}
+.deck.large.maximized{width:min(1100px,calc(100vw - 18px))}
+.floating-handles{height:13px;flex:0 0 13px;display:grid;grid-template-columns:34px 1fr 34px;align-items:center;touch-action:none;user-select:none}
+.float-handle-spacer,.handle-spacer{height:100%}
+.move-handle{justify-self:center;color:#c0c2c9;font-size:13px;line-height:13px;cursor:grab;touch-action:none}
+.move-handle:hover{color:#727682}
+.deck .resize-handle{height:13px;flex:0 0 13px;cursor:ns-resize;touch-action:none}
+.deck .resize-handle:before{height:3px;width:35px;background:#d5d6dc;border-radius:999px}
+.deck .resize-handle:hover:before{background:#9da1ab}
+.deck.dragging,.deck.resizing{transition:none!important;user-select:none!important}
+.deck.dragging .resize-handle{cursor:ns-resize}
+.deck.dragging .move-handle{cursor:grabbing}
+.deck.compact .compact-chat{padding:2px 11px 9px;gap:6px;justify-content:flex-start}
+.deck.compact .compact-agent-line{align-items:center;gap:6px;min-height:31px}
+.deck.compact .compact-agent-line>.avatar{width:19px;height:19px;flex-basis:19px;border-radius:4px}
+.deck.compact .compact-agent-bubble{padding:5px 8px;border-radius:8px;max-width:calc(100% - 24px);font-size:10.9px;line-height:1.47;background:#f7f7f8;color:#646974}
+.deck.compact .compact-agent-text{display:block;max-height:34px;overflow:hidden;line-height:1.5}
+.deck.compact .compact-editor{flex:0 0 auto!important}
+.deck.compact .compact-input-wrap{border-radius:9px;min-height:40px}
+.deck.compact .compact-editor textarea{height:40px;min-height:40px;max-height:min(27vh,176px);padding:8px 47px 7px 10px;line-height:22px;font-size:12.5px}
+.deck.compact .compact-send{width:29px;height:29px;bottom:5px;right:5px;border-radius:8px}
+.deck.large .deck-head{padding:0 12px 5px;min-height:35px;border-bottom:1px solid #f1f1f3}
+.deck.large .deck-symbol{width:23px;height:23px;border-radius:6px;font-size:11px}
+.deck.large .deck-name{font-size:11.7px}
+.deck.large .deck-current{max-width:170px;height:27px}
+.deck.large .deck-control{height:27px;font-size:10px}
+.deck.large .deck-control.icononly{width:27px}
+.deck.large .session-sidebar{display:none;flex:0 0 205px;min-width:205px;max-width:205px}
+.deck.large.show-sessions .session-sidebar{display:flex}
+.deck.large .thread{background:#fff}
+.deck.large .chat-context{height:32px;flex-basis:32px;padding:0 12px}
+.deck.large .msg-scroll{gap:10px;padding:9px 12px}
+.deck.large .message{gap:7px}
+.deck.large .msgbody{max-width:min(640px,92%)}
+.deck.large .msg-meta{margin-bottom:3px}
+.deck.large .msg-bubble{padding:8px 11px;font-size:11.8px;line-height:1.53;border-radius:9px}
+.deck.large .composer-box{padding:7px 11px 8px}
+.deck.large .composer-heading{display:none}
+.deck.large .composer-input textarea{height:72px;min-height:72px;max-height:min(28vh,170px);padding:9px 11px;font-size:12.4px;line-height:1.55;resize:vertical}
+.deck.large.editor-focus .composer-input textarea{min-height:126px;max-height:230px}
+.deck.large .composer-footer{gap:6px;margin-top:6px}
+.deck.large .composer-hint{font-size:9px}
+.deck.large .composer-tool{padding:4px 6px;font-size:10px}
+.deck.large .send-button{height:30px;min-width:60px;font-size:10.5px}
+.deck.large .context-action{opacity:.55}
+.deck.large .context-action:hover{opacity:1}
+.deck.large .side-foot{font-size:9px}
+.composer-tool.active{background:#e9eaee;color:#343840;border-radius:5px}
+/* Markdown messages and the Compose preview, all HTML escaped before formatting. */
+.msg-bubble,.compact-agent-text,.markdown-compose-preview{font-size:12px;line-height:1.55}
+.msg-bubble p,.compact-agent-text p,.markdown-compose-preview p,.log-text p{margin:0 0 .42em}
+.msg-bubble p:last-child,.compact-agent-text p:last-child,.markdown-compose-preview p:last-child,.log-text p:last-child{margin-bottom:0}
+.msg-bubble h1,.msg-bubble h2,.msg-bubble h3,.msg-bubble h4,.markdown-compose-preview h1,.markdown-compose-preview h2,.markdown-compose-preview h3,.markdown-compose-preview h4{font-size:1.13em;line-height:1.4;margin:.4em 0 .28em;font-weight:740;letter-spacing:0}
+.msg-bubble h1,.markdown-compose-preview h1{font-size:1.22em}
+.msg-bubble ul,.msg-bubble ol,.markdown-compose-preview ul,.markdown-compose-preview ol{padding-left:1.6em;margin:.42em 0}
+.msg-bubble li,.markdown-compose-preview li{margin:.1em 0}
+.msg-bubble blockquote,.markdown-compose-preview blockquote{border-left:2px solid #b8bac5;padding:3px 9px;margin:.5em 0;color:#777b86;background:#f7f8fa}
+.msg-bubble .md-code,.markdown-compose-preview .md-code,.log-text .md-code{background:#f5f5f6;border:1px solid #e8e8ed;border-radius:7px;padding:9px 10px;margin:8px 0;overflow:auto;max-width:100%;font:10.8px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre}
+.msg-bubble .md-code code,.markdown-compose-preview .md-code code{padding:0;background:transparent;white-space:inherit;font:inherit}
+.msg-bubble code,.compact-agent-text code,.markdown-compose-preview code{background:#ededf0;border-radius:3px;padding:1px 3px;font: .93em ui-monospace,SFMono-Regular,Consolas,monospace}
+.msg-bubble a,.markdown-compose-preview a,.compact-agent-text a,.log-text a{color:#4f6794;text-decoration:underline;text-underline-offset:2px}
+.msg-bubble hr,.markdown-compose-preview hr{border:0;border-top:1px solid #e7e7eb;margin:9px 0}
+.md-table-scroll{overflow:auto;max-width:100%;margin:7px 0}
+.md-table-scroll table{border-collapse:collapse;min-width:200px;font-size:.95em}
+.md-table-scroll th,.md-table-scroll td{border:1px solid #e8e8eb;padding:4px 7px;text-align:left}
+.md-table-scroll th{background:#f5f5f6}
+.md-check{display:inline-grid;place-items:center;border:1px solid #b8bac3;width:12px;height:12px;border-radius:3px;margin-right:6px;color:#fff;vertical-align:baseline;font-size:9px}
+.md-check.checked{background:#71847b;border-color:#71847b}
+.markdown-compose-preview{height:105px;max-height:min(28vh,170px);overflow:auto;padding:10px;background:#fcfcfd;border:1px solid #e4e4e8;border-radius:8px;color:#3a3b41}
+.compact-agent-text .md-code,.compact-agent-text blockquote{display:none}
+.compact-agent-text h1,.compact-agent-text h2,.compact-agent-text h3,.compact-agent-text h4{font-size:inherit;font-weight:700;line-height:inherit;margin:0}
+.compact-agent-text ul,.compact-agent-text ol{margin:0;padding-left:1.1em}
+@media(max-width:700px){.header{height:47px;padding:0 9px}.deck{width:calc(100vw - 14px)!important}.deck.large .deck-head-controls .word{display:none}.deck.large.show-sessions .session-sidebar{min-width:145px;flex-basis:145px;max-width:155px}}
+
+
+/* v16 · Command cockpit: three distinct controls in one quiet top rail.
+   Six-dot left = MOVE, middle pill = RESIZE, right chevron = EXPAND/COLLAPSE. */
+.deck .floating-handles {
+ height:25px;flex:0 0 25px;display:grid;grid-template-columns:42px 1fr 42px;
+ align-items:center;padding:0 9px;gap:4px;touch-action:none;user-select:none;
+}
+.deck .move-handle {
+ justify-self:start;width:30px;height:22px;display:flex;align-items:center;justify-content:center;
+ border:1px solid transparent;border-radius:7px;background:transparent;color:#b7b9c1;
+ font-size:0;line-height:0;cursor:grab;touch-action:none;
+}
+.deck .move-handle svg{display:block;width:15px;height:15px;stroke:currentColor;stroke-width:2.25;fill:currentColor}
+.deck .move-handle:hover,.deck .move-handle:focus-visible {color:#646874;background:#f2f3f5;border-color:#e7e8eb;}
+.deck.dragging .move-handle{cursor:grabbing;background:#eef0f2;color:#454a55}
+.deck .resize-handle{
+ justify-self:center;align-self:stretch;display:flex;align-items:center;justify-content:center;
+ height:25px;min-height:25px;max-height:25px;width:82px;padding:0;border-radius:8px;
+ cursor:ns-resize;touch-action:none;
+}
+.deck .resize-handle::before{content:'';display:block;width:43px;height:4px;background:#d1d3d9;border-radius:999px;transition:background .12s,width .12s}
+.deck .resize-handle:hover::before,.deck.resizing .resize-handle::before{background:#898e9a;width:51px}
+.deck .resize-handle:focus-visible{outline:2px solid #9da2ad;outline-offset:-2px}
+.deck .fold-control{
+ justify-self:end;display:flex;align-items:center;justify-content:center;
+ width:30px;height:22px;padding:0;border-radius:7px;border:1px solid transparent;
+ background:transparent;color:#8d919a;cursor:pointer;touch-action:manipulation;
+}
+.deck .fold-control svg{width:16px;height:16px;stroke-width:1.9;transition:transform .15s}
+.deck .fold-control:hover,.deck .fold-control:focus-visible{border-color:#e4e6ea;background:#f1f2f5;color:#30343e}
+.deck .fold-control:active{background:#e9eaee}
+.deck.large .deck-head{cursor:grab;touch-action:none}
+.deck.large .deck-head button{cursor:pointer;touch-action:manipulation}
+.deck.large .deck-head-controls{gap:5px}
+.deck.large .deck-control.icononly{width:29px;height:29px;color:#686c77;border-radius:8px}
+.deck.large .deck-control.icononly:hover,.deck.large .deck-current:hover{background:#f1f2f4;border-color:#dfe1e6;color:#32363e}
+.deck.large .deck-head{padding:0 13px 5px;min-height:36px}
+.deck.compact .compact-chat{padding:0 11px 9px}
+.deck.compact .compact-agent-line{min-height:30px}
+.deck.compact .compact-agent-bubble{font-size:11px}
+@media(max-width:760px){
+ .deck .floating-handles{grid-template-columns:39px 1fr 39px;padding:0 7px;height:26px;flex-basis:26px}
+ .deck .move-handle,.deck .fold-control{height:24px;width:32px}
+ .deck .resize-handle{height:26px;max-height:26px;min-height:26px;width:72px}
+}
+
+
+/* v17: do not mix pictograms and text within Chat actions.
+   Plain text identifies context; every action is a single icon with tooltip. */
+.deck.large .deck-identity {gap:7px;min-width:0}
+.deck.large .deck-name{font-weight:730;color:#303137;font-size:12px}
+.deck.large .deck-target-label{font-size:11px;color:#8e9199}
+.deck.large .deck-head-controls{gap:5px}
+.deck.large .deck-control.icononly,.deck.large .deck-current{
+ width:30px;height:30px;min-width:30px;max-width:30px;flex:0 0 30px;
+ padding:0;display:grid;place-items:center;border:1px solid transparent;
+ border-radius:8px;background:transparent;color:#777a84;cursor:pointer;
+}
+.deck.large .deck-control.icononly:hover,.deck.large .deck-current:hover{background:#f3f3f5;border-color:#e4e5e9;color:#353942}
+.deck.large .deck-current[aria-expanded="true"]{background:#f0f0f3;border-color:#e4e4e9;color:#3f424c}
+.deck.large .deck-head-controls .deck-control svg{width:16px;height:16px}
+.deck.large .composer-toolrow{gap:5px}
+.deck.large .composer-tool{
+ width:31px;height:31px;min-width:31px;padding:0;display:grid;place-items:center;
+ border:1px solid transparent;border-radius:8px;background:transparent;color:#81858e;
+}
+.deck.large .composer-tool:hover{background:#f2f2f4;border-color:#e8e8ec;color:#3f444f}
+.deck.large .composer-tool.active{background:#eeeeF3;border-color:#e5e5ea;color:#30343b}
+.deck.large .composer-tool svg{width:16px;height:16px}
+.deck.large .send-button{
+ width:35px;height:34px;min-width:35px;flex:0 0 35px;padding:0;gap:0;
+ display:grid;place-items:center;border:0;border-radius:9px;background:#2f3034;color:#fff;
+}
+.deck.large .send-button:hover{background:#46484d}
+.deck.large .send-button svg{width:17px;height:17px}
+.deck.large .send-button.stop{background:#9a4e48}
+.deck.large .msg-action{width:26px;height:26px;padding:0;display:grid;place-items:center;border:1px solid transparent;border-radius:6px}
+.deck.large .msg-action:hover{border-color:#e6e6e9;background:#f4f4f6}
+.deck.large .msg-action svg{width:14px;height:14px}
+.deck.large .session-search{gap:0}
+.deck.large .editor-size-btn{width:28px;min-width:28px;height:28px;padding:0;display:grid;place-items:center}
+.deck.large .composer-hint{color:#a1a3ab}
+.deck.large .chat-context-left{gap:8px}
+.deck.large .chat-context-title{font-weight:650}
+@media(max-width:620px){.deck.large .deck-head-controls{gap:2px}.deck.large .deck-target-label{max-width:105px}.deck.large .composer-hint{display:none}}
+
+/* v18 — ChatGPT-like integrated composer: textarea + tools + send inside ONE frame. */
+.deck.large .composer-box.integrated-composer{background:#fff;border-top:1px solid #f0f0f1;padding:9px 12px 11px;flex:0 0 auto}
+.deck.large .integrated-composer .composer-input{display:flex;flex-direction:column;gap:0;padding:0;margin:0;border:1px solid #e5e6e9;border-radius:12px;background:#fbfbfc;overflow:hidden;transition:background .15s,border-color .15s,box-shadow .15s}
+.deck.large .integrated-composer .composer-input:focus-within{background:#fff;border-color:#b9bcc3;box-shadow:0 0 0 3px #a7aab21a}
+.deck.large .integrated-composer .composer-entry{display:block;min-width:0;width:100%}
+.deck.large .integrated-composer .composer-entry textarea{display:block;width:100%;box-sizing:border-box;margin:0;min-height:41px;height:41px;max-height:min(27vh,156px);padding:10px 12px 5px;line-height:21px;font-size:12.5px;resize:none;border:0;outline:0;background:transparent;color:#292d36;overflow-y:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
+.deck.large.editor-focus .integrated-composer .composer-entry textarea{min-height:114px;max-height:min(39vh,230px)}
+.deck.large .integrated-composer .composer-entry textarea::placeholder{color:#a2a6af}
+.deck.large .integrated-composer .markdown-compose-preview{height:auto;min-height:41px;max-height:min(35vh,170px);margin:0;overflow-y:auto;display:block;padding:10px 12px 5px;border:0;border-radius:0;background:transparent;font-size:12.3px;line-height:21px}
+.deck.large.editor-focus .integrated-composer .markdown-compose-preview{min-height:114px;max-height:min(39vh,230px)}
+.deck.large .integrated-composer .composer-inline-actions{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:39px;padding:3px 6px 6px;flex:0 0 auto}
+.deck.large .integrated-composer .composer-toolrow{display:flex;align-items:center;gap:3px;min-width:0}
+.deck.large .integrated-composer .composer-tool{display:grid;place-items:center;flex:0 0 27px;width:27px;height:27px;min-width:27px;border-radius:7px;padding:0;border:1px solid transparent;background:transparent;color:#91949e;opacity:.78;transition:color .14s,background .14s,opacity .14s}
+.deck.large .integrated-composer .composer-tool:hover,.deck.large .integrated-composer .composer-tool:focus-visible{opacity:1;background:#eeeef1;border-color:#e3e4e8;color:#454a55}
+.deck.large .integrated-composer .composer-tool.active{opacity:1;color:#3f444d;background:#ededf0}
+.deck.large .integrated-composer .composer-tool svg{width:15px;height:15px}
+.deck.large .integrated-composer .send-button{height:29px;width:29px;min-width:29px;flex:0 0 29px;border-radius:8px;padding:0;background:#34363b;display:grid;place-items:center;opacity:.94;box-shadow:none}
+.deck.large .integrated-composer .send-button:hover{opacity:1;background:#25262b}
+.deck.large .integrated-composer .send-button svg{width:15px;height:15px}
+.deck.large .integrated-composer .pending-files{display:flex;flex-wrap:wrap;gap:6px;margin:7px 8px 0;padding:0}
+.deck.large .integrated-composer .pending-count{font:600 10px ui-monospace,SFMono-Regular,Consolas,monospace;color:#757b86;border-radius:99px;background:#e9eaef;padding:2px 6px}
+.deck.large .integrated-composer .drop-hint{font-size:11px;padding:4px 6px;color:#597e69}
+@media(max-width:620px){.deck.large .composer-box.integrated-composer{padding:7px 8px 9px}.deck.large .integrated-composer .composer-entry textarea{font-size:12px}.deck.large .integrated-composer .composer-inline-actions{padding:3px 5px 5px}.deck.large .integrated-composer .composer-tool{width:27px;min-width:27px}}
+</style></head>
+<body><div id="app"></div><div id="toast-stack"></div>
+<script>
+(() => {
+'use strict';
+const APP_VERSION='v18';
+const STORE_KEY='pi-agent-team-composer-integrated-v18';
+const LEGACY_STORE_KEY='pi-agent-team-icon-only-v17';
+const $=(q,base=document)=>base.querySelector(q);
+const $$=(q,base=document)=>[...base.querySelectorAll(q)];
+const escapeHTML=(s)=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dt=()=>new Date();
+const time=()=>dt().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+const guid=(prefix='s')=>prefix+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6);
+const iconPaths={
+ eye:'<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+ chevron:'<path d="m7 10 5 5 5-5"/>',
+ copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
+ send:'<path d="m4 20 16-8L4 4v7l10 1-10 1v7Z"/>',
+ stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',
+ paperclip:'<path d="m19 12-7.1 7.1a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.6 3.6 0 0 1 5.1 5.1l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14 6.8"/>',
+ maximize:'<path d="M8 3H3v5M3 3l6 6m7 12h5v-5m0 5-6-6M16 3h5v5m0-5-6 6M8 21H3v-5m0 5 6-6"/>',
+ minimize:'<path d="M9 9H4V4m0 0 7 7m4 4h5v5m0 0-7-7M15 9h5V4m0 0-7 7M9 15H4v5m0 0 7-7"/>',
+ up:'<path d="m5 15 7-7 7 7"/>',
+ down:'<path d="m5 9 7 7 7-7"/>',
+ close:'<path d="M5 5l14 14M19 5 5 19"/>',
+ menu:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+ edit:'<path d="m4 17 12-12 3 3-12 12-4 1 1-4M14 7l3 3"/>',
+ trash:'<path d="M4 7h16M8 7V4h8v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
+ download:'<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',
+ refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 10a7 7 0 0 1 12-3l2 5M18 14a7 7 0 0 1-12 3l-2-5"/>',
+ check:'<path d="m4 12 5 5 11-11"/>',
+ terminal:'<path d="m4 7 5 5-5 5m8 0h8"/>',
+ sessions:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 9v11"/>',
+ file:'<path d="M7 3h8l4 4v14H5V3h2zM14 3v5h5"/>',
+ worker:'<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8 13h.01M16 13h.01M9 17h6"/>',
+ reset:'<path d="M3 12a9 9 0 1 0 2-5M3 3v6h6"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',
+ pause:'<path d="M8 5v14M16 5v14"/>',
+ list:'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'
+};
+const icon=(name,size=16)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">${iconPaths[name]||iconPaths.file}</svg>`;
+// Each 16×16 sprite is drawn from individual square pixels. No external image or font required.
+const SPRITES={
+ robot:[
+ '................',
+ '......1111......',
+ '......1221......',
+ '..111111111111..',
+ '..122222222221..',
+ '..123333333321..',
+ '..123333333321..',
+ '..123414414321..',
+ '..123444443321..',
+ '..123366333321..',
+ '..122222222221..',
+ '..111111111111..',
+ '....12222221....',
+ '..111277772111..',
+ '..122277772221..',
+ '..111111111111..'],
+ cat:[
+ '................',
+ '..11........11..',
+ '..121......121..',
+ '..1231....1321..',
+ '..123311113321..',
+ '..123333333321..',
+ '..123333333321..',
+ '..123414414321..',
+ '..123333633321..',
+ '..122366663221..',
+ '...123333321...',
+ '..112222222211..',
+ '..122277772221..',
+ '..122277772221..',
+ '...111111111....',
+ '................'],
+ astro:[
+ '................',
+ '.....111111.....',
+ '...1122222211...',
+ '..122333333221..',
+ '..123333333321..',
+ '.12234444433221.',
+ '.12345444454321.',
+ '.12344466444321.',
+ '.12344444444321.',
+ '..123333333321..',
+ '...1122222211...',
+ '..112277772211..',
+ '..122777777221..',
+ '..122777777221..',
+ '....11111111....',
+ '................'],
+ ghost:[
+ '................',
+ '.....111111.....',
+ '...1122222211...',
+ '..122222222221..',
+ '..123333333321..',
+ '..123414414321..',
+ '..123444443321..',
+ '..123336633321..',
+ '..123333333321..',
+ '..123333333321..',
+ '..123333333321..',
+ '..123233232321..',
+ '..122112112221..',
+ '...11..11..11...',
+ '................',
+ '................'],
+ drone:[
+ '................',
+ '...11......11...',
+ '..1221....1221..',
+ '..122111111221..',
+ '.12222222222221.',
+ '.12333333333321.',
+ '.12341444414321.',
+ '.12344466444321.',
+ '.12333333333321.',
+ '.12222222222221.',
+ '...111222111....',
+ '.....127721.....',
+ '....12277221....',
+ '....11111111....',
+ '................',
+ '................'],
+ wizard:[
+ '.......11.......',
+ '......1221......',
+ '.....122221.....',
+ '....12222221....',
+ '...1222222221...',
+ '..111111111111..',
+ '..123333333321..',
+ '..123414414321..',
+ '..123444443321..',
+ '..123336633321..',
+ '..122222222221..',
+ '...1122222211...',
+ '....12777721....',
+ '...1227777221...',
+ '..111111111111..',
+ '................']
+};
+const COLORS={
+ blue:{bg:'#e6f1ff',outline:'#263b63',mid:'#528ad0',light:'#cbe1fc',face:'#314b78',eye:'#fffef1',mouth:'#fc975f',body:'#8dc6ed'},
+ orange:{bg:'#fff0e1',outline:'#734328',mid:'#db8645',light:'#ffe0a9',face:'#9f6134',eye:'#fffbed',mouth:'#db6a53',body:'#f7b76a'},
+ purple:{bg:'#efebff',outline:'#3e3669',mid:'#8869cb',light:'#d5c5ff',face:'#4f4675',eye:'#fffbed',mouth:'#ef80aa',body:'#b49de9'},
+ green:{bg:'#e1f4ed',outline:'#285548',mid:'#4a9a7b',light:'#aee8d3',face:'#2f6656',eye:'#fffbed',mouth:'#e9a763',body:'#89ccae'},
+ coral:{bg:'#ffe9ed',outline:'#713844',mid:'#df7e88',light:'#ffcad4',face:'#9a4e59',eye:'#fffced',mouth:'#ffc060',body:'#f7afb6'},
+ yellow:{bg:'#fbf0d2',outline:'#614f30',mid:'#cba048',light:'#f8e3a2',face:'#745e34',eye:'#fffdf4',mouth:'#e58356',body:'#ebc972'},
+ gray:{bg:'#ebedef',outline:'#363c46',mid:'#858e99',light:'#cbd2d8',face:'#49515b',eye:'#fffdf0',mouth:'#ffb16c',body:'#a7afb9'}
+};
+const indexPalette={1:'outline',2:'mid',3:'light',4:'face',5:'eye',6:'mouth',7:'body'};
+function pixelAvatar(sprite='robot',color='blue',size=''){const pat=SPRITES[sprite]||SPRITES.robot,pal=COLORS[color]||COLORS.blue;let pixels='';pat.forEach((line,y)=>{[...line].forEach((p,x)=>{if(indexPalette[p])pixels+=`<rect x="${x}" y="${y}" width="1" height="1" fill="${pal[indexPalette[p]]}"/>`})});return `<span class="avatar ${size}" style="background:${pal.bg}" aria-label="${color} pixel art ${sprite}"><svg role="img" aria-label="8-bit 像素头像" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="${pal.bg}"/>${pixels}</svg></span>`;}
+function asMsg(role,text,attachments=[]){return {id:guid('m'),role,text,attachments,at:time()};}
+function makeTask(id,title,status,avatar,palette,worktree,stage,progress,workers,desc,criteria){return {id,title,status,avatar,palette,worktree,stage,progress,workers,description:desc,criteria,latest:'运行日志与执行活动均保存在该 Task 中',lastWorker:workers[0]?.id||'W-01',logs:[],commands:[]};}
+const w=(id,name,role,color,sprite,activity,model='DeepSeek 1017')=>({id,name,role,color,sprite,activity,model,status:role==='Coding'?'running':'ready'});
+function defaults(){
+ const tasks=[
+  makeTask('T-102','Task Runtime · 状态持久化','running','robot','blue','wt/t-102-runtime','Coding',72,[w('W-031','Nero','Planning','purple','wizard','事件重放方案已交付','GPT-6'),w('W-032','Coda','Coding','blue','robot','正在修复幂等写入'),w('W-033','Miko','Testing','coral','cat','运行恢复回归测试','GPT-6'),w('W-034','Rune','Review','green','astro','等待测试结果','Claude Code')],'支持任务重启恢复，确保 Task 可以在无人值守时继续推进。',['任务状态与事件落盘','重启后恢复运行中的 Task','任务事件幂等重放']),
+  makeTask('T-107','Agent 运行日志流','running','astro','purple','wt/t-107-logs','Verifying',49,[w('W-041','Flux','Planning','yellow','drone','日志结构已确认','GPT-6'),w('W-042','Echo','Coding','green','ghost','接入 SSE 日志通道'),w('W-043','Byte','Testing','blue','robot','断线续传验证中')],'实时归集模型输出、工具调用与验收记录，并以 Task 为边界查询。',['日志按 Task 与 Worker 归档','支持实时订阅和断线恢复','日志可搜索与筛选']),
+  makeTask('T-115','Git Worktree 隔离','queued','cat','orange','待创建','Queued',0,[w('W-051','Pico','Planning','orange','cat','等待调度','GPT-6'),w('W-052','Grit','Coding','blue','drone','等待工作树初始化')],'一项 Task 独占一个 Git Worktree，减少并发开发冲突。',['每个 Task 独立工作树','验证前隔离修改','验证成功后受控合并']),
+  makeTask('T-118','Chat Session 与多行输入','queued','ghost','green','待创建','Queued',0,[w('W-061','Luma','Planning','green','ghost','等待确认','GPT-6'),w('W-062','Quill','Coding','purple','wizard','等待执行')],'每个 Task 支持多个 Session，允许文件附件、多行聊天与指挥目标切换。',['Session 相互隔离且可恢复','多行编辑与文件附件','可对指定 Task 或 Worker 发指令']),
+  makeTask('T-090','项目边界与仓库接入','done','drone','yellow','wt/t-090-project','Complete',100,[w('W-071','Atlas','Coding','yellow','drone','合并并验证完成'),w('W-072','Oak','Review','green','astro','审查通过')],'项目作为任务与工作树的唯一边界。',['绑定项目目录','校验访问边界','确认 Git 仓库']),
+  makeTask('T-094','Task / Worker ID 引用','done','wizard','coral','wt/t-094-copy','Complete',100,[w('W-081','Pixel','Coding','coral','wizard','交互实现完成'),w('W-082','Spark','Testing','blue','robot','复制操作已通过')],'Task 与 Worker 都可复制 ID，并从指挥台直接引用。',['Task ID 一键复制','Worker ID 一键复制','支持 @Task / @Worker 引用'])
+ ];
+ const log=(taskId,kind,worker,text)=>{const t=tasks.find(x=>x.id===taskId);t.logs.push({id:guid('l'),kind,worker,model:t.workers.find(x=>x.id===worker)?.model||'System',text,time:time()});};
+ log('T-102','system','SYS','已创建独立 Worktree：wt/t-102-runtime');log('T-102','model','W-031','将事件重放的幂等约束放在 Task Store 边界。');log('T-102','tool','W-032','更新 src/core/task-store.ts 与 src/core/event-store.ts');log('T-102','verify','W-033','8/10 回归测试通过，剩余 2 项由 Coda 修复。');
+ log('T-102','message','W-031','已向 W-032 分配幂等写入修复，W-033 负责回归。');
+ log('T-102','tool','W-032','$ pnpm test task-store --runInBand');
+ log('T-102','model','W-032','处理摘要：重放 cursor 需在持久化边界记录。');
+ log('T-107','system','SYS','已创建独立 Worktree：wt/t-107-logs');log('T-107','model','W-042','日志订阅按 taskId 建立独立通道。');log('T-107','tool','W-042','实现 SSE 增量续传 cursor');log('T-107','message','W-041','已通知 W-043 对重连和事件去重进行验证。');log('T-107','tool','W-042','$ pnpm test sse-stream --watch=false');log('T-107','model','W-043','处理摘要：测试覆盖断线、恢复与 cursor 丢失情况。');log('T-115','system','SYS','已加入自动任务队列。');log('T-118','system','SYS','等待排入开发队列。');log('T-090','verify','W-072','路径隔离测试全部通过。');log('T-094','verify','W-082','复制 Task / Worker ID 的测试通过。');
+ tasks[0].latest='正在修复事件重放的幂等性';tasks[0].lastWorker='W-032';tasks[1].latest='日志订阅已接入，验证断线续传';tasks[1].lastWorker='W-043';tasks[2].latest='等待自动调度';tasks[3].latest='等待当前原型确认';tasks[4].latest='验证已通过';tasks[5].latest='交互测试已通过';
+ const sessions=[
+  {id:'S-001',scope:'project',name:'项目总指挥',updated:Date.now(),messages:[asMsg('agent','指挥台已就绪。一个项目、一张 Task 看板，每个 Task 独立 Worktree。你可以创建任务或直接 @T-102 指挥具体团队。'),asMsg('user','总结目前正在运行的任务。'),asMsg('agent','目前有 **2 个运行中的 Task**：\n• T-102 正在修复状态持久化。\n• T-107 正在验证日志断线续传。\n相关 Worker 与运行日志都在各自 Task 详情中。')],draft:''},
+  {id:'S-002',scope:'T-102',name:'Runtime 持久化讨论',updated:Date.now()-55000,messages:[asMsg('user','优先确保 Task 在重启后可以恢复。'),asMsg('agent','已将恢复能力列为 T-102 的首要验收目标。\nW-032 负责写入层，W-033 负责回归验证。')],draft:''},
+  {id:'S-003',scope:'T-107',name:'实时日志联调',updated:Date.now()-240000,messages:[asMsg('agent','日志事件已接通。可对我使用 `@W-042` 精确指挥 Worker。')],draft:''},
+  {id:'S-004',scope:'project',name:'产品架构备忘',updated:Date.now()-720000,messages:[asMsg('user','每个 Task 都是一个小 Agent Team。'),asMsg('agent','收到：Task 是第一等公民；Agent Team、Worktree、Worker 和日志全部以 Task 为中心管理。')],draft:''}
+ ];
+ return {tasks,sessions,activeSession:'S-001',deckHeight:124,previousDeckHeight:408,deckExpanded:false,manualDeckSize:false,deckPosition:null,maximized:false,showMobileSessions:false,boardFilter:'all',boardSearch:'',sessionSearch:'',drawerTask:null,logFilter:'all',modal:null,pendingFiles:[],typingSession:null};
+}
+let state;
+try{const raw=localStorage.getItem(STORE_KEY)||localStorage.getItem(LEGACY_STORE_KEY);const obj=raw?JSON.parse(raw):null;const base=defaults();if(obj&&Array.isArray(obj.tasks)&&Array.isArray(obj.sessions)&&obj.sessions.length){state={...base,...obj,modal:null,pendingFiles:[],typingSession:null};if(!state.sessions.some(s=>s.id===state.activeSession))state.activeSession=state.sessions[0].id;}else state=base;}catch(e){state=defaults();}
+state.editorExpanded=false;
+// A single open repository is the only workspace. Preserve internal scope IDs for
+// this local prototype, but never expose a Project switcher in the interface.
+state.sessions.forEach(sess=>{
+ if(sess.scope==='project'&&sess.name==='项目总指挥')sess.name='总指挥';
+ if(sess.scope==='project')sess.messages.forEach(msg=>{
+  if(msg.text)msg.text=msg.text.replaceAll('Project Commander','总指挥');
+ });
+});
+// v12 starts as a compact single-line input even when older versions stored an expanded deck.
+// Existing Sessions and Task data migrate, but the default presentation is always compact.
+try{if(!localStorage.getItem(STORE_KEY)) {state.deckHeight=124;state.deckExpanded=false;state.manualDeckSize=false;state.maximized=false;}}catch(e){}
+state.deckHeight=Math.max(112,Number(state.deckHeight)||124);
+state.compactFloor=124;
+state.deckExpanded=!!state.deckExpanded;
+state.manualDeckSize=!!state.manualDeckSize;
+state.markdownPreview=false;
+if(state.deckPosition && (!Number.isFinite(state.deckPosition.cx)||!Number.isFinite(state.deckPosition.bottom))) state.deckPosition=null;
+const active=()=>state.sessions.find(s=>s.id===state.activeSession)||state.sessions[0];
+const task=id=>state.tasks.find(t=>t.id===id);
+const isLarge=()=>state.deckExpanded||state.maximized;
+// Position is anchored by window-relative center X and bottom distance.
+// This preserves the natural upward expansion of a compact floating command dock.
+function applyDeckPlacement(){
+ const el=$('#command-deck');if(!el)return;
+ const p=state.deckPosition;
+ if(!p){el.style.left='';el.style.top='';el.style.bottom='';el.style.transform='';return;}
+ const width=el.getBoundingClientRect().width || el.offsetWidth;
+ const height=Math.min(window.innerHeight-16,state.deckHeight || el.offsetHeight);
+ const maxLeft=Math.max(8,window.innerWidth-width-8);
+ const x=Math.max(8,Math.min(maxLeft,p.cx-width/2));
+ const maxTop=Math.max(8,window.innerHeight-height-8);
+ const y=Math.max(8,Math.min(maxTop,window.innerHeight-height-p.bottom));
+ el.style.left=x+'px';el.style.top=y+'px';el.style.bottom='auto';el.style.transform='none';
+}
+
+const save=()=>{try{const obj={tasks:state.tasks,sessions:state.sessions,activeSession:state.activeSession,deckHeight:state.deckHeight,previousDeckHeight:state.previousDeckHeight,deckExpanded:state.deckExpanded,manualDeckSize:state.manualDeckSize,deckPosition:state.deckPosition,maximized:state.maximized,boardFilter:state.boardFilter};localStorage.setItem(STORE_KEY,JSON.stringify(obj));}catch(e){console.warn('Local demo storage limit',e);}};
+const showToast=(txt)=>{const el=document.createElement('div');el.className='toast';el.textContent=txt;$('#toast-stack').appendChild(el);setTimeout(()=>el.remove(),2500)};
+const fmtSize=(n)=>n>1048576?(n/1048576).toFixed(1)+' MB':n>1024?Math.round(n/1024)+' KB':n+' B';
+const fmtRole=(role)=>role==='user'?'You':'Agent Team';
+function markdownInline(value){
+ const code=[];
+ let str=escapeHTML(String(value||''));
+ str=str.replace(/`([^`\n]+)`/g,(_,c)=>{code.push('<code>'+c+'</code>');return '\u0001'+(code.length-1)+'\u0002';});
+ str=str.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g,(_,label,url)=>{
+   const safe=/^(https?:\/\/|mailto:)/i.test(url);
+   return safe?'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>':label;
+ });
+ str=str.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+        .replace(/__(.+?)__/g,'<strong>$1</strong>')
+        .replace(/~~(.+?)~~/g,'<del>$1</del>')
+        .replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<em>$2</em>')
+        .replace(/(^|[^\w])_([^_\n]+)_/g,'$1<em>$2</em>');
+ return str.replace(/\u0001(\d+)\u0002/g,(_,n)=>code[Number(n)]||'');
+}
+function renderMarkdown(input,{compact=false}={}){
+ const lines=String(input||'').replace(/\r\n?/g,'\n').split('\n');
+ let i=0,out=[];
+ const bullet=line=>line.match(/^\s{0,3}([-*+] |\d+[.)] )(.*)$/);
+ const isRule=s=>/^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(s);
+ const special=s=>/^\s*```/.test(s)||/^\s{0,3}#{1,6}\s+/.test(s)||/^\s*>/.test(s)||isRule(s)||bullet(s);
+ while(i<lines.length){
+   let line=lines[i];
+   if(!line.trim()){i++;continue;}
+   const fence=line.match(/^\s*```\s*([\w.+-]*)/);
+   if(fence){const lang=fence[1],buffer=[];i++;while(i<lines.length&&!/^\s*```\s*$/.test(lines[i]))buffer.push(lines[i++]);if(i<lines.length)i++;
+     out.push('<pre class="md-code"><code'+(lang?' data-lang="'+escapeHTML(lang)+'"':'')+'>'+escapeHTML(buffer.join('\n'))+'</code></pre>');continue;}
+   const head=line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+   if(head){let lev=Math.min(head[1].length,4);out.push('<h'+lev+'>'+markdownInline(head[2])+'</h'+lev+'>');i++;continue;}
+   if(isRule(line)){out.push('<hr>');i++;continue;}
+   const tableSep=lines[i+1]||'';
+   if(line.includes('|')&&/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(tableSep)){
+      const cells=x=>x.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(s=>s.trim());
+      out.push('<div class="md-table-scroll"><table><thead><tr>'+cells(line).map(c=>'<th>'+markdownInline(c)+'</th>').join('')+'</tr></thead><tbody>');i+=2;
+      while(i<lines.length&&lines[i].trim()&&lines[i].includes('|')){out.push('<tr>'+cells(lines[i++]).map(c=>'<td>'+markdownInline(c)+'</td>').join('')+'</tr>');}
+      out.push('</tbody></table></div>');continue;
+   }
+   if(/^\s*>/.test(line)){
+     const parts=[];while(i<lines.length&&/^\s*>/.test(lines[i]))parts.push(lines[i++].replace(/^\s*>\s?/,''));
+     out.push('<blockquote>'+renderMarkdown(parts.join('\n'),{compact})+'</blockquote>');continue;
+   }
+   if(bullet(line)){
+      const ordered=/^\s{0,3}\d+[.)] /.test(line);const tag=ordered?'ol':'ul';const items=[];
+      while(i<lines.length&&bullet(lines[i])&&(/^\s{0,3}\d+[.)] /.test(lines[i])===ordered)){
+         let str=bullet(lines[i++])[2];const checked=str.match(/^\[([ xX])\]\s*(.*)$/);
+         if(checked){str='<span class="md-check '+(/[xX]/.test(checked[1])?'checked':'')+'" aria-hidden="true">'+(/[xX]/.test(checked[1])?'✓':'')+'</span>'+markdownInline(checked[2]);}
+         else str=markdownInline(str);
+         items.push('<li>'+str+'</li>');
+      }
+      out.push('<'+tag+'>'+items.join('')+'</'+tag+'>');continue;
+   }
+   const para=[line];i++;
+   while(i<lines.length&&lines[i].trim()&&!special(lines[i])&&!(lines[i].includes('|')&&/^\s*\|?\s*:?-{3,}/.test(lines[i+1]||''))){para.push(lines[i++]);}
+   out.push('<p>'+para.map(markdownInline).join('<br>')+'</p>');
+ }
+ return out.join('');
+}
+const markdownLite=value=>renderMarkdown(value,{compact:true});
+function renderHeader(){
+ const running=state.tasks.filter(t=>t.status==='running').length;
+ const options=[{id:'all',label:'全部'},{id:'running',label:'运行中'},{id:'queued',label:'待开始'},{id:'done',label:'已完成'}];
+ return `<header class="header" aria-label="单行工作区工具栏">
+ <div class="header-left"><div class="brand"><div class="brand-mark">π</div><span>Pi Agent Team</span></div>
+ <span class="top-sep section-separator"></span>
+ <span class="header-task-name">Tasks <span class="header-task-count">${state.tasks.length}</span></span>
+ </div>
+ <div class="header-right">
+ <div class="toolbar-tabs">${options.map(f=>`<button class="filter ${state.boardFilter===f.id?'active':''}" data-board-filter="${f.id}">${f.label}</button>`).join('')}</div>
+ <div class="searchbar">${icon('search',14)}<input id="board-search" value="${escapeHTML(state.boardSearch)}" placeholder="搜索 Task / Worker / 日志" aria-label="搜索 Tasks"/><kbd>/</kbd></div>
+ <span class="top-status">${running} 个正在运行</span>
+ <button class="toolbar-btn new-task-btn" data-create-task><span>新建 Task</span></button>
+ </div></header>`;
+}
+const filteredTasks=()=>state.tasks.filter(t=>{if(state.boardFilter!=='all'&&t.status!==state.boardFilter)return false;const q=state.boardSearch.trim().toLowerCase();return !q||[t.id,t.title,t.description,t.worktree,t.stage,t.latest,...t.workers.flatMap(w=>[w.id,w.name,w.role]),...t.logs.map(l=>l.text)].join(' ').toLowerCase().includes(q);});
+const CARD_LOG_KIND={tool:{label:'命令',short:'CMD'},model:{label:'处理摘要',short:'THINK'},summary:{label:'处理摘要',short:'THINK'},message:{label:'消息',short:'MSG'},verify:{label:'验证',short:'TEST'},system:{label:'系统',short:'SYS'}};
+const cardLogMeta=kind=>CARD_LOG_KIND[kind]||CARD_LOG_KIND.system;
+// v9: a single-row vertical ticker. Running tasks continuously push one event upward
+// and the next event enters from below, like a tiny work console.
+const activityIndices=new Map();
+const activityManualPause=new Map();
+const activityItems=t=>t.logs.slice(-12);
+const activityStartIndex=t=>{
+ const events=activityItems(t);
+ if(!events.length)return 0;
+ const found=events.findLastIndex(e=>e.kind==='model'||e.kind==='summary');
+ return found>=0?found:Math.max(events.length-1,0);
+};
+function activityItemHtml(t,log,extraClass='active'){
+ const worker=t.workers.find(w=>w.id===log?.worker);
+ const kind=log?.kind||'system';
+ const meta=cardLogMeta(kind);
+ const content=log?log.text.replace(/^处理摘要[:：]?\s*/,''):'暂无活动';
+ const symbol=kind==='model'||kind==='summary'?'◇':kind==='tool'?'›':kind==='verify'?'✓':kind==='message'?'↳':'•';
+ return `<button class="activity-line ${escapeHTML(kind)} ${extraClass}" type="button" data-open-activity="${t.id}|${escapeHTML(log?.id||'')}" title="${escapeHTML(meta.label+' · '+(log?.worker||'SYS')+' · '+content)}" aria-label="${escapeHTML(t.id+' '+meta.label+' '+(log?.worker||'SYS')+' '+content)}">
+    <span class="activity-symbol">${symbol}</span>
+    <strong class="activity-type ${escapeHTML(kind)}">${meta.short}</strong>
+    ${kind==='system'?'':`<span class="activity-face">${worker?pixelAvatar(worker.sprite,worker.color,'px-nano'):'<span class="sys-avatar">•</span>'}</span><span class="activity-worker">${escapeHTML(log?.worker||'SYS')}</span>`}
+    <span class="activity-text">${escapeHTML(content)}</span>
+   </button>`;
+}
+function cardActivity(t){
+ const entries=activityItems(t);
+ const index=activityIndices.has(t.id)?Math.min(activityIndices.get(t.id),Math.max(entries.length-1,0)):activityStartIndex(t);
+ activityIndices.set(t.id,index);
+ const log=entries[index];
+ return `<div class="activity-ticker" data-activity-ticker="${t.id}" role="group" aria-label="${t.id} Worker 活动记录。运行中的任务会持续向上滚动显示。"><div class="activity-viewport">${activityItemHtml(t,log,'active')}</div></div>`;
+}
+function updateActivityTicker(taskId,animate=false,step=1){
+ const t=task(taskId),root=$(`[data-activity-ticker="${taskId}"]`);
+ if(!t||!root)return;
+ const events=activityItems(t);
+ const index=Math.min(activityIndices.get(taskId)??activityStartIndex(t),Math.max(events.length-1,0));
+ activityIndices.set(taskId,index);
+ const viewport=root.querySelector('.activity-viewport');
+ if(!viewport)return;
+ const nextHTML=activityItemHtml(t,events[index],'active');
+ const prev=viewport.querySelector('.activity-line');
+ if(!animate || !prev){
+   viewport.innerHTML=nextHTML;
+   return;
+ }
+ const temp=document.createElement('div');
+ temp.innerHTML=nextHTML;
+ const incoming=temp.firstElementChild;
+ incoming.classList.remove('active');
+ incoming.classList.add('enter');
+ viewport.appendChild(incoming);
+ requestAnimationFrame(()=>{
+   prev.classList.add('leave');
+   incoming.classList.remove('enter');
+   incoming.classList.add('active');
+ });
+ setTimeout(()=>{ if(prev && prev.parentNode===viewport) prev.remove(); }, 360);
+}
+function moveActivity(taskId,step=1,manual=false){
+ const t=task(taskId);if(!t)return;
+ const events=activityItems(t);if(!events.length)return;
+ let index=activityIndices.has(taskId)?activityIndices.get(taskId):activityStartIndex(t);
+ index=(index+step+events.length)%events.length;
+ activityIndices.set(taskId,index);
+ if(manual)activityManualPause.set(taskId,Date.now()+5000);
+ updateActivityTicker(taskId,true,step);
+}
+function rotateActivities(){
+ if(document.hidden)return;
+ state.tasks.filter(t=>t.status==='running').forEach(t=>{
+  const root=$(`[data-activity-ticker="${t.id}"]`);
+  if(!root||root.matches(':hover')||root.contains(document.activeElement))return;
+  if((activityManualPause.get(t.id)||0)>Date.now())return;
+  moveActivity(t.id,1,false);
+ });
+}
+function taskCard(t){
+ const activeWorker=t.workers.find(w=>w.id===t.lastWorker)||t.workers.find(w=>w.status==='running')||t.workers[0];
+ const info=t.status==='running'?t.stage:t.status==='done'?'Completed':'Queued';
+ return `<article class="task-card" data-open-task="${t.id}" tabindex="0" role="button" aria-label="查看 ${escapeHTML(t.id)} 详情">
+  <div class="card-head">
+   <div class="card-heading"><div class="card-title">${escapeHTML(t.title)}</div><div class="card-desc">${escapeHTML(t.description)}</div></div>
+   <div class="card-id-control"><button class="id-tag" data-copy="${t.id}" title="复制 Task ID">${escapeHTML(t.id)}</button><button class="iconbtn sm" data-copy="@${t.id}" title="复制引用 @${t.id}">${icon('copy',12)}</button></div>
+  </div>
+  <div class="worker-strip">
+   <span class="team-faces" title="此 Task 共 ${t.workers.length} 个 Worker">${t.workers.slice(0,3).map(w=>`<button class="face-button" title="指挥 ${w.id} · ${escapeHTML(w.name)}" data-command-worker="${t.id}|${w.id}">${pixelAvatar(w.sprite,w.color,'px-micro')}</button>`).join('')}${t.workers.length>3?`<span class="worker-overflow" aria-label="另外 ${t.workers.length-3} 个 Worker" title="另有 ${t.workers.length-3} 个 Worker；点击卡片查看全部">+${t.workers.length-3}</span>`:''}</span>
+   <span class="worker-activity-text"><strong>${escapeHTML(activeWorker?.id||'SYS')}</strong><span>${escapeHTML(info)}</span></span>
+   <button class="iconbtn sm command-shortcut" data-command-task="${t.id}" title="指挥这个 Agent Team">${icon('send',13)}</button>
+  </div>
+  ${cardActivity(t)}
+  <div class="card-end"><div class="card-progress"><span style="width:${Math.min(100,t.progress)}%"></span></div><div class="card-foot"><span class="worktree" title="${escapeHTML(t.worktree)}">${escapeHTML(t.worktree)}</span><span class="card-progress-label">${t.progress}%</span></div></div>
+ </article>`;
+}
+function renderBoard(){const tasks=filteredTasks(),groups=[{status:'queued',title:'待开始'},{status:'running',title:'运行中'},{status:'done',title:'已完成'}];return `<div class="board">${groups.map(g=>{const list=tasks.filter(t=>t.status===g.status);return `<section class="column"><div class="column-header"><div class="column-title"><span class="status-mark ${g.status}"></span>${g.title}</div><span class="column-num">${list.length}</span></div><div class="task-stack">${list.length?list.map(taskCard).join(''):'<div class="empty">没有匹配的 Task</div>'}</div></section>`}).join('')}</div>`;}
+function renderWorkspace(){return `<main class="workspace" aria-label="任务看板"><div id="board-content">${renderBoard()}</div></main>`;}
+function renderSessions(){const q=state.sessionSearch.trim().toLowerCase();let rows='';let total=0;for(const group of [{id:'project',label:'总控会话'},{id:'task',label:'Task 会话'}]){const candidates=state.sessions.filter(s=>group.id==='project'?s.scope==='project':s.scope!=='project').filter(s=>!q||[s.name,s.scope,...s.messages.slice(-2).map(m=>m.text)].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.updated-a.updated);if(candidates.length){rows+=`<div class="session-group">${group.label}</div>`;for(const s of candidates){const t=task(s.scope);rows+=`<div class="session-item ${s.id===state.activeSession?'active':''}" data-select-session="${s.id}" role="button" tabindex="0">${t?'':pixelAvatar('robot','gray','px-sm')}<div class="session-meta"><div class="session-title">${escapeHTML(s.name)}</div><div class="session-sub">${t?t.id+' · '+t.stage:'总指挥'} · ${s.messages.length} 条消息</div></div><div class="session-actions"><button data-rename-session="${s.id}" title="重命名">${icon('edit',13)}</button><button data-delete-session="${s.id}" title="删除">${icon('trash',13)}</button></div></div>`;total++;}}}return rows||'<div class="empty" style="margin-top:15px">没有匹配的 Session</div>';}
+function renderSidebar(){return `<aside class="session-sidebar"><div class="side-top"><span class="side-name">Sessions</span><button class="iconbtn emphasis" data-new-session="${active().scope}" title="新建 Session">${icon('plus',15)}</button></div><div class="session-search"><input id="session-search" value="${escapeHTML(state.sessionSearch)}" placeholder="搜索会话..." aria-label="搜索 Session" /></div><div class="session-list" id="session-list">${renderSessions()}</div><div class="side-foot">会话独立保存 · 每个 Session 都有自己的上下文</div></aside>`;}
+function renderFilePill(file,pending=false,index=0){const image=file.type&&file.type.startsWith('image/')&&file.preview;return pending?`<div class="pending-file" title="${escapeHTML(file.name)}">${image?`<img src="${file.preview}" alt="" />`:`<span class="file-ext">${escapeHTML((file.name.split('.').pop()||'FILE').slice(0,4).toUpperCase())}</span>`}<span class="pending-file-info">${escapeHTML(file.name)} · ${fmtSize(file.size)}</span><button data-remove-pending="${index}" title="移除附件">${icon('close',13)}</button></div>`:`<button class="file-pill" data-preview-file="${escapeHTML(file.id||'')}" title="${escapeHTML(file.name)}">${image?`<img src="${file.preview}" alt="" />`:`<span class="file-ext">${escapeHTML((file.name.split('.').pop()||'FILE').slice(0,4).toUpperCase())}</span>`}<span class="file-pill-main"><b>${escapeHTML(file.name)}</b><small>${fmtSize(file.size)} · ${image?'图片':'文件'}</small></span></button>`;}
+function renderMessages(){const s=active();if(!s.messages.length)return `<div class="empty-chat">${pixelAvatar('robot','gray','px-lg')}<h3>新的 Session</h3><p>在这里创建 Task、发送文件，或向具体 Agent Team 下达指令。</p></div>`;return s.messages.map((m,i)=>{const mine=m.role==='user';const t=task(s.scope);const who=mine?'你':(t?'Agent Team · '+t.id:'总指挥');const stamp=m.at||'刚刚';return `<div class="message ${mine?'mine':''}" data-message-id="${m.id}">${mine?pixelAvatar('cat','gray','px-sm'):(t?'':pixelAvatar('robot','gray','px-sm'))}<div class="msgbody"><div class="msg-meta"><b>${who}</b><span>${stamp}</span></div><div class="msg-bubble">${renderMarkdown(m.text)}</div>${m.attachments?.length?`<div class="chat-attachments">${m.attachments.map((f,fi)=>renderFilePill({...f,id:s.id+'|'+m.id+'|'+fi})).join('')}</div>`:''}<div class="msg-actions"><button class="msg-action" data-copy-msg="${m.id}" title="复制消息" aria-label="复制消息">${icon('copy',14)}</button>${mine?`<button class="msg-action" data-edit-msg="${m.id}" title="编辑消息" aria-label="编辑消息">${icon('edit',14)}</button>`:`<button class="msg-action" data-retry-msg="${m.id}" title="重试" aria-label="重试">${icon('refresh',14)}</button>`}</div></div></div>`;}).join('')+(state.typingSession===s.id?`<div class="message">${pixelAvatar('robot','gray','px-sm')}<div class="model-thinking"><span>Agent Team 正在回复</span><span class="typing-dots"><i></i><i></i><i></i></span></div></div>`:'');}
+function renderCompactChat(){
+ const s=active(),t=task(s.scope);
+ const lastAgent=[...s.messages].reverse().find(m=>m.role==='agent');
+ const preview=lastAgent?.text||'把需求告诉我。我会交给对应的 Task Agent Team 执行。';
+ return `<div class="deck compact" id="command-deck" style="--deck-height:${state.deckHeight}px">
+  <div class="floating-handles" aria-label="指挥台窗口操作">
+   <div class="move-handle" id="deck-move" role="button" tabindex="0" title="拖动以移动窗口" aria-label="拖动移动指挥台"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="5" r="1.6"/><circle cx="16" cy="5" r="1.6"/><circle cx="8" cy="12" r="1.6"/><circle cx="16" cy="12" r="1.6"/><circle cx="8" cy="19" r="1.6"/><circle cx="16" cy="19" r="1.6"/></svg></div>
+   <div class="resize-handle" id="deck-grip" role="button" tabindex="0" title="上下拖动调整高度；点击也可展开" aria-label="上下拖动调整高度，点击展开"></div>
+   <button type="button" class="fold-control" data-toggle-expand title="展开 Chat" aria-label="展开 Chat">${icon('up',16)}</button>
+  </div>
+  <div class="compact-chat">
+   <div class="compact-agent-line">
+     ${pixelAvatar('robot','gray','px-tiny')}
+     <button type="button" class="compact-agent-bubble" data-toggle-expand title="展开完整对话" aria-label="Agent 最新消息，点击展开完整对话"><span class="compact-agent-text">${markdownLite(preview)}</span></button>
+   </div>
+   <div class="composer-box compact-editor" id="drop-zone">
+     <div class="drop-hint">松开鼠标，将文件附加到当前 Session</div>
+     <div class="compact-input-wrap">
+       <textarea id="composer" rows="1" wrap="soft" spellcheck="false" placeholder="给 ${t?t.id+' Agent Team':'总指挥'} 发送消息…" aria-label="Chat 输入框。初始为一行，内容增多时自动扩展。Enter 换行，Ctrl 或 Command 加 Enter 发送">${escapeHTML(s.draft||'')}</textarea>
+       <button class="compact-send ${state.typingSession===s.id?'stop':''}" id="send-or-stop" type="button" title="${state.typingSession===s.id?'停止生成':'发送消息 (Ctrl / ⌘ + Enter)'}" aria-label="${state.typingSession===s.id?'停止':'发送消息'}">${icon(state.typingSession===s.id?'stop':'send',15)}</button>
+     </div>
+   </div>
+  </div>
+ </div>`;
+}
+function renderChat(){
+ if(!isLarge())return renderCompactChat();
+ const s=active(),t=task(s.scope),pending=state.pendingFiles;
+ return `<div class="deck large ${state.maximized?'maximized':''} ${state.editorExpanded?'editor-focus':''} ${state.showMobileSessions?'show-sessions':''}" id="command-deck" style="--deck-height:${state.deckHeight}px">
+ <div class="floating-handles" aria-label="指挥台窗口操作">
+   <div class="move-handle" id="deck-move" role="button" tabindex="0" title="拖动以移动窗口" aria-label="拖动移动指挥台"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="5" r="1.6"/><circle cx="16" cy="5" r="1.6"/><circle cx="8" cy="12" r="1.6"/><circle cx="16" cy="12" r="1.6"/><circle cx="8" cy="19" r="1.6"/><circle cx="16" cy="19" r="1.6"/></svg></div>
+   <div class="resize-handle" id="deck-grip" role="button" tabindex="0" title="上下拖动调整高度；点击也可收起" aria-label="上下拖动调整高度，点击收起"></div>
+   <button type="button" class="fold-control" data-toggle-expand title="折叠 Chat" aria-label="折叠 Chat">${icon('down',16)}</button>
+  </div>
+ <div class="deck-head" title="拖动空白区域移动指挥台"><div class="deck-identity"><span class="deck-name">Command</span><span class="deck-target-label">/ ${escapeHTML(s.name)}${t?' · '+t.id:''}</span></div><div class="deck-head-controls"><button type="button" class="deck-control icononly deck-current" data-toggle-sessions title="会话列表" aria-label="会话列表" aria-expanded="${state.showMobileSessions?'true':'false'}">${icon('sessions',15)}</button><button type="button" class="deck-control icononly" data-new-session="${s.scope}" title="新建 Session" aria-label="新建 Session">${icon('plus',15)}</button><button type="button" class="deck-control icononly" data-reset-dock title="重置悬浮窗位置" aria-label="重置悬浮窗位置">${icon('reset',15)}</button><button type="button" class="deck-control icononly" data-toggle-max title="${state.maximized?'退出最大化':'最大化 Chat'}" aria-label="${state.maximized?'退出最大化':'最大化 Chat'}">${icon(state.maximized?'minimize':'maximize',15)}</button></div></div>
+ <div class="deck-main">${renderSidebar()}<div class="thread"><div class="chat-context"><div class="chat-context-left"><span class="chat-context-title">${escapeHTML(s.name)}</span>${t?`<button class="id-tag" data-copy="@${t.id}" title="复制 @${t.id}">@${t.id}</button>`:''}</div><div class="context-action"><button class="iconbtn sm" data-export-session title="导出当前 Session">${icon('download',14)}</button><button class="iconbtn sm" data-rename-session="${s.id}" title="重命名 Session">${icon('edit',14)}</button></div></div><div class="msg-scroll" id="msg-scroll">${renderMessages()}</div><div class="composer-box integrated-composer" id="drop-zone">
+  <div class="drop-hint">松开鼠标，将文件附加到当前 Session</div>
+  <div class="composer-input">
+   ${pending.length?`<div class="pending-files">${pending.map((f,i)=>renderFilePill(f,true,i)).join('')}</div>`:''}
+   <div class="composer-entry">${state.markdownPreview?`<div class="markdown-compose-preview md-content" aria-label="Markdown 预览">${renderMarkdown(s.draft||'*在输入框中编辑 Markdown，再点击图标预览*')}</div>`:`<textarea id="composer" rows="1" wrap="soft" spellcheck="false" placeholder="输入指令… 支持 Markdown" aria-label="Chat 多行编辑器。Enter 换行，Ctrl 或 Command 加 Enter 发送">${escapeHTML(s.draft||'')}</textarea>`}</div>
+   <div class="composer-inline-actions">
+    <div class="composer-toolrow">
+      <button type="button" class="composer-tool" id="file-button" title="添加附件" aria-label="添加附件">${icon('paperclip',16)}</button>
+      <button type="button" class="composer-tool" data-mention-task title="引用 Task 或 Worker" aria-label="引用 Task 或 Worker">${icon('worker',16)}</button>
+      <button type="button" class="composer-tool ${state.markdownPreview?'active':''}" data-toggle-markdown title="${state.markdownPreview?'返回编辑 Markdown':'预览 Markdown'}" aria-label="${state.markdownPreview?'返回编辑 Markdown':'预览 Markdown'}">${icon(state.markdownPreview?'edit':'eye',16)}</button>
+      <button type="button" class="composer-tool ${state.editorExpanded?'active':''}" data-toggle-editor title="${state.editorExpanded?'缩小编辑区':'展开编辑区'}" aria-label="${state.editorExpanded?'缩小编辑区':'展开编辑区'}">${icon(state.editorExpanded?'minimize':'maximize',15)}</button>
+      ${pending.length?`<span class="pending-count" id="pending-count">${pending.length}</span>`:''}
+    </div>
+    <button class="send-button ${state.typingSession===s.id?'stop':''}" id="send-or-stop" type="button" title="${state.typingSession===s.id?'停止生成':'发送消息 (Ctrl / ⌘ + Enter)'}" aria-label="${state.typingSession===s.id?'停止生成':'发送消息'}">${icon(state.typingSession===s.id?'stop':'send',17)}</button>
+   </div>
+  </div>
+ </div></div></div></div>`;
+}
+
+function renderDrawer(){if(!state.drawerTask)return `<div class="scrim" id="scrim"></div><aside class="drawer" id="detail-drawer"></aside>`;const t=task(state.drawerTask);if(!t)return '';const logs=t.logs.filter(l=>state.logFilter==='all'||state.logFilter===l.kind||state.logFilter===l.worker);return `<div class="scrim open" id="scrim"></div><aside class="drawer open" id="detail-drawer" role="dialog" aria-label="Task 详情"><div class="drawer-head"><div class="drawer-title"><div><h2>${escapeHTML(t.title)}</h2><div class="drawer-meta"><button class="id-tag" data-copy="${t.id}">${t.id}</button><button class="iconbtn sm" data-copy="@${t.id}" title="复制引用">${icon('copy')}</button><span>·</span><span>${escapeHTML(t.stage)}</span><span>·</span><span>${escapeHTML(t.worktree)}</span></div></div></div><button class="iconbtn" data-close-drawer title="关闭详情">${icon('close',18)}</button></div><div class="drawer-scroll"><section class="detail-section"><h3>Overview</h3><p class="detail-copy" style="margin-bottom:12px">${escapeHTML(t.description)}</p><div class="detail-grid"><div class="detail-tile"><div class="label">状态</div><div class="value">${t.status==='running'?'运行中':t.status==='done'?'已完成':'待开始'} · ${t.progress}%</div></div><div class="detail-tile"><div class="label">Worktree</div><div class="value">${escapeHTML(t.worktree)}</div></div><div class="detail-tile"><div class="label">Agent Team</div><div class="value">${t.workers.length} Workers</div></div><div class="detail-tile"><div class="label">最近运行</div><div class="value">${escapeHTML(t.latest)}</div></div></div></section><section class="detail-section"><h3>Acceptance criteria</h3>${t.criteria.map(c=>`<div class="checkrow"><span class="bullet">${t.status==='done'?'✓':''}</span>${escapeHTML(c)}</div>`).join('')}</section><section class="detail-section"><h3>Workers · ${t.workers.length}</h3>${t.workers.map(w=>`<div class="worker-row">${pixelAvatar(w.sprite,w.color,'px-sm')}<div class="worker-main"><div class="worker-name">${escapeHTML(w.name)} <span style="color:#909299;font-weight:500">· ${escapeHTML(w.role)}</span></div><div class="worker-sub">${escapeHTML(w.model)} · ${escapeHTML(w.status)}</div><div class="worker-activity">${escapeHTML(w.activity)}</div></div><div class="worker-right"><button class="id-tag" data-copy="${w.id}">${w.id}</button><button class="iconbtn sm" data-copy="@${w.id}" title="复制 @${w.id}">${icon('copy')}</button><button class="iconbtn sm" data-command-worker="${t.id}|${w.id}" title="指挥 ${w.id}">${icon('send')}</button></div></div>`).join('')}</section><section class="detail-section"><h3>Worker 执行日志 <span style="font-size:10px;font-weight:500;letter-spacing:0;text-transform:none">（原型模拟）</span></h3><div class="log-controls">${[{id:'all',label:'全部'},{id:'model',label:'Think'},{id:'message',label:'消息'},{id:'tool',label:'命令'},{id:'verify',label:'验证'},{id:'system',label:'系统'},...t.workers.map(w=>({id:w.id,label:w.id}))].map(f=>`<button class="log-filter ${state.logFilter===f.id?'active':''}" data-log-filter="${f.id}">${f.label}</button>`).join('')}</div>${logs.length?logs.map(l=>`<div class="log-row"><div class="log-top"><span class="log-type ${l.kind}">${cardLogMeta(l.kind).short}</span><span>${l.time}</span><strong>${escapeHTML(l.worker)}</strong><span>${escapeHTML(l.model)}</span></div><div class="log-text">${renderMarkdown(l.text)}</div></div>`).join(''):'<div class="empty">暂无匹配的日志</div>'}</section></div><div class="drawer-foot"><span class="muted" style="font-size:10.5px">当前 Task · 独立 Worktree · 所有日志留存在这里</span><button class="btn dark" data-command-task="${t.id}">指挥 ${t.id}</button></div></aside>`;}
+function renderModal(){const m=state.modal;if(!m)return '';if(m.type==='mention'){const s=active(),t=task(s.scope);const picks=t?t.workers.map(w=>({ref:'@'+w.id,title:w.id+' · '+w.name+' ('+w.role+')',sprite:w.sprite,palette:w.color})):state.tasks.map(tt=>({ref:'@'+tt.id,title:tt.id+' · '+tt.title,sprite:tt.avatar,palette:tt.palette}));return `<div class="modal-backdrop" id="modal-backdrop"><div class="modal"><h2>插入指挥对象</h2><p>${t?'选择该 Task 内的 Worker':'选择项目里的 Task'}，引用会填入当前 Session 的多行输入框。</p><div class="choice-list">${picks.map(item=>`<button class="choice" data-mention-pick="${item.ref}">${t?pixelAvatar(item.sprite,item.palette,'px-sm'):''}<span>${escapeHTML(item.title)}</span></button>`).join('')}</div><div class="modal-actions"><button class="btn" data-close-modal>取消</button></div></div></div>`;}
+ if(m.type==='preview'){return `<div class="modal-backdrop" id="modal-backdrop"><div class="modal" style="max-width:760px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:15px"><h2>${escapeHTML(m.file.name)}</h2><button class="iconbtn" data-close-modal>${icon('close')}</button></div>${m.file.preview&&m.file.type.startsWith('image/')?`<img style="max-width:100%;max-height:65vh;object-fit:contain;border:1px solid #eee;border-radius:8px;display:block;margin:auto" src="${m.file.preview}" alt="${escapeHTML(m.file.name)}"/>`:`<div class="detail-tile" style="padding:30px;text-align:center">${icon('file',28)}<p style="margin:10px 0">${escapeHTML(m.file.name)}</p><small>${fmtSize(m.file.size)} · 演示中仅保留文件名和类型</small></div>`}<div class="modal-actions" style="margin-top:16px"><button class="btn" data-close-modal>关闭</button></div></div></div>`;}
+ if(m.type==='create'){return `<div class="modal-backdrop" id="modal-backdrop"><div class="modal"><h2>新建 Session</h2><p>一个 Session 保存一段独立对话。选择指挥总控会话或指定 Task。</p><label class="form-label">指挥目标</label><div class="choice-list">${[{id:'project',label:'总指挥 · 当前仓库',sprite:'robot',palette:'gray'},...state.tasks.map(t=>({id:t.id,label:t.id+' · '+t.title,sprite:t.avatar,palette:t.palette}))].map(i=>`<button class="choice ${m.scope===i.id?'active':''}" data-modal-scope="${i.id}">${i.id==='project'?pixelAvatar(i.sprite,i.palette,'px-sm'):''}<span>${escapeHTML(i.label)}</span></button>`).join('')}</div><label class="form-label" for="session-name-input">Session 名称</label><input class="text-input" id="session-name-input" maxlength="70" value="${escapeHTML(m.name||'')}" placeholder="例如：定位 Runtime 问题"/><div class="modal-actions"><button class="btn" data-close-modal>取消</button><button class="btn dark" data-create-confirm>创建 Session</button></div></div></div>`;}
+ if(m.type==='rename'){return `<div class="modal-backdrop" id="modal-backdrop"><div class="modal"><h2>重命名 Session</h2><p>修改会话名称，不会影响 Task、Worker 或聊天记录。</p><label class="form-label" for="session-name-input">新的 Session 名称</label><input class="text-input" id="session-name-input" maxlength="70" value="${escapeHTML(m.name)}"/><div class="modal-actions"><button class="btn" data-close-modal>取消</button><button class="btn dark" data-rename-confirm>保存</button></div></div></div>`;}
+ if(m.type==='delete'){return `<div class="modal-backdrop" id="modal-backdrop"><div class="modal"><h2>删除 Session？</h2><p>将删除「${escapeHTML(m.name)}」的本地演示聊天记录。Task 与 Worktree 不受影响。</p><div class="modal-actions"><button class="btn" data-close-modal>取消</button><button class="btn danger" data-delete-confirm>删除 Session</button></div></div></div>`;}
+ return '';
+}
+function renderApp({autoscroll=true}={}){
+ const oldMainScroll=$('.msg-scroll')?.scrollTop??0,oldBoardScroll=window.scrollY;
+ $$('#modal-backdrop').forEach(el=>el.remove());
+ $('#app').innerHTML=renderHeader()+renderWorkspace()+renderChat()+renderDrawer()+renderModal();
+ $('#app').classList.toggle('command-expanded',isLarge());
+ if(autoscroll)scrollChat();else{const area=$('#msg-scroll');if(area)area.scrollTop=oldMainScroll;window.scrollTo(0,oldBoardScroll);}
+ adjustInputHeight();
+ applyDeckPlacement();
+}
+const scrollChat=()=>{const e=$('#msg-scroll');if(e)e.scrollTop=e.scrollHeight;};
+const adjustInputHeight=()=>{
+ const c=$('#composer');if(!c){applyDeckPlacement();return;}
+ const compact=!isLarge();
+ const base=compact?40:(state.editorExpanded?114:41);
+ const max=compact?Math.min(176,Math.max(40,window.innerHeight*.27)):Math.min(state.editorExpanded?230:156,Math.max(41,window.innerHeight*.27));
+ c.style.height='auto';
+ const required=c.scrollHeight;
+ const pixels=Math.max(base,Math.min(max,required));
+ c.style.height=pixels+'px';
+ c.style.overflowY=required>max?'auto':'hidden';
+ const value=c.value;
+ const lines=value?value.split('\n').length:1;
+ const meta=$('#draft-meta');if(meta)meta.textContent=value.length+' 字 · '+lines+' 行';
+ const deck=$('#command-deck');
+ if(compact && deck && !state.manualDeckSize){
+   // Default: an Agent summary (up to two lines) plus a single line editor.
+   // Long input increases the floating window only as needed, without opening tools.
+   const bubbleHeight=$('.compact-agent-line')?.getBoundingClientRect().height||34;
+   const needed=Math.ceil(pixels+bubbleHeight+43);
+   const next=Math.max(114,Math.min(295,needed));
+   if(Math.abs(next-state.deckHeight)>1){state.deckHeight=next;deck.style.setProperty('--deck-height',next+'px');}
+ }
+ applyDeckPlacement();
+};
+function rerenderChat(autoscroll=true){const oldPosition=$('#msg-scroll')?.scrollTop??0;const current=$('#command-deck');if(!current)return;current.outerHTML=renderChat();$('#app')?.classList.toggle('command-expanded',isLarge());if(autoscroll)scrollChat();else { const messages=$('#msg-scroll');if(messages)messages.scrollTop=oldPosition; }adjustInputHeight();}
+function rerenderDrawer(){
+ const old=$('#detail-drawer');if(!old)return;
+ const prior=old.querySelector('.drawer-scroll');
+ const priorTop=prior?.scrollTop||0;
+ const stickBottom=!!(prior && priorTop>160 && (prior.scrollHeight-prior.scrollTop-prior.clientHeight)<20);
+ const scrim=$('#scrim');const template=document.createElement('div');
+ template.innerHTML=renderDrawer();scrim.replaceWith(template.children[0]);old.replaceWith(template.children[0]);
+ const next=$('#detail-drawer .drawer-scroll');if(next)next.scrollTop=stickBottom?next.scrollHeight:priorTop;
+}
+function rerenderBoard(){
+ const content=$('#board-content');if(!content)return;
+ content.innerHTML=renderBoard();
+}
+function rerenderModal(){const old=$('#modal-backdrop');if(old)old.remove();if(state.modal){document.body.insertAdjacentHTML('beforeend',renderModal());$('#session-name-input')?.focus();}}
+function setDeckHeight(height,expanded=null,max=false){
+ const wantsExpanded=expanded===null?state.deckExpanded:expanded;
+ const min=wantsExpanded?280:114;
+ const maxAllowed=Math.max(min,window.innerHeight-18);
+ state.deckHeight=Math.max(min,Math.min(maxAllowed,height));
+ if(expanded!==null)state.deckExpanded=expanded;
+ state.maximized=max;
+ if(!isLarge()){state.editorExpanded=false;state.markdownPreview=false;}
+ save();rerenderChat(false);
+}
+function toggleExpand(){
+ if(state.maximized){state.maximized=false;state.deckExpanded=true;setDeckHeight(state.previousDeckHeight||408,true);}
+ else if(isLarge()){state.compactFloor=124;state.manualDeckSize=false;setDeckHeight(124,false);}
+ else {state.previousDeckHeight=state.deckHeight;state.manualDeckSize=false;state.markdownPreview=false;setDeckHeight(Math.min(368,window.innerHeight-34),true);}
+}
+function toggleMax(){
+ if(state.maximized){state.maximized=false;state.deckExpanded=true;setDeckHeight(state.previousDeckHeight||408,true);}
+ else {state.previousDeckHeight=state.deckHeight;state.deckExpanded=true;setDeckHeight(window.innerHeight-18,true,true);}
+}
+function openSession(sessionId,expand=false){if(!state.sessions.some(s=>s.id===sessionId))return;const prev=active();if(prev)prev.pendingFiles=state.pendingFiles;state.activeSession=sessionId;state.pendingFiles=state.sessions.find(s=>s.id===sessionId)?.pendingFiles||[];state.typingSession=null;state.sessionSearch='';state.showMobileSessions=false;state.drawerTask=null;if(expand&&!isLarge()){state.deckHeight=Math.min(368,window.innerHeight-34);state.deckExpanded=true;}save();renderApp();}
+function openTaskSession(taskId,{mention='',forceExpand=true}={}){const t=task(taskId);if(!t)return;let session=state.sessions.filter(s=>s.scope===taskId).sort((a,b)=>b.updated-a.updated)[0];if(!session){session={id:guid('S'),scope:taskId,name:'指挥 '+taskId,updated:Date.now(),draft:'',messages:[asMsg('agent',`已连接到 ${taskId} Agent Team。你可以在这个 Session 里指挥 Worker。`)]};state.sessions.push(session);}openSession(session.id,forceExpand);if(mention){session.draft=mention+' ';save();rerenderChat();$('#composer')?.focus();}}
+async function copyText(text){try{await navigator.clipboard.writeText(text);showToast('已复制 '+text)}catch(e){const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();showToast('已复制 '+text);}}
+function addLog(t,kind,worker,text){t.logs.push({id:guid('l'),kind,worker,model:t.workers.find(w=>w.id===worker)?.model||'System',time:time(),text});}
+function processCommand(s,content){
+ const taskMatches=[...content.matchAll(/@?(T-\d+)/gi)].map(m=>m[1].toUpperCase());
+ const workerMatch=content.match(/@?(W-\d+)/i);
+ let target=taskMatches.length?task(taskMatches[0]):task(s.scope);
+ const worker=workerMatch?.[1]?.toUpperCase();
+ if(taskMatches.length&&!target)return `未找到 Task ${taskMatches[0]}。请检查 ID。`;
+ if(s.scope==='project'&&!target){
+  const create=/\b(new|create|add)\s+(task|issue)\b|^(新建|创建|新增|做一个|实现一个|给我做|开发一个).*(任务|task|功能|系统)|^新建任务|^创建任务/i.test(content);
+  if(create){const match=content.replace(/^(新建|创建|新增|做一个|实现一个|给我做|开发一个)(一条|一个)?\s*(task|任务|功能)?\s*[:：-]?\s*/i,'').trim();let id='T-'+String(Math.max(119,...state.tasks.map(t=>parseInt(t.id.slice(2))))+1);const title=match.slice(0,40)||'新任务';const tw=[w('W-101','Scout','Planning','yellow','wizard','等待展开需求','GPT-6'),w('W-102','Craft','Coding','blue','robot','待开始'),w('W-103','Verify','Testing','green','astro','待开始')];const t=makeTask(id,title,'queued','astro','orange','待创建','Queued',0,tw,content,['确认需求和验收标准','在独立 Worktree 中执行','自动验证并交付']);t.latest='从 Project Session 产生的新任务';addLog(t,'system','SYS','从 Project Session 创建 Task 草案（演示）');state.tasks.unshift(t);save();rerenderBoard();return `已创建 **${id} · ${title}**。\n它拥有独立的 Agent Team，开始执行时会建立自己的 Worktree。点击看板卡片可以查看详情。`;
+  }
+  if(/(搜索|查找|find|search)/i.test(content)){const q=content.replace(/.*?(搜索|查找|find|search)/i,'').replace(/(所有|task|任务)/gi,'').trim();if(q){state.boardSearch=q;const e=$('#board-search');if(e)e.value=q;rerenderBoard();}return `已在 Task 看板中筛选「${q||'全部'}」。可以继续从看板打开对应 Task。`;}
+  const running=state.tasks.filter(t=>t.status==='running');return `当前项目有 **${state.tasks.length} 个 Task**，其中 **${running.length} 个运行中**：\n${running.map(t=>'• '+t.id+' · '+t.title+'（'+t.progress+'%）').join('\n')}\n\n你可以使用 @T-102 精确指挥，或发送「新建 Task：...」创建任务。`;
+ }
+ if(target){
+  if(worker&&!target.workers.some(w=>w.id===worker))return `${worker} 不属于 ${target.id}。请从该 Task 的 Worker 列表复制正确的 ID。`;
+  const leader=worker||target.workers.find(w=>w.role==='Coding')?.id||target.workers[0]?.id||'SYS';target.lastWorker=leader;
+  target.latest=(worker?worker+' 收到指令：':'收到指令：')+content.replace(/\s+/g,' ').slice(0,42);
+  target.commands.push({text:content,at:time(),session:s.id});
+  addLog(target,'message',leader,'收到来自 Session '+s.name+' 的指令：'+content);
+  if(/暂停|停止|pause|stop/i.test(content)){target.status='queued';target.stage='Paused';addLog(target,'system','SYS','已将 Task 标记为暂停（原型模拟）。');}
+  else if(/继续|恢复|resume|start|开始|推进/i.test(content)){target.status='running';target.stage='Coding';if(target.worktree==='待创建')target.worktree='wt/'+target.id.toLowerCase()+'-team';target.progress=Math.min(94,target.progress+5);}
+  else if(/完成|done|finish/i.test(content)){target.status='done';target.stage='Complete';target.progress=100;}
+  else if(target.status==='running')target.progress=Math.min(95,target.progress+2);
+  save();rerenderBoard();if(state.drawerTask===target.id)rerenderDrawer();
+  return `已将指令交给 **${target.id}${worker?' / '+worker:''}**。\n当前状态：**${target.stage}**。模型和工具的实际执行会在接入 CoreFlow 后发生；这里展示的是命令路由与日志写入模拟。`;
+ }
+ return '请先选择一个 Task Session，或者在 Project Session 中 @ 提及指定的 Task。';
+}
+
+// Card feeds are compact scrollable tails of the same per-Task event log displayed in Task details.
+// These events are a LOCAL DEMO, not real model execution or a disclosure of private chain-of-thought.
+const demoSequences={
+ 'T-102':[
+  ['tool','W-032','$ pnpm test task-store --runInBand'],
+  ['message','W-033','收到修复提交；开始对恢复路径执行回归测试。'],
+  ['model','W-032','处理摘要：已将重复 eventId 作为幂等检查条件。'],
+  ['tool','W-032','$ git diff -- src/core/task-store.ts'],
+  ['verify','W-033','恢复测试 9/10 通过；准备检查剩余断言。'],
+  ['message','W-031','请 W-032 继续修复边界分支，然后由 W-033 重新验证。']
+ ],
+ 'T-107':[
+  ['tool','W-042','$ pnpm test stream-cursor --runInBand'],
+  ['message','W-041','重连检查已分配给 W-043，观察重复日志事件。'],
+  ['model','W-042','处理摘要：客户端使用最后收到的 cursor 接续日志。'],
+  ['verify','W-043','断线后恢复日志流；正在检查事件顺序。'],
+  ['tool','W-042','$ curl -N /api/tasks/T-107/logs/stream'],
+  ['message','W-043','已经复现并记录边界情况，继续执行验证。']
+ ]
+};
+const demoCursor=new Map();
+let pulseTaskCursor=0;
+let lastSimulatedAt=0;
+function advanceDemoLogs(){
+ if(document.hidden)return;
+ const tasks=state.tasks.filter(t=>t.status==='running');
+ if(!tasks.length)return;
+ const t=tasks[pulseTaskCursor++%tasks.length];
+ const seq=demoSequences[t.id]||[
+  ['tool',t.workers.find(w=>w.role==='Coding')?.id||t.workers[0]?.id||'SYS','$ pnpm test -- --runInBand'],
+  ['message',t.workers[0]?.id||'SYS','已同步本轮工作进展，继续推进当前 Task。'],
+  ['model',t.workers[0]?.id||'SYS','处理摘要：正在更新当前 Task 的实现和验证证据。']
+ ];
+ const index=demoCursor.get(t.id)||0;
+ const [kind,worker,text]=seq[index%seq.length];
+ demoCursor.set(t.id,index+1);
+ const entry={id:guid('l'),kind,worker,model:t.workers.find(w=>w.id===worker)?.model||'System',text,time:time()};
+ t.logs.push(entry);
+ if(t.logs.length>90)t.logs.splice(0,t.logs.length-90);
+ t.latest=text;t.lastWorker=worker;
+ if(t.progress<94 && index%3===2)t.progress++;
+ const card=$(`[data-activity-ticker="${t.id}"]`)?.closest('.task-card');
+ if(card){
+   updateActivityTicker(t.id);
+   const label=card.querySelector('.card-progress-label');if(label)label.textContent=t.progress+'%';
+   const bar=card.querySelector('.card-progress span');if(bar)bar.style.width=t.progress+'%';
+   const active=card.querySelector('.worker-activity-text strong');if(active)active.textContent=worker;
+ }
+ if(state.drawerTask===t.id)rerenderDrawer();
+ if(Date.now()-lastSimulatedAt>11000){save();lastSimulatedAt=Date.now();}
+}
+const timers=new Map();
+function sendMessage(){const s=active(),ta=$('#composer');if(ta)s.draft=ta.value;const text=(s.draft||'').trim();const files=state.pendingFiles.map(f=>({...f}));if(!text&&!files.length)return;
+ const sentence=text||(files.length?'请分析我发送的附件。':'');s.messages.push(asMsg('user',sentence,files));s.draft='';s.updated=Date.now();state.pendingFiles=[];s.pendingFiles=[];state.typingSession=s.id;save();rerenderChat();
+ const sessionId=s.id,timer=setTimeout(()=>{timers.delete(sessionId);const targetS=state.sessions.find(x=>x.id===sessionId);if(!targetS)return;const response=processCommand(targetS,sentence);let suffix='';if(files.length)suffix=`\n\n已收到 ${files.length} 个附件（${files.map(f=>f.name).join('、')}）。这是本地原型，未上传到服务器或供真实模型读取。`;
+ targetS.messages.push(asMsg('agent',response+suffix));targetS.updated=Date.now();if(state.typingSession===sessionId)state.typingSession=null;save();if(state.activeSession===sessionId)rerenderChat();},880);
+ timers.set(sessionId,timer);
+}
+function stopTyping(){const id=active().id;clearTimeout(timers.get(id));timers.delete(id);state.typingSession=null;active().messages.push(asMsg('agent','本次模拟回复已停止。'));save();rerenderChat();}
+function retryMessage(msgId){const s=active(),idx=s.messages.findIndex(m=>m.id===msgId);if(idx<0)return;const prior=[...s.messages.slice(0,idx)].reverse().find(m=>m.role==='user');if(!prior){showToast('没有可重新执行的上一条指令');return;}if(timers.has(s.id)){clearTimeout(timers.get(s.id));timers.delete(s.id);}s.messages.splice(idx,1);s.draft=prior.text;save();rerenderChat();showToast('已将上一条指令载入输入框，可修改后发送');$('#composer')?.focus();}
+function createSession(scope,name){const t=task(scope);const s={id:guid('S'),scope,name:name||(t?'新的 Task Session':'新的 Project Session'),messages:[],draft:'',updated:Date.now()};s.pendingFiles=[];state.sessions.push(s);state.modal=null;openSession(s.id,true);showToast('Session 已创建');}
+function exportSession(){const s=active(),t=task(s.scope);const lines=[`# ${s.name}`,`Target: ${t?t.id:'总指挥'}`,'',...s.messages.flatMap(m=>[`## ${m.role==='user'?'User':'Agent Team'} · ${m.at}`,m.text,m.attachments?.length?'附件：'+m.attachments.map(a=>a.name).join('、'):'',''])];const blob=new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=(s.name.replace(/[\\/:*?"<>|]/g,'-')||'session')+'.md';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);showToast('已导出当前 Session');}
+async function addFiles(list){const files=[...list].slice(0,10-state.pendingFiles.length);for(const file of files){const item={name:file.name,type:file.type||'application/octet-stream',size:file.size,preview:null};if(file.type.startsWith('image/')&&file.size<190000){item.preview=await new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>resolve(null);r.readAsDataURL(file);});}state.pendingFiles.push(item);}active().pendingFiles=state.pendingFiles;if(files.length&&!isLarge()){state.deckHeight=Math.min(368,window.innerHeight-34);state.deckExpanded=true;}save();rerenderChat(false);$('#composer')?.focus();showToast(files.length+' 个附件已添加到待发送列表');}
+function findFile(ref){const [sid,mid,idx]=ref.split('|'),s=state.sessions.find(x=>x.id===sid),m=s?.messages.find(x=>x.id===mid);return m?.attachments?.[Number(idx)]||null;}
+function handleClick(e){const b=e.target.closest('[data-copy],[data-open-activity],[data-activity-step],[data-open-worker-logs],[data-open-think],[data-open-task],[data-command-task],[data-command-worker],[data-board-filter],[data-select-session],[data-toggle-expand],[data-toggle-editor],[data-toggle-markdown],[data-toggle-max],[data-reset-dock],[data-toggle-sessions],[data-new-session],[data-create-task],[data-modal-scope],[data-create-confirm],[data-rename-confirm],[data-delete-confirm],[data-rename-session],[data-delete-session],[data-close-modal],[data-close-drawer],[data-log-filter],[data-remove-pending],[data-copy-msg],[data-edit-msg],[data-retry-msg],[data-export-session],[data-mention-task],[data-preview-file],[data-mention-pick]');if(b){e.preventDefault();e.stopPropagation();const d=b.dataset;
+ if(d.copy!==undefined)copyText(d.copy);
+ else if(d.activityStep){const [tid,delta]=d.activityStep.split('|');moveActivity(tid,Number(delta),true);}
+ else if(d.openActivity){const [tid,logId]=d.openActivity.split('|');const t=task(tid);const log=t?.logs.find(l=>l.id===logId);
+   state.drawerTask=tid;
+   state.logFilter=(log?.kind==='model'||log?.kind==='summary')?'model':log?.worker==='SYS'?'all':(log?.worker||'all');
+   rerenderDrawer();
+ }
+ else if(d.openWorkerLogs){const [tid,wid]=d.openWorkerLogs.split('|');state.drawerTask=tid;state.logFilter=wid==='SYS'?'all':wid;rerenderDrawer();}
+ else if(d.openThink){state.drawerTask=d.openThink;state.logFilter='model';rerenderDrawer();$('#detail-drawer .log-controls')?.scrollIntoView({block:'start'});}
+ else if(d.openTask){state.drawerTask=d.openTask;state.logFilter='all';rerenderDrawer();}
+ else if(d.commandTask){openTaskSession(d.commandTask);}
+ else if(d.commandWorker){const [tid,wid]=d.commandWorker.split('|');openTaskSession(tid,{mention:'@'+wid});}
+ else if(d.boardFilter){state.boardFilter=d.boardFilter;save();renderApp({autoscroll:false});}
+ else if(d.selectSession){openSession(d.selectSession);}
+ else if(d.toggleExpand!==undefined)toggleExpand();
+ else if(d.toggleEditor!==undefined){
+  const ta=$('#composer');if(ta)active().draft=ta.value;
+  state.editorExpanded=!state.editorExpanded;
+  save();rerenderChat(false);$('#composer')?.focus();
+ }
+ else if(d.toggleMarkdown!==undefined){
+  const ta=$('#composer');if(ta)active().draft=ta.value;
+  state.markdownPreview=!state.markdownPreview;
+  save();rerenderChat(false);
+  if(!state.markdownPreview)$('#composer')?.focus();
+ }
+ else if(d.toggleMax!==undefined)toggleMax();
+ else if(d.resetDock!==undefined){state.deckPosition=null;save();applyDeckPlacement();showToast('指挥台已居中复位');}
+ else if(d.toggleSessions!==undefined){if(!isLarge()){setDeckHeight(Math.min(368,window.innerHeight-34),true);}state.showMobileSessions=!state.showMobileSessions;rerenderChat(false);if(state.showMobileSessions)$('#session-search')?.focus();}
+ else if(d.createTask!==undefined){let p=state.sessions.filter(x=>x.scope==='project').sort((a,b)=>b.updated-a.updated)[0];if(!p){p={id:guid('S'),scope:'project',name:'项目总指挥',updated:Date.now(),messages:[],draft:''};state.sessions.push(p);}openSession(p.id,true);p.draft='新建 Task：';save();rerenderChat();$('#composer')?.focus();}
+ else if(d.newSession!==undefined){state.modal={type:'create',scope:d.newSession||'project',name:''};rerenderModal();}
+ else if(d.modalScope){state.modal.scope=d.modalScope;$$('[data-modal-scope]').forEach(x=>x.classList.toggle('active',x.dataset.modalScope===d.modalScope));}
+ else if(d.createConfirm!==undefined){const name=$('#session-name-input')?.value.trim();createSession(state.modal.scope,name);}
+ else if(d.renameConfirm!==undefined){const name=$('#session-name-input')?.value.trim();if(!name){showToast('请输入 Session 名称');return;}const s=state.sessions.find(x=>x.id===state.modal.id);if(s){s.name=name;s.updated=Date.now();}state.modal=null;save();renderApp();showToast('Session 已重命名');}
+ else if(d.deleteConfirm!==undefined){const deleting=state.modal.id;state.sessions=state.sessions.filter(s=>s.id!==deleting);if(!state.sessions.length)state.sessions.push({id:guid('S'),scope:'project',name:'项目总指挥',updated:Date.now(),messages:[],draft:''});if(state.activeSession===deleting)state.activeSession=state.sessions[0].id;state.modal=null;save();renderApp();showToast('Session 已删除');}
+ else if(d.renameSession){const s=state.sessions.find(x=>x.id===d.renameSession);if(s){state.modal={type:'rename',id:s.id,name:s.name};rerenderModal();}}
+ else if(d.deleteSession){const s=state.sessions.find(x=>x.id===d.deleteSession);if(s){state.modal={type:'delete',id:s.id,name:s.name};rerenderModal();}}
+ else if(d.closeModal!==undefined){state.modal=null;rerenderModal();}
+ else if(d.closeDrawer!==undefined){state.drawerTask=null;rerenderDrawer();}
+ else if(d.logFilter){state.logFilter=d.logFilter;rerenderDrawer();}
+ else if(d.removePending!==undefined){state.pendingFiles.splice(Number(d.removePending),1);active().pendingFiles=state.pendingFiles;save();rerenderChat(false);}
+ else if(d.copyMsg){const m=active().messages.find(x=>x.id===d.copyMsg);if(m)copyText(m.text);}
+ else if(d.editMsg){const m=active().messages.find(x=>x.id===d.editMsg);if(m){active().draft=m.text;save();rerenderChat();$('#composer')?.focus();showToast('已载入消息，修改后发送新指令');}}
+ else if(d.retryMsg)retryMessage(d.retryMsg);
+ else if(d.exportSession!==undefined)exportSession();
+ else if(d.mentionTask!==undefined){state.modal={type:'mention'};rerenderModal();}
+ else if(d.mentionPick){const s=active();s.draft=(($('#composer')?.value)||s.draft||'')+' '+d.mentionPick+' ';state.modal=null;save();rerenderModal();rerenderChat(false);$('#composer')?.focus();}
+ else if(d.previewFile){const file=findFile(d.previewFile);if(file){state.modal={type:'preview',file};rerenderModal();}}
+ return;}
+ if(e.target.id==='send-or-stop'){state.typingSession===active().id?stopTyping():sendMessage();}
+ else if(e.target.closest('#send-or-stop')){state.typingSession===active().id?stopTyping():sendMessage();}
+ else if(e.target.id==='file-button'||e.target.closest('#file-button'))$('#file-input')?.click();
+ else if(e.target.id==='scrim'){state.drawerTask=null;rerenderDrawer();}
+ else if(e.target.id==='modal-backdrop'){state.modal=null;rerenderModal();}
+}
+function handleInput(e){if(e.target.id==='board-search'){state.boardSearch=e.target.value;rerenderBoard();}else if(e.target.id==='session-search'){state.sessionSearch=e.target.value;const l=$('#session-list');if(l)l.innerHTML=renderSessions();}else if(e.target.id==='composer'){active().draft=e.target.value;adjustInputHeight();save();}}
+function handleKeys(e){if(e.key==='Escape'){if(state.modal){state.modal=null;rerenderModal();}else if(state.drawerTask){state.drawerTask=null;rerenderDrawer();}return;}
+ if(e.target.id==='composer'&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();if(state.typingSession!==active().id)sendMessage();return;}
+ if(e.target.id==='session-name-input'&&e.key==='Enter'){e.preventDefault();if(state.modal?.type==='create')$('[data-create-confirm]')?.click();else if(state.modal?.type==='rename')$('[data-rename-confirm]')?.click();return;}
+ if((e.key==='Enter'||e.key===' ')&&e.target.matches('#deck-grip')){e.preventDefault();toggleExpand();return;}
+ if((e.key==='ArrowUp'||e.key==='ArrowDown')&&e.target.matches('#deck-grip')){e.preventDefault();state.manualDeckSize=true;setDeckHeight(state.deckHeight+(e.key==='ArrowUp'?40:-40),isLarge());return;}
+ if(e.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)&&!state.modal){e.preventDefault();$('#board-search')?.focus();}
+ if((e.key==='Enter'||e.key===' ')&&e.target.matches('.task-card,.session-item')){e.preventDefault();if(e.target.matches('.task-card')){state.drawerTask=e.target.dataset.openTask;rerenderDrawer();}else openSession(e.target.dataset.selectSession);}
+}
+function bindGlobal(){document.addEventListener('click',handleClick);document.addEventListener('input',handleInput);document.addEventListener('keydown',handleKeys);
+ const fileInput=document.createElement('input');fileInput.type='file';fileInput.id='file-input';fileInput.multiple=true;fileInput.hidden=true;document.body.appendChild(fileInput);fileInput.addEventListener('change',async e=>{if(e.target.files?.length)await addFiles(e.target.files);e.target.value='';});
+ document.addEventListener('dragover',e=>{if([...e.dataTransfer?.types||[]].includes('Files')){e.preventDefault();$('#drop-zone')?.classList.add('dragover');}});
+ document.addEventListener('dragleave',e=>{if(!e.relatedTarget?.closest?.('#drop-zone'))$('#drop-zone')?.classList.remove('dragover');});
+ document.addEventListener('drop',async e=>{if(e.dataTransfer?.files?.length){e.preventDefault();$('#drop-zone')?.classList.remove('dragover');await addFiles(e.dataTransfer.files);}});
+ document.addEventListener('paste',async e=>{if(document.activeElement?.id==='composer'&&e.clipboardData?.files?.length){e.preventDefault();await addFiles(e.clipboardData.files);}});
+ // Independent affordances: the central line resizes vertically;
+ // the tiny left grip / empty expanded header moves the window freely.
+ let deckGesture=null;
+ document.addEventListener('pointerdown',e=>{
+   if(e.pointerType==='mouse'&&e.button!==0)return;
+   const resize=e.target.closest('#deck-grip');
+   const move=e.target.closest('#deck-move');
+   const header=e.target.closest('.deck-head');
+   if(!resize&&!move&&!header)return;
+   if(!resize&&!move&&e.target.closest('button,input,textarea,a,[role=button]'))return;
+   const deck=$('#command-deck');if(!deck)return;
+   const rect=deck.getBoundingClientRect();
+   deckGesture={pointerId:e.pointerId,kind:resize?'resize':'move',fromResize:!!resize,startX:e.clientX,startY:e.clientY,left:rect.left,top:rect.top,width:rect.width,height:rect.height,startHeight:state.deckHeight,moved:false};
+   deck.classList.add(resize?'resizing':'dragging');
+   e.preventDefault();
+ });
+ window.addEventListener('pointermove',e=>{
+   if(!deckGesture||e.pointerId!==deckGesture.pointerId)return;
+   const g=deckGesture,dx=e.clientX-g.startX,dy=e.clientY-g.startY;
+   if(!g.moved&&Math.hypot(dx,dy)<4)return;
+   g.moved=true;
+   const deck=$('#command-deck');if(!deck)return;
+   if(g.kind==='resize'){
+      const lower=112;
+      const upper=Math.max(300,window.innerHeight-18);
+      const next=Math.max(lower,Math.min(upper,g.startHeight-dy));
+      state.deckHeight=Math.round(next);
+      deck.style.setProperty('--deck-height',state.deckHeight+'px');
+      applyDeckPlacement();
+   }else{
+      const x=Math.max(8,Math.min(Math.max(8,window.innerWidth-g.width-8),g.left+dx));
+      const y=Math.max(8,Math.min(Math.max(8,window.innerHeight-g.height-8),g.top+dy));
+      state.deckPosition={cx:x+g.width/2,bottom:window.innerHeight-y-g.height};
+      applyDeckPlacement();
+   }
+ });
+ window.addEventListener('pointerup',e=>{
+   if(!deckGesture||e.pointerId!==deckGesture.pointerId)return;
+   const g=deckGesture;deckGesture=null;
+   $('#command-deck')?.classList.remove('dragging','resizing');
+   if(!g.moved){if(g.fromResize)toggleExpand();return;}
+   if(g.kind==='resize'){
+      // Shrinking far enough closes advanced controls; dragging upward can reveal them.
+      if(state.deckExpanded&&state.deckHeight<295)state.deckExpanded=false;
+      else if(!state.deckExpanded&&state.deckHeight>325)state.deckExpanded=true;
+      state.maximized=false;
+      state.manualDeckSize=true;
+      save();rerenderChat(false);
+   }else{save();applyDeckPlacement();}
+ });
+ window.addEventListener('pointercancel',()=>{deckGesture=null;$('#command-deck')?.classList.remove('dragging','resizing');});
+ document.addEventListener('wheel',e=>{const ticker=e.target.closest('[data-activity-ticker]');if(!ticker)return;
+    const delta=e.deltaY;
+    if(Math.abs(delta)<3)return;
+    e.preventDefault();moveActivity(ticker.dataset.activityTicker,delta>0?1:-1,true);
+  },{passive:false});
+ let tickerTouch=null;
+ document.addEventListener('touchstart',e=>{const root=e.target.closest('[data-activity-ticker]');if(root&&e.touches.length===1)tickerTouch={id:root.dataset.activityTicker,y:e.touches[0].clientY};},{passive:true});
+ document.addEventListener('touchend',e=>{if(!tickerTouch)return;const p=e.changedTouches[0];const deltaY=p.clientY-tickerTouch.y;if(Math.abs(deltaY)>18)moveActivity(tickerTouch.id,deltaY<0?1:-1,true);tickerTouch=null;},{passive:true});
+ document.addEventListener('keydown',e=>{const ticker=e.target.closest?.('[data-activity-ticker]');if(ticker&&(e.key==='ArrowUp'||e.key==='ArrowDown')){e.preventDefault();moveActivity(ticker.dataset.activityTicker,e.key==='ArrowDown'?1:-1,true);}});
+ window.addEventListener('resize',()=>{if(state.maximized)state.deckHeight=window.innerHeight-18;else state.deckHeight=Math.min(state.deckHeight,window.innerHeight-18);const deck=$('#command-deck');if(deck)deck.style.setProperty('--deck-height',state.deckHeight+'px');applyDeckPlacement();});
+}
+document.body.innerHTML='<div class="app" id="app"></div><div class="toast-stack" id="toast-stack"></div>';
+bindGlobal();
+renderApp();
+setInterval(advanceDemoLogs,3300);
+setInterval(rotateActivities,4400);
+window.PiAgentTeamPrototype={rotate:rotateActivities,stepActivity:moveActivity,getState:()=>structuredClone({...state,pendingFiles:[],modal:null}),tickDemo:advanceDemoLogs,reset:()=>{if(confirm('清空当前浏览器中的原型演示数据？')){localStorage.removeItem(STORE_KEY);location.reload();}}};
+})();
+
+</script></body></html>

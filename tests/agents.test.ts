@@ -1,0 +1,312 @@
+import { it, expect, vi } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  ModelRuntime,
+  createAgentSession,
+  type AgentSessionEvent,
+} from "@earendil-works/pi-coding-agent";
+import { AgentFactory } from "../src/server/agents.js";
+import { serverConfig, loadSettings } from "../src/server/config.js";
+import { Store, registerSecret } from "../src/server/store.js";
+import { waitFor } from "./fakes.js";
+import { tempDir, taskFixture } from "./helpers.js";
+
+it("uses real SDK instances with independent context and selected role packages", async () => {
+  const root = await tempDir(),
+    data = await tempDir(),
+    store = new Store(":memory:");
+  const config = serverConfig(root, data, 4310),
+    settings = await loadSettings(config);
+  for (const [name, role] of [
+    ["main-brief", "main"],
+    ["worker-code", "worker"],
+  ] as const) {
+    const pkg = join(root, name);
+    await mkdir(join(pkg, "skills", name), { recursive: true });
+    await writeFile(
+      join(pkg, "package.json"),
+      JSON.stringify({ name, pi: { skills: ["skills"], extensions: [] } }),
+    );
+    await writeFile(
+      join(pkg, "skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: Test role selection.\n---\nRole-specific instructions.\n`,
+    );
+    settings.roles[role].packages = [pkg];
+    settings.roles[role].prompt = `ONLY_${role}`;
+  }
+  await writeFile(config.settingsFile, JSON.stringify(settings));
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("offline-fixture", {
+    baseUrl: "http://127.0.0.1:9",
+    apiKey: "not-a-real-key",
+    api: "anthropic-messages",
+    models: [
+      {
+        id: "offline",
+        name: "offline",
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 32000,
+        maxTokens: 1000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, {
+    models,
+    provider: "offline-fixture",
+    model: "offline",
+  });
+  const mainSession = store.createSession("Main");
+  const task = store.insertTask(taskFixture(store));
+  const taskSession = store.createSession("Task", task.id);
+  const main = await factory.createActor({
+    role: "main",
+    taskId: null,
+    sessionId: mainSession.id,
+    name: "Main",
+    cwd: root,
+    prompt: "MAIN_CONTEXT",
+    tools: [],
+    readonly: true,
+  });
+  const otherSession = store.createSession("Another Main");
+  const otherMain = await factory.createActor({
+    role: "main",
+    taskId: null,
+    sessionId: otherSession.id,
+    name: "Main B",
+    cwd: root,
+    prompt: "OTHER_MAIN_CONTEXT",
+    tools: [],
+    readonly: true,
+  });
+  const worker = await factory.createActor({
+    role: "worker",
+    taskId: task.id,
+    sessionId: taskSession.id,
+    name: "Worker",
+    cwd: root,
+    prompt: "WORKER_CONTEXT",
+    tools: [],
+  });
+  expect(main.sdk).not.toBe(worker.sdk);
+  expect(main.sdk.sessionManager.getSessionId()).not.toBe(
+    worker.sdk.sessionManager.getSessionId(),
+  );
+  expect(main.sdk.sessionManager.getSessionId()).not.toBe(
+    otherMain.sdk.sessionManager.getSessionId(),
+  );
+  expect(
+    main.sdk.resourceLoader.getSkills().skills.map((s) => s.name),
+  ).toContain("main-brief");
+  expect(
+    main.sdk.resourceLoader.getSkills().skills.map((s) => s.name),
+  ).not.toContain("worker-code");
+  expect(
+    worker.sdk.resourceLoader.getSkills().skills.map((s) => s.name),
+  ).toContain("worker-code");
+  expect(main.sdk.getActiveToolNames()).not.toContain("write");
+  expect(worker.sdk.getActiveToolNames()).toContain("write");
+  main.dispose();
+  otherMain.dispose();
+  worker.dispose();
+  settings.roles.worker.prompt = "UPDATED_CURRENT_ROLE";
+  await writeFile(config.settingsFile, JSON.stringify(settings));
+  const next = await factory.createActor({
+    role: "worker",
+    taskId: task.id,
+    sessionId: taskSession.id,
+    name: "Worker",
+    cwd: root,
+    prompt: "WORKER_CONTEXT",
+    tools: [],
+  });
+  expect(next.sdk.systemPrompt).toContain("UPDATED_CURRENT_ROLE");
+  expect(store.task(task.id).id).toBe(task.id);
+  next.dispose();
+  settings.roles.reviewer = {
+    ...settings.roles.worker,
+    prompt: "CUSTOM_REVIEW_PROFILE",
+  };
+  await writeFile(config.settingsFile, JSON.stringify(settings));
+  const reviewer = await factory.createActor({
+    role: "worker",
+    profile: "reviewer",
+    taskId: task.id,
+    sessionId: taskSession.id,
+    name: "Reviewer",
+    cwd: root,
+    prompt: "REVIEW_CONTEXT",
+    tools: [],
+    readonly: true,
+  });
+  expect(reviewer.sdk.systemPrompt).toContain("CUSTOM_REVIEW_PROFILE");
+  expect(reviewer.sdk.getActiveToolNames()).not.toContain("write");
+  reviewer.dispose();
+  store.close();
+});
+
+it("publishes live Worker text and tool output with identity, without leaking thinking or disturbing Chat", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("offline-live", {
+    baseUrl: "http://127.0.0.1:9",
+    apiKey: "offline",
+    api: "anthropic-messages",
+    models: [
+      {
+        id: "offline",
+        name: "offline",
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 32000,
+        maxTokens: 1000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  });
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const create: typeof createAgentSession = async (options) => {
+    const result = await createAgentSession(options);
+    vi.spyOn(result.session, "subscribe").mockImplementation((fn) => {
+      listener = fn;
+      return () => {
+        listener = undefined;
+      };
+    });
+    vi.spyOn(result.session, "prompt").mockImplementation(() => gate);
+    return result;
+  };
+  const factory = new AgentFactory(config, store, create, {
+    models,
+    provider: "offline-live",
+    model: "offline",
+  });
+  const task = store.insertTask(taskFixture(store));
+  const session = store.createSession("Task", task.id);
+  const actor = await factory.createActor({
+    role: "worker",
+    taskId: task.id,
+    sessionId: session.id,
+    name: "Frontend Developer",
+    cwd: root,
+    prompt: "Offline event test",
+    tools: [],
+  });
+  const deltas: unknown[] = [];
+  const off = store.onDelta((event) => deltas.push(event));
+  const running = actor.run("Controlled SDK boundary");
+  const emit = (event: unknown) => listener!(event as AgentSessionEvent);
+  const message = {
+    role: "assistant",
+    content: [{ type: "text", text: "Reading the app." }],
+  };
+  const key = "pidone-stream-secret-abcdefghijkl";
+  registerSecret(key);
+  try {
+    emit({ type: "message_start", message });
+    emit({
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "thinking_delta",
+        delta: "PRIVATE_SCRATCHPAD",
+      },
+    });
+    emit({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", delta: "Reading the app." },
+    });
+    await waitFor(() =>
+      store
+        .eventList(task.id)
+        .some((e) => e.data.output === "Reading the app."),
+    );
+    expect(actor.record.status).toBe("running");
+    expect(store.messages(session.id)).toEqual([]);
+    expect(deltas).toEqual([]);
+    emit({ type: "message_end", message });
+    const tool = {
+      toolCallId: "call-live",
+      toolName: "bash",
+      args: { command: "npm test" },
+    };
+    emit({ type: "tool_execution_start", ...tool });
+    const result = (text: string) => ({ content: [{ type: "text", text }] });
+    emit({
+      type: "tool_execution_update",
+      ...tool,
+      partialResult: result("step one\n" + key.slice(0, 16)),
+    });
+    await waitFor(() =>
+      store.eventList(task.id).some((e) => e.data.output === "step one\n"),
+    );
+    emit({
+      type: "tool_execution_update",
+      ...tool,
+      partialResult: result("step one\n" + key + "\nstep two\n"),
+    });
+    emit({
+      type: "tool_execution_update",
+      ...tool,
+      partialResult: result("step one\n" + key + "\nstep two\n"),
+    });
+    await waitFor(() =>
+      store.eventList(task.id).some((e) => e.data.output?.includes("step two")),
+    );
+    expect(actor.record.status).toBe("running");
+    emit({
+      type: "tool_execution_end",
+      ...tool,
+      result: result("step one\n" + key + "\nstep two\nfinal-tail\n"),
+      isError: false,
+    });
+    emit({ type: "message_start", message });
+    emit({
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "text_delta",
+        delta: "tail before release",
+      },
+    });
+    release();
+    await running;
+    const events = store.eventList(task.id),
+      serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("PRIVATE_SCRATCHPAD");
+    expect(serialized).not.toContain(key);
+    const live = events.filter((e) => e.data.phase === "update");
+    expect(live.map((e) => e.data.output).join("")).toBe(
+      "Reading the app.step one\n[REDACTED]\nstep two\nfinal-tail\ntail before release",
+    );
+    expect(
+      live.every(
+        (e) =>
+          e.actorId === actor.record.id &&
+          e.role === "worker" &&
+          e.taskId === task.id,
+      ),
+    ).toBe(true);
+    actor.dispose();
+    const size = store.eventList(task.id).length;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(store.eventList(task.id)).toHaveLength(size);
+  } finally {
+    release();
+    await running;
+    actor.dispose();
+    off();
+    store.close();
+  }
+});

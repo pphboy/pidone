@@ -1,0 +1,1265 @@
+import { basename } from "node:path";
+import { rename } from "node:fs/promises";
+import { z } from "zod";
+import type { Actor } from "./agents.js";
+import { AgentFactory, tool } from "./agents.js";
+import {
+  CommandRunner,
+  Engineering,
+  exists,
+  existingWithin,
+  within,
+  planContent,
+} from "./engineering.js";
+import { Previews } from "./preview.js";
+import { AppError, errorText, newId, now, Store } from "./store.js";
+import { loadSettings, type ServerConfig } from "./config.js";
+import { mainPrompt, leadPrompt, workerPrompt } from "./prompts.js";
+import {
+  goalSchema,
+  type BrowserStep,
+  type Goal,
+  type Proposal,
+  type Snapshot,
+  type Task,
+  type TaskView,
+} from "../shared/contracts.js";
+
+interface Scope {
+  taskId: string;
+  controller: AbortController;
+  lead?: Actor;
+  workers: Map<string, Actor>;
+  job?: Promise<void>;
+  writer: boolean;
+  stopping: boolean;
+  turns: number;
+  maxTurns: number;
+  control?: AbortController;
+  leadPromise?: Promise<Actor>;
+}
+export class MainLayer {
+  readonly agents = new Map<string, Promise<Actor>>();
+}
+export class TaskLayer {
+  readonly scopes = new Map<string, Scope>();
+}
+const taskRef = z.object({ taskId: z.string().min(1) });
+const commandInput = z.object({
+  name: z.string().min(1).max(120),
+  command: z.string().min(1).max(12_000),
+});
+const browserInput = z.object({
+  name: z.string().min(1),
+  steps: z
+    .array(
+      z.object({
+        action: z.enum([
+          "fill",
+          "click",
+          "check",
+          "uncheck",
+          "text",
+          "count",
+          "visible",
+        ]),
+        selector: z.string().min(1),
+        value: z.string().optional(),
+        count: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .min(1)
+    .max(60),
+});
+
+export class Runtime {
+  readonly mainLayer = new MainLayer();
+  readonly taskLayer = new TaskLayer();
+  readonly runner: CommandRunner;
+  readonly engineering: Engineering;
+  readonly previews: Previews;
+  private starting = new Set<string>();
+  private activeTask: string | null = null;
+  private closed = false;
+  private mutations = new Map<string, Promise<unknown>>();
+  private conversations = new Set<Promise<void>>();
+  constructor(
+    readonly config: ServerConfig,
+    readonly store: Store,
+    readonly factory = new AgentFactory(config, store),
+  ) {
+    this.runner = new CommandRunner(store);
+    this.engineering = new Engineering(config, store, this.runner);
+    this.previews = new Previews(store, config.dataDir);
+    if (!store.sessions().some((s) => s.target === "main"))
+      store.createSession("Main · 新的讨论");
+  }
+  snapshot(): Snapshot {
+    return {
+      project: basename(this.config.project),
+      sessions: this.store.sessions(),
+      tasks: this.store.listTasks(),
+      busySessionIds: [
+        ...new Set([
+          ...this.starting,
+          ...this.store
+            .executions()
+            .filter((e) => e.status === "running" && e.role !== "worker")
+            .map((e) => e.sessionId),
+        ]),
+      ],
+      lastSeq: this.store.lastSeq,
+    };
+  }
+  scope(taskId: string): Scope {
+    this.store.task(taskId);
+    let scope = this.taskLayer.scopes.get(taskId);
+    if (!scope) {
+      scope = {
+        taskId,
+        controller: new AbortController(),
+        workers: new Map(),
+        writer: false,
+        stopping: false,
+        turns: 0,
+        maxTurns: 100,
+      };
+      this.taskLayer.scopes.set(taskId, scope);
+    }
+    return scope;
+  }
+  async view(taskId: string): Promise<TaskView> {
+    const task = this.store.task(taskId);
+    return {
+      ...task,
+      todos: await this.engineering.todos(task),
+      executions: this.store.executions(taskId),
+      events: this.store.eventList(taskId),
+      checks: this.store.checks(taskId),
+    };
+  }
+  readScope(taskId: string) {
+    const task = this.store.task(taskId);
+    return {
+      task,
+      results: this.store
+        .executions(taskId)
+        .filter((e) => e.role === "worker" && e.result)
+        .slice(-12)
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          model: e.model,
+          result: e.result?.slice(0, 10_000),
+        })),
+      checks: this.store
+        .checks(taskId)
+        .slice(-12)
+        .map((c) => ({ ...c, output: c.output.slice(-5000) })),
+    };
+  }
+  proposal(
+    sessionId: string,
+    goal: Goal,
+    change?: { taskId: string; baseRevision: number },
+  ) {
+    if (this.store.session(sessionId).target !== "main")
+      throw new AppError(403, "MAIN_REQUIRED", "目标需要 Main 明确");
+    if (change && this.store.task(change.taskId).status === "completed")
+      throw new AppError(
+        409,
+        "NEW_TASK_REQUIRED",
+        "已交付的修改应创建关联的新 Task",
+      );
+    if (goal.relatedTaskId) this.store.task(goal.relatedTaskId);
+    const proposal: Proposal = { ...goal, ...change, id: newId("P") };
+    this.store.patchSession(sessionId, { pendingProposal: proposal });
+    this.store.message(
+      sessionId,
+      "assistant",
+      "请确认这个交付目标，确认后我会自动推进。",
+      { proposal },
+    );
+    return { proposalId: proposal.id, awaitingUserConfirmation: true };
+  }
+  async confirm(sessionId: string, proposalId: string) {
+    const session = this.store.session(sessionId),
+      proposal = session.pendingProposal;
+    if (session.target !== "main" || !proposal || proposal.id !== proposalId)
+      throw new AppError(
+        409,
+        "PROPOSAL_CHANGED",
+        "当前目标摘要已变化，请刷新后确认",
+      );
+    this.store.message(sessionId, "user", "确认目标并执行", { proposal });
+    this.store.patchSession(sessionId, { pendingProposal: null });
+    if (proposal.taskId && proposal.baseRevision) {
+      void this.changeGoal(
+        sessionId,
+        proposal.taskId,
+        proposal.baseRevision,
+        proposal,
+      ).catch((error) => {
+        this.tellMain(
+          sessionId,
+          `已确认的目标变更尚未生效。proposalId=${proposal.id}，Task=${proposal.taskId}。原因：${errorText(error)}。读取最新目标；兼容时可 apply_confirmed_change，实质冲突询问用户。`,
+        );
+      });
+      return { taskId: proposal.taskId, accepted: true };
+    }
+    const stamp = now(),
+      id = newId("T");
+    const task: Task = {
+      id,
+      title: proposal.title,
+      confirmedGoal: proposal.goal,
+      criteria: proposal.criteria,
+      originMainSessionId: sessionId,
+      relatedTaskId: proposal.relatedTaskId ?? null,
+      goalRevision: 1,
+      status: "queued",
+      phase: "目标已确认，等待启动",
+      pauseReason: null,
+      worktree: null,
+      changeName: `task-${id.slice(2)}`,
+      changeRoot: null,
+      artifacts: {},
+      baseSha: null,
+      baseBranch: null,
+      commitSha: null,
+      mergeSha: null,
+      result: null,
+      createdAt: stamp,
+      updatedAt: stamp,
+    };
+    this.store.insertTask(task);
+    this.store.createSession(task.title, task.id);
+    this.scope(task.id);
+    this.store.message(
+      sessionId,
+      "system",
+      `已创建 ${task.id} · ${task.title}，TaskLead 将自动推进。`,
+      { taskId: id },
+    );
+    this.tellMain(
+      sessionId,
+      `用户已明确确认目标；Runtime 已创建 Task ${task.id}，正在后台推进。告知用户已开始即可，不再创建同一任务。`,
+    );
+    this.schedule();
+    return task;
+  }
+  private mainTools(sessionId: string) {
+    return [
+      tool(
+        "propose_task",
+        "整理候选交付目标，等待用户确认；不会直接执行",
+        goalSchema,
+        (args) => this.proposal(sessionId, args),
+      ),
+      tool("list_tasks", "查询当前项目 Task 的公开摘要", z.object({}), () =>
+        this.store.listTasks().map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          phase: t.phase,
+          goalRevision: t.goalRevision,
+          relatedTaskId: t.relatedTaskId,
+          result: t.result,
+        })),
+      ),
+      tool(
+        "get_task",
+        "按需读取 Task 目标、计划、公开结果和证据",
+        taskRef,
+        async (args) => ({
+          ...this.readScope(args.taskId),
+          todos: await this.engineering.todos(this.store.task(args.taskId)),
+        }),
+      ),
+      tool(
+        "pause_task",
+        "明确暂停整个 Task 与 Workers，保留进度",
+        taskRef.extend({ reason: z.string().optional() }),
+        (args) =>
+          this.pause(args.taskId, args.reason ?? "用户通过 Main 暂停任务"),
+      ),
+      tool(
+        "resume_task",
+        "根据用户明确指令继续暂停或失败的任务；已完成任务不能重开",
+        taskRef,
+        (args) => {
+          const task = this.store.task(args.taskId);
+          const user = this.store
+            .messages(sessionId)
+            .findLast((message) => message.role === "user");
+          if (!user || user.createdAt <= task.updatedAt)
+            throw new AppError(
+              403,
+              "USER_INPUT_REQUIRED",
+              "暂停后需要用户明确继续，不可根据后台通知自动恢复",
+            );
+          return this.resume(args.taskId);
+        },
+      ),
+      tool(
+        "propose_change",
+        "明确执行中目标变更并等待用户确认",
+        goalSchema.extend({
+          taskId: z.string(),
+          baseRevision: z.number().int().positive(),
+        }),
+        (args) => this.proposal(sessionId, args, args),
+      ),
+      tool(
+        "apply_confirmed_change",
+        "基于最新版本合并已经获用户确认的目标变更；只在语义兼容时调用",
+        goalSchema.extend({
+          taskId: z.string(),
+          baseRevision: z.number().int().positive(),
+          proposalId: z.string(),
+        }),
+        async (args) => {
+          const approval = this.store
+            .messages(sessionId)
+            .find(
+              (m) =>
+                m.role === "user" &&
+                m.proposal?.id === args.proposalId &&
+                m.proposal.taskId === args.taskId,
+            );
+          if (!approval)
+            throw new AppError(
+              403,
+              "CONFIRMATION_REQUIRED",
+              "找不到该变更的用户确认",
+            );
+          return this.changeGoal(
+            sessionId,
+            args.taskId,
+            args.baseRevision,
+            args,
+          );
+        },
+      ),
+      tool(
+        "publish_delivery",
+        "将已验证的实际交付链接及结果呈现给发起会话",
+        taskRef,
+        (args) => {
+          const task = this.store.task(args.taskId);
+          if (
+            task.originMainSessionId !== sessionId ||
+            task.status !== "completed" ||
+            !task.result
+          )
+            throw new AppError(
+              409,
+              "NO_DELIVERY",
+              "当前会话没有该任务的已验证交付结果",
+            );
+          if (
+            !this.store
+              .messages(sessionId)
+              .some((m) => m.delivery && m.taskId === task.id)
+          )
+            this.store.message(
+              sessionId,
+              "assistant",
+              `**${task.title}** 已完成。\n\n${task.result.summary}`,
+              { taskId: task.id, delivery: task.result },
+            );
+          return task.result;
+        },
+      ),
+    ];
+  }
+  private async mainActor(sessionId: string) {
+    if (this.store.session(sessionId).target !== "main")
+      throw new AppError(403, "MAIN_REQUIRED", "此入口需要 Main 会话");
+    let promise = this.mainLayer.agents.get(sessionId);
+    if (!promise) {
+      promise = this.factory.createActor({
+        role: "main",
+        taskId: null,
+        sessionId,
+        name: "Main",
+        cwd: this.config.project,
+        prompt: mainPrompt,
+        tools: this.mainTools(sessionId),
+        readonly: true,
+        persistConversation: true,
+      });
+      this.mainLayer.agents.set(sessionId, promise);
+      promise.catch(() => this.mainLayer.agents.delete(sessionId));
+    }
+    return promise;
+  }
+  async send(sessionId: string, content: string) {
+    const session = this.store.session(sessionId);
+    if (
+      session.target === "main" &&
+      session.pendingProposal &&
+      /^(确认|确认并执行|确认目标并执行|开始执行|就按这个做)[。！!\s]*$/.test(
+        content.trim(),
+      )
+    )
+      return this.confirm(sessionId, session.pendingProposal.id);
+    this.store.message(sessionId, "user", content, { taskId: session.taskId });
+    if (
+      session.target === "main" &&
+      this.store.messages(sessionId).filter((m) => m.role === "user").length ===
+        1
+    )
+      this.store.patchSession(sessionId, { name: content.slice(0, 28) });
+    if (session.target === "main") this.tellMain(sessionId, content);
+    else {
+      const task = this.store.task(session.taskId!);
+      const scope = this.scope(task.id);
+      void (async () => {
+        const actor = await this.getLead(task, task.status !== "running");
+        if (this.store.task(task.id).status === "pausing") return;
+        if (actor.sdk.isStreaming) await actor.sdk.steer(content);
+        else await actor.run(content);
+      })().catch((error) => this.chatError(sessionId, error, task.id));
+    }
+    return { accepted: true };
+  }
+  private tellMain(sessionId: string, content: string) {
+    if (this.closed) return;
+    this.starting.add(sessionId);
+    const conversation = (async () => {
+      const actor = await this.mainActor(sessionId);
+      if (this.closed) return;
+      if (actor.sdk.isStreaming) await actor.sdk.followUp(content);
+      else await actor.run(content);
+    })()
+      .catch((error) => this.chatError(sessionId, error))
+      .finally(() => {
+        this.starting.delete(sessionId);
+        this.store.event({
+          sessionId,
+          kind: "system",
+          summary: "会话执行状态已更新",
+        });
+      });
+    this.conversations.add(conversation);
+    void conversation.finally(() => this.conversations.delete(conversation));
+  }
+  private chatError(
+    sessionId: string,
+    error: unknown,
+    taskId: string | null = null,
+  ) {
+    if (this.closed || (error instanceof Error && error.name === "AbortError"))
+      return;
+    this.store.message(sessionId, "system", `操作未完成：${errorText(error)}`, {
+      taskId,
+    });
+  }
+  async stopMain(sessionId: string) {
+    const actor = await this.mainLayer.agents.get(sessionId);
+    if (actor) await actor.abort();
+    this.store.event({
+      sessionId,
+      kind: "system",
+      summary: "当前 Main 回复已停止，后台 Task 不受影响",
+    });
+  }
+  private notify(taskId: string, message: string) {
+    const task = this.store.task(taskId);
+    this.tellMain(
+      task.originMainSessionId,
+      `后台任务事件，非新需求：Task ${task.id} · ${task.title}\n${message}\n通过 get_task 可查看真实状态。`,
+    );
+  }
+  private requireRunning(taskId: string) {
+    const task = this.store.task(taskId),
+      scope = this.scope(taskId);
+    if (task.status !== "running" || scope.stopping)
+      throw new AppError(409, "TASK_NOT_RUNNING", "Task 当前不允许执行工作");
+    scope.controller.signal.throwIfAborted();
+    return { task, scope };
+  }
+  private leadTools(taskId: string, readonly: boolean) {
+    const readTools = [
+      tool(
+        "read_scope",
+        "读取此 Task 的目标、工件位置、共享结果及证据",
+        z.object({}),
+        async () => ({
+          ...this.readScope(taskId),
+          todos: await this.engineering.todos(this.store.task(taskId)),
+          workerProfiles: Object.keys(
+            (await loadSettings(this.config)).roles,
+          ).filter((name) => !["main", "taskLead"].includes(name)),
+        }),
+      ),
+      tool(
+        "ask_main",
+        "把目标变更或超范围决策交给发起 Main 会话",
+        z.object({ message: z.string().min(1) }),
+        (args) => {
+          this.notify(taskId, `Task 会话请求 Main 处理：${args.message}`);
+          return { forwarded: true };
+        },
+      ),
+    ];
+    if (readonly) return readTools;
+    return [
+      ...readTools,
+      tool(
+        "report_progress",
+        "发布真实公开进展摘要，不传私有推理",
+        z.object({ summary: z.string().min(1).max(1000) }),
+        (args) => {
+          this.requireRunning(taskId);
+          this.store.patchTask(taskId, { phase: args.summary });
+          return { recorded: true };
+        },
+      ),
+      tool(
+        "delegate_worker",
+        "委派独立 Worker 完成工作；可选择配置中的 profile，write 一次一个，read 只读 Review",
+        z.object({
+          name: z.string().min(1).max(80),
+          assignment: z.string().min(1).max(30_000),
+          profile: z.string().optional(),
+          mode: z.enum(["write", "read"]).default("write"),
+        }),
+        (args, signal) =>
+          this.delegate(
+            taskId,
+            args.name,
+            args.assignment,
+            args.mode === "read",
+            signal,
+            args.profile,
+          ),
+      ),
+      tool(
+        "run_check",
+        "真实运行测试命令；自动提交当前工作快照并关联目标/代码版本",
+        commandInput,
+        (args, signal) =>
+          this.runCheck(taskId, args.name, args.command, signal),
+      ),
+      tool(
+        "integrate",
+        "验证 Spec 检查项与当前测试后归档并本地整合；随后必须再验证整合版本",
+        z.object({}),
+        async (_args, signal) => {
+          const { scope } = this.requireRunning(taskId);
+          await this.previews.stop(taskId);
+          return this.engineering.integrate(
+            taskId,
+            AbortSignal.any([
+              scope.controller.signal,
+              ...(signal ? [signal] : []),
+            ]),
+          );
+        },
+      ),
+      tool(
+        "start_preview",
+        "启动前台成果命令，使用环境变量 PORT/HOST；返回真实运行入口",
+        z.object({ command: z.string().min(1).max(4000) }),
+        async (args, signal) => {
+          const { task, scope } = this.requireRunning(taskId);
+          if (!task.mergeSha)
+            throw new AppError(409, "INTEGRATION_REQUIRED", "请先完成本地整合");
+          const sha = await this.engineering.checkpoint(
+            task,
+            "Prepare running application",
+            scope.controller.signal,
+          );
+          if (sha !== task.mergeSha)
+            throw new AppError(
+              409,
+              "CODE_CHANGED",
+              "整合后代码已变化，需要重新验证和整合",
+            );
+          this.store.patchTask(taskId, { phase: "正在启动交付成果" });
+          return this.previews.start(
+            task,
+            args.command,
+            sha,
+            AbortSignal.any([
+              scope.controller.signal,
+              ...(signal ? [signal] : []),
+            ]),
+          );
+        },
+      ),
+      tool(
+        "inspect_preview",
+        "读取实际运行页面的文本和控件，帮助选择真实验证步骤",
+        z.object({}),
+        async (_args, signal) => {
+          const { scope } = this.requireRunning(taskId);
+          return this.previews.inspect(
+            taskId,
+            AbortSignal.any([
+              scope.controller.signal,
+              ...(signal ? [signal] : []),
+            ]),
+          );
+        },
+      ),
+      tool(
+        "browser_check",
+        "在实际成果上执行交互及真实断言，每次使用独立浏览器上下文",
+        browserInput,
+        (args, signal) =>
+          this.browserCheck(taskId, args.name, args.steps, signal),
+      ),
+      tool(
+        "finish_task",
+        "提交当前整合版本的完整交付，必须已有真实测试、浏览器验证和运行入口",
+        z.object({ summary: z.string().min(1).max(8000) }),
+        (args) => this.finish(taskId, args.summary),
+      ),
+    ];
+  }
+  private async makeLead(task: Task, readonly = false): Promise<Actor> {
+    const scope = this.scope(task.id),
+      session = this.store.createSession(task.title, task.id);
+    if (!task.worktree)
+      throw new AppError(409, "WORKSPACE_NOT_READY", "Task 工作区尚未就绪");
+    return this.factory.createActor({
+      role: "taskLead",
+      taskId: task.id,
+      sessionId: session.id,
+      name: "TaskLead",
+      cwd: task.worktree,
+      prompt:
+        leadPrompt +
+        (readonly
+          ? "\n当前 Task 未在执行。只能查询或转交 Main，不要继续代码修改。"
+          : ""),
+      tools: this.leadTools(task.id, readonly),
+      readonly,
+      persistConversation: true,
+      onTurn: readonly ? undefined : () => this.recordTurn(task.id),
+    });
+  }
+  private getLead(task: Task, readonly = false): Promise<Actor> {
+    const scope = this.scope(task.id);
+    if (scope.lead) return Promise.resolve(scope.lead);
+    return (scope.leadPromise ??= this.makeLead(task, readonly)
+      .then((actor) => {
+        scope.lead = actor;
+        return actor;
+      })
+      .finally(() => {
+        scope.leadPromise = undefined;
+      }));
+  }
+  private recordTurn(taskId: string) {
+    const scope = this.scope(taskId);
+    scope.turns++;
+    if (scope.turns > scope.maxTurns)
+      this.pauseForLimit(taskId, "达到模型执行轮数上限");
+  }
+  private pauseForLimit(taskId: string, reason: string) {
+    if (this.closed || this.store.task(taskId).status !== "running") return;
+    void this.pause(taskId, reason).catch((error) => {
+      if (!this.closed)
+        this.store.event({
+          taskId,
+          kind: "error",
+          summary: `执行上限暂停尚未确认：${errorText(error)}`,
+        });
+    });
+  }
+  private schedule() {
+    if (this.closed || this.activeTask) return;
+    const next = this.store
+      .listTasks()
+      .reverse()
+      .find((task) => task.status === "queued");
+    if (!next) return;
+    this.activeTask = next.id;
+    const scope = this.scope(next.id);
+    scope.controller = new AbortController();
+    scope.stopping = false;
+    scope.turns = 0;
+    scope.job = this.runTask(next.id).finally(() => {
+      if (this.activeTask === next.id) this.activeTask = null;
+      this.schedule();
+    });
+  }
+  private async runTask(taskId: string) {
+    const scope = this.scope(taskId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const settings = await loadSettings(this.config);
+      scope.maxTurns = settings.limits.modelTurns;
+      timer = setTimeout(() => {
+        this.pauseForLimit(taskId, "达到连续执行时间上限");
+      }, settings.limits.taskMinutes * 60_000);
+      this.store.patchTask(taskId, {
+        status: "running",
+        phase: "正在准备工程工作区",
+        pauseReason: null,
+      });
+      let task = this.store.task(taskId);
+      if (!task.worktree || !task.changeRoot)
+        task = await this.engineering.prepare(task, scope.controller.signal);
+      scope.controller.signal.throwIfAborted();
+      this.store.patchTask(taskId, { phase: "TaskLead 正在组织交付" });
+      if (scope.lead) {
+        await scope.lead.abort();
+        scope.lead.dispose();
+        scope.lead = undefined;
+      }
+      scope.lead = await this.getLead(task);
+      let input = `开始或继续已确认任务。\n${JSON.stringify(this.readScope(taskId))}\n你负责自主交付。先读取实际工件并安排 Worker，不需要再问用户普通操作许可。`;
+      while (
+        !scope.controller.signal.aborted &&
+        this.store.task(taskId).status === "running"
+      ) {
+        await scope.lead.run(input);
+        if (this.store.task(taskId).status !== "running") break;
+        input = `本轮模型对话结束，但 Task 尚未通过真实交付门槛。请继续处理实际工作，不要只声明完成。当前事实：${JSON.stringify(this.readScope(taskId))}`;
+      }
+    } catch (error) {
+      if (
+        !scope.stopping &&
+        !this.closed &&
+        this.store.task(taskId).status !== "completed"
+      ) {
+        this.store.patchTask(taskId, {
+          status: "failed",
+          phase: "执行需要处理",
+          pauseReason: errorText(error),
+        });
+        this.notify(
+          taskId,
+          `执行未完成：${errorText(error)}。请说明原因与处理方式。`,
+        );
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  private async delegate(
+    taskId: string,
+    name: string,
+    assignment: string,
+    readonly: boolean,
+    signal?: AbortSignal,
+    profile?: string,
+  ) {
+    const { task, scope } = this.requireRunning(taskId);
+    if (!readonly && scope.writer)
+      throw new AppError(
+        409,
+        "WRITER_BUSY",
+        "已有写代码 Worker，请先等待它结束",
+      );
+    if (!task.worktree) throw new Error("Missing workspace");
+    if (!readonly) scope.writer = true;
+    let actor: Actor | undefined;
+    const combined = AbortSignal.any([
+      scope.controller.signal,
+      ...(signal ? [signal] : []),
+    ]);
+    try {
+      combined.throwIfAborted();
+      actor = await this.factory.createActor({
+        role: "worker",
+        profile,
+        taskId,
+        sessionId: this.store.createSession(task.title, taskId).id,
+        name,
+        cwd: task.worktree,
+        prompt:
+          workerPrompt +
+          (readonly ? "\n当前分工只读，提交 Review 结果，不修改文件。" : ""),
+        readonly,
+        tools: [
+          tool(
+            "read_scope",
+            "按需读取同 Scope 的公开结果与计划",
+            z.object({}),
+            () => this.readScope(taskId),
+          ),
+        ],
+        onTurn: () => this.recordTurn(taskId),
+      });
+      scope.workers.set(actor.record.id, actor);
+      const activeActor = actor;
+      const abort = () => {
+        void activeActor.abort();
+      };
+      combined.addEventListener("abort", abort, { once: true });
+      try {
+        combined.throwIfAborted();
+        const result = await actor.run(
+          `目标与边界：${JSON.stringify(this.readScope(taskId))}\n\n分工：${assignment}`,
+        );
+        if (
+          await exists(`${task.worktree}/openspec/changes/${task.changeName}`)
+        )
+          await this.engineering.refresh(taskId, combined);
+        this.store.event({
+          taskId,
+          actorId: actor.record.id,
+          role: "worker",
+          model: actor.record.model,
+          kind: "agent",
+          summary: `${name} 已提交共享结果`,
+          data: { result: result.slice(0, 16_000) },
+        });
+        return { workerId: actor.record.id, result: result.slice(0, 16_000) };
+      } finally {
+        combined.removeEventListener("abort", abort);
+      }
+    } finally {
+      if (!readonly) scope.writer = false;
+      if (actor) {
+        scope.workers.delete(actor.record.id);
+        actor.dispose();
+      }
+    }
+  }
+  async runCheck(
+    taskId: string,
+    name: string,
+    command: string,
+    signal?: AbortSignal,
+  ) {
+    const { task, scope } = this.requireRunning(taskId);
+    if (scope.writer)
+      throw new AppError(409, "WRITER_BUSY", "请等待写入工作完成再验证");
+    const combined = AbortSignal.any([
+      scope.controller.signal,
+      ...(signal ? [signal] : []),
+    ]);
+    const codeSha = await this.engineering.checkpoint(
+      task,
+      "Checkpoint for verification",
+      combined,
+    );
+    const settings = await loadSettings(this.config);
+    const result = await this.runner.run(taskId, task.worktree!, command, {
+      signal: combined,
+      timeoutMs: settings.limits.commandSeconds * 1000,
+      actor: scope.lead?.record,
+    });
+    return this.store.check({
+      id: newId("check"),
+      taskId,
+      name,
+      kind: "test",
+      command,
+      codeSha,
+      goalRevision: task.goalRevision,
+      exitCode: result.exitCode,
+      output: result.output.slice(-32_000),
+      createdAt: now(),
+    });
+  }
+  private async browserCheck(
+    taskId: string,
+    name: string,
+    steps: BrowserStep[],
+    signal?: AbortSignal,
+  ) {
+    const { task, scope } = this.requireRunning(taskId);
+    const codeSha = await this.engineering.git(
+      taskId,
+      task.worktree!,
+      ["rev-parse", "HEAD"],
+      scope.controller.signal,
+    );
+    const preview = this.previews.get(taskId);
+    if (
+      !preview?.ready ||
+      preview.codeSha !== codeSha ||
+      preview.goalRevision !== task.goalRevision
+    )
+      throw new AppError(
+        409,
+        "PREVIEW_STALE",
+        "运行成果与当前目标或代码版本不一致，请重新启动",
+      );
+    const id = newId("browser");
+    let exitCode = 0,
+      output: string;
+    try {
+      output = JSON.stringify(
+        await this.previews.verify(
+          taskId,
+          steps,
+          id,
+          AbortSignal.any([
+            scope.controller.signal,
+            ...(signal ? [signal] : []),
+          ]),
+        ),
+      );
+    } catch (error) {
+      exitCode = 1;
+      output = errorText(error);
+    }
+    return this.store.check({
+      id,
+      taskId,
+      name,
+      kind: "browser",
+      command: JSON.stringify(steps),
+      codeSha,
+      goalRevision: task.goalRevision,
+      exitCode,
+      output,
+      createdAt: now(),
+    });
+  }
+  async finish(taskId: string, summary: string) {
+    const { task, scope } = this.requireRunning(taskId);
+    if (scope.writer || scope.workers.size)
+      throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 未结束");
+    const codeSha = await this.engineering.git(
+      taskId,
+      task.worktree!,
+      ["rev-parse", "HEAD"],
+      scope.controller.signal,
+    );
+    const dirty = await this.engineering.git(
+      taskId,
+      task.worktree!,
+      ["status", "--porcelain"],
+      scope.controller.signal,
+    );
+    const checks = this.store
+      .checks(taskId)
+      .filter(
+        (check) =>
+          check.exitCode === 0 &&
+          check.codeSha === codeSha &&
+          check.goalRevision === task.goalRevision,
+      );
+    const preview = this.previews.get(taskId),
+      todos = await this.engineering.todos(task);
+    if (
+      dirty ||
+      !task.mergeSha ||
+      task.mergeSha !== codeSha ||
+      !checks.some((c) => c.kind === "test") ||
+      !checks.some((c) => c.kind === "browser") ||
+      !preview?.ready ||
+      preview.codeSha !== codeSha ||
+      !todos.length ||
+      todos.some((t) => !t.done)
+    )
+      throw new AppError(
+        409,
+        "DELIVERY_NOT_READY",
+        "当前目标/整合版本缺少真实测试、浏览器行为检查、运行入口或已完成工件；请读取事实并继续处理",
+      );
+    const result = {
+      summary,
+      url: preview.url,
+      commitSha: task.commitSha!,
+      mergeSha: task.mergeSha,
+      checks: checks.map((c) => c.id),
+      deliveredAt: now(),
+      previewStatus: "running" as const,
+    };
+    this.store.completeTask(taskId, result);
+    scope.lead?.sdk.setActiveToolsByName([
+      "read",
+      "grep",
+      "find",
+      "ls",
+      "read_scope",
+      "ask_main",
+    ]);
+    this.store.event({
+      taskId,
+      sessionId: task.originMainSessionId,
+      kind: "delivery",
+      summary: "真实运行成果已完成交付",
+      data: { result },
+    });
+    this.notify(
+      taskId,
+      "已验证并交付，使用 publish_delivery 发布实际入口和证据，不要再要求人工验收审批。",
+    );
+    return result;
+  }
+  async pause(taskId: string, reason = "用户暂停任务") {
+    const task = this.store.task(taskId),
+      scope = this.scope(taskId);
+    if (task.status === "completed")
+      throw new AppError(
+        409,
+        "TASK_COMPLETED",
+        "Task 已交付，后续修改请交由 Main 创建关联 Task",
+      );
+    scope.control?.abort();
+    if (
+      scope.stopping &&
+      !scope.leadPromise &&
+      !scope.lead?.sdk.isStreaming &&
+      !scope.workers.size
+    ) {
+      await scope.job;
+      return this.store.task(taskId);
+    }
+    scope.stopping = true;
+    this.store.patchTask(taskId, {
+      status: "pausing",
+      phase: "正在停止 Task 与 Workers",
+      pauseReason: reason,
+    });
+    scope.controller.abort();
+    if (scope.leadPromise) await scope.leadPromise.catch(() => {});
+    await Promise.all([
+      scope.lead?.abort(),
+      ...[...scope.workers.values()].map((actor) => actor.abort()),
+      this.runner.abort(taskId),
+      this.previews.stop(taskId),
+    ]);
+    await scope.job;
+    scope.lead?.dispose();
+    scope.lead = undefined;
+    this.store.patchTask(taskId, {
+      status: "paused",
+      phase: "已暂停",
+      pauseReason: reason,
+    });
+    this.notify(
+      taskId,
+      `Task 已确认暂停，原因：${reason}。请与用户讨论下一步，明确继续可 resume_task，改变目标请 propose_change。`,
+    );
+    return this.store.task(taskId);
+  }
+  async resume(taskId: string) {
+    const task = this.store.task(taskId);
+    if (!["paused", "failed"].includes(task.status))
+      throw new AppError(
+        409,
+        "CANNOT_RESUME",
+        "只有暂停或失败的任务可以继续；完成后的修改应创建新 Task",
+      );
+    if (task.pauseReason?.startsWith("目标工件更新未完成"))
+      throw new AppError(
+        409,
+        "PLAN_UPDATE_INCOMPLETE",
+        "请先通过 Main 完成工件整理，不能按混合要求恢复",
+      );
+    this.store.patchTask(taskId, {
+      status: "queued",
+      phase: "等待继续执行",
+      pauseReason: null,
+    });
+    this.schedule();
+    return { taskId, accepted: true };
+  }
+  async changeGoal(
+    sessionId: string,
+    taskId: string,
+    baseRevision: number,
+    goal: Goal,
+  ): Promise<Task> {
+    const previous = this.mutations.get(taskId) ?? Promise.resolve();
+    let updating = false;
+    const operation = previous
+      .catch(() => {})
+      .then(async () => {
+        if (this.closed)
+          throw new DOMException("Server is closing", "AbortError");
+        if (this.store.session(sessionId).target !== "main")
+          throw new AppError(403, "MAIN_REQUIRED", "目标变更需要 Main");
+        let task = this.store.task(taskId);
+        if (task.status === "completed")
+          throw new AppError(
+            409,
+            "NEW_TASK_REQUIRED",
+            "已交付后请新建关联 Task",
+          );
+        if (task.goalRevision !== baseRevision)
+          throw new AppError(
+            409,
+            "STALE_GOAL",
+            `目标已更新到版本 ${task.goalRevision}，请读取后判断兼容性`,
+          );
+        await this.pause(taskId, "Main 已明确目标变更，正在整理工件");
+        task = this.store.task(taskId);
+        updating = true;
+        if (!task.worktree || !task.changeRoot)
+          throw new AppError(
+            409,
+            "WORKSPACE_NOT_READY",
+            "当前工件尚未建立，保持暂停",
+          );
+        task = await this.reopenChange(task);
+        const previousPlan = await planContent(task.changeRoot!);
+        const session = this.store.createSession(task.title, taskId);
+        let completed = false;
+        const scope = this.scope(taskId);
+        const control = new AbortController();
+        scope.control = control;
+        scope.leadPromise = this.factory
+          .createActor({
+            role: "taskLead",
+            taskId,
+            sessionId: session.id,
+            name: "TaskLead · 目标更新",
+            cwd: task.worktree!,
+            prompt:
+              leadPrompt +
+              "\n当前仅允许在暂停状态整理目标变更相关的 OpenSpec 工件。禁止启动 Worker、实现代码或恢复执行。整理一致且 validate 通过后必须调用 complete_plan_update。",
+            persistConversation: true,
+            tools: [
+              tool(
+                "complete_plan_update",
+                "确认已一致更新 proposal/specs/design/tasks 并通过实际校验",
+                z.object({ summary: z.string().min(1) }),
+                async () => {
+                  control.signal.throwIfAborted();
+                  await this.engineering.cli(
+                    taskId,
+                    task.worktree!,
+                    [
+                      "validate",
+                      task.changeName,
+                      "--type",
+                      "change",
+                      "--strict",
+                      "--no-interactive",
+                    ],
+                    control.signal,
+                  );
+                  completed = true;
+                  return { valid: true };
+                },
+              ),
+            ],
+          })
+          .then((actor) => {
+            scope.lead = actor;
+            return actor;
+          })
+          .finally(() => {
+            scope.leadPromise = undefined;
+          });
+        const actor = await scope.leadPromise;
+        scope.lead = actor;
+        const cancel = () => {
+          void actor.abort();
+        };
+        control.signal.addEventListener("abort", cancel, { once: true });
+        try {
+          control.signal.throwIfAborted();
+          await actor.run(
+            `已确认的新目标：${JSON.stringify(goal)}\n原目标：${JSON.stringify(task)}\n仅更新 ${task.changeRoot} 内相关工件。若之前已同步过规格，必须以当前 main specs 为基线正确重写 delta。保持代码不变，完成后调用 complete_plan_update。`,
+          );
+          if (!completed)
+            throw new AppError(
+              409,
+              "PLAN_NOT_CONFIRMED",
+              "工件更新未确认完成，Task 保持暂停",
+            );
+          if ((await planContent(task.changeRoot!)) === previousPlan)
+            throw new AppError(
+              409,
+              "PLAN_UNCHANGED",
+              "目标变更尚未实际更新工件，Task 保持暂停",
+            );
+          control.signal.throwIfAborted();
+          await this.engineering.refresh(taskId, control.signal);
+          control.signal.throwIfAborted();
+          this.store.patchTask(taskId, {
+            title: goal.title,
+            confirmedGoal: goal.goal,
+            criteria: goal.criteria,
+            goalRevision: task.goalRevision + 1,
+            mergeSha: null,
+            result: null,
+            phase: "目标工件已更新",
+            pauseReason: null,
+          });
+        } catch (error) {
+          this.store.patchTask(taskId, {
+            status: "paused",
+            phase: "工件更新未完成",
+            pauseReason: `目标工件更新未完成：${errorText(error)}`,
+          });
+          throw error;
+        } finally {
+          control.signal.removeEventListener("abort", cancel);
+          actor.dispose();
+          scope.lead = undefined;
+          scope.control = undefined;
+        }
+        await this.resume(taskId);
+        return this.store.task(taskId);
+      });
+    const guarded = operation.catch((error) => {
+      if (updating)
+        this.store.patchTask(taskId, {
+          status: "paused",
+          phase: "工件更新未完成",
+          pauseReason: `目标工件更新未完成：${errorText(error)}`,
+        });
+      throw error;
+    });
+    this.mutations.set(taskId, guarded);
+    return guarded;
+  }
+  private async reopenChange(task: Task) {
+    const active = within(
+      task.worktree!,
+      `openspec/changes/${task.changeName}`,
+    );
+    if (task.changeRoot === active || (await exists(active))) return task;
+    await existingWithin(task.worktree!, task.changeRoot!);
+    await rename(task.changeRoot!, active);
+    const artifacts = Object.fromEntries(
+      Object.entries(task.artifacts).map(([key, paths]) => [
+        key,
+        paths.map((path) => path.replace(task.changeRoot!, active)),
+      ]),
+    );
+    return this.store.patchTask(task.id, {
+      changeRoot: active,
+      artifacts,
+      mergeSha: null,
+    });
+  }
+  async close() {
+    this.closed = true;
+    for (const scope of this.taskLayer.scopes.values()) {
+      scope.stopping = true;
+      scope.controller.abort();
+      scope.control?.abort();
+    }
+    const actors = [...this.mainLayer.agents.values()].map(async (promise) => {
+      const actor = await promise.catch(() => null);
+      if (actor) {
+        await actor.abort();
+        actor.dispose();
+      }
+    });
+    for (const scope of this.taskLayer.scopes.values())
+      actors.push(
+        (async () => {
+          await Promise.all([
+            scope.lead?.abort(),
+            ...[...scope.workers.values()].map((a) => a.abort()),
+            this.runner.abort(scope.taskId),
+          ]);
+          await scope.job;
+          scope.lead?.dispose();
+        })(),
+      );
+    await Promise.all(actors);
+    await Promise.all([...this.conversations]);
+    await Promise.allSettled([...this.mutations.values()]);
+    await this.runner.close();
+    await this.previews.close();
+  }
+}

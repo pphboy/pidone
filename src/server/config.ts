@@ -1,0 +1,88 @@
+import { z } from "zod";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { resolve, join } from "node:path";
+import { homedir } from "node:os";
+
+const roleConfigSchema = z.object({
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  packages: z
+    .array(
+      z.union([
+        z.string(),
+        z.object({
+          source: z.string(),
+          extensions: z.array(z.string()).optional(),
+          skills: z.array(z.string()).optional(),
+          prompts: z.array(z.string()).optional(),
+        }),
+      ]),
+    )
+    .default([]),
+  skillPaths: z.array(z.string()).default([]),
+  prompt: z.string().default(""),
+});
+const schema = z.object({
+  roles: z
+    .object({
+      main: roleConfigSchema,
+      taskLead: roleConfigSchema,
+      worker: roleConfigSchema,
+    })
+    .catchall(roleConfigSchema),
+  limits: z
+    .object({
+      taskMinutes: z.number().positive().default(30),
+      modelTurns: z.number().int().positive().default(100),
+      commandSeconds: z.number().positive().default(180),
+    })
+    .default({ taskMinutes: 30, modelTurns: 100, commandSeconds: 180 }),
+});
+export type RoleConfig = z.infer<typeof roleConfigSchema>;
+export type Settings = z.infer<typeof schema>;
+export interface ServerConfig {
+  project: string;
+  dataDir: string;
+  port: number;
+  host: "127.0.0.1";
+  settingsFile: string;
+  piDir: string;
+}
+export function serverConfig(
+  project: string,
+  dataDir: string,
+  port: number,
+): ServerConfig {
+  return {
+    project: resolve(project),
+    dataDir: resolve(dataDir),
+    port,
+    host: "127.0.0.1",
+    settingsFile: join(resolve(dataDir), "config.json"),
+    piDir: join(homedir(), ".pi", "agent"),
+  };
+}
+export async function loadSettings(config: ServerConfig): Promise<Settings> {
+  await mkdir(config.dataDir, { recursive: true });
+  try {
+    return schema.parse(
+      JSON.parse(await readFile(config.settingsFile, "utf8")),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const settings = schema.parse({
+      roles: { main: {}, taskLead: {}, worker: {} },
+    });
+    await writeFile(
+      config.settingsFile,
+      JSON.stringify(settings, null, 2) + "\n",
+      { flag: "wx" },
+    );
+    return settings;
+  }
+}
+export async function roleConfig(config: ServerConfig, role: string) {
+  const profile = (await loadSettings(config)).roles[role];
+  if (!profile) throw new Error(`没有配置角色 profile：${role}`);
+  return profile;
+}

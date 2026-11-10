@@ -1,0 +1,514 @@
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { asc, desc, eq, gt } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type {
+  ChatSession,
+  Check,
+  Delivery,
+  Execution,
+  Message,
+  Proposal,
+  Task,
+  TaskEvent,
+  TextDelta,
+} from "../shared/contracts.js";
+
+const tasks = sqliteTable("tasks", {
+  id: text().primaryKey(),
+  title: text().notNull(),
+  confirmedGoal: text().notNull(),
+  criteria: text({ mode: "json" }).$type<string[]>().notNull(),
+  originMainSessionId: text().notNull(),
+  relatedTaskId: text(),
+  goalRevision: integer().notNull(),
+  status: text({
+    enum: ["queued", "running", "pausing", "paused", "failed", "completed"],
+  }).notNull(),
+  phase: text().notNull(),
+  pauseReason: text(),
+  worktree: text(),
+  changeName: text().notNull(),
+  changeRoot: text(),
+  baseSha: text(),
+  baseBranch: text(),
+  commitSha: text(),
+  mergeSha: text(),
+  artifacts: text({ mode: "json" }).$type<Record<string, string[]>>().notNull(),
+  result: text({ mode: "json" }).$type<Delivery>(),
+  createdAt: text().notNull(),
+  updatedAt: text().notNull(),
+});
+const sessions = sqliteTable("sessions", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  target: text({ enum: ["main", "task"] }).notNull(),
+  taskId: text(),
+  sdkSessionFile: text(),
+  pendingProposal: text({ mode: "json" }).$type<Proposal>(),
+  createdAt: text().notNull(),
+  updatedAt: text().notNull(),
+});
+const messages = sqliteTable("messages", {
+  id: text().primaryKey(),
+  sessionId: text().notNull(),
+  role: text({ enum: ["user", "assistant", "system"] }).notNull(),
+  content: text().notNull(),
+  proposal: text({ mode: "json" }).$type<Proposal>(),
+  delivery: text({ mode: "json" }).$type<Delivery>(),
+  taskId: text(),
+  createdAt: text().notNull(),
+});
+const executions = sqliteTable("executions", {
+  id: text().primaryKey(),
+  taskId: text(),
+  sessionId: text().notNull(),
+  role: text({ enum: ["main", "taskLead", "worker"] }).notNull(),
+  name: text().notNull(),
+  model: text().notNull(),
+  status: text({
+    enum: ["running", "completed", "paused", "failed"],
+  }).notNull(),
+  assignment: text().notNull(),
+  result: text(),
+  createdAt: text().notNull(),
+  updatedAt: text().notNull(),
+});
+const events = sqliteTable("events", {
+  seq: integer().primaryKey({ autoIncrement: true }),
+  taskId: text(),
+  sessionId: text(),
+  actorId: text(),
+  role: text({ enum: ["main", "taskLead", "worker"] }),
+  kind: text({
+    enum: [
+      "message",
+      "task",
+      "agent",
+      "tool",
+      "test",
+      "system",
+      "delivery",
+      "error",
+    ],
+  }).notNull(),
+  summary: text().notNull(),
+  model: text(),
+  data: text({ mode: "json" }).$type<Record<string, unknown>>().notNull(),
+  createdAt: text().notNull(),
+});
+const checks = sqliteTable("checks", {
+  id: text().primaryKey(),
+  taskId: text().notNull(),
+  name: text().notNull(),
+  kind: text({ enum: ["test", "browser", "spec"] }).notNull(),
+  command: text().notNull(),
+  codeSha: text().notNull(),
+  goalRevision: integer().notNull(),
+  exitCode: integer().notNull(),
+  output: text().notNull(),
+  createdAt: text().notNull(),
+});
+
+export const now = () => new Date().toISOString();
+export const newId = (prefix: string) =>
+  `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+type NewEvent = Partial<Omit<TaskEvent, "seq" | "createdAt">> &
+  Pick<TaskEvent, "kind" | "summary">;
+
+export class Store {
+  readonly raw: Database.Database;
+  readonly db: ReturnType<typeof drizzle>;
+  private listeners = new Set<(event: TaskEvent) => void>();
+  private deltaListeners = new Set<(event: TextDelta) => void>();
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.raw = new Database(path);
+    this.raw.pragma("journal_mode = WAL");
+    this.raw.pragma("foreign_keys = ON");
+    this.raw.exec(`
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
+      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
+      CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
+    `);
+    this.db = drizzle(this.raw);
+  }
+  close() {
+    this.raw.close();
+  }
+  onEvent(fn: (event: TaskEvent) => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  onDelta(fn: (event: TextDelta) => void) {
+    this.deltaListeners.add(fn);
+    return () => this.deltaListeners.delete(fn);
+  }
+  delta(event: TextDelta) {
+    for (const fn of this.deltaListeners) fn(event);
+  }
+  private publish(event: TaskEvent) {
+    for (const fn of this.listeners) fn(event);
+    return event;
+  }
+  private insertEvent(input: NewEvent) {
+    return this.db
+      .insert(events)
+      .values({
+        taskId: null,
+        sessionId: null,
+        actorId: null,
+        role: null,
+        model: null,
+        data: {},
+        ...input,
+        summary: input.summary.slice(0, 12_000),
+        createdAt: now(),
+      })
+      .returning()
+      .get();
+  }
+  event(input: NewEvent): TaskEvent {
+    return this.publish(this.insertEvent(input));
+  }
+  eventList(taskId?: string, after = 0): TaskEvent[] {
+    if (taskId)
+      return this.db
+        .select()
+        .from(events)
+        .where(eq(events.taskId, taskId))
+        .orderBy(desc(events.seq))
+        .limit(500)
+        .all()
+        .reverse();
+    return this.db
+      .select()
+      .from(events)
+      .where(gt(events.seq, after))
+      .orderBy(asc(events.seq))
+      .limit(1000)
+      .all();
+  }
+  get lastSeq() {
+    return (
+      this.db
+        .select({ seq: events.seq })
+        .from(events)
+        .orderBy(desc(events.seq))
+        .get()?.seq ?? 0
+    );
+  }
+  listTasks(): Task[] {
+    return this.db.select().from(tasks).orderBy(desc(tasks.createdAt)).all();
+  }
+  task(id: string): Task {
+    const row = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
+    if (!row) throw new AppError(404, "TASK_NOT_FOUND", "找不到这个 Task");
+    return row;
+  }
+  insertTask(task: Task) {
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db.insert(tasks).values(task).run();
+      event = this.insertEvent({
+        taskId: task.id,
+        kind: "task",
+        summary: "目标已确认，Task 已创建",
+        data: { task },
+      });
+    });
+    this.publish(event!);
+    return task;
+  }
+  patchTask(id: string, patch: Partial<Omit<Task, "id" | "createdAt">>) {
+    const previous = this.task(id);
+    if (
+      Object.entries(patch).every(
+        ([key, value]) =>
+          JSON.stringify(previous[key as keyof Task]) === JSON.stringify(value),
+      )
+    )
+      return previous;
+    const task: Task = { ...previous, ...patch, id, updatedAt: now() };
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db.update(tasks).set(task).where(eq(tasks.id, id)).run();
+      event = this.insertEvent({
+        taskId: id,
+        kind: "task",
+        summary: task.phase,
+        data: { task },
+      });
+    });
+    this.publish(event!);
+    return task;
+  }
+  sessions(): ChatSession[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .orderBy(asc(sessions.createdAt))
+      .all();
+  }
+  session(id: string): ChatSession {
+    const value = this.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, id))
+      .get();
+    if (!value) throw new AppError(404, "SESSION_NOT_FOUND", "找不到这个会话");
+    return value;
+  }
+  createSession(name: string, taskId?: string): ChatSession {
+    if (taskId) {
+      const existing = this.db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.taskId, taskId))
+        .get();
+      if (existing) return existing;
+      this.task(taskId);
+    }
+    const stamp = now();
+    const session: ChatSession = {
+      id: newId("S"),
+      name,
+      target: taskId ? "task" : "main",
+      taskId: taskId ?? null,
+      sdkSessionFile: null,
+      pendingProposal: null,
+      createdAt: stamp,
+      updatedAt: stamp,
+    };
+    this.db.insert(sessions).values(session).run();
+    this.event({
+      sessionId: session.id,
+      kind: "system",
+      summary: "会话已创建",
+    });
+    return session;
+  }
+  patchSession(
+    id: string,
+    patch: Partial<
+      Pick<ChatSession, "name" | "sdkSessionFile" | "pendingProposal">
+    >,
+  ) {
+    this.db
+      .update(sessions)
+      .set({ ...patch, updatedAt: now() })
+      .where(eq(sessions.id, id))
+      .run();
+    return this.session(id);
+  }
+  messages(id: string): Message[] {
+    this.session(id);
+    return this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.sessionId, id))
+      .orderBy(asc(messages.createdAt))
+      .all();
+  }
+  message(
+    sessionId: string,
+    role: Message["role"],
+    content: string,
+    extra: Partial<Pick<Message, "proposal" | "delivery" | "taskId">> = {},
+    activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
+      hideFromLog?: boolean;
+    } = {},
+  ): Message {
+    this.session(sessionId);
+    const message: Message = {
+      id: newId("msg"),
+      sessionId,
+      role,
+      content,
+      proposal: null,
+      delivery: null,
+      taskId: null,
+      ...extra,
+      createdAt: now(),
+    };
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db.insert(messages).values(message).run();
+      this.db
+        .update(sessions)
+        .set({ updatedAt: message.createdAt })
+        .where(eq(sessions.id, sessionId))
+        .run();
+      event = this.insertEvent({
+        actorId: activity.actorId,
+        role: activity.role,
+        model: activity.model,
+        sessionId,
+        taskId: message.taskId,
+        kind: "message",
+        summary: content.slice(0, 180),
+        data: { message, hideFromLog: activity.hideFromLog },
+      });
+    });
+    this.publish(event!);
+    return message;
+  }
+  executions(taskId?: string): Execution[] {
+    return taskId
+      ? this.db
+          .select()
+          .from(executions)
+          .where(eq(executions.taskId, taskId))
+          .orderBy(asc(executions.createdAt))
+          .all()
+      : this.db.select().from(executions).all();
+  }
+  putExecution(value: Execution) {
+    this.db
+      .insert(executions)
+      .values(value)
+      .onConflictDoUpdate({ target: executions.id, set: value })
+      .run();
+    this.event({
+      taskId: value.taskId,
+      sessionId: value.sessionId,
+      actorId: value.id,
+      role: value.role,
+      model: value.model,
+      kind: "agent",
+      summary: `${value.name} · ${value.status}`,
+      data: { execution: value },
+    });
+  }
+  check(value: Check) {
+    this.db.insert(checks).values(value).run();
+    this.event({
+      taskId: value.taskId,
+      kind: "test",
+      summary: `${value.name} · ${value.exitCode === 0 ? "通过" : "失败"}`,
+      data: { check: value },
+    });
+    return value;
+  }
+  checks(taskId: string): Check[] {
+    return this.db
+      .select()
+      .from(checks)
+      .where(eq(checks.taskId, taskId))
+      .orderBy(asc(checks.createdAt))
+      .all();
+  }
+  completeTask(id: string, result: Delivery) {
+    const current = this.task(id);
+    if (current.status === "completed") return current;
+    const task: Task = {
+      ...current,
+      status: "completed",
+      phase: "已验证并交付",
+      result,
+      updatedAt: now(),
+    };
+    const message: Message = {
+      id: newId("msg"),
+      sessionId: task.originMainSessionId,
+      role: "system",
+      content: `${task.title} 已通过验证并启动成果。`,
+      proposal: null,
+      delivery: result,
+      taskId: id,
+      createdAt: now(),
+    };
+    const pending: TaskEvent[] = [];
+    this.db.transaction(() => {
+      this.db.update(tasks).set(task).where(eq(tasks.id, id)).run();
+      this.db.insert(messages).values(message).run();
+      pending.push(
+        this.insertEvent({
+          taskId: id,
+          kind: "task",
+          summary: task.phase,
+          data: { task },
+        }),
+      );
+      pending.push(
+        this.insertEvent({
+          taskId: id,
+          sessionId: message.sessionId,
+          kind: "message",
+          summary: message.content,
+          data: { message },
+        }),
+      );
+    });
+    for (const event of pending) this.publish(event);
+    return task;
+  }
+  markInterrupted() {
+    for (const task of this.listTasks())
+      if (["running", "pausing", "queued"].includes(task.status))
+        this.patchTask(task.id, {
+          status: "paused",
+          phase: "执行已中断",
+          pauseReason: "Server 曾退出；请检查工作区后通过 Main 继续",
+        });
+    for (const run of this.executions())
+      if (run.status === "running")
+        this.putExecution({ ...run, status: "paused", updatedAt: now() });
+    for (const task of this.listTasks())
+      if (task.result?.previewStatus === "running")
+        this.patchTask(task.id, {
+          result: { ...task.result, previewStatus: "stopped" },
+        });
+  }
+}
+
+export class AppError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const privateValues = new Set<string>();
+export function registerSecret(value: string) {
+  if (value) privateValues.add(value);
+}
+export function redactText(value: string) {
+  for (const secret of privateValues)
+    value = value.replaceAll(secret, "[REDACTED]");
+  return value;
+}
+// Keep a possible secret prefix across output chunks until it can be redacted.
+export function publicChunk(value: string, final: boolean) {
+  value = redactText(value);
+  let retained = 0;
+  if (!final)
+    for (const secret of privateValues) {
+      for (
+        let size = Math.min(secret.length - 1, value.length);
+        size > retained;
+        size--
+      ) {
+        if (value.endsWith(secret.slice(0, size))) {
+          retained = size;
+          break;
+        }
+      }
+    }
+  return {
+    text: value.slice(0, value.length - retained),
+    rest: retained ? value.slice(-retained) : "",
+  };
+}
+export const errorText = (error: unknown) =>
+  redactText(error instanceof Error ? error.message : String(error));

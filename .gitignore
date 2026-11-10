@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.pidone/
+.demo/
+test-results/
+playwright-report/
+*.sqlite*
+.env
