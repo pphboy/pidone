@@ -634,17 +634,16 @@ textarea {
   left: 50%;
   width: min(680px, calc(100vw - 24px));
   z-index: 30;
-  background: #fffffff5;
-  border: 1px solid #dfe2e7;
   border-radius: 13px;
-  box-shadow:
-    0 14px 55px #26324719,
-    0 2px 8px #26324708;
-  backdrop-filter: blur(16px);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   max-height: calc(100dvh - 80px);
+}
+.command-deck.expanded {
+  background: white;
+  border: 1px solid #dfe2e7;
+  box-shadow: 0 14px 55px #26324719, 0 2px 8px #26324708;
+  overflow: hidden;
 }
 .deck-head {
   display: flex;
@@ -703,19 +702,12 @@ textarea {
   width: 28px;
   height: 28px;
 }
-.latest-bubble {
-  text-align: left;
-  padding: 10px 15px 0;
-  line-height: 1.6;
-  font-size: 11px;
-  color: #7f8793;
-  overflow: hidden;
-  max-height: 44px;
-  width: 100%;
-}
 .composer {
   position: relative;
-  border-radius: 0 0 12px 12px;
+  border: 1px solid #dfe2e7;
+  border-radius: 13px;
+  background: white;
+  box-shadow: 0 14px 55px #26324719, 0 2px 8px #26324708;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -743,8 +735,9 @@ textarea {
 .composer textarea:focus-visible {
   outline: none;
 }
-.composer:focus-within {
-  box-shadow: inset 0 0 0 1px #366b89;
+.composer:has(textarea:focus) {
+  border-color: #366b89;
+  outline: 1px solid #366b8926;
 }
 .composer textarea::placeholder {
   color: #757d89;
@@ -772,77 +765,48 @@ textarea {
 .thinking-control {
   display: flex;
   align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-.thinking-info {
   flex-shrink: 0;
-}
-.thinking-info summary {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 26px;
-  color: #698091;
-  border-radius: 4px;
-  cursor: pointer;
-  list-style: none;
-}
-.thinking-info summary::-webkit-details-marker {
-  display: none;
-}
-.thinking-info summary:hover,
-.thinking-info[open] summary {
-  background: #e9f0f4;
-}
-.thinking-explanation {
-  position: absolute;
-  z-index: 3;
-  bottom: 48px;
-  left: 14px;
-  width: min(250px, calc(100% - 28px));
-  padding: 10px 12px;
-  border: 1px solid #dfe2e7;
-  border-radius: 7px;
-  box-shadow: 0 4px 18px #26324716;
-  background: white;
-  color: #626c7b;
-  font-size: 12px;
-  line-height: 1.6;
-}
-.thinking-segments {
-  position: relative;
-  display: flex;
-  gap: 1px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding: 2px;
-  background: #f0f3f5;
-  border-radius: 6px;
-}
-.thinking-segments button {
-  flex-shrink: 0;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: #687584;
-  font-size: 12px;
-  line-height: 18px;
   white-space: nowrap;
+  font-size: 12px;
+  color: #626c7b;
 }
-.thinking-segments button:hover:not(:disabled) {
-  color: #315f7b;
-  background: #e7edf1;
+.thinking-control select {
+  width: 51px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
 }
-.thinking-segments button[aria-pressed="true"] {
-  background: white;
-  color: #315f7b;
-  box-shadow: 0 1px 3px #26324716;
+.session-toggle.btn {
+  width: auto;
+  height: 28px;
+  padding: 0 2px 0 0;
+  gap: 4px;
+  font-size: 12px;
 }
-.thinking-segments button:focus-visible {
-  outline-offset: -2px;
+.session-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.session-avatar.unknown {
+  width: 25px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  color: #9aa5b4;
+  border: 1px dashed #cfd6e0;
+  background: #f6f7f9;
+  border-radius: 5px;
+}
+.session-toggle .pixel-small {
+  width: 22px;
+  height: 22px;
+}
+.session-toggle .pixel-small svg {
+  width: 17px;
+  height: 17px;
 }
 .composer-actions {
   display: flex;
@@ -854,6 +818,12 @@ textarea {
   width: 28px;
   height: 28px;
 }
+.composer-actions .history-toggle {
+  width: auto;
+  padding: 0 4px;
+  gap: 3px;
+  font-size: 12px;
+}
 .settings-note {
   flex-shrink: 0;
   font-size: 11px;
@@ -861,8 +831,8 @@ textarea {
   color: #626c7b;
 }
 .expanded .composer {
-  border-top: 1px solid #eceef2;
-  background: white;
+  margin: 0 7px 7px;
+  box-shadow: none;
 }
 .chat-body {
   display: flex;
@@ -1002,7 +972,7 @@ textarea {
   padding: 20px 8px;
   color: #9aa2af;
 }
-.empty-chat > .pixel-avatar {
+.empty-chat > .session-avatar {
   margin-bottom: 12px;
 }
 .empty-chat h3 {
@@ -1054,7 +1024,9 @@ textarea {
   font-size: 12px;
   color: #8b94a2;
 }
-.session-row > span {
+.session-row > span:not(.session-avatar) {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1913,9 +1885,18 @@ textarea {
   .sessions-open .messages {
     display: none;
   }
-  .composer-tools {
-    gap: 3px;
+  .composer-toolbar, .composer-tools, .composer-actions {
+    gap: 1px;
   }
+  .composer { padding: 9px 8px; }
+  .session-toggle.btn { gap: 3px; font-size: 11px; }
+  .session-toggle .pixel-small { width: 19px; height: 19px; }
+  .session-toggle .pixel-small svg { width: 15px; height: 15px; }
+  .thinking-control { font-size: 11px; }
+  .thinking-control select { width: 46px; }
+  .composer-actions .btn, .attach-button { width: 24px; }
+  .composer-actions .history-toggle { width: auto; padding: 0 2px; gap: 2px; font-size: 11px; }
+  .desktop-word { display: none; }
   .message.user {
     margin-left: 12px;
   }

@@ -339,21 +339,19 @@ test("Main thinking preference is shared, durable, honest while running and hand
 }) => {
   await request.post("/api/main/settings", { data: { thinkingLevel: "low" } });
   await openMain(page, request);
-  const setting = page.getByRole("group", {
+  const setting = page.getByRole("combobox", {
     name: "Main 思考强度",
     exact: true,
   });
-  const button = (name: string) =>
-    setting.getByRole("button", { name, exact: true });
-  await expect(button("低")).toBeEnabled();
-  await expect(button("低")).toHaveAttribute("aria-pressed", "true");
-  await button("高").click();
-  await expect(button("高")).toHaveAttribute("aria-pressed", "true");
+  await expect(setting).toBeEnabled();
+  await expect(setting).toHaveValue("low");
+  await setting.selectOption("high");
+  await expect(setting).toHaveValue("high");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
-  await expect(button("高")).toHaveAttribute("aria-pressed", "true");
+  await expect(setting).toHaveValue("high");
   await page.reload();
-  await expect(button("高")).toHaveAttribute("aria-pressed", "true");
+  await expect(setting).toHaveValue("high");
   await page
     .getByRole("textbox", { name: "输入消息" })
     .fill("fixture:chat:slow");
@@ -361,25 +359,20 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await expect(
     page.getByRole("button", { name: "停止生成", exact: true }),
   ).toBeVisible();
-  await button("中").focus();
-  await button("中").press("Space");
-  await expect(button("中")).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel("思考强度说明", { exact: true }).click();
-  await expect(page.locator(".thinking-explanation")).toBeVisible();
-  await expect(page.locator(".thinking-explanation")).toContainText(
-    "后续新调用生效",
-  );
-  await page.getByLabel("思考强度说明", { exact: true }).press("Escape");
-  await expect(page.locator(".thinking-explanation")).toBeHidden();
+  await setting.focus();
+  await setting.press("ArrowUp");
+  await expect(setting).toHaveValue("medium");
+  await expect(setting).toHaveAccessibleDescription(/所有 Main 共用.*后续新调用生效/);
+  await expect(setting.locator("optgroup")).toHaveAttribute("label", /后续新调用生效/);
   await page.getByRole("button", { name: "停止生成", exact: true }).click();
   await page.route("**/api/main/settings", (route) =>
     route.request().method() === "POST"
       ? route.fulfill({ status: 500, json: { message: "思考强度未保存" } })
       : route.continue(),
   );
-  await button("高").click();
+  await setting.selectOption("high");
   await expect(page.getByRole("alert")).toContainText("未保存");
-  await expect(button("中")).toHaveAttribute("aria-pressed", "true");
+  await expect(setting).toHaveValue("medium");
   expect(
     ((await (await request.get("/api/main/settings")).json()) as MainSettings)
       .thinkingLevel,
@@ -391,8 +384,8 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(page.locator(".settings-note")).toContainText("读取失败");
-  await expect(button("高")).toBeDisabled();
-  await expect(button("中")).toHaveAttribute("aria-pressed", "true");
+  await expect(setting).toBeDisabled();
+  await expect(setting).toHaveValue("medium");
   await page.unroute("**/api/main/settings");
   await page.route("**/api/main/settings", (route) =>
     route.fulfill({
@@ -406,26 +399,24 @@ test("Main thinking preference is shared, durable, honest while running and hand
     }),
   );
   await page.reload();
-  await expect(button("关闭")).toBeDisabled();
-  await expect(button("关闭")).toHaveAttribute("aria-pressed", "true");
+  await expect(setting).toBeDisabled();
+  await expect(setting).toHaveValue("off");
   await expect(page.locator(".settings-note")).toContainText(
     "不支持调整思考强度",
   );
 });
 
-test("thinking segments protect pending writes and retain the confirmed value", async ({
+test("thinking menu protects pending writes and retains the confirmed value", async ({
   page,
   request,
 }) => {
   await request.post("/api/main/settings", { data: { thinkingLevel: "low" } });
   await openMain(page, request);
-  const setting = page.getByRole("group", {
+  const setting = page.getByRole("combobox", {
     name: "Main 思考强度",
     exact: true,
   });
-  await expect(
-    setting.getByRole("button", { name: "低", exact: true }),
-  ).toBeEnabled();
+  await expect(setting).toBeEnabled();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -437,21 +428,13 @@ test("thinking segments protect pending writes and retain the confirmed value", 
     await gate;
     await route.continue();
   });
-  await setting.getByRole("button", { name: "高", exact: true }).click();
-  await expect(
-    setting.getByRole("button", { name: "高", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    setting.getByRole("button", { name: "低", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await setting.selectOption("high");
+  await expect(setting).toBeDisabled();
+  await expect(setting).toHaveValue("low");
   expect(writes).toBe(1);
   release();
-  await expect(
-    setting.getByRole("button", { name: "高", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(
-    setting.getByRole("button", { name: "高", exact: true }),
-  ).toBeEnabled();
+  await expect(setting).toHaveValue("high");
+  await expect(setting).toBeEnabled();
 });
 
 test("seven thinking levels remain reachable without widening the narrow page", async ({
@@ -479,41 +462,17 @@ test("seven thinking levels remain reachable without widening the narrow page", 
     }),
   );
   await openMain(page, request);
-  const setting = page.getByRole("group", {
+  const setting = page.getByRole("combobox", {
     name: "Main 思考强度",
     exact: true,
   });
-  await expect(setting.getByRole("button")).toHaveCount(7);
-  await expect(
-    setting.getByRole("button", { name: "最高", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect
-    .poll(() =>
-      setting.evaluate((element) => {
-        const active = element
-            .querySelector('[aria-pressed="true"]')!
-            .getBoundingClientRect(),
-          rail = element.getBoundingClientRect();
-        return active.left >= rail.left - 1 && active.right <= rail.right + 1;
-      }),
-    )
-    .toBe(true);
-  expect(
-    await setting.evaluate(
-      (element) => element.scrollWidth > element.clientWidth,
-    ),
-  ).toBe(true);
-  await setting.getByRole("button", { name: "关闭", exact: true }).focus();
-  for (const name of ["极简", "低", "中", "高", "更高", "最高"]) {
-    await page.keyboard.press("Tab");
-    await expect(
-      setting.getByRole("button", { name, exact: true }),
-    ).toBeFocused();
-  }
-  await page.getByLabel("思考强度说明", { exact: true }).click();
-  await expect(page.locator(".thinking-explanation")).toContainText(
-    "所有 Main 共用",
-  );
+  await expect(setting.locator("option")).toHaveCount(7);
+  await expect(setting).toHaveValue("max");
+  await expect(setting.locator("option")).toHaveText(["关闭", "极简", "低", "中", "高", "更高", "最高"]);
+  await setting.focus();
+  await expect(setting).toBeFocused();
+  await expect(setting).toHaveAccessibleDescription(/所有 Main 共用/);
+  await expect(setting.locator("optgroup")).toHaveAttribute("label", /后续新调用生效/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     360,
   );
@@ -527,11 +486,7 @@ for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 720 });
     const a = await openMain(page, request);
     const input = page.getByRole("textbox", { name: "输入消息" });
-    await expect(
-      page
-        .getByRole("group", { name: "Main 思考强度", exact: true })
-        .getByRole("button", { name: "低", exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Main 思考强度", exact: true })).toBeVisible();
     const content =
       "第一行：调整任务列\n第二行：保留任务\n第三行：保持输入\n第四行：展开编辑";
     await input.fill(content);
@@ -573,7 +528,7 @@ for (const width of [1280, 360]) {
       .getByRole("button", { name: "展开多行输入", exact: true })
       .click();
     await expect(
-      page.getByRole("button", { name: "展开聊天", exact: true }),
+      page.getByRole("button", { name: "查看对话", exact: true }),
     ).toBeVisible();
     await expect(page.locator('[aria-label="聊天消息"]')).toHaveCount(0);
     await expect(input).toHaveValue(content);
@@ -609,11 +564,7 @@ for (const viewport of [
     page.on("pageerror", (error) => errors.push(error.message));
     const main = await openMain(page, request);
     const input = page.getByRole("textbox", { name: "输入消息" });
-    await expect(
-      page
-        .getByRole("group", { name: "Main 思考强度", exact: true })
-        .getByRole("button", { name: "低", exact: true }),
-    ).toBeEnabled();
+    await expect(page.getByRole("combobox", { name: "Main 思考强度", exact: true })).toBeEnabled();
     const empty = await page.locator(".composer").evaluate((element) => ({
       height: element.getBoundingClientRect().height,
       fontSize: getComputedStyle(element.querySelector("textarea")!).fontSize,
@@ -649,6 +600,7 @@ for (const viewport of [
       const control = page.getByRole("button", { name, exact: true });
       await expect(control).toBeVisible();
       const box = (await control.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(0);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
       expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
@@ -664,6 +616,16 @@ for (const viewport of [
     await page.screenshot({
       path: info.outputPath(`chat-${viewport.width}.png`),
     });
+    await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+    for (const name of ["会话列表", "移动聊天窗口", "查看对话", "停止生成", "收起多行输入", "发送消息"]) {
+      const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+    }
+    await page.screenshot({ path: info.outputPath(`collapsed-busy-${viewport.width}.png`) });
+    await page.getByRole("button", { name: "查看对话", exact: true }).click();
     await page.getByRole("button", { name: "停止生成", exact: true }).click();
     const { task } = await (await request.post("/__test/live/setup")).json();
     const session = await (
@@ -685,6 +647,7 @@ for (const viewport of [
       const control = page.getByRole("button", { name, exact: true });
       await expect(control).toBeVisible();
       const box = (await control.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(0);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
     }
@@ -704,3 +667,160 @@ for (const viewport of [
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [1280, 360]) {
+  test(`collapsed input accepts one click and keeps tool focus separate at ${width}px`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 720 });
+    await openMain(page, request);
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    const thinking = page.getByRole("combobox", { name: "Main 思考强度" });
+    await expect(thinking).toBeEnabled();
+    await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+    await expect(page.getByRole("button", { name: "查看对话", exact: true })).toBeVisible();
+    await expect(page.locator(".deck-head, .latest-bubble")).toHaveCount(0);
+    const composer = page.locator(".composer");
+    const frame = (await composer.boundingBox())!;
+    const text = (await input.boundingBox())!;
+    expect(frame.height).toBeLessThanOrEqual(84);
+    const corners = await composer.evaluate((el) => {
+      const c = getComputedStyle(el);
+      return [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomLeftRadius, c.borderBottomRightRadius];
+    });
+    expect(new Set(corners).size).toBe(1);
+    expect(corners[0]).not.toBe("0px");
+    await page.screenshot({ path: info.outputPath(`collapsed-${width}.png`) });
+    for (const point of [
+      { x: text.x + 40, y: text.y + 10 },
+      { x: frame.x + 40, y: frame.y + 3 },
+      { x: frame.x + 3, y: text.y + 10 },
+      { x: text.x + 40, y: text.y + text.height + 2 },
+    ]) {
+      await input.fill("");
+      await page.getByRole("heading", { level: 1 }).click();
+      await page.mouse.click(point.x, point.y);
+      await expect(input).toBeFocused();
+      await page.keyboard.type("direct");
+      await expect(input).toHaveValue("direct");
+      await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+    }
+    await page.getByRole("heading", { level: 1 }).click();
+    const idle = await composer.evaluate(el => getComputedStyle(el).borderColor);
+    const writes: string[] = [];
+    page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+    await thinking.focus();
+    await thinking.selectOption("medium");
+    await expect(thinking).toHaveValue("medium");
+    expect(await composer.evaluate(el => getComputedStyle(el).borderColor)).toBe(idle);
+    await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+    expect(writes.every(url => url.endsWith("/api/main/settings"))).toBe(true);
+    await page.getByRole("button", { name: "展开多行输入", exact: true }).click();
+    await expect(input).toBeFocused();
+    await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "查看对话", exact: true }).click();
+    await expect(page.getByLabel("聊天消息", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+    await input.fill("fixture:chat:direct-send");
+    await input.press("Enter");
+    await expect(page.getByLabel("聊天消息", { exact: true })).toBeVisible();
+    await expect(page.locator(".message.user").last()).toContainText("fixture:chat:direct-send");
+    await page.screenshot({ path: info.outputPath(`direct-input-${width}.png`) });
+  });
+
+  test(`window controls preserve conversation and stay bounded at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await openMain(page, request);
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    await input.fill("窗口操作保留的草稿");
+    const writes: string[] = [];
+    page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+    const deck = page.getByRole("region", { name: "聊天指挥台" });
+    const drag = async (selector: import("@playwright/test").Locator, dy: number) => {
+      const box = (await selector.boundingBox())!;
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x, y + dy, { steps: 5 }); await page.mouse.up();
+    };
+    for (const expanded of [false, true]) {
+      if (!expanded) await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+      else await page.getByRole("button", { name: "查看对话", exact: true }).click();
+      const before = (await deck.boundingBox())!;
+      await drag(page.getByRole("button", { name: "移动聊天窗口", exact: true }), -30);
+      await expect.poll(async () => (await deck.boundingBox())!.y).toBeLessThan(before.y - 20);
+      await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(expanded ? 1 : 0);
+      await expect(input).toHaveValue("窗口操作保留的草稿");
+    }
+    const beforeResize = (await deck.boundingBox())!.height;
+    await drag(page.locator(".deck-resize"), -30);
+    await expect.poll(async () => (await deck.boundingBox())!.height).toBeGreaterThan(beforeResize + 20);
+    await page.getByRole("button", { name: "最大化聊天", exact: true }).click();
+    await expect.poll(async () => (await deck.boundingBox())!.height).toBeGreaterThan(beforeResize + 40);
+    await page.getByRole("button", { name: "最大化聊天", exact: true }).click();
+    await expect.poll(async () => (await deck.boundingBox())!.height).toBe(420);
+    await drag(page.getByRole("button", { name: "移动聊天窗口", exact: true }), -1200);
+    const bounded = (await deck.boundingBox())!;
+    expect(bounded.y).toBeGreaterThanOrEqual(7);
+    expect(bounded.x).toBeGreaterThanOrEqual(0);
+    expect(bounded.x + bounded.width).toBeLessThanOrEqual(width);
+    expect(bounded.y + bounded.height).toBeLessThanOrEqual(720);
+    await expect(input).toHaveValue("窗口操作保留的草稿");
+    expect(writes).toEqual([]);
+  });
+}
+
+test("session avatars resolve the corresponding lead and update with real execution records", async ({ page, request }) => {
+  const main = await openMain(page, request);
+  const anotherMain = await (await request.post("/api/sessions", { data: { name: "头像会话 B" } })).json() as ChatSession;
+  const { task, other } = await (await request.post("/__test/live/setup")).json();
+  const taskSession = await (await request.post("/api/sessions", { data: { taskId: task.id } })).json() as ChatSession;
+  const otherSession = await (await request.post("/api/sessions", { data: { taskId: other.id } })).json() as ChatSession;
+  await page.getByRole("textbox", { name: "输入消息" }).fill("Main 的独立草稿");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  const row = (id: string) => page.locator(`button[data-session-id="${id}"]`);
+  const header = page.locator(".deck-identity");
+  await expect(row(main.id).getByRole("img", { name: "Main 头像", exact: true })).toBeVisible();
+  const mainStyle = await header.locator(".pixel-avatar").getAttribute("style");
+  await row(anotherMain.id).click();
+  await expect(header.locator(".pixel-avatar")).toHaveAttribute("style", (await row(anotherMain.id).locator(".pixel-avatar").getAttribute("style"))!);
+  await row(main.id).click();
+  await expect(header.locator(".pixel-avatar")).toHaveAttribute("style", mainStyle!);
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("Main 的独立草稿");
+  await row(taskSession.id).click();
+  await expect(header.getByRole("img", { name: "TaskLead 身份未记录" })).toBeVisible();
+  const record = async (taskId: string, data: Record<string, unknown>) => {
+    const response = await request.post(`/__test/live/${taskId}/identity`, { data });
+    expect(response.ok()).toBe(true);
+  };
+  const current = { id: `${task.id}-current`, name: "Current Lead", role: "taskLead", status: "running", createdAt: "2026-01-01T00:00:00Z" };
+  await record(task.id, current);
+  await record(task.id, { id: `${task.id}-history`, name: "Recent Lead", role: "taskLead", status: "completed", createdAt: "2026-02-01T00:00:00Z" });
+  await record(task.id, { id: `${task.id}-worker`, name: "Wrong Worker", role: "worker", status: "running", createdAt: "2026-03-01T00:00:00Z" });
+  await record(task.id, { id: `${task.id}-foreign-session`, name: "Wrong Session", role: "taskLead", status: "running", sessionId: main.id, createdAt: "2026-04-01T00:00:00Z" });
+  await record(other.id, { id: `${other.id}-lead`, name: "Other Lead", role: "taskLead", status: "running", createdAt: "2026-05-01T00:00:00Z" });
+  await expect(header.getByRole("img", { name: "Current Lead 头像" })).toBeVisible();
+  await expect(row(taskSession.id).getByRole("img", { name: "Current Lead 头像" })).toBeVisible();
+  await expect(row(otherSession.id).getByRole("img", { name: "Other Lead 头像" })).toBeVisible();
+  await request.post(`/__test/live/${task.id}/action`, { data: { role: "taskLead", label: "Current lead log" } });
+  const logAvatar = page.locator(`.task-card[data-task-id="${task.id}"] .card-log .pixel-avatar`);
+  await expect(logAvatar).toBeVisible();
+  await expect(header.locator(".pixel-avatar")).toHaveAttribute("style", (await logAvatar.getAttribute("style"))!);
+  await record(task.id, { ...current, status: "completed" });
+  await expect(header.getByRole("img", { name: "Recent Lead 头像" })).toBeVisible();
+  await expect(row(taskSession.id).getByRole("img", { name: "Recent Lead 头像" })).toBeVisible();
+  await row(main.id).click();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("Main 的独立草稿");
+});
+
+test("complete history retains read failure feedback and retry", async ({ page, request }) => {
+  let fail = true;
+  await page.route(/\/api\/sessions\/[^/]+\/messages$/, route =>
+    route.request().method() === "GET" && fail
+      ? route.fulfill({ status: 500, json: { message: "受控读取失败" } })
+      : route.continue(),
+  );
+  await openMain(page, request);
+  await expect(page.getByRole("alert")).toContainText("消息读取失败：受控读取失败");
+  fail = false;
+  await page.getByRole("button", { name: "重新读取", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "从一个交付目标开始。", exact: true })).toBeVisible();
+});
