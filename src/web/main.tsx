@@ -49,6 +49,7 @@ import type {
   ThinkingLevel,
 } from "../shared/contracts";
 import { Chat } from "./components/chat";
+import { Evolution } from "./components/evolution";
 import "./styles.css";
 
 const client = new QueryClient({
@@ -559,7 +560,7 @@ function TaskDetails() {
     });
     cacheSession(query, session);
     await query.invalidateQueries({ queryKey: ["snapshot"] });
-    ui.set({ sessionId: session.id, expanded: true, selectedTask: null });
+    ui.set({ sessionId: session.id, expanded: true, selectedTask: null, tree: false });
   };
   return (
     <Sheet
@@ -569,6 +570,7 @@ function TaskDetails() {
       }}
       title="Task 详情"
       className="task-details-sheet"
+      onCloseAutoFocus={(event) => { if (useUI.getState().tree) event.preventDefault(); }}
     >
       {error ? (
         <div className="drawer-loading">{error.message}</div>
@@ -682,83 +684,6 @@ function TaskDetails() {
           </div>
         </>
       )}
-    </Sheet>
-  );
-}
-function Evolution({ data }: { data: Snapshot }) {
-  const ui = useUI(),
-    canvas = useRef<HTMLDivElement>(null),
-    drag = useRef<{ x: number; scroll: number } | null>(null);
-  return (
-    <Sheet
-      open={ui.tree}
-      onOpenChange={(tree) => ui.set({ tree })}
-      title="任务演进"
-      wide
-    >
-      <div className="tree-heading">
-        <div className="eyebrow">TASK EVOLUTION</div>
-        <h2>每一次交付，都留下清晰的来路。</h2>
-        <p>查看任务、关联迭代与实际交付版本。</p>
-      </div>
-      <div
-        className="tree-canvas"
-        ref={canvas}
-        onPointerDown={(e) => {
-          if (!(e.target as HTMLElement).closest("button") && canvas.current) {
-            drag.current = { x: e.clientX, scroll: canvas.current.scrollLeft };
-            canvas.current.setPointerCapture(e.pointerId);
-          }
-        }}
-        onPointerMove={(e) => {
-          if (drag.current && canvas.current)
-            canvas.current.scrollLeft =
-              drag.current.scroll - (e.clientX - drag.current.x);
-        }}
-        onPointerUp={() => {
-          drag.current = null;
-        }}
-      >
-        {!data.tasks.length ? (
-          <div className="tree-empty">
-            确认并交付第一个 Task 后，演进记录会出现在这里。
-          </div>
-        ) : (
-          [...data.tasks].reverse().map((task) => (
-            <div className="tree-branch" key={task.id}>
-              <div className="version-node">
-                <i />
-                {task.baseSha ? `起点 ${task.baseSha.slice(0, 7)}` : "准备起点"}
-              </div>
-              <div className="branch-line" />
-              <button
-                className="tree-task"
-                onClick={() => ui.set({ tree: false, selectedTask: task.id })}
-              >
-                <Avatar seed={task.id} small />
-                <span>
-                  <b>{task.title}</b>
-                  <small>
-                    {short(task.id)} · {statusText[task.status]}
-                  </small>
-                </span>
-              </button>
-              {task.relatedTaskId && (
-                <div className="related-task">
-                  承接 {short(task.relatedTaskId)}
-                </div>
-              )}
-              <div className="branch-line" />
-              <div className="version-node final">
-                <i />
-                {task.mergeSha
-                  ? `交付 ${task.mergeSha.slice(0, 7)}`
-                  : "等待交付"}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
     </Sheet>
   );
 }

@@ -10,6 +10,7 @@ export interface CommandResult {
   command: string;
   exitCode: number;
   output: string;
+  truncated?: true;
 }
 interface RunningCommand {
   child: ChildProcess;
@@ -97,6 +98,7 @@ export class CommandRunner {
         data: { activityId, phase: "start" },
       });
     let output = "",
+      truncated = false,
       timedOut = false,
       stopped = false;
     const child = spawn(file, args, {
@@ -131,7 +133,9 @@ export class CommandRunner {
       escalation.unref();
     };
     const onData = (chunk: string) => {
-      if (output.length < 2_000_000) output += chunk;
+      if (output.length + chunk.length > 2_000_000) truncated = true;
+      if (output.length < 2_000_000)
+        output += chunk.slice(0, 2_000_000 - output.length);
       live?.append(chunk);
     };
     child.stdout?.setEncoding("utf8").on("data", onData);
@@ -145,6 +149,7 @@ export class CommandRunner {
           command: display,
           exitCode: timedOut ? 124 : stopped ? 130 : (code ?? 1),
           output: output.trim(),
+          ...(truncated ? { truncated: true as const } : {}),
         }),
       );
     });

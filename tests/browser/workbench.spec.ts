@@ -375,7 +375,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   ).toBeVisible();
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "任务演进" })).toBeVisible();
-  await expect(page.locator(".tree-task")).toHaveCount(1);
+  await expect(page.locator(`.tree-task[data-task-id="${task.id}"]`)).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 

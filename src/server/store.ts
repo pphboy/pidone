@@ -260,6 +260,14 @@ export class Store {
   listTasks(): Task[] {
     return this.db.select().from(tasks).orderBy(desc(tasks.createdAt)).all();
   }
+  // Task snapshots retain earlier integration references after mergeSha changes.
+  // Read that metadata directly, rather than relying on the bounded UI log window.
+  taskIntegrationIds(taskId: string): string[] {
+    const rows = this.raw.prepare(
+      "SELECT json_extract(data, '$.task.mergeSha') AS id FROM events WHERE taskId = ? AND kind = 'task' AND json_type(data, '$.task.mergeSha') = 'text' GROUP BY id ORDER BY MIN(seq)",
+    ).all(taskId) as { id: string }[];
+    return rows.map(row => row.id);
+  }
   task(id: string): Task {
     const row = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
     if (!row) throw new AppError(404, "TASK_NOT_FOUND", "找不到这个 Task");

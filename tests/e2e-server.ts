@@ -8,6 +8,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import type { Execution, MessageType } from "../src/shared/contracts.js";
+import { evolutionFixture } from "./evolution-fixture.js";
 const root = await gitProject(),
   data = await tempDir(),
   config = serverConfig(root, data, 4410),
@@ -125,6 +126,49 @@ const app = await buildServer(config, store, {
   },
 });
 registerRuntimeRoutes(app, runtime);
+const evolutionContexts = new Map<string, { task: Awaited<ReturnType<typeof evolutionFixture>>["a"]; save: Awaited<ReturnType<typeof evolutionFixture>>["save"] }>();
+const evolutionTasks = new Set<string>();
+app.post("/__test/evolution/setup", async () => {
+  const previous = new Set(store.listTasks().map(task => task.id));
+  try {
+  const graph = await evolutionFixture(root, store);
+  const active = await graph.create("任务关系浏览（Git 标题保留）", graph.mergedA);
+  await graph.save(active, "c.txt", "first update");
+  const paused = await graph.create("窄屏信息整理", graph.mergedA);
+  await graph.save(paused, "d.txt", "paused update");
+  store.patchTask(paused.id, { status: "paused", pauseReason: "等待继续" });
+  const fresh = await graph.create("准备下一次更新", graph.mergedA);
+  const queued = store.insertTask(taskFixture(store, { title: "等待开始的任务", createdAt: new Date(Date.now() - 3_500_000).toISOString() }));
+  const broken = store.insertTask(taskFixture(store, { title: "历史暂不可用的任务", status: "failed", baseSha: "f".repeat(40), createdAt: new Date(Date.now() - 3_400_000).toISOString() }));
+  const plan = join(active.worktree!, "prototype-todos.md");
+  await writeFile(plan, "- [x] 追踪任务起点\n- [ ] 连接实际更新\n");
+  store.patchTask(active.id, { relatedTaskId: graph.a.id, artifacts: { tasks: [plan] }, phase: "正在连接任务更新" });
+  const session = store.createSession(active.title, active.id);
+  store.putExecution({ id: `${active.id}-worker`, taskId: active.id, sessionId: session.id, role: "worker", name: "演进界面实现", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "构建任务关系", result: null, createdAt: now(), updatedAt: now() });
+  store.event({ taskId: active.id, actorId: `${active.id}-worker`, kind: "tool", summary: "已连接实际任务更新", data: { output: "保留真实父节点关系" } });
+  evolutionContexts.set(active.id, { task: active, save: graph.save });
+  return { a: graph.a.id, b: graph.b.id, active: active.id, paused: paused.id, fresh: fresh.id, queued: queued.id, broken: broken.id, base: graph.base, a1: graph.a1, mergedA: graph.mergedA };
+  } finally {
+    for (const task of store.listTasks()) if (!previous.has(task.id)) evolutionTasks.add(task.id);
+  }
+});
+app.post<{ Params: { id: string } }>("/__test/evolution/:id/update", async request => {
+  const context = evolutionContexts.get(request.params.id);
+  if (!context) throw new Error("Unknown graph fixture");
+  const sha = await context.save(context.task, "c.txt", "next update");
+  store.patchTask(context.task.id, { status: "paused", phase: "已保留更新，等待继续" });
+  return { sha };
+});
+app.post("/__test/evolution/cleanup", async () => {
+  for (const id of evolutionTasks) {
+    store.raw.prepare("DELETE FROM executions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM messages WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  }
+  evolutionTasks.clear(); evolutionContexts.clear();
+  return { removed: true };
+});
 // Test-only event controls. Never registered by the application server.
 app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {
   const task = store.insertTask(taskFixture(store, {
