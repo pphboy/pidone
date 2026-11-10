@@ -14,6 +14,7 @@ import type {
   TextDelta,
 } from "../shared/contracts";
 import { useUI } from "./state";
+import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
     path,
@@ -130,6 +131,7 @@ export function useEvents(after: number | undefined) {
   const query = useQueryClient();
   useEffect(() => {
     if (after === undefined) return;
+    setAlertCursor(after);
     const events = new EventSource(`/api/events?after=${after}`);
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
@@ -139,6 +141,10 @@ export function useEvents(after: number | undefined) {
         event.data.phase === "update" || event.data.phase === "start";
       if (!incremental && event.kind !== "tool" && event.kind !== "error")
         void query.invalidateQueries({ queryKey: ["snapshot"] });
+      handleAlertEvent(
+        event,
+        query.getQueryData<Snapshot>(["snapshot"])?.sessions ?? [],
+      );
       if (event.sessionId && chatMessage && !event.data.logOnly) {
         if (chatMessage.role !== "user")
           useUI.getState().clearStream(event.sessionId);

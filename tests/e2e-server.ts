@@ -7,6 +7,7 @@ import { loadSettings, serverConfig } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
+import type { MessageType } from "../src/shared/contracts.js";
 const root = await gitProject(),
   data = await tempDir(),
   config = serverConfig(root, data, 4410),
@@ -208,6 +209,49 @@ app.post<{ Params: { id: string } }>(
       join(store.task(request.params.id).worktree!, "finish-command"),
       "",
     );
+    return { accepted: true };
+  },
+);
+app.post<{ Params: { id: string }; Body: { type: MessageType; content: string } }>(
+  "/__test/messages/:id",
+  async (request) =>
+    store.message(
+      request.params.id,
+      "assistant",
+      request.body.content,
+      { type: request.body.type },
+      { role: "main" },
+    ),
+);
+app.post<{ Body: { messageId: string } }>(
+  "/__test/messages/replay",
+  async (request) => {
+    const message = store
+      .sessions()
+      .flatMap((session) => store.messages(session.id))
+      .find((row) => row.id === request.body.messageId);
+    if (!message) throw new Error("Missing fixture message");
+    store.event({
+      sessionId: message.sessionId,
+      actorId: "M-fixture",
+      role: "main",
+      model: "fixture/model",
+      kind: "message",
+      summary: message.content.slice(0, 180),
+      data: { message },
+    });
+    return { accepted: true };
+  },
+);
+app.post<{ Body: { sessionId: string } }>(
+  "/__test/events/delivery",
+  async (request) => {
+    store.event({
+      sessionId: request.body.sessionId,
+      kind: "delivery",
+      summary: "受控交付事件",
+      data: { result: { summary: "fixture" } },
+    });
     return { accepted: true };
   },
 );

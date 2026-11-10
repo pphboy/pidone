@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
+import type { Message } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 import { taskFixture, tempDir } from "./helpers.js";
 
@@ -55,6 +56,9 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   const goal = { title: "Goal", goal: "Build a page", criteria: ["Works"] };
   runtime.proposal(a.id, goal);
   expect(store.listTasks()).toHaveLength(0);
+  expect(
+    store.messages(a.id).find((m) => m.proposal)?.type,
+  ).toBe("attention");
   const task = await runtime.confirm(
     a.id,
     store.session(a.id).pendingProposal!.id,
@@ -66,7 +70,10 @@ it("confirms once, delegates actual scope work and pauses all workers without co
     1,
   );
   const worker = controlled.inputs.find((i) => i.role === "worker")!;
+  const lead = controlled.inputs.find((i) => i.role === "taskLead")!;
   expect(worker.tools.map((t) => t.name)).not.toContain("finish_task");
+  expect(lead.tools.map((t) => t.name)).not.toContain("send_message");
+  expect(worker.tools.map((t) => t.name)).not.toContain("send_message");
   const read = await invoke(worker, "read_scope", { taskId: "not-this-scope" });
   expect(JSON.stringify(read)).toContain(id);
   expect(JSON.stringify(read)).not.toContain("not-this-scope");
@@ -87,6 +94,68 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   await expect(runtime.confirm(a.id, "expired-confirmation")).rejects.toThrow(
     "摘要已变化",
   );
+  await runtime.close();
+  store.close();
+});
+
+it("sends typed Main messages from the bound session and rejects invalid input", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Response"),
+    runtime = new Runtime(config, store, controlled.factory),
+    a = store.sessions()[0]!,
+    b = store.createSession("Main B");
+  await runtime.send(a.id, "hello");
+  await runtime.send(b.id, "hello B");
+  await waitFor(
+    () => controlled.inputs.filter((input) => input.role === "main").length === 2,
+  );
+  const [mainA, mainB] = controlled.inputs.filter(
+    (input) => input.role === "main",
+  );
+  await invoke(mainA!, "send_message", { content: "默认普通消息" });
+  await invoke(mainA!, "send_message", {
+    type: "attention",
+    content: "请补充必要的验收信息",
+  });
+  await expect(
+    invoke(mainA!, "send_message", { type: "urgent", content: "Unknown" }),
+  ).rejects.toThrow();
+  await expect(
+    invoke(mainA!, "send_message", { type: "attention", content: "   " }),
+  ).rejects.toThrow();
+  await invoke(mainB!, "send_message", { content: "只属于 B" });
+  expect(store.messages(a.id).map((message) => message.content)).toEqual(
+    expect.arrayContaining(["默认普通消息", "请补充必要的验收信息"]),
+  );
+  expect(
+    store.messages(a.id).find((message) => message.content === "默认普通消息")
+      ?.type,
+  ).toBe("normal");
+  expect(
+    store
+      .messages(a.id)
+      .find((message) => message.content === "请补充必要的验收信息")?.type,
+  ).toBe("attention");
+  expect(
+    store.messages(b.id).some((message) => message.content === "只属于 B"),
+  ).toBe(true);
+  expect(
+    store
+      .messages(b.id)
+      .some((message) => message.content === "请补充必要的验收信息"),
+  ).toBe(false);
+  const event = store
+    .eventList()
+    .find(
+      (row) =>
+        (row.data.message as { content?: string } | undefined)?.content ===
+        "请补充必要的验收信息",
+    );
+  expect(event?.role).toBe("main");
+  expect(event?.sessionId).toBe(a.id);
   await runtime.close();
   store.close();
 });
@@ -295,6 +364,40 @@ it("does not accept self-reports or stale evidence and retains completed deliver
       .messages(task.originMainSessionId)
       .some((m) => m.delivery?.url === "http://127.0.0.1:9999"),
   ).toBe(true);
+  const unfinished = store.insertTask(
+    taskFixture(store, { status: "running", originMainSessionId: task.originMainSessionId }),
+  );
+  await runtime.send(task.originMainSessionId, "publish the delivery");
+  const otherMain = store.createSession("Other Main");
+  await runtime.send(otherMain.id, "unrelated discussion");
+  await waitFor(
+    () =>
+      controlled.inputs.filter((input) => input.role === "main").length === 2,
+  );
+  const [deliveryMain, unrelatedMain] = controlled.inputs.filter(
+    (input) => input.role === "main",
+  );
+  await expect(
+    invoke(deliveryMain!, "publish_delivery", { taskId: unfinished.id }),
+  ).rejects.toThrow("没有该任务的已验证交付结果");
+  await expect(
+    invoke(unrelatedMain!, "publish_delivery", { taskId: task.id }),
+  ).rejects.toThrow("没有该任务的已验证交付结果");
+  await invoke(deliveryMain!, "publish_delivery", { taskId: task.id });
+  await invoke(deliveryMain!, "publish_delivery", { taskId: task.id });
+  const completions = store
+    .messages(task.originMainSessionId)
+    .filter((message) => message.type === "completion");
+  expect(completions).toHaveLength(1);
+  expect(completions[0]?.delivery?.url).toBe("http://127.0.0.1:9999");
+  expect(
+    store
+      .eventList()
+      .find(
+        (event) =>
+          (event.data.message as Message | undefined)?.id === completions[0]?.id,
+      )?.role,
+  ).toBe("main");
   await expect(runtime.resume(task.id)).rejects.toThrow("完成后的修改");
   runtime.proposal(task.originMainSessionId, {
     title: "Iteration",

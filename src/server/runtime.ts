@@ -12,7 +12,7 @@ import {
   planContent,
 } from "./engineering.js";
 import { Previews } from "./preview.js";
-import { AppError, errorText, newId, now, Store } from "./store.js";
+import { AppError, errorText, newId, now, redactText, Store } from "./store.js";
 import { loadSettings, type ServerConfig } from "./config.js";
 import { mainPrompt, leadPrompt, workerPrompt } from "./prompts.js";
 import {
@@ -45,6 +45,10 @@ export class TaskLayer {
   readonly scopes = new Map<string, Scope>();
 }
 const taskRef = z.object({ taskId: z.string().min(1) });
+const messageSendInput = z.object({
+  type: z.enum(["normal", "attention"]).default("normal"),
+  content: z.string().trim().min(1).max(50_000),
+});
 const commandInput = z.object({
   name: z.string().min(1).max(120),
   command: z.string().min(1).max(12_000),
@@ -178,7 +182,8 @@ export class Runtime {
       sessionId,
       "assistant",
       "请确认这个交付目标，确认后我会自动推进。",
-      { proposal },
+      { proposal, type: "attention" },
+      { role: "main" },
     );
     return { proposalId: proposal.id, awaitingUserConfirmation: true };
   }
@@ -250,6 +255,25 @@ export class Runtime {
   }
   private mainTools(sessionId: string) {
     return [
+      tool(
+        "send_message",
+        "向当前 Main 会话发送一条完整公开消息；需要用户关注时选择 attention，普通沟通选择 normal",
+        messageSendInput,
+        (args) => {
+          const message = this.store.message(
+            sessionId,
+            "assistant",
+            redactText(args.content),
+            { type: args.type },
+            { role: "main" },
+          );
+          return {
+            messageId: message.id,
+            sessionId: message.sessionId,
+            type: message.type,
+          };
+        },
+      ),
       tool(
         "propose_task",
         "整理候选交付目标，等待用户确认；不会直接执行",
@@ -357,16 +381,28 @@ export class Runtime {
               "NO_DELIVERY",
               "当前会话没有该任务的已验证交付结果",
             );
+          // The system delivery record must not suppress Main's completion
+          // message; only a previous assistant delivery is a duplicate.
           if (
             !this.store
               .messages(sessionId)
-              .some((m) => m.delivery && m.taskId === task.id)
+              .some(
+                (m) =>
+                  m.role === "assistant" &&
+                  m.delivery &&
+                  m.taskId === task.id,
+              )
           )
             this.store.message(
               sessionId,
               "assistant",
               `**${task.title}** 已完成。\n\n${task.result.summary}`,
-              { taskId: task.id, delivery: task.result },
+              {
+                taskId: task.id,
+                delivery: task.result,
+                type: "completion",
+              },
+              { role: "main" },
             );
           return task.result;
         },

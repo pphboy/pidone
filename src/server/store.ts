@@ -56,6 +56,9 @@ const messages = sqliteTable("messages", {
   id: text().primaryKey(),
   sessionId: text().notNull(),
   role: text({ enum: ["user", "assistant", "system"] }).notNull(),
+  type: text({ enum: ["normal", "completion", "attention"] })
+    .notNull()
+    .default("normal"),
   content: text().notNull(),
   proposal: text({ mode: "json" }).$type<Proposal>(),
   delivery: text({ mode: "json" }).$type<Delivery>(),
@@ -116,6 +119,19 @@ const checks = sqliteTable("checks", {
 export const now = () => new Date().toISOString();
 export const newId = (prefix: string) =>
   `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+// Events written before message types existed keep their stored JSON; readers
+// normalize missing types so old history behaves like ordinary messages.
+function normalizeMessageEvent(event: TaskEvent): TaskEvent {
+  const message = event.data.message;
+  if (!message || typeof message !== "object") return event;
+  const type = (message as { type?: unknown }).type;
+  if (type === "normal" || type === "completion" || type === "attention")
+    return event;
+  return {
+    ...event,
+    data: { ...event.data, message: { ...message, type: "normal" } },
+  };
+}
 type NewEvent = Partial<Omit<TaskEvent, "seq" | "createdAt">> &
   Pick<TaskEvent, "kind" | "summary">;
 
@@ -133,12 +149,19 @@ export class Store {
       CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
-      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
       CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
     `);
+    const messageColumns = this.raw
+      .prepare("PRAGMA table_info(messages)")
+      .all() as { name: string }[];
+    if (!messageColumns.some((column) => column.name === "type"))
+      this.raw.exec(
+        "ALTER TABLE messages ADD COLUMN type TEXT NOT NULL DEFAULT 'normal'",
+      );
     this.db = drizzle(this.raw);
   }
   close() {
@@ -188,14 +211,16 @@ export class Store {
         .orderBy(desc(events.seq))
         .limit(500)
         .all()
-        .reverse();
+        .reverse()
+        .map((event) => normalizeMessageEvent(event));
     return this.db
       .select()
       .from(events)
       .where(gt(events.seq, after))
       .orderBy(asc(events.seq))
       .limit(1000)
-      .all();
+      .all()
+      .map((event) => normalizeMessageEvent(event));
   }
   get lastSeq() {
     return (
@@ -322,16 +347,17 @@ export class Store {
     sessionId: string,
     role: Message["role"],
     content: string,
-    extra: Partial<Pick<Message, "proposal" | "delivery" | "taskId">> = {},
+    extra: Partial<Pick<Message, "proposal" | "delivery" | "taskId" | "type">> = {},
     activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
       hideFromLog?: boolean;
     } = {},
   ): Message {
-    this.session(sessionId);
+    const session = this.session(sessionId);
     const message: Message = {
       id: newId("msg"),
       sessionId,
       role,
+      type: "normal",
       content,
       proposal: null,
       delivery: null,
@@ -355,7 +381,11 @@ export class Store {
         taskId: message.taskId,
         kind: "message",
         summary: content.slice(0, 180),
-        data: { message, hideFromLog: activity.hideFromLog },
+        data: {
+          message,
+          hideFromLog: activity.hideFromLog,
+          sessionName: session.name,
+        },
       });
     });
     this.publish(event!);
@@ -420,6 +450,7 @@ export class Store {
       id: newId("msg"),
       sessionId: task.originMainSessionId,
       role: "system",
+      type: "normal",
       content: `${task.title} 已通过验证并启动成果。`,
       proposal: null,
       delivery: result,
@@ -427,6 +458,7 @@ export class Store {
       createdAt: now(),
     };
     const pending: TaskEvent[] = [];
+    const sessionName = this.session(task.originMainSessionId).name;
     this.db.transaction(() => {
       this.db.update(tasks).set(task).where(eq(tasks.id, id)).run();
       this.db.insert(messages).values(message).run();
@@ -444,7 +476,7 @@ export class Store {
           sessionId: message.sessionId,
           kind: "message",
           summary: message.content,
-          data: { message },
+          data: { message, sessionName },
         }),
       );
     });

@@ -11,6 +11,8 @@ export const taskStatusSchema = z.enum([
   "completed",
 ]);
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
+export const messageTypeSchema = z.enum(["normal", "completion", "attention"]);
+export type MessageType = z.infer<typeof messageTypeSchema>;
 export const goalSchema = z.object({
   title: z.string().min(1).max(120),
   goal: z.string().min(1).max(30_000),
@@ -69,6 +71,7 @@ export interface Message {
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "system";
+  type: MessageType;
   content: string;
   proposal: Proposal | null;
   delivery: Delivery | null;
@@ -107,6 +110,7 @@ export interface ActivityData {
   streamed?: boolean;
   logOnly?: boolean;
   hideFromLog?: boolean;
+  sessionName?: string;
 }
 export interface TaskEvent {
   seq: number;

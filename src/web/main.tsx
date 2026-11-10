@@ -9,6 +9,8 @@ import {
 import ReactMarkdown from "react-markdown";
 import {
   ArrowUpRight,
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   ChevronDown,
@@ -37,6 +39,14 @@ import {
   useTask,
 } from "./api";
 import { useUI } from "./state";
+import {
+  disableAlerts,
+  enableAlerts,
+  notificationLabel,
+  soundLabel,
+  useAlertState,
+} from "./alert-runtime";
+import { messageTypeLabel } from "./alerts";
 import type {
   ChatSession,
   Delivery,
@@ -136,6 +146,7 @@ function App() {
             <i />
             本地工作台
           </span>
+          <AlertControl />
           <Button
             title="任务演进"
             aria-label="任务演进"
@@ -224,6 +235,38 @@ function App() {
   );
 }
 
+function AlertControl() {
+  const alerts = useAlertState();
+  return (
+    <div className="alert-control">
+      <Button
+        aria-label={alerts.enabled ? "关闭提醒" : "开启提醒"}
+        title={
+          alerts.enabled
+            ? "关闭提醒"
+            : "开启提醒，并在浏览器允许时启用系统通知与提示音"
+        }
+        onClick={() => {
+          if (alerts.enabled) disableAlerts();
+          else void enableAlerts();
+        }}
+      >
+        {alerts.enabled ? <Bell size={17} /> : <BellOff size={17} />}
+      </Button>
+      <span className="alert-status" role="status">
+        {alerts.enabled ? (
+          <>
+            <span>{notificationLabel(alerts.notification)}</span>
+            <span>{soundLabel(alerts.sound)}</span>
+          </>
+        ) : (
+          <span>提醒已关闭</span>
+        )}
+      </span>
+    </div>
+  );
+}
+
 function TaskCard({ task }: { task: Task }) {
   const { data } = useTask(task.id),
     ui = useUI(),
@@ -306,6 +349,11 @@ function Chat({ data }: { data: Snapshot }) {
   const end = useRef<HTMLDivElement>(null),
     [error, setError] = useState(""),
     [creatingMain, setCreatingMain] = useState(false);
+  const assistantDeliveries = new Set(
+    messages
+      .filter((message) => message.role === "assistant" && message.delivery)
+      .map((message) => message.taskId),
+  );
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(
       null,
     ),
@@ -566,6 +614,10 @@ function Chat({ data }: { data: Snapshot }) {
                 message={message}
                 pending={session.pendingProposal?.id === message.proposal?.id}
                 tasks={data.tasks}
+                showDelivery={
+                  message.role === "assistant" ||
+                  !assistantDeliveries.has(message.taskId)
+                }
                 onError={setError}
               />
             ))}
@@ -676,18 +728,22 @@ function ChatMessage({
   message,
   pending,
   tasks,
+  showDelivery,
   onError,
 }: {
   message: Message;
   pending: boolean;
   tasks: Task[];
+  showDelivery: boolean;
   onError(value: string): void;
 }) {
   const query = useQueryClient(),
     [confirming, setConfirming] = useState(false),
     proposal = message.role === "assistant" ? message.proposal : null,
     task = tasks.find((t) => t.id === message.taskId),
-    delivery = task?.result ?? message.delivery;
+    delivery = showDelivery ? (task?.result ?? message.delivery) : null,
+    typeLabel =
+      message.role === "assistant" ? messageTypeLabel(message.type) : null;
   const confirm = async () => {
     setConfirming(true);
     try {
@@ -709,6 +765,18 @@ function ChatMessage({
           : message.role === "system"
             ? "工作台更新"
             : "Agent"}
+        {typeLabel && (
+          <span
+            className={cn("message-type", message.type)}
+            title={
+              message.type === "attention"
+                ? "这条消息需要你的关注或处理"
+                : "这条消息是已验证的交付成果"
+            }
+          >
+            {typeLabel}
+          </span>
+        )}
         <time>
           {new Date(message.createdAt).toLocaleTimeString("zh-CN", {
             hour: "2-digit",

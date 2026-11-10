@@ -209,6 +209,24 @@ textarea {
   background: #6ba78f;
   border-radius: 50%;
 }
+.alert-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.alert-status {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: 210px;
+  font-size: 9px;
+  line-height: 1.35;
+  color: #8c929b;
+}
+.alert-status span {
+  overflow-wrap: anywhere;
+}
 .workspace {
   max-width: 1680px;
   margin: auto;
@@ -653,6 +671,25 @@ textarea {
   font-size: 8px;
   font-weight: 400;
   color: #bcc1ca;
+}
+.message-type {
+  border: 1px solid #d8dde5;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  color: #5d6673;
+  background: #f5f7fa;
+}
+.message-type.attention {
+  border-color: #e9c9a3;
+  color: #8a5a1f;
+  background: #fff7ea;
+}
+.message-type.completion {
+  border-color: #b9d8c8;
+  color: #2f6b50;
+  background: #eef8f2;
 }
 .markdown {
   line-height: 1.8;

@@ -310,3 +310,73 @@ it("publishes live Worker text and tool output with identity, without leaking th
     store.close();
   }
 });
+
+it("keeps ordinary Main text normal and saves only complete messages", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("offline-normal", {
+    baseUrl: "http://127.0.0.1:9",
+    apiKey: "offline",
+    api: "anthropic-messages",
+    models: [
+      {
+        id: "offline",
+        name: "offline",
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 32000,
+        maxTokens: 1000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  });
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  const create: typeof createAgentSession = async (options) => {
+    const result = await createAgentSession(options);
+    vi.spyOn(result.session, "subscribe").mockImplementation((fn) => {
+      listener = fn;
+      return () => {
+        listener = undefined;
+      };
+    });
+    return result;
+  };
+  const factory = new AgentFactory(config, store, create, {
+    models,
+    provider: "offline-normal",
+    model: "offline",
+  });
+  const session = store.createSession("Main");
+  const actor = await factory.createActor({
+    role: "main",
+    taskId: null,
+    sessionId: session.id,
+    name: "Main",
+    cwd: root,
+    prompt: "Normal text stays normal",
+    tools: [],
+    readonly: true,
+  });
+  const message = {
+    role: "assistant",
+    content: [{ type: "text", text: "任务已完成。" }],
+  };
+  listener!({ type: "message_start", message } as AgentSessionEvent);
+  listener!({
+    type: "message_update",
+    message,
+    assistantMessageEvent: { type: "text_delta", delta: "任务已完成。" },
+  } as AgentSessionEvent);
+  expect(store.messages(session.id)).toEqual([]);
+  listener!({ type: "message_end", message } as AgentSessionEvent);
+  expect(store.messages(session.id)).toMatchObject([
+    { role: "assistant", type: "normal", content: "任务已完成。" },
+  ]);
+  const event = store.eventList().find((row) => row.kind === "message");
+  expect(event?.role).toBe("main");
+  actor.dispose();
+  store.close();
+});
