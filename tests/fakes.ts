@@ -1,15 +1,25 @@
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import {
+  ModelRuntime,
+  type AgentSession,
+} from "@earendil-works/pi-coding-agent";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   AgentFactory,
   type Actor,
   type ActorInput,
 } from "../src/server/agents.js";
-import type { ServerConfig } from "../src/server/config.js";
+import {
+  roleConfig,
+  loadSettings,
+  type ServerConfig,
+} from "../src/server/config.js";
+import type { ThinkingLevel } from "../src/shared/contracts.js";
 import { Store, newId, now } from "../src/server/store.js";
 export type Behavior = (
   input: ActorInput,
   text: string,
   signal: AbortSignal,
+  images: ImageContent[],
 ) => Promise<string>;
 export function controlledFactory(
   config: ServerConfig,
@@ -18,12 +28,50 @@ export function controlledFactory(
 ) {
   const factory = new AgentFactory(config, store),
     inputs: ActorInput[] = [];
+  const runs: {
+    input: ActorInput;
+    text: string;
+    images: ImageContent[];
+    thinkingLevel: ThinkingLevel;
+  }[] = [];
+  const models = ModelRuntime.create({ refreshOnCreate: false }).then(
+    (runtime) => {
+      runtime.registerProvider("fixture", {
+        baseUrl: "http://127.0.0.1:9",
+        apiKey: "offline-fixture",
+        api: "anthropic-messages",
+        models: [
+          {
+            id: "controlled",
+            name: "Controlled",
+            reasoning: true,
+            input: ["text", "image"],
+            contextWindow: 32000,
+            maxTokens: 1000,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          },
+        ],
+      });
+      return runtime;
+    },
+  );
+  factory.resolveModel = async (name) => ({
+    profile: await roleConfig(config, name),
+    defaults: {},
+    modelRuntime: await models,
+    model: (await models).getModel("fixture", "controlled")!,
+  });
   factory.createActor = async (input) => {
     inputs.push(input);
+    const { model } = await factory.resolveModel(input.profile ?? input.role);
+    let thinkingLevel: ThinkingLevel =
+      input.role === "main"
+        ? (await loadSettings(config)).roles.main.thinkingLevel
+        : "low";
     let busy = false,
       controller = new AbortController(),
       pending: Promise<string> | undefined;
-    const queued: string[] = [];
+    const queued: { text: string; images: ImageContent[] }[] = [];
     const record = {
       id: newId(
         input.role === "worker" ? "W" : input.role === "main" ? "M" : "L",
@@ -45,18 +93,29 @@ export function controlledFactory(
         get isStreaming() {
           return busy;
         },
-        isIdle: true,
+        get isIdle() {
+          return !busy;
+        },
+        model,
+        get thinkingLevel() {
+          return thinkingLevel;
+        },
+        setThinkingLevel: (level: ThinkingLevel) => {
+          thinkingLevel = level;
+        },
         setActiveToolsByName: () => {},
-        followUp: async (text: string) => {
-          queued.push(text);
+        followUp: async (text: string, images: ImageContent[] = []) => {
+          queued.push({ text, images });
           return "queued";
         },
-        steer: async (text: string) => {
-          queued.push(text);
+        steer: async (text: string, images: ImageContent[] = []) => {
+          queued.push({ text, images });
           return "queued";
         },
       } as unknown as AgentSession,
-      run: async (text) => {
+      run: async (text, _behavior, images = []) => {
+        if (input.role === "main" && !busy)
+          thinkingLevel = (await loadSettings(config)).roles.main.thinkingLevel;
         controller = new AbortController();
         busy = true;
         actor.record.status = "running";
@@ -64,13 +123,22 @@ export function controlledFactory(
         const signal = controller.signal;
         pending = (async () => {
           let result = "";
-          let next: string | undefined = text;
+          let next: { text: string; images: ImageContent[] } | undefined = {
+            text,
+            images,
+          };
           try {
             while (next !== undefined) {
               input.onTurn?.();
               signal.throwIfAborted();
               result = await Promise.race([
-                behavior(input, next, signal),
+                (runs.push({
+                  input,
+                  text: next.text,
+                  images: next.images,
+                  thinkingLevel,
+                }),
+                behavior(input, next.text, signal, next.images)),
                 new Promise<never>((_accept, reject) =>
                   signal.addEventListener(
                     "abort",
@@ -108,7 +176,7 @@ export function controlledFactory(
     store.putExecution(actor.record);
     return actor;
   };
-  return { factory, inputs };
+  return { factory, inputs, runs };
 }
 export async function invoke(
   input: ActorInput,

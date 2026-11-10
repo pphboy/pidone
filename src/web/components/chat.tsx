@@ -1,0 +1,1049 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import ReactMarkdown from "react-markdown";
+import {
+  ArrowUpRight,
+  ArrowUp,
+  ChartNoAxesColumnIncreasing,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  GripHorizontal,
+  List,
+  Maximize2,
+  Minimize2,
+  MessageSquare,
+  Paperclip,
+  Pause,
+  Plus,
+  Square,
+  X,
+} from "lucide-react";
+import { Avatar, Button, cn } from "./ui";
+import {
+  api,
+  ApiError,
+  cacheSession,
+  useMainSettings,
+  useMessages,
+} from "../api";
+import { useUI, type DraftFile } from "../state";
+import {
+  attachmentKind,
+  attachmentLimits,
+  imageMimeTypes,
+} from "../../shared/chat";
+import type {
+  Attachment,
+  AttachmentInput,
+  ChatSession,
+  Delivery,
+  MainSettings,
+  Message,
+  Snapshot,
+  Task,
+  ThinkingLevel,
+} from "../../shared/contracts";
+const short = (id: string) => id.slice(0, 10);
+const sizeLabel = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${Math.ceil(bytes / 1024)} KiB`
+      : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+const fileUrl = (file: Attachment) =>
+  `/api/sessions/${file.sessionId}/attachments/${file.id}`;
+const thinkingLabels: Record<ThinkingLevel, string> = {
+  off: "关闭",
+  minimal: "极简",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "更高",
+  max: "最高",
+};
+function ThinkingSegments({
+  settings,
+  pending,
+  unavailable,
+  onChange,
+}: {
+  settings: MainSettings | undefined;
+  pending: boolean;
+  unavailable: boolean;
+  onChange(level: ThinkingLevel): void;
+}) {
+  const rail = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = rail.current;
+    if (!element) return;
+    const revealSelection = () => {
+      const selected = element.querySelector<HTMLButtonElement>(
+        '[aria-pressed="true"]',
+      );
+      if (!selected) return;
+      const left = selected.offsetLeft,
+        right = left + selected.offsetWidth;
+      if (left < element.scrollLeft) element.scrollLeft = left;
+      else if (right > element.scrollLeft + element.clientWidth)
+        element.scrollLeft = right - element.clientWidth;
+    };
+    revealSelection();
+    const observer = new ResizeObserver(revealSelection);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [
+    settings?.effectiveThinkingLevel,
+    settings?.availableThinkingLevels.join(","),
+  ]);
+  return (
+    <div className="thinking-control">
+      <details
+        className="thinking-info"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
+        }}
+      >
+        <summary aria-label="思考强度说明" title="Thinking · 所有 Main 共用">
+          <ChartNoAxesColumnIncreasing size={14} aria-hidden="true" />
+        </summary>
+        <div className="thinking-explanation">
+          所有 Main 共用思考设置；后续新调用生效，当前回复保持原档位。
+        </div>
+      </details>
+      <div
+        ref={rail}
+        className="thinking-segments"
+        role="group"
+        aria-label="Main 思考强度"
+        aria-describedby="main-thinking-description"
+        aria-busy={pending}
+      >
+        {(settings?.availableThinkingLevels ?? []).map((level) => (
+          <button
+            key={level}
+            type="button"
+            aria-label={thinkingLabels[level]}
+            title={`${thinkingLabels[level]} (${level}) · 所有 Main 共用，后续新调用生效`}
+            aria-pressed={settings?.effectiveThinkingLevel === level}
+            disabled={
+              unavailable ||
+              pending ||
+              (settings?.availableThinkingLevels.length ?? 0) < 2
+            }
+            onClick={() => onChange(level)}
+          >
+            {thinkingLabels[level]}
+          </button>
+        ))}
+      </div>
+      <span id="main-thinking-description" className="sr-only">
+        所有 Main 共用；后续新调用生效，当前回复保持原档位。
+      </span>
+    </div>
+  );
+}
+function encodeFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+    reader.onerror = () =>
+      reject(new Error(`${file.name}：读取失败，请重新选择文件`));
+    reader.readAsDataURL(file);
+  });
+}
+function DraftPreview({
+  item,
+  onRemove,
+}: {
+  item: DraftFile;
+  onRemove(): void;
+}) {
+  const [url, setUrl] = useState<string>();
+  const image = attachmentKind(item.file.name, item.file.type) === "image";
+  useEffect(() => {
+    if (!image) return;
+    const next = URL.createObjectURL(item.file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [item.file, image]);
+  return (
+    <div className={cn("draft-file", image && "draft-image")}>
+      {image ? (
+        <img src={url} alt={item.file.name} />
+      ) : (
+        <FileText size={20} aria-hidden="true" />
+      )}
+      <div className="file-info">
+        <strong title={item.file.name}>{item.file.name}</strong>
+        <small>
+          {image ? "图片" : item.file.name.split(".").at(-1)?.toUpperCase()} ·{" "}
+          {sizeLabel(item.file.size)}
+        </small>
+      </div>
+      <Button
+        type="button"
+        aria-label={`移除附件 ${item.file.name}`}
+        title="移除附件"
+        onClick={onRemove}
+      >
+        <X size={14} />
+      </Button>
+    </div>
+  );
+}
+function Attachments({
+  files,
+  compact = false,
+}: {
+  files: Attachment[];
+  compact?: boolean;
+}) {
+  if (!files.length) return null;
+  return (
+    <div
+      className={cn("sent-attachments", compact && "compact")}
+      aria-label={compact ? "目标参考材料" : "消息附件"}
+    >
+      {files.map((file) => {
+        const image = imageMimeTypes.includes(file.mimeType);
+        return (
+          <a
+            key={file.id}
+            className={cn("sent-file", image && !compact && "sent-image")}
+            href={fileUrl(file)}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`${image ? "查看图片" : "下载附件"} ${file.name}`}
+          >
+            {image && !compact ? (
+              <img src={fileUrl(file)} alt={file.name} loading="lazy" />
+            ) : (
+              <FileText size={17} aria-hidden="true" />
+            )}
+            <span className="file-info">
+              <strong title={file.name}>{file.name}</strong>
+              <small>
+                {image ? "图片" : "文本 / 代码"} · {sizeLabel(file.size)}
+              </small>
+            </span>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Chat({ data }: { data: Snapshot }) {
+  const ui = useUI(),
+    query = useQueryClient();
+  const session = ui.sessionId
+    ? data.sessions.find((row) => row.id === ui.sessionId)
+    : data.sessions[0];
+  const history = useMessages(session?.id ?? null),
+    messages = history.data ?? [];
+  const settings = useMainSettings(session?.target === "main");
+  const input = useRef<HTMLTextAreaElement>(null),
+    fileInput = useRef<HTMLInputElement>(null),
+    messageList = useRef<HTMLDivElement>(null);
+  const composing = useRef(false),
+    inFlight = useRef(new Set<string>());
+  const [sending, setSending] = useState(new Set<string>()),
+    [creatingMain, setCreatingMain] = useState(false),
+    [draggingFiles, setDraggingFiles] = useState(false);
+  const [inputExpanded, setInputExpanded] = useState(false);
+  const [viewport, setViewport] = useState({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  });
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(
+    null,
+  );
+  const resize = useRef<{ y: number; height: number } | null>(null);
+  const sessionId = session?.id ?? "",
+    draft = ui.drafts[sessionId] ?? "",
+    files = ui.files[sessionId] ?? [];
+  const error = ui.chatErrors[sessionId] ?? "";
+  const setError = (value: string, id = sessionId) => ui.chatError(id, value);
+  useLayoutEffect(() => setInputExpanded(false), [sessionId]);
+  useLayoutEffect(() => {
+    if (input.current) {
+      input.current.style.height = "0px";
+      const maximum = Math.min(
+        inputExpanded ? 144 : 48,
+        Math.max(24, viewport.height - 200),
+      );
+      const minimum = Math.min(inputExpanded ? 96 : 24, maximum);
+      input.current.style.height = `${Math.min(maximum, Math.max(minimum, input.current.scrollHeight))}px`;
+    }
+  }, [draft, inputExpanded, sessionId, viewport.height]);
+  useLayoutEffect(() => {
+    if (messageList.current)
+      messageList.current.scrollTop = messageList.current.scrollHeight;
+  }, [messages.length, ui.streams[sessionId], ui.expanded, sessionId]);
+  useEffect(() => {
+    if (session?.pendingProposal) ui.set({ expanded: true });
+  }, [session?.pendingProposal?.id]);
+  useEffect(() => {
+    composing.current = false;
+    if (session?.target === "main")
+      void query.invalidateQueries({ queryKey: ["main-settings"] });
+  }, [sessionId]);
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    const move = (event: PointerEvent) => {
+      const maxX = Math.max(
+        0,
+        (window.innerWidth - Math.min(680, window.innerWidth - 24)) / 2 - 8,
+      );
+      if (drag.current)
+        ui.set({
+          offset: {
+            x: Math.max(
+              -maxX,
+              Math.min(maxX, drag.current.ox + event.clientX - drag.current.x),
+            ),
+            y: Math.min(
+              0,
+              Math.max(
+                -window.innerHeight + 180,
+                drag.current.oy + event.clientY - drag.current.y,
+              ),
+            ),
+          },
+        });
+      if (resize.current)
+        ui.set({
+          height: Math.max(
+            300,
+            Math.min(
+              window.innerHeight - 90,
+              resize.current.height + resize.current.y - event.clientY,
+            ),
+          ),
+        });
+    };
+    const up = () => {
+      drag.current = null;
+      resize.current = null;
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, [ui.set]);
+  const send = useMutation({
+    mutationFn: async (value: {
+      sessionId: string;
+      content: string;
+      files: DraftFile[];
+    }) => {
+      const attachments: AttachmentInput[] = await Promise.all(
+        value.files.map(async ({ file }) => ({
+          name: file.name,
+          mimeType: file.type,
+          data: await encodeFile(file),
+        })),
+      );
+      return api(`/api/sessions/${value.sessionId}/messages`, {
+        content: value.content,
+        attachments,
+      });
+    },
+    onSuccess: (_result, value) => {
+      ui.sent(
+        value.sessionId,
+        value.content,
+        value.files.map((file) => file.id),
+      );
+      setError("", value.sessionId);
+      void query.invalidateQueries({ queryKey: ["messages", value.sessionId] });
+      void query.invalidateQueries({ queryKey: ["snapshot"] });
+    },
+    onError: (error, value) => {
+      const message =
+        error instanceof ApiError && error.status < 500
+          ? error.message
+          : error.message.includes("读取失败")
+            ? error.message
+            : "发送状态未确认，请先核对会话记录，再决定是否重发。";
+      setError(message, value.sessionId);
+      void query.invalidateQueries({ queryKey: ["messages", value.sessionId] });
+    },
+    onSettled: (_result, _error, value) => {
+      inFlight.current.delete(value.sessionId);
+      setSending(new Set(inFlight.current));
+    },
+  });
+  const preference = useMutation({
+    mutationFn: (value: { level: ThinkingLevel; sessionId: string }) =>
+      api<MainSettings>("/api/main/settings", { thinkingLevel: value.level }),
+    onSuccess: (value, variables) => {
+      query.setQueryData(["main-settings"], value);
+      setError("", variables.sessionId);
+    },
+    onError: (error, value) => setError(error.message, value.sessionId),
+  });
+  if (!session) return null;
+  const task = data.tasks.find((row) => row.id === session.taskId),
+    busy = data.busySessionIds.includes(session.id);
+  const stream = ui.streams[session.id] ?? "",
+    targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
+  const addFiles = (selected: File[]) => {
+    const accepted: DraftFile[] = [],
+      errors: string[] = [];
+    const current = useUI.getState().files[session.id] ?? [];
+    let total = current.reduce((sum, item) => sum + item.file.size, 0);
+    for (const file of selected) {
+      const kind = attachmentKind(file.name, file.type);
+      let reason = !kind ? "仅支持图片、UTF-8 文本和代码文件" : "";
+      if (current.length + accepted.length >= attachmentLimits.count)
+        reason = "每条消息最多 5 个附件";
+      else if (
+        file.size >
+        (kind === "image"
+          ? attachmentLimits.imageBytes
+          : attachmentLimits.textBytes)
+      )
+        reason =
+          kind === "image" ? "图片不能超过 5 MiB" : "文本文件不能超过 1 MiB";
+      else if (total + file.size > attachmentLimits.totalBytes)
+        reason = "附件总大小不能超过 10 MiB";
+      if (reason) {
+        errors.push(`${file.name}：${reason}`);
+        continue;
+      }
+      total += file.size;
+      accepted.push({ id: crypto.randomUUID(), file });
+    }
+    if (accepted.length) {
+      ui.addFiles(session.id, accepted);
+      ui.set({ expanded: true });
+    }
+    setError(errors.join("；"));
+  };
+  const submit = () => {
+    const state = useUI.getState(),
+      content = state.drafts[session.id] ?? "",
+      pending = state.files[session.id] ?? [];
+    if (
+      creatingMain ||
+      inFlight.current.has(session.id) ||
+      (!content.trim() && !pending.length)
+    )
+      return;
+    inFlight.current.add(session.id);
+    setSending(new Set(inFlight.current));
+    ui.set({ expanded: true });
+    send.mutate({ sessionId: session.id, content, files: pending });
+  };
+  const stop = async () => {
+    try {
+      if (task) {
+        await api(`/api/tasks/${task.id}/pause`, {});
+        ui.set({ sessionId: task.originMainSessionId, expanded: true });
+      } else await api(`/api/sessions/${session.id}/stop`, {});
+      ui.clearStream(session.id);
+    } catch (error) {
+      setError((error as Error).message);
+    }
+  };
+  const makeMain = async () => {
+    setCreatingMain(true);
+    try {
+      const next = await api<ChatSession>("/api/sessions", {});
+      cacheSession(query, next);
+      ui.set({
+        sessionId: next.id,
+        expanded: true,
+        showSessions: viewport.width <= 600 ? false : ui.showSessions,
+      });
+      await query.invalidateQueries({ queryKey: ["snapshot"] });
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setCreatingMain(false);
+    }
+  };
+  const deckHeight = Math.min(ui.height, viewport.height - 90);
+  const maxX = Math.max(
+    0,
+    (viewport.width - Math.min(680, viewport.width - 24)) / 2 - 8,
+  );
+  const minY = -Math.max(
+    0,
+    viewport.height - (ui.expanded ? deckHeight : 230) - 80,
+  );
+  const mainSettings = settings.data;
+  return (
+    <section
+      className={cn(
+        "command-deck",
+        ui.expanded && "expanded",
+        draggingFiles && "dragging-files",
+      )}
+      aria-label="聊天指挥台"
+      style={{
+        transform: `translate(calc(-50% + ${Math.max(-maxX, Math.min(maxX, ui.offset.x))}px), ${Math.max(minY, ui.offset.y)}px)`,
+        height: ui.expanded ? deckHeight : undefined,
+      }}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setDraggingFiles(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setDraggingFiles(false);
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length) {
+          event.preventDefault();
+          addFiles(Array.from(event.dataTransfer.files));
+        }
+        setDraggingFiles(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && ui.showSessions) {
+          ui.set({ showSessions: false });
+          input.current?.focus();
+        }
+      }}
+    >
+      {ui.expanded && (
+        <div
+          className="deck-resize"
+          title="调整聊天窗口高度"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            resize.current = { y: event.clientY, height: ui.height };
+          }}
+        >
+          <span />
+        </div>
+      )}
+      <div className="deck-head">
+        <div className="deck-identity">
+          <Avatar seed={session.id} small />
+          <div className="deck-context">
+            <b>{targetName}</b>
+            <span title={session.name}>{session.name}</span>
+          </div>
+          {busy && (
+            <span className="deck-activity">
+              <i className="thinking-dot" />
+              回复中
+            </span>
+          )}
+        </div>
+        <div className="deck-controls">
+          <Button
+            aria-label="移动聊天窗口"
+            title="拖动聊天窗口"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              drag.current = {
+                x: event.clientX,
+                y: event.clientY,
+                ox: Math.max(-maxX, Math.min(maxX, ui.offset.x)),
+                oy: Math.max(minY, Math.min(0, ui.offset.y)),
+              };
+            }}
+          >
+            <GripHorizontal size={16} />
+          </Button>
+          <Button
+            aria-label="会话列表"
+            title="会话列表"
+            aria-expanded={ui.expanded && ui.showSessions}
+            aria-controls="chat-sessions"
+            onClick={() =>
+              ui.set({ expanded: true, showSessions: !ui.showSessions })
+            }
+          >
+            <MessageSquare size={16} />
+          </Button>
+          <Button
+            aria-label={ui.expanded ? "折叠聊天" : "展开聊天"}
+            title={ui.expanded ? "折叠聊天" : "展开聊天"}
+            onClick={() => ui.set({ expanded: !ui.expanded })}
+          >
+            {ui.expanded ? <ChevronDown size={17} /> : <ChevronUp size={17} />}
+          </Button>
+          {ui.expanded && (
+            <Button
+              aria-label="最大化聊天"
+              title="最大化聊天"
+              onClick={() =>
+                ui.set({
+                  height:
+                    ui.height > viewport.height - 150
+                      ? 420
+                      : viewport.height - 100,
+                  offset: { x: 0, y: 0 },
+                })
+              }
+            >
+              <Maximize2 size={15} />
+            </Button>
+          )}
+        </div>
+      </div>
+      {ui.expanded ? (
+        <div className={cn("chat-body", ui.showSessions && "sessions-open")}>
+          {ui.showSessions && (
+            <aside
+              id="chat-sessions"
+              className="session-list"
+              aria-label="会话列表"
+            >
+              <div className="sessions-head">
+                <span>会话</span>
+                <Button
+                  aria-label="新建 Main 会话"
+                  title="新建 Main 会话"
+                  disabled={creatingMain}
+                  onClick={() => void makeMain()}
+                >
+                  <Plus size={16} />
+                </Button>
+              </div>
+              {(["main", "task"] as const).map((target) => (
+                <div key={target}>
+                  <div className="session-group">
+                    {target === "main" ? "Main 讨论" : "Task 会话"}
+                  </div>
+                  {data.sessions
+                    .filter((row) => row.target === target)
+                    .map((row) => (
+                      <button
+                        className={cn(
+                          "session-row",
+                          row.id === session.id && "selected",
+                        )}
+                        key={row.id}
+                        data-session-id={row.id}
+                        aria-current={
+                          row.id === session.id ? "true" : undefined
+                        }
+                        title={row.name}
+                        onClick={() =>
+                          ui.set({
+                            sessionId: row.id,
+                            showSessions:
+                              viewport.width <= 600 ? false : ui.showSessions,
+                          })
+                        }
+                      >
+                        <span>{row.name}</span>
+                        {data.busySessionIds.includes(row.id) && (
+                          <i className="thinking-dot" />
+                        )}
+                      </button>
+                    ))}
+                </div>
+              ))}
+            </aside>
+          )}
+          <div ref={messageList} className="messages" aria-label="聊天消息">
+            {history.isPending ? (
+              <p className="chat-notice" role="status">
+                正在读取消息…
+              </p>
+            ) : history.error ? (
+              <p className="chat-notice" role="alert">
+                消息读取失败：{history.error.message}
+                <Button size="small" onClick={() => void history.refetch()}>
+                  重新读取
+                </Button>
+              </p>
+            ) : (
+              !messages.length && (
+                <div className="empty-chat">
+                  <Avatar seed={session.target} />
+                  <h3>{task ? "与 TaskLead 对话" : "从一个交付目标开始。"}</h3>
+                  <p>
+                    {task
+                      ? "询问进展、调整执行细节；目标变更会交给 Main。"
+                      : "描述目标，也可以添加截图、文本或代码作为参考。"}
+                  </p>
+                </div>
+              )
+            )}
+            {messages.map((message) => (
+              <ChatMessage
+                key={message.id}
+                message={message}
+                senderName={targetName}
+                pending={session.pendingProposal?.id === message.proposal?.id}
+                tasks={data.tasks}
+                onError={(value) => setError(value, message.sessionId)}
+              />
+            ))}
+            {stream && (
+              <div className="message assistant streaming">
+                <div className="message-by">{targetName}</div>
+                <div className="markdown">
+                  <ReactMarkdown
+                    components={{
+                      a: (props) => (
+                        <a {...props} target="_blank" rel="noreferrer" />
+                      ),
+                    }}
+                  >
+                    {stream}
+                  </ReactMarkdown>
+                </div>
+              </div>
+            )}
+            {busy && !stream && (
+              <div className="chat-working">
+                <i className="thinking-dot" />
+                {targetName} 正在处理…
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <button
+          className="latest-bubble"
+          onClick={() => ui.set({ expanded: true })}
+        >
+          {stream
+            ? stream.slice(-130)
+            : (messages
+                .findLast((message) => message.role !== "user")
+                ?.content.slice(0, 150) ??
+              "描述目标，或添加参考材料开始讨论。")}
+        </button>
+      )}
+      {error && (
+        <div className="chat-error" role="alert">
+          <span>{error}</span>
+          <Button aria-label="关闭错误提示" onClick={() => setError("")}>
+            <X size={14} />
+          </Button>
+        </div>
+      )}
+      <form
+        className={cn("composer", inputExpanded && "input-expanded")}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        {files.length > 0 && (
+          <div className="draft-files" aria-label="待发送附件">
+            {files.map((item) => (
+              <DraftPreview
+                key={item.id}
+                item={item}
+                onRemove={() => ui.removeFile(session.id, item.id)}
+              />
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={input}
+          id="chat-draft"
+          aria-label="输入消息"
+          aria-describedby="composer-shortcuts"
+          disabled={creatingMain}
+          placeholder={
+            task ? "向 TaskLead 询问进展或补充材料…" : "描述需求，或继续讨论…"
+          }
+          rows={1}
+          value={draft}
+          onChange={(event) => ui.draft(session.id, event.target.value)}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+          }}
+          onPaste={(event) => {
+            const selected = Array.from(event.clipboardData.items)
+              .filter((item) => item.kind === "file")
+              .map((item) => item.getAsFile())
+              .filter((file): file is File => !!file);
+            if (selected.length) {
+              event.preventDefault();
+              addFiles(selected);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !composing.current &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229
+            ) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="composer-toolbar">
+          <div className="composer-tools">
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              className="sr-only"
+              tabIndex={-1}
+              aria-label="选择附件"
+              onChange={(event) => {
+                addFiles(Array.from(event.target.files ?? []));
+                event.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              className="attach-button"
+              aria-label="选择文件"
+              title="最多 5 个附件；图片 5 MiB，文本 1 MiB，总计 10 MiB"
+              disabled={creatingMain}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Paperclip size={16} />
+            </Button>
+            {!task && (
+              <ThinkingSegments
+                settings={mainSettings}
+                pending={settings.isPending || preference.isPending}
+                unavailable={!!settings.error}
+                onChange={(level) => {
+                  if (
+                    !preference.isPending &&
+                    mainSettings?.thinkingLevel !== level
+                  )
+                    preference.mutate({ level, sessionId: session.id });
+                }}
+              />
+            )}
+          </div>
+          <div className="composer-actions">
+            <Button
+              type="button"
+              aria-label={inputExpanded ? "收起多行输入" : "展开多行输入"}
+              title={inputExpanded ? "收起多行输入" : "展开多行输入"}
+              aria-expanded={inputExpanded}
+              aria-controls="chat-draft"
+              disabled={creatingMain}
+              onClick={() => {
+                setInputExpanded((value) => !value);
+                requestAnimationFrame(() =>
+                  input.current?.focus({ preventScroll: true }),
+                );
+              }}
+            >
+              {inputExpanded ? (
+                <Minimize2 size={15} />
+              ) : (
+                <Maximize2 size={15} />
+              )}
+            </Button>
+            {((task && ["running", "pausing"].includes(task.status)) ||
+              (!task && busy)) && (
+              <Button
+                type="button"
+                aria-label={task ? "暂停任务" : "停止生成"}
+                title={task ? "暂停整个任务与 Workers" : "停止当前 Main 回复"}
+                onClick={() => void stop()}
+                disabled={task?.status === "pausing"}
+              >
+                {task ? <Pause size={16} /> : <Square size={14} />}
+              </Button>
+            )}
+            <Button
+              type="submit"
+              variant="primary"
+              aria-label="发送消息"
+              title="Enter 发送 · Shift + Enter 换行"
+              disabled={
+                creatingMain ||
+                sending.has(session.id) ||
+                (!draft.trim() && !files.length)
+              }
+            >
+              <ArrowUp size={16} />
+            </Button>
+          </div>
+        </div>
+        <span id="composer-shortcuts" className="sr-only">
+          Enter 发送，Shift + Enter 换行，Ctrl 或 Cmd + Enter
+          也可发送；输入法确认候选词时不发送。
+        </span>
+        {!task &&
+          (settings.isPending || settings.error || mainSettings?.reason) && (
+            <div className="settings-note" role="status">
+              {settings.isPending
+                ? "正在读取思考设置…"
+                : settings.error
+                  ? `思考设置读取失败：${settings.error.message}`
+                  : mainSettings?.reason}
+            </div>
+          )}
+      </form>
+      {draggingFiles && (
+        <div className="file-drop-hint" aria-hidden="true">
+          <Paperclip size={26} />
+          <strong>松开以添加参考材料</strong>
+          <span>图片、文本或代码文件</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ChatMessage({
+  message,
+  senderName,
+  pending,
+  tasks,
+  onError,
+}: {
+  message: Message;
+  senderName: string;
+  pending: boolean;
+  tasks: Task[];
+  onError(value: string): void;
+}) {
+  const query = useQueryClient(),
+    [confirming, setConfirming] = useState(false),
+    proposal = message.role === "assistant" ? message.proposal : null,
+    task = tasks.find((t) => t.id === message.taskId),
+    delivery = task?.result ?? message.delivery;
+  const confirm = async () => {
+    setConfirming(true);
+    try {
+      await api(`/api/sessions/${message.sessionId}/confirm`, {
+        proposalId: proposal!.id,
+      });
+      await query.invalidateQueries({ queryKey: ["snapshot"] });
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setConfirming(false);
+    }
+  };
+  return (
+    <div className={cn("message", message.role)}>
+      <div className="message-by">
+        {message.role === "user"
+          ? "你"
+          : message.role === "system"
+            ? "工作台更新"
+            : senderName}
+        <time>
+          {new Date(message.createdAt).toLocaleTimeString("zh-CN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </time>
+      </div>
+      <div className="markdown">
+        <ReactMarkdown
+          components={{
+            a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
+          }}
+        >
+          {message.content}
+        </ReactMarkdown>
+      </div>
+      <Attachments files={message.attachments ?? []} />
+      {proposal && (
+        <div className="goal-proposal">
+          <div className="goal-heading">
+            <span>{proposal.taskId ? "目标变更" : "交付目标"}</span>
+            <strong>{proposal.title}</strong>
+          </div>
+          <p>{proposal.goal}</p>
+          <ul>
+            {proposal.criteria.map((criterion, index) => (
+              <li key={index}>
+                <Check size={12} />
+                {criterion}
+              </li>
+            ))}
+          </ul>
+          <Attachments files={proposal.attachments ?? []} compact />
+          <div className="goal-confirm">
+            <span>{pending ? "确认后自动执行" : "摘要已处理"}</span>
+            <Button
+              variant="primary"
+              aria-label="确认目标并执行"
+              title="确认目标并执行"
+              onClick={() => void confirm()}
+              disabled={!pending || confirming}
+            >
+              <CheckCheck size={16} />
+            </Button>
+          </div>
+        </div>
+      )}
+      {message.delivery && delivery && (
+        <DeliveryView delivery={delivery} taskId={message.taskId} />
+      )}
+    </div>
+  );
+}
+function DeliveryView({
+  delivery,
+  taskId,
+}: {
+  delivery: Delivery;
+  taskId: string | null;
+}) {
+  return (
+    <div className="delivery">
+      <div>
+        <CheckCheck size={16} />
+        <strong>成果已交付</strong>
+        <span>版本 {delivery.mergeSha.slice(0, 8)}</span>
+      </div>
+      {delivery.previewStatus === "running" ? (
+        <a
+          href={delivery.url}
+          target="_blank"
+          rel="noreferrer"
+          className="open-delivery"
+        >
+          打开运行中的应用 <ArrowUpRight size={15} />
+        </a>
+      ) : (
+        <p>应用进程已停止，代码与验证记录仍保留。</p>
+      )}
+      <small>{delivery.checks.length} 项真实验证记录</small>
+      {taskId && (
+        <Button
+          title="查看 Task"
+          aria-label="查看交付 Task"
+          onClick={() => useUI.getState().set({ selectedTask: taskId })}
+        >
+          <List size={14} />
+        </Button>
+      )}
+    </div>
+  );
+}

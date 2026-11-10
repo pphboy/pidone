@@ -1,0 +1,305 @@
+import { it, expect } from "vitest";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  ModelRuntime,
+  createAgentSession,
+} from "@earendil-works/pi-coding-agent";
+import { ccProfile } from "../scripts/cc-profile.js";
+import { AgentFactory } from "../src/server/agents.js";
+import {
+  loadSettings,
+  saveMainThinkingLevel,
+  serverConfig,
+} from "../src/server/config.js";
+import { Store } from "../src/server/store.js";
+import { tempDir } from "./helpers.js";
+
+it("declares the confirmed demo model as reasoning-capable and exposes usable Main levels", async () => {
+  const root = await tempDir(),
+    config = serverConfig(root, root, 4310);
+  await loadSettings(config);
+  const path = join(root, "bashrc");
+  await writeFile(
+    path,
+    "cc_opdsf() {\n ANTHROPIC_BASE_URL='http://127.0.0.1:9'\n ANTHROPIC_AUTH_TOKEN='profile-test-key'\n ANTHROPIC_MODEL='deepseek-v4.1-flash[1m]'\n}\n",
+  );
+  const profile = await ccProfile(path),
+    store = new Store(":memory:");
+  try {
+    const model = profile.models.getModel(profile.provider, profile.model)!;
+    expect(model.api).toBe("anthropic-messages");
+    expect(model.reasoning).toBe(true);
+    expect(model.contextWindow).toBe(1_000_000);
+    const factory = new AgentFactory(
+      config,
+      store,
+      createAgentSession,
+      profile,
+    );
+    const settings = await factory.mainSettings();
+    expect(settings.effectiveThinkingLevel).toBe("low");
+    expect(settings.availableThinkingLevels).toEqual(
+      expect.arrayContaining(["low", "medium", "high"]),
+    );
+    expect(settings.reason).toBeNull();
+    expect(store.executions()).toHaveLength(0);
+    expect(profile.redact("profile-test-key")).toBe("[REDACTED]");
+  } finally {
+    store.close();
+  }
+});
+
+type Protocol =
+  | "anthropic-messages"
+  | "openai-completions"
+  | "openai-responses";
+
+it.each([
+  ["https://opencode.ai/v2/console/go", "opencode-go"],
+  ["https://opencode.ai/zen", "opencode"],
+])(
+  "uses the native session routing header for %s",
+  async (baseUrl, provider) => {
+    const root = await tempDir(),
+      path = join(root, "bashrc");
+    await writeFile(
+      path,
+      `cc_opdsf() {\n ANTHROPIC_BASE_URL='${baseUrl}'\n ANTHROPIC_AUTH_TOKEN='profile-test-key'\n ANTHROPIC_MODEL='reasoning-fixture'\n}\n`,
+    );
+    const profile = await ccProfile(path);
+    expect(profile.provider).toBe(provider);
+    const model = profile.models.getModel(profile.provider, profile.model)!;
+    let sessionHeader: string | null = null;
+    const result = await profile.models.completeSimple(
+      model,
+      {
+        messages: [
+          { role: "user", content: "Reply OK", timestamp: Date.now() },
+        ],
+      },
+      {
+        reasoning: "low",
+        sessionId: "native-conversation-id",
+        fetch: async (input, init) => {
+          sessionHeader = new Request(input, init).headers.get(
+            "x-opencode-session",
+          );
+          return new Response(response("anthropic-messages"), {
+            headers: { "Content-Type": "text/event-stream" },
+          });
+        },
+      },
+    );
+    expect(result.stopReason).toBe("stop");
+    expect(sessionHeader).toBe("native-conversation-id");
+  },
+);
+
+interface Payload {
+  thinking?: { type: string; budget_tokens?: number };
+  reasoning_effort?: string;
+  reasoning?: { effort: string };
+}
+const event = (type: string, data: unknown) =>
+  `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+function response(api: Protocol) {
+  if (api === "anthropic-messages")
+    return [
+      event("message_start", {
+        type: "message_start",
+        message: {
+          id: "msg-fixture",
+          type: "message",
+          role: "assistant",
+          model: "thinking-fixture",
+          content: [],
+          stop_reason: null,
+          usage: { input_tokens: 1, output_tokens: 0 },
+        },
+      }),
+      event("content_block_start", {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      }),
+      event("content_block_delta", {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "OK" },
+      }),
+      event("content_block_stop", { type: "content_block_stop", index: 0 }),
+      event("message_delta", {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: 1 },
+      }),
+      event("message_stop", { type: "message_stop" }),
+    ].join("");
+  if (api === "openai-completions")
+    return `data: ${JSON.stringify({ id: "chat-fixture", object: "chat.completion.chunk", model: "thinking-fixture", choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+  return (
+    event("response.output_item.added", {
+      type: "response.output_item.added",
+      output_index: 0,
+      item: {
+        id: "message-fixture",
+        type: "message",
+        role: "assistant",
+        content: [],
+      },
+    }) +
+    event("response.output_text.delta", {
+      type: "response.output_text.delta",
+      output_index: 0,
+      content_index: 0,
+      delta: "OK",
+    }) +
+    event("response.output_item.done", {
+      type: "response.output_item.done",
+      output_index: 0,
+      item: {
+        id: "message-fixture",
+        type: "message",
+        status: "completed",
+        role: "assistant",
+        content: [{ type: "output_text", text: "OK", annotations: [] }],
+      },
+    }) +
+    event("response.completed", {
+      type: "response.completed",
+      response: {
+        id: "response-fixture",
+        status: "completed",
+        model: "thinking-fixture",
+        output: [
+          {
+            id: "message-fixture",
+            type: "message",
+            status: "completed",
+            role: "assistant",
+            content: [{ type: "output_text", text: "OK", annotations: [] }],
+          },
+        ],
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+      },
+    })
+  );
+}
+
+for (const api of [
+  "anthropic-messages",
+  "openai-completions",
+  "openai-responses",
+] as const) {
+  it(`passes shared Main thinking levels through real ${api} HTTP requests`, async () => {
+    const requests: { path: string; payload: Payload }[] = [];
+    const server = createServer(async (request, reply) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      requests.push({
+        path: new URL(request.url!, "http://localhost").pathname,
+        payload: JSON.parse(Buffer.concat(chunks).toString()),
+      });
+      reply.writeHead(200, { "Content-Type": "text/event-stream" });
+      reply.end(response(api));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Expected HTTP listener");
+    const root = await tempDir(),
+      config = serverConfig(root, root, 4310),
+      store = new Store(":memory:");
+    await loadSettings(config);
+    const models = await ModelRuntime.create({ refreshOnCreate: false });
+    const provider = `thinking-${api}`;
+    models.registerProvider(provider, {
+      baseUrl: `http://127.0.0.1:${address.port}${api === "anthropic-messages" ? "" : "/v1"}`,
+      apiKey: "offline-protocol-key",
+      api,
+      models: [
+        {
+          id: "thinking-fixture",
+          name: "Thinking Fixture",
+          api,
+          reasoning: true,
+          thinkingLevelMap: { off: "none" },
+          input: ["text"],
+          contextWindow: 200_000,
+          maxTokens: 32_768,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+      ],
+    });
+    const factory = new AgentFactory(config, store, createAgentSession, {
+      models,
+      provider,
+      model: "thinking-fixture",
+    });
+    const session = store.createSession("Protocol Main");
+    const actor = await factory.createActor({
+      role: "main",
+      taskId: null,
+      sessionId: session.id,
+      name: "Main",
+      cwd: root,
+      prompt: "Reply only OK. Do not call tools.",
+      tools: [],
+      readonly: true,
+    });
+    try {
+      for (const level of ["low", "high", "off"] as const) {
+        await saveMainThinkingLevel(config, level);
+        expect(await actor.run("Reply only OK.")).toBe("OK");
+        expect(actor.sdk.thinkingLevel).toBe(level);
+      }
+      expect(requests).toHaveLength(3);
+      const [low, high, off] = requests.map((request) => request.payload);
+      const suffix =
+        api === "anthropic-messages"
+          ? "/messages"
+          : api === "openai-completions"
+            ? "/chat/completions"
+            : "/responses";
+      expect(requests.every((request) => request.path.endsWith(suffix))).toBe(
+        true,
+      );
+      if (api === "anthropic-messages") {
+        expect(low?.thinking?.type).toBe("enabled");
+        expect(high?.thinking?.type).toBe("enabled");
+        expect(low?.thinking?.budget_tokens).toBeGreaterThan(0);
+        expect(high?.thinking?.budget_tokens).toBeGreaterThan(
+          low!.thinking!.budget_tokens!,
+        );
+        expect(off?.thinking?.type).toBe("disabled");
+      } else if (api === "openai-completions") {
+        expect([
+          low?.reasoning_effort,
+          high?.reasoning_effort,
+          off?.reasoning_effort,
+        ]).toEqual(["low", "high", "none"]);
+      } else {
+        expect([
+          low?.reasoning?.effort,
+          high?.reasoning?.effort,
+          off?.reasoning?.effort,
+        ]).toEqual(["low", "high", "none"]);
+      }
+      expect(
+        store
+          .messages(session.id)
+          .filter((message) => message.role === "assistant")
+          .map((message) => message.content),
+      ).toEqual(["OK", "OK", "OK"]);
+    } finally {
+      actor.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      store.close();
+    }
+  });
+}

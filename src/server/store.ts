@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
   ChatSession,
+  Attachment,
   Check,
   Delivery,
   Execution,
@@ -22,6 +23,7 @@ const tasks = sqliteTable("tasks", {
   title: text().notNull(),
   confirmedGoal: text().notNull(),
   criteria: text({ mode: "json" }).$type<string[]>().notNull(),
+  attachmentIds: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   originMainSessionId: text().notNull(),
   relatedTaskId: text(),
   goalRevision: integer().notNull(),
@@ -61,6 +63,15 @@ const messages = sqliteTable("messages", {
   delivery: text({ mode: "json" }).$type<Delivery>(),
   taskId: text(),
   createdAt: text().notNull(),
+});
+const attachments = sqliteTable("attachments", {
+  id: text().primaryKey(),
+  messageId: text()
+    .notNull()
+    .references(() => messages.id),
+  name: text().notNull(),
+  mimeType: text().notNull(),
+  size: integer().notNull(),
 });
 const executions = sqliteTable("executions", {
   id: text().primaryKey(),
@@ -139,6 +150,14 @@ export class Store {
       CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
       CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
     `);
+    this.raw.exec(
+      "CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id), name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS attachment_message ON attachments(messageId)",
+    );
+    const columns = this.raw.pragma("table_info(tasks)") as { name: string }[];
+    if (!columns.some((column) => column.name === "attachmentIds"))
+      this.raw.exec(
+        "ALTER TABLE tasks ADD COLUMN attachmentIds TEXT NOT NULL DEFAULT '[]'",
+      );
     this.db = drizzle(this.raw);
   }
   close() {
@@ -311,18 +330,57 @@ export class Store {
   }
   messages(id: string): Message[] {
     this.session(id);
+    const files = this.sessionAttachments(id);
     return this.db
       .select()
       .from(messages)
       .where(eq(messages.sessionId, id))
       .orderBy(asc(messages.createdAt))
+      .all()
+      .map((message) => ({
+        ...message,
+        attachments: files.filter((file) => file.messageId === message.id),
+      }));
+  }
+  sessionAttachments(sessionId: string): Attachment[] {
+    return this.db
+      .select({
+        id: attachments.id,
+        messageId: attachments.messageId,
+        sessionId: messages.sessionId,
+        name: attachments.name,
+        mimeType: attachments.mimeType,
+        size: attachments.size,
+      })
+      .from(attachments)
+      .innerJoin(messages, eq(attachments.messageId, messages.id))
+      .where(eq(messages.sessionId, sessionId))
       .all();
+  }
+  attachment(id: string): Attachment {
+    const file = this.db
+      .select({
+        id: attachments.id,
+        messageId: attachments.messageId,
+        sessionId: messages.sessionId,
+        name: attachments.name,
+        mimeType: attachments.mimeType,
+        size: attachments.size,
+      })
+      .from(attachments)
+      .innerJoin(messages, eq(attachments.messageId, messages.id))
+      .where(eq(attachments.id, id))
+      .get();
+    if (!file) throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该附件");
+    return file;
   }
   message(
     sessionId: string,
     role: Message["role"],
     content: string,
-    extra: Partial<Pick<Message, "proposal" | "delivery" | "taskId">> = {},
+    extra: Partial<Pick<Message, "proposal" | "delivery" | "taskId">> & {
+      attachments?: Omit<Attachment, "messageId" | "sessionId">[];
+    } = {},
     activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
       hideFromLog?: boolean;
     } = {},
@@ -337,11 +395,24 @@ export class Store {
       delivery: null,
       taskId: null,
       ...extra,
+      attachments: [],
       createdAt: now(),
     };
+    message.attachments = (extra.attachments ?? []).map(
+      ({ id, name, mimeType, size }) => ({
+        id,
+        name,
+        mimeType,
+        size,
+        messageId: message.id,
+        sessionId,
+      }),
+    );
     let event: TaskEvent;
     this.db.transaction(() => {
       this.db.insert(messages).values(message).run();
+      for (const file of message.attachments)
+        this.db.insert(attachments).values(file).run();
       this.db
         .update(sessions)
         .set({ updatedAt: message.createdAt })
@@ -421,6 +492,7 @@ export class Store {
       sessionId: task.originMainSessionId,
       role: "system",
       content: `${task.title} 已通过验证并启动成果。`,
+      attachments: [],
       proposal: null,
       delivery: result,
       taskId: id,

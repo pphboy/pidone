@@ -1,8 +1,14 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+export interface DraftFile {
+  id: string;
+  file: File;
+}
 interface UIState {
   sessionId: string | null;
   drafts: Record<string, string>;
+  files: Record<string, DraftFile[]>;
+  chatErrors: Record<string, string>;
   expanded: boolean;
   height: number;
   offset: { x: number; y: number };
@@ -12,6 +18,10 @@ interface UIState {
   streams: Record<string, string>;
   set(patch: Partial<UIState>): void;
   draft(id: string, value: string): void;
+  addFiles(id: string, files: DraftFile[]): void;
+  removeFile(id: string, fileId: string): void;
+  sent(id: string, content: string, fileIds: string[]): void;
+  chatError(id: string, value: string): void;
   delta(id: string, value: string): void;
   clearStream(id: string): void;
 }
@@ -20,6 +30,8 @@ export const useUI = create<UIState>()(
     (set) => ({
       sessionId: null,
       drafts: {},
+      files: {},
+      chatErrors: {},
       expanded: false,
       height: 420,
       offset: { x: 0, y: 0 },
@@ -30,6 +42,35 @@ export const useUI = create<UIState>()(
       set: (patch) => set(patch),
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),
+      addFiles: (id, files) =>
+        set((state) => ({
+          files: {
+            ...state.files,
+            [id]: [...(state.files[id] ?? []), ...files],
+          },
+        })),
+      removeFile: (id, fileId) =>
+        set((state) => ({
+          files: {
+            ...state.files,
+            [id]: (state.files[id] ?? []).filter((file) => file.id !== fileId),
+          },
+        })),
+      sent: (id, content, fileIds) =>
+        set((state) => ({
+          drafts: {
+            ...state.drafts,
+            [id]: state.drafts[id] === content ? "" : (state.drafts[id] ?? ""),
+          },
+          files: {
+            ...state.files,
+            [id]: (state.files[id] ?? []).filter(
+              (file) => !fileIds.includes(file.id),
+            ),
+          },
+        })),
+      chatError: (id, value) =>
+        set((state) => ({ chatErrors: { ...state.chatErrors, [id]: value } })),
       delta: (id, value) =>
         set((state) => ({
           streams: {

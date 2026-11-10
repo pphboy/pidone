@@ -33,7 +33,7 @@ const fixture = controlledFactory(
         });
         return "Fixture delivery is visible only in the initiating conversation.";
       }
-      if (text.includes("慢速回复")) {
+      if (text.includes("慢速回复") || text.includes("fixture:chat:slow")) {
         await new Promise<void>((_resolve, reject) =>
           signal.addEventListener(
             "abort",
@@ -47,6 +47,17 @@ const fixture = controlledFactory(
       if (text.includes("后台任务事件"))
         return "Task 已暂停，原因是用户请求。可以在 Main 中讨论下一步处理。";
       if (text.includes("Runtime 已创建")) return "Task 已在后台开始。";
+      if (text.includes("fixture:chat"))
+        return (
+          "已收到。可以继续补充需求和参考材料。\n\n```ts\nconst reference = '" +
+          "readable-code-".repeat(20) +
+          "';\n```"
+        );
+      const materials = text.includes("用户提供的参考附件")
+        ? (store
+            .messages(input.sessionId)
+            .findLast((message) => message.role === "user")?.attachments ?? [])
+        : [];
       await invoke(
         input,
         "propose_task",
@@ -54,6 +65,9 @@ const fixture = controlledFactory(
           title: "工作台验收任务",
           goal: "Controlled workbench integration test",
           criteria: ["Show real task state"],
+          ...(materials.length
+            ? { attachmentIds: materials.map((file) => file.id) }
+            : {}),
         },
         signal,
       );
@@ -126,7 +140,12 @@ app.post("/__test/live/setup", async () => {
   const other = store.insertTask(
     taskFixture(store, { title: `隔离日志 ${Date.now()}`, status: "paused" }),
   );
-  store.message(store.createSession(task.title, task.id).id, "assistant", "旧执行记录，没有执行者信息", { taskId: task.id });
+  store.message(
+    store.createSession(task.title, task.id).id,
+    "assistant",
+    "旧执行记录，没有执行者信息",
+    { taskId: task.id },
+  );
   return { task, other };
 });
 app.post<{ Params: { id: string }; Body: { count: number; update?: boolean } }>(

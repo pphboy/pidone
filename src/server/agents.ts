@@ -10,19 +10,28 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import {
+  clampThinkingLevel,
+  getSupportedThinkingLevels,
+} from "@earendil-works/pi-ai/compat";
 import { z } from "zod";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
-import { roleConfig, type ServerConfig } from "./config.js";
+import { roleConfig, loadSettings, type ServerConfig } from "./config.js";
 import { AppError, newId, now, redactText, Store } from "./store.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
-import type { Execution, Role } from "../shared/contracts.js";
+import type { Execution, Role, MainSettings } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 
 export interface Actor {
   record: Execution;
   sdk: AgentSession;
-  run(text: string, behavior?: "steer" | "followUp"): Promise<string>;
+  run(
+    text: string,
+    behavior?: "steer" | "followUp",
+    images?: ImageContent[],
+  ): Promise<string>;
   abort(): Promise<void>;
   dispose(): void;
 }
@@ -91,6 +100,72 @@ export class AgentFactory {
           authPath: join(this.config.piDir, "auth.json"),
           modelsPath: join(this.config.piDir, "models.json"),
         }));
+  }
+  async resolveModel(profileName: string) {
+    const profile = await roleConfig(this.config, profileName);
+    let defaults: { defaultProvider?: string; defaultModel?: string } = {};
+    try {
+      defaults = JSON.parse(
+        await readFile(join(this.config.piDir, "settings.json"), "utf8"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const modelRuntime = await this.models();
+    const provider =
+      profile.provider ?? this.override?.provider ?? defaults.defaultProvider;
+    const modelId =
+      profile.model ?? this.override?.model ?? defaults.defaultModel;
+    const available =
+      provider && modelId ? [] : await modelRuntime.getAvailable();
+    const model =
+      provider && modelId
+        ? modelRuntime.getModel(provider, modelId)
+        : available.find(
+            (item) =>
+              (!provider || item.provider === provider) &&
+              (!modelId || item.id === modelId),
+          );
+    if (!model)
+      throw new AppError(
+        400,
+        "MODEL_NOT_FOUND",
+        provider && modelId
+          ? `Pi 没有找到已配置模型 ${provider}/${modelId}`
+          : "请先在 Pi 中配置可用模型",
+      );
+    return { profile, defaults, modelRuntime, model };
+  }
+  async mainSettings(): Promise<MainSettings> {
+    const thinkingLevel = (await loadSettings(this.config)).roles.main
+      .thinkingLevel;
+    try {
+      const { model } = await this.resolveModel("main");
+      const availableThinkingLevels = getSupportedThinkingLevels(model);
+      const effectiveThinkingLevel = clampThinkingLevel(model, thinkingLevel);
+      return {
+        thinkingLevel,
+        effectiveThinkingLevel,
+        availableThinkingLevels,
+        model: `${model.provider}/${model.id}`,
+        reason: !model.reasoning
+          ? "当前模型不支持调整思考强度"
+          : effectiveThinkingLevel !== thinkingLevel
+            ? `已保存 ${thinkingLevel}，当前模型实际使用 ${effectiveThinkingLevel}`
+            : null,
+      };
+    } catch (error) {
+      return {
+        thinkingLevel,
+        effectiveThinkingLevel: "off",
+        availableThinkingLevels: [],
+        model: null,
+        reason:
+          error instanceof AppError
+            ? error.message
+            : "无法读取模型能力，请检查服务端配置",
+      };
+    }
   }
   async createActor(input: ActorInput): Promise<Actor> {
     const profile = await roleConfig(this.config, input.profile ?? input.role);
@@ -169,21 +244,9 @@ export class AgentFactory {
           .errors.map((e) => e.error)
           .join("\n"),
       );
-    const modelRuntime = await this.models();
-    const provider =
-      profile.provider ?? this.override?.provider ?? defaults.defaultProvider;
-    const modelId =
-      profile.model ?? this.override?.model ?? defaults.defaultModel;
-    const model =
-      provider && modelId
-        ? modelRuntime.getModel(provider, modelId)
-        : undefined;
-    if (provider && modelId && !model)
-      throw new AppError(
-        400,
-        "MODEL_NOT_FOUND",
-        `Pi 没有找到已配置模型 ${provider}/${modelId}`,
-      );
+    const { modelRuntime, model } = await this.resolveModel(
+      input.profile ?? input.role,
+    );
     const uiSession = this.store.session(input.sessionId);
     const sessionDir = join(this.config.dataDir, "sessions");
     await mkdir(sessionDir, { recursive: true });
@@ -205,7 +268,10 @@ export class AgentFactory {
       agentDir: this.config.piDir,
       modelRuntime,
       model,
-      thinkingLevel: "low",
+      thinkingLevel:
+        input.role === "main"
+          ? (await loadSettings(this.config)).roles.main.thinkingLevel
+          : "low",
       sessionManager,
       settingsManager,
       resourceLoader: loader,
@@ -358,13 +424,19 @@ export class AgentFactory {
     const actor: Actor = {
       record,
       sdk: session,
-      run: async (text, behavior = "followUp") => {
+      run: async (text, behavior = "followUp", images) => {
         record.assignment = text.slice(0, 3000);
         record.status = "running";
         record.updatedAt = now();
         this.store.putExecution(record);
         try {
-          await session.prompt(text, { streamingBehavior: behavior });
+          if (input.role === "main") {
+            const level = (await loadSettings(this.config)).roles.main
+              .thinkingLevel;
+            if (session.isIdle)
+              session.setThinkingLevel(level, { persist: false });
+          }
+          await session.prompt(text, { streamingBehavior: behavior, images });
           const last = session.messages.findLast(
             (message) => message.role === "assistant",
           );

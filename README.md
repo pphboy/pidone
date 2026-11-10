@@ -20,23 +20,42 @@ pnpm start --project /absolute/path/to/your/git-project
 
 运行数据默认保存在启动目录下的 `.pidone/`，包括 SQLite、当前角色配置、模型会话和 Task 工作区。Task 状态/公开事件归 SQLite，需求和检查项归 OpenSpec 工件，原始模型上下文归 Pi SDK SessionManager。
 
-模型凭据使用本机 `~/.pi/agent/` 中已有的 Pi 配置，不复制到 Web UI 或项目源码。`.pidone/config.json` 中只配置模型标识、用户信任的 package 来源与执行上限；角色配置直接覆盖。
+模型凭据使用本机 `~/.pi/agent/` 中已有的 Pi 配置，不复制到 Web UI 或项目源码。`.pidone/config.json` 中配置模型标识、Main 思考强度、用户信任的 package 来源与执行上限；角色配置直接覆盖。
 
 角色配置例子（不包含凭据；省略 provider/model 时复用 Pi 默认配置）：
 
 ```json
 {
   "roles": {
-    "main": { "packages": [] },
+    "main": { "packages": [], "thinkingLevel": "low" },
     "taskLead": { "packages": [] },
     "worker": { "packages": [] },
-    "reviewer": { "packages": [], "prompt": "进行只读 Review，给出证据和具体问题。" }
+    "reviewer": {
+      "packages": [],
+      "prompt": "进行只读 Review，给出证据和具体问题。"
+    }
   },
   "limits": { "taskMinutes": 30, "modelTurns": 100, "commandSeconds": 180 }
 }
 ```
 
 可以为不同 Worker profile 选择不同模型/package；TaskLead 只能选择已配置的 profile。局部 package/skill 路径相对配置文件解析；安装资源在 Server 端共享，不复制到每个 Task。当前调用先结束/中止，再重新装载配置。执行上限限制一次持续运行，暂停后由 Main 与用户讨论继续。
+
+## Chat 输入与参考材料
+
+`Enter` 发送，`Shift + Enter` 换行，也支持 `Ctrl/Cmd + Enter`。中文输入法确认候选词时不会发送。通过文件按钮多选、粘贴截图或拖入文件添加材料，发送前可预览和逐项移除，也可只发送附件。
+
+首版支持 PNG、JPEG、WebP 图片和 UTF-8 文本/代码文件：每条消息最多 5 个附件，单张图片最多 5 MiB，单个文本文件最多 1 MiB，总大小最多 10 MiB。PDF、Office 和压缩包不在当前支持范围内；HTML/SVG 源文件按文本下载。图片需要目标模型支持视觉，服务端会在接受前校验。
+
+文字和待发送文件按会话保留；未发送文件只保留在当前页面，刷新后需重新选择。已接受附件的原文件在数据目录的 `attachments/` 中保存，元数据与消息归属保存在 SQLite，刷新或正常重启后仍可回看。明确拒绝时保留输入；网络中断且状态未确认时先核对会话记录，再决定是否重发。
+
+Main 在目标摘要中列出相关材料，确认后 TaskLead 和 Workers 可通过任务共享信息读取原文件。目标变更保留原材料，除非用户确认的摘要明确替换；失败的目标更新保留原引用。
+
+Main 输入区的“思考强度”由所有 Main 共用，保存在 `roles.main.thinkingLevel`，刷新或正常重启后继续有效。选项来自当前模型的能力；低于或不支持保存值时显示实际有效值与原因。修改对各 Main 后续从空闲开始的新调用生效，当前回复及其已排队续接使用原档位，TaskLead 和 Worker 不受影响。界面通过 Main 设置接口读写当前值，模型凭据仍留在 Server。
+
+Chat 使用紧凑输入区，Main 的有效 Thinking 档位常驻为分段按钮，单击或通过键盘选择即可保存。左侧图标可查看共享范围和生效说明；保存中暂时禁用，失败保留此前确认的选中值。Task 对话保留自己的任务操作。
+
+发送按钮旁的多行展开/收起按钮可增加编辑空间：紧凑时最多自然增长至两行，展开后至少显示四行。切换保留文字、换行和附件，并将焦点交回输入框；该按钮独立于聊天窗口整体折叠，不会发送消息。展开只保留在当前编辑视图，切换会话或刷新回到紧凑模式，各会话草稿仍按原规则保留。
 
 ## 验证项目与真实接口测试
 
@@ -49,6 +68,10 @@ pnpm test:live
 ```
 
 `demo:prepare` 只创建空的独立 Git/OpenSpec 环境，应用功能必须由真实 Agent 写出。`serve-cc.ts` 是本次验证的可选启动器，读取用户指定的 `~/.bashrc` 中 `cc_opdsf` 字面量配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。正常 `pnpm start` 使用 Pi 自己的服务端配置。
+
+该示例接入的是用户已确认支持 Thinking 的模型，启动器会正确声明其思考能力，Main 的 low / medium / high 等有效档位可直接选择。协议由 Pi Provider/model 定义选择：Anthropic Messages 使用 SDK 的 `thinking` 参数映射，OpenAI Chat Completions 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`；应用复用同一份 Main 思考设置。支持的档位和关闭方式仍以对应模型定义为准。
+
+OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服务要求的会话路由头；不会把凭据或路由设置写入浏览器。
 
 TaskLead 自主组织工作；Workers 共用 Task Scope 的公开结果，各自的完整模型上下文不互相复制。每个 Task 使用独立 Worktree，写代码委派串行化。目标变更先暂停旧执行，再更新同一 change 工件；更新失败保持暂停。Main 会话的停止只影响该回复，Task 会话中的暂停覆盖负责人、Workers 和工具。
 
