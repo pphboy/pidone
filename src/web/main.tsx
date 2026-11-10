@@ -6,31 +6,19 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
-  Bell,
-  BellOff,
   Check,
   CheckCheck,
   ChevronDown,
   Copy,
-  GitBranch,
-  List,
   MessageSquare,
   Pause,
   Plus,
-  Search,
   Terminal,
   X,
 } from "lucide-react";
 import { Avatar, Button, Sheet, cn } from "./components/ui";
 import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
 import { useUI } from "./state";
-import {
-  disableAlerts,
-  enableAlerts,
-  notificationLabel,
-  soundLabel,
-  useAlertState,
-} from "./alert-runtime";
 import {
   outputPreview,
   resolveLogIdentity,
@@ -48,9 +36,11 @@ import type {
   TaskView,
   ThinkingLevel,
 } from "../shared/contracts";
-import { Chat } from "./components/chat";
+import { Chat, ChatSidebar } from "./components/chat";
+import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { Evolution } from "./components/evolution";
 import "./styles.css";
+import "./workspace.css";
 
 const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
@@ -157,6 +147,14 @@ function App() {
   const snapshot = useSnapshot(),
     [search, setSearch] = useState(""),
     ui = useUI();
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const resize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const sidebarLimit = Math.max(320, Math.min(520, viewportWidth - 600));
+  const sidebarWidth = ui.expanded ? Math.min(ui.sidebarWidth, sidebarLimit) : 44;
   const cursor = useRef<number | undefined>(undefined);
   const restoredSelection = useRef(false);
   if (snapshot.data && cursor.current === undefined)
@@ -190,72 +188,14 @@ function App() {
     `${t.title} ${t.id}`.toLowerCase().includes(search.toLowerCase()),
   );
   return (
-    <>
-      <header className="header">
-        <div className="header-left">
-          <div className="brand">
-            <span className="brand-logo">P</span>PiDone
-          </div>
-          <span className="header-divider" />
-          <strong>Tasks</strong>
-          <span className="project-label">{data.project}</span>
-        </div>
-        <label className="search">
-          <Search size={14} />
-          <input
-            aria-label="搜索任务"
-            placeholder="搜索任务…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <kbd>⌘ K</kbd>
-        </label>
-        <div className="header-right">
-          <span className="local-status">
-            <i />
-            本地工作台
-          </span>
-          <AlertControl />
-          <Button
-            title="任务演进"
-            aria-label="任务演进"
-            onClick={() => ui.set({ tree: true })}
-          >
-            <GitBranch size={17} />
-          </Button>
-        </div>
-      </header>
-      <main className="workspace">
-        <div className="title-row">
-          <div>
-            <div className="eyebrow">
-              <span />
-              TASK WORKSPACE
-            </div>
-            <h1>让任务向前推进。</h1>
-            <p>与 Main 讨论目标，确认后由任务团队自主交付。</p>
-          </div>
-          <div className="counts">
-            <span>
-              <b>{data.tasks.length}</b> 全部
-            </span>
-            <span>
-              <b>{data.tasks.filter((t) => t.status === "running").length}</b>{" "}
-              执行中
-            </span>
-            <span>
-              <b>{data.tasks.filter((t) => t.status === "completed").length}</b>{" "}
-              已完成
-            </span>
-          </div>
-        </div>
-        <div className="board-toolbar">
-          <span>
-            <List size={14} />
-            任务看板 <small>{data.tasks.length}</small>
-          </span>
-          <span className="muted">进展来自实际执行记录</span>
-        </div>
+    <div className={cn("workbench", ui.chatPlacement === "left" && "chat-docked", ui.chatPlacement === "left" && !ui.expanded && "chat-collapsed")}
+      style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
+      <WorkspaceHeader project={data.project} />
+      <Chat data={data} />
+      <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} />
+      <main className="task-area">
+        <TaskToolbar tasks={data.tasks} search={search} onSearch={setSearch} />
+        <div className="workspace">
         <div className="board">
           {(["queued", "active", "completed"] as const).map((column, index) => {
             const tasks = filtered.filter((t) =>
@@ -296,42 +236,10 @@ function App() {
             );
           })}
         </div>
+        </div>
       </main>
-      <Chat data={data} />
       <TaskDetails />
       <Evolution data={data} />
-    </>
-  );
-}
-
-function AlertControl() {
-  const alerts = useAlertState();
-  return (
-    <div className="alert-control">
-      <Button
-        aria-label={alerts.enabled ? "关闭提醒" : "开启提醒"}
-        title={
-          alerts.enabled
-            ? "关闭提醒"
-            : "开启提醒，并在浏览器允许时启用系统通知与提示音"
-        }
-        onClick={() => {
-          if (alerts.enabled) disableAlerts();
-          else void enableAlerts();
-        }}
-      >
-        {alerts.enabled ? <Bell size={17} /> : <BellOff size={17} />}
-      </Button>
-      <span className="alert-status" role="status">
-        {alerts.enabled ? (
-          <>
-            <span>{notificationLabel(alerts.notification)}</span>
-            <span>{soundLabel(alerts.sound)}</span>
-          </>
-        ) : (
-          <span>提醒已关闭</span>
-        )}
-      </span>
     </div>
   );
 }
@@ -379,11 +287,9 @@ function TaskCard({ task }: { task: Task }) {
         <span className={cn("badge", task.status)}>
           {statusText[task.status]}
         </span>
+        <span className="card-phase" title={task.phase}>{task.phase}</span>
       </div>
-      <div className="card-activity">
-        <Terminal size={12} />
-        <span>{task.phase}</span>
-      </div>
+      <div className="card-log-line"><CardLog entry={preview} /></div>
       <div className="card-bottom">
         <div className="avatar-stack">
           {workers.slice(0, 3).map((w) => (
@@ -396,16 +302,11 @@ function TaskCard({ task }: { task: Task }) {
           )}
           {!workers.length && <span className="muted tiny">等待团队就绪</span>}
         </div>
-        <CardLog entry={preview} />
-        <span className="todo-count">
-          {todos.length ? `${done} / ${todos.length}` : "计划整理中"}
-        </span>
-      </div>
-      {!!todos.length && (
-        <div className="progress-track">
-          <span style={{ width: `${(done / todos.length) * 100}%` }} />
+        <div className="card-progress">
+          {!!todos.length && <div className="progress-track"><span style={{ width: `${(done / todos.length) * 100}%` }} /></div>}
+          <span className="todo-count">{todos.length ? `${done} / ${todos.length}` : "计划整理中"}</span>
         </div>
-      )}
+      </div>
     </article>
   );
 }
