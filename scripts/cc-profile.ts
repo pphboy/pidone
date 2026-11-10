@@ -51,7 +51,7 @@ export async function ccProfile(path = join(homedir(), ".bashrc")) {
         name: model,
         api: "anthropic-messages",
         reasoning: true,
-        input: ["text"],
+        input: ["text", "image"],
         contextWindow: configuredModel.endsWith("[1m]") ? 1_000_000 : 200_000,
         maxTokens: 16_384,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

@@ -82,7 +82,9 @@ pnpm test:live
 
 `demo:prepare` 只创建空的独立 Git/OpenSpec 环境，应用功能必须由真实 Agent 写出。`serve-cc.ts` 是本次验证的可选启动器，读取用户指定的 `~/.bashrc` 中 `cc_opdsf` 字面量配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。正常 `pnpm start` 使用 Pi 自己的服务端配置。
 
-该示例接入的是用户已确认支持 Thinking 的模型，启动器会正确声明其思考能力，Main 的 low / medium / high 等有效档位可直接选择。协议由 Pi Provider/model 定义选择：Anthropic Messages 使用 SDK 的 `thinking` 参数映射，OpenAI Chat Completions 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`；应用复用同一份 Main 思考设置。支持的档位和关闭方式仍以对应模型定义为准。
+该示例接入的是用户已确认支持 Thinking 和图片输入的模型，启动器声明 `reasoning: true` 和 `input: ["text", "image"]`，Main 的 low / medium / high 等有效档位可直接选择，Main / Task Chat 可向该模型发送图片。图片继续遵循上文的格式和大小限制。能力声明修改后，需正常关闭并重新运行 `pnpm exec tsx scripts/serve-cc.ts` 才会生效，原有会话和附件保留；正常 `pnpm start` 仍使用 Pi 配置中的实际模型能力，纯文本模型继续拒绝图片。
+
+协议由 Pi Provider/model 定义选择：Anthropic Messages 使用 SDK 的 `thinking` 参数映射，OpenAI Chat Completions 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`；应用复用同一份 Main 思考设置。支持的档位和关闭方式仍以对应模型定义为准。
 
 OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服务要求的会话路由头；不会把凭据或路由设置写入浏览器。
 

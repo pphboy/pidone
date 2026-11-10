@@ -14,9 +14,10 @@ import {
   saveMainThinkingLevel,
 } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
+import { Runtime } from "../src/server/runtime.js";
 import { tempDir, testConfig as serverConfig } from "./helpers.js";
 
-it("declares the confirmed demo model as reasoning-capable and exposes usable Main levels", async () => {
+it("declares the confirmed demo model as image- and reasoning-capable and exposes usable Main levels", async () => {
   const root = await tempDir(),
     config = serverConfig(root, root, 4310);
   await loadSettings(config);
@@ -30,6 +31,7 @@ it("declares the confirmed demo model as reasoning-capable and exposes usable Ma
   try {
     const model = profile.models.getModel(profile.provider, profile.model)!;
     expect(model.api).toBe("anthropic-messages");
+    expect(model.input).toEqual(["text", "image"]);
     expect(model.reasoning).toBe(true);
     expect(model.contextWindow).toBe(1_000_000);
     const factory = new AgentFactory(
@@ -96,6 +98,79 @@ it.each([
     expect(sessionHeader).toBe("native-conversation-id");
   },
 );
+
+it("sends accepted chat images through the configured profile and real SDK HTTP request", async () => {
+  const requests: {
+    path: string;
+    messages: { role: string; content: unknown[] }[];
+  }[] = [];
+  const server = createServer(async (request, reply) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const payload = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push({
+      path: new URL(request.url!, "http://localhost").pathname,
+      messages: payload.messages,
+    });
+    reply.writeHead(200, { "Content-Type": "text/event-stream" });
+    reply.end(response("anthropic-messages"));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const root = await tempDir(),
+    config = serverConfig(root, root, 4310),
+    store = new Store(":memory:");
+  let runtime: Runtime | undefined;
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Expected HTTP listener");
+    await loadSettings(config);
+    const path = join(root, "bashrc");
+    await writeFile(
+      path,
+      `cc_opdsf() {\n ANTHROPIC_BASE_URL='http://127.0.0.1:${address.port}'\n ANTHROPIC_AUTH_TOKEN='profile-test-key'\n ANTHROPIC_MODEL='image-fixture'\n}\n`,
+    );
+    const profile = await ccProfile(path);
+    runtime = new Runtime(
+      config,
+      store,
+      new AgentFactory(config, store, createAgentSession, profile),
+    );
+    const session = store.sessions()[0]!,
+      other = store.createSession("Other Main");
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const accepted = await runtime.send(session.id, "Inspect this image.", [
+      { name: "reference.png", mimeType: "image/png", data: png },
+    ]);
+    expect(accepted).toMatchObject({ accepted: true });
+    await expect
+      .poll(
+        () => store.messages(session.id).filter((row) => row.role === "assistant"),
+        { timeout: 10_000 },
+      )
+      .toMatchObject([{ sessionId: session.id, content: "OK" }]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.path).toMatch(/\/messages$/);
+    expect(requests[0]?.messages).toContainEqual({
+      role: "user",
+      content: expect.arrayContaining([
+        { type: "text", text: expect.stringContaining("Inspect this image.") },
+        expect.objectContaining({
+          type: "image",
+          source: { type: "base64", media_type: "image/png", data: png },
+        }),
+      ]),
+    });
+    expect(store.messages(other.id)).toEqual([]);
+  } finally {
+    await runtime?.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
+  }
+});
 
 interface Payload {
   thinking?: { type: string; budget_tokens?: number };
