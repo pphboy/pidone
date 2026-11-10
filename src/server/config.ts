@@ -1,7 +1,12 @@
 import { z } from "zod";
-import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { readFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
+import { resolve, join, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import {
+  thinkingLevelSchema,
+  type ThinkingLevel,
+} from "../shared/contracts.js";
 
 const roleConfigSchema = z.object({
   provider: z.string().optional(),
@@ -25,7 +30,9 @@ const roleConfigSchema = z.object({
 const schema = z.object({
   roles: z
     .object({
-      main: roleConfigSchema,
+      main: roleConfigSchema.extend({
+        thinkingLevel: thinkingLevelSchema.default("low"),
+      }),
       taskLead: roleConfigSchema,
       worker: roleConfigSchema,
     })
@@ -85,4 +92,32 @@ export async function roleConfig(config: ServerConfig, role: string) {
   const profile = (await loadSettings(config)).roles[role];
   if (!profile) throw new Error(`没有配置角色 profile：${role}`);
   return profile;
+}
+
+export async function saveMainThinkingLevel(
+  config: ServerConfig,
+  level: ThinkingLevel,
+) {
+  const current = JSON.parse(await readFile(config.settingsFile, "utf8"));
+  const next = {
+    ...current,
+    roles: {
+      ...current.roles,
+      main: { ...current.roles.main, thinkingLevel: level },
+    },
+  };
+  schema.parse(next);
+  const temporary = join(
+    dirname(config.settingsFile),
+    `.settings-${randomUUID()}.tmp`,
+  );
+  try {
+    await writeFile(temporary, JSON.stringify(next, null, 2) + "\n", {
+      flag: "wx",
+      mode: 0o600,
+    });
+    await rename(temporary, config.settingsFile);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
+  }
 }

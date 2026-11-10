@@ -1,5 +1,43 @@
 import { z } from "zod";
 
+import { attachmentLimits } from "./chat.js";
+export { attachmentLimits, attachmentKind, imageMimeTypes } from "./chat.js";
+export const attachmentInputSchema = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine((name) => !/[\u0000-\u001f]/.test(name), "文件名包含无效字符"),
+  mimeType: z.string().max(128).default(""),
+  data: z.string().max(Math.ceil(attachmentLimits.imageBytes / 3) * 4),
+});
+export type AttachmentInput = z.infer<typeof attachmentInputSchema>;
+export interface Attachment {
+  id: string;
+  messageId: string;
+  sessionId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+}
+export const thinkingLevelSchema = z.enum([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+export type ThinkingLevel = z.infer<typeof thinkingLevelSchema>;
+export interface MainSettings {
+  thinkingLevel: ThinkingLevel;
+  effectiveThinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
+  model: string | null;
+  reason: string | null;
+}
+
 export const roleSchema = z.enum(["main", "taskLead", "worker"]);
 export type Role = z.infer<typeof roleSchema>;
 export const taskStatusSchema = z.enum([
@@ -18,12 +56,17 @@ export const goalSchema = z.object({
   goal: z.string().min(1).max(30_000),
   criteria: z.array(z.string().min(1).max(1000)).min(1).max(30),
   relatedTaskId: z.string().optional(),
+  attachmentIds: z
+    .array(z.string().regex(/^A-[a-f0-9]+$/))
+    .max(50)
+    .optional(),
 });
 export type Goal = z.infer<typeof goalSchema>;
 export interface Proposal extends Goal {
   id: string;
   taskId?: string;
   baseRevision?: number;
+  attachments?: Attachment[];
 }
 export interface Delivery {
   summary: string;
@@ -39,6 +82,7 @@ export interface Task {
   title: string;
   confirmedGoal: string;
   criteria: string[];
+  attachmentIds: string[];
   originMainSessionId: string;
   relatedTaskId: string | null;
   goalRevision: number;
@@ -73,6 +117,7 @@ export interface Message {
   role: "user" | "assistant" | "system";
   type: MessageType;
   content: string;
+  attachments: Attachment[];
   proposal: Proposal | null;
   delivery: Delivery | null;
   taskId: string | null;
@@ -159,9 +204,18 @@ export interface TextDelta {
   actorId: string;
   text: string;
 }
-export const messageInput = z.object({
-  content: z.string().trim().min(1).max(50_000),
-});
+export const messageInput = z
+  .object({
+    content: z.string().trim().max(50_000).default(""),
+    attachments: z
+      .array(attachmentInputSchema)
+      .max(attachmentLimits.count, "每条消息最多添加 5 个附件")
+      .default([]),
+  })
+  .refine(
+    (value) => value.content.length > 0 || value.attachments.length > 0,
+    "请输入文字或添加附件",
+  );
 export const createSessionInput = z.object({
   name: z.string().max(100).optional(),
   taskId: z.string().optional(),

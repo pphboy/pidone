@@ -50,27 +50,30 @@ export async function buildServer(
   });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof ZodError)
-      return reply
-        .code(400)
-        .send({
-          code: "INVALID_INPUT",
-          message: "请求格式不正确",
-          details: error.issues.map((i) => ({
-            path: i.path,
-            message: i.message,
-          })),
-        });
+      return reply.code(400).send({
+        code: "INVALID_INPUT",
+        message: error.issues[0]?.message ?? "请求格式不正确",
+        details: error.issues.map((i) => ({
+          path: i.path,
+          message: i.message,
+        })),
+      });
     if (error instanceof AppError)
       return reply
         .code(error.status)
         .send({ code: error.code, message: error.message });
+    if ((error as { statusCode?: number }).statusCode === 413)
+      return reply
+        .code(413)
+        .send({
+          code: "REQUEST_TOO_LARGE",
+          message: "消息或附件超过请求大小限制",
+        });
     request.log.error({ err: error }, "request failed");
-    return reply
-      .code(500)
-      .send({
-        code: "INTERNAL_ERROR",
-        message: "操作未完成，请查看服务端诊断",
-      });
+    return reply.code(500).send({
+      code: "INTERNAL_ERROR",
+      message: "操作未完成，请查看服务端诊断",
+    });
   });
   app.get("/api/health", async () => ({
     ok: true,

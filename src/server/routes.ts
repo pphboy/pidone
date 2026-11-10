@@ -6,10 +6,14 @@ import {
   confirmInput,
   createSessionInput,
   messageInput,
+  attachmentLimits,
+  imageMimeTypes,
+  thinkingLevelSchema,
 } from "../shared/contracts.js";
 import { AppError, errorText } from "./store.js";
 import { existingWithin } from "./engineering.js";
 import type { Runtime } from "./runtime.js";
+import { attachmentPath } from "./attachments.js";
 
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
@@ -28,11 +32,49 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/sessions/:id/messages", async (request) =>
     store.messages(idParams.parse(request.params).id),
   );
-  app.post("/api/sessions/:id/messages", async (request, reply) => {
-    const { id } = idParams.parse(request.params),
-      { content } = messageInput.parse(request.body);
-    await runtime.send(id, content);
-    return reply.code(202).send({ accepted: true });
+  app.post(
+    "/api/sessions/:id/messages",
+    { bodyLimit: attachmentLimits.requestBytes },
+    async (request, reply) => {
+      const { id } = idParams.parse(request.params),
+        { content, attachments } = messageInput.parse(request.body);
+      const result = await runtime.send(id, content, attachments);
+      return reply.code(202).send({ accepted: true, ...result });
+    },
+  );
+  app.get(
+    "/api/sessions/:id/attachments/:attachmentId",
+    async (request, reply) => {
+      const { id, attachmentId } = z
+        .object({
+          id: idParams.shape.id,
+          attachmentId: z.string().regex(/^A-[a-f0-9]+$/),
+        })
+        .parse(request.params);
+      store.session(id);
+      const file = store.attachment(attachmentId);
+      if (file.sessionId !== id)
+        throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该会话的附件");
+      const bytes = await readFile(
+        attachmentPath(runtime.config.dataDir, file.id),
+      );
+      return reply
+        .header("X-Content-Type-Options", "nosniff")
+        .header(
+          "Content-Disposition",
+          `${imageMimeTypes.includes(file.mimeType) ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name).replaceAll("'", "%27")}`,
+        )
+        .type(file.mimeType)
+        .send(bytes);
+    },
+  );
+  app.get("/api/main/settings", () => runtime.factory.mainSettings());
+  app.post("/api/main/settings", async (request) => {
+    const { thinkingLevel } = z
+      .object({ thinkingLevel: thinkingLevelSchema })
+      .strict()
+      .parse(request.body);
+    return runtime.setMainThinkingLevel(thinkingLevel);
   });
   app.post("/api/sessions/:id/confirm", async (request, reply) => {
     const { id } = idParams.parse(request.params),

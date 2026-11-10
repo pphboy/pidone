@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { rename } from "node:fs/promises";
 import { z } from "zod";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor } from "./agents.js";
 import { AgentFactory, tool } from "./agents.js";
 import {
@@ -13,10 +14,25 @@ import {
 } from "./engineering.js";
 import { Previews } from "./preview.js";
 import { AppError, errorText, newId, now, redactText, Store } from "./store.js";
-import { loadSettings, type ServerConfig } from "./config.js";
+import {
+  loadSettings,
+  saveMainThinkingLevel,
+  type ServerConfig,
+} from "./config.js";
+import {
+  prepareAttachments,
+  saveAttachmentFiles,
+  removeAttachmentFiles,
+  materialReferences,
+  materialPrompt,
+  attachmentPrompt,
+} from "./attachments.js";
 import { mainPrompt, leadPrompt, workerPrompt } from "./prompts.js";
 import {
   goalSchema,
+  imageMimeTypes,
+  type AttachmentInput,
+  type ThinkingLevel,
   type BrowserStep,
   type Goal,
   type Proposal,
@@ -146,6 +162,10 @@ export class Runtime {
     const task = this.store.task(taskId);
     return {
       task,
+      attachments: materialReferences(
+        this.config.dataDir,
+        task.attachmentIds.map((id) => this.store.attachment(id)),
+      ),
       results: this.store
         .executions(taskId)
         .filter((e) => e.role === "worker" && e.result)
@@ -176,7 +196,14 @@ export class Runtime {
         "已交付的修改应创建关联的新 Task",
       );
     if (goal.relatedTaskId) this.store.task(goal.relatedTaskId);
-    const proposal: Proposal = { ...goal, ...change, id: newId("P") };
+    const materials = this.goalMaterials(sessionId, goal, change?.taskId);
+    const proposal: Proposal = {
+      ...goal,
+      ...change,
+      id: newId("P"),
+      attachmentIds: materials.map((file) => file.id),
+      attachments: materials,
+    };
     this.store.patchSession(sessionId, { pendingProposal: proposal });
     this.store.message(
       sessionId,
@@ -187,6 +214,28 @@ export class Runtime {
     );
     return { proposalId: proposal.id, awaitingUserConfirmation: true };
   }
+  private goalMaterials(sessionId: string, goal: Goal, taskId?: string) {
+    const task = taskId ? this.store.task(taskId) : undefined;
+    const related = goal.relatedTaskId
+      ? this.store.task(goal.relatedTaskId)
+      : undefined;
+    const allowed = new Set([
+      ...this.store.sessionAttachments(sessionId).map((file) => file.id),
+      ...(task?.attachmentIds ?? []),
+      ...(related?.attachmentIds ?? []),
+    ]);
+    return [...new Set(goal.attachmentIds ?? task?.attachmentIds ?? [])].map(
+      (id) => {
+        if (!allowed.has(id))
+          throw new AppError(
+            400,
+            "INVALID_MATERIAL",
+            "目标包含不存在或未关联的附件",
+          );
+        return this.store.attachment(id);
+      },
+    );
+  }
   async confirm(sessionId: string, proposalId: string) {
     const session = this.store.session(sessionId),
       proposal = session.pendingProposal;
@@ -196,6 +245,7 @@ export class Runtime {
         "PROPOSAL_CHANGED",
         "当前目标摘要已变化，请刷新后确认",
       );
+    this.goalMaterials(sessionId, proposal, proposal.taskId);
     this.store.message(sessionId, "user", "确认目标并执行", { proposal });
     this.store.patchSession(sessionId, { pendingProposal: null });
     if (proposal.taskId && proposal.baseRevision) {
@@ -219,6 +269,7 @@ export class Runtime {
       title: proposal.title,
       confirmedGoal: proposal.goal,
       criteria: proposal.criteria,
+      attachmentIds: proposal.attachmentIds ?? [],
       originMainSessionId: sessionId,
       relatedTaskId: proposal.relatedTaskId ?? null,
       goalRevision: 1,
@@ -430,44 +481,107 @@ export class Runtime {
     }
     return promise;
   }
-  async send(sessionId: string, content: string) {
+  async send(
+    sessionId: string,
+    content: string,
+    inputs: AttachmentInput[] = [],
+  ) {
     const session = this.store.session(sessionId);
+    if (session.taskId && this.store.task(session.taskId).status === "pausing")
+      throw new AppError(
+        409,
+        "TASK_PAUSING",
+        "任务正在暂停，请稍后发送；草稿会保留",
+      );
     if (
       session.target === "main" &&
+      !inputs.length &&
       session.pendingProposal &&
       /^(确认|确认并执行|确认目标并执行|开始执行|就按这个做)[。！!\s]*$/.test(
         content.trim(),
       )
     )
       return this.confirm(sessionId, session.pendingProposal.id);
-    this.store.message(sessionId, "user", content, { taskId: session.taskId });
+    const files = await prepareAttachments(inputs);
+    if (files.some((file) => imageMimeTypes.includes(file.mimeType))) {
+      const existing =
+        session.target === "main"
+          ? this.mainLayer.agents.get(sessionId)
+          : this.taskLayer.scopes.get(session.taskId!)?.lead;
+      const actor = existing ? await existing : undefined;
+      const model =
+        actor?.sdk.model ??
+        (
+          await this.factory.resolveModel(
+            session.target === "main" ? "main" : "taskLead",
+          )
+        ).model;
+      if (!model.input.includes("image"))
+        throw new AppError(
+          400,
+          "IMAGES_UNSUPPORTED",
+          "当前会话模型不支持图片，请移除图片或配置支持视觉的模型",
+        );
+    }
+    await saveAttachmentFiles(this.config.dataDir, files);
+    let message;
+    try {
+      message = this.store.message(sessionId, "user", content, {
+        taskId: session.taskId,
+        attachments: files,
+      });
+    } catch (error) {
+      await removeAttachmentFiles(this.config.dataDir, files);
+      throw error;
+    }
+    const text = materialPrompt(
+      this.config.dataDir,
+      content,
+      message.attachments,
+    );
+    const images: ImageContent[] = files
+      .filter((file) => imageMimeTypes.includes(file.mimeType))
+      .map((file) => ({
+        type: "image",
+        mimeType: file.mimeType,
+        data: file.bytes.toString("base64"),
+      }));
     if (
       session.target === "main" &&
       this.store.messages(sessionId).filter((m) => m.role === "user").length ===
         1
     )
-      this.store.patchSession(sessionId, { name: content.slice(0, 28) });
-    if (session.target === "main") this.tellMain(sessionId, content);
+      this.store.patchSession(sessionId, {
+        name: (content || message.attachments[0]?.name || session.name).slice(
+          0,
+          28,
+        ),
+      });
+    if (session.target === "main") this.tellMain(sessionId, text, images);
     else {
       const task = this.store.task(session.taskId!);
       const scope = this.scope(task.id);
       void (async () => {
         const actor = await this.getLead(task, task.status !== "running");
         if (this.store.task(task.id).status === "pausing") return;
-        if (actor.sdk.isStreaming) await actor.sdk.steer(content);
-        else await actor.run(content);
+        if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
+        else await actor.run(text, undefined, images);
       })().catch((error) => this.chatError(sessionId, error, task.id));
     }
-    return { accepted: true };
+    return { accepted: true, message };
   }
-  private tellMain(sessionId: string, content: string) {
+  private tellMain(
+    sessionId: string,
+    content: string,
+    images: ImageContent[] = [],
+  ) {
     if (this.closed) return;
     this.starting.add(sessionId);
     const conversation = (async () => {
       const actor = await this.mainActor(sessionId);
       if (this.closed) return;
-      if (actor.sdk.isStreaming) await actor.sdk.followUp(content);
-      else await actor.run(content);
+      if (!actor.sdk.isIdle) await actor.sdk.followUp(content, images);
+      else await actor.run(content, undefined, images);
     })()
       .catch((error) => this.chatError(sessionId, error))
       .finally(() => {
@@ -480,6 +594,30 @@ export class Runtime {
       });
     this.conversations.add(conversation);
     void conversation.finally(() => this.conversations.delete(conversation));
+  }
+  async setMainThinkingLevel(level: ThinkingLevel) {
+    const settings = await this.factory.mainSettings();
+    if (!settings.model || !settings.availableThinkingLevels.includes(level))
+      throw new AppError(
+        400,
+        "THINKING_UNSUPPORTED",
+        settings.reason ?? "当前模型不支持所选思考强度",
+      );
+    try {
+      await saveMainThinkingLevel(this.config, level);
+    } catch {
+      throw new AppError(
+        500,
+        "SETTINGS_NOT_SAVED",
+        "思考强度未保存，请检查服务端配置文件",
+      );
+    }
+    this.store.event({
+      kind: "system",
+      summary: "Main 共享思考强度已更新",
+      data: { mainSettings: true },
+    });
+    return this.factory.mainSettings();
   }
   private chatError(
     sessionId: string,
@@ -1122,6 +1260,7 @@ export class Runtime {
             "STALE_GOAL",
             `目标已更新到版本 ${task.goalRevision}，请读取后判断兼容性`,
           );
+        const materials = this.goalMaterials(sessionId, goal, taskId);
         await this.pause(taskId, "Main 已明确目标变更，正在整理工件");
         task = this.store.task(taskId);
         updating = true;
@@ -1190,9 +1329,13 @@ export class Runtime {
         control.signal.addEventListener("abort", cancel, { once: true });
         try {
           control.signal.throwIfAborted();
-          await actor.run(
+          const prompt = await attachmentPrompt(
+            this.config.dataDir,
             `已确认的新目标：${JSON.stringify(goal)}\n原目标：${JSON.stringify(task)}\n仅更新 ${task.changeRoot} 内相关工件。若之前已同步过规格，必须以当前 main specs 为基线正确重写 delta。保持代码不变，完成后调用 complete_plan_update。`,
+            materials,
           );
+          control.signal.throwIfAborted();
+          await actor.run(prompt.text, undefined, prompt.images);
           if (!completed)
             throw new AppError(
               409,
@@ -1212,6 +1355,7 @@ export class Runtime {
             title: goal.title,
             confirmedGoal: goal.goal,
             criteria: goal.criteria,
+            attachmentIds: materials.map((file) => file.id),
             goalRevision: task.goalRevision + 1,
             mergeSha: null,
             result: null,

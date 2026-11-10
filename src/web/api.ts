@@ -8,6 +8,7 @@ import type {
   ChatSession,
   Execution,
   Message,
+  MainSettings,
   Snapshot,
   TaskEvent,
   TaskView,
@@ -15,6 +16,15 @@ import type {
 } from "../shared/contracts";
 import { useUI } from "./state";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(
     path,
@@ -27,7 +37,8 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
         },
   );
   const value = await response.json();
-  if (!response.ok) throw new Error(value.message ?? "请求未成功");
+  if (!response.ok)
+    throw new ApiError(response.status, value.message ?? "请求未成功");
   return value as T;
 }
 export const useSnapshot = () =>
@@ -41,6 +52,12 @@ export const useMessages = (id: string | null) =>
     queryKey: ["messages", id],
     queryFn: () => api<Message[]>(`/api/sessions/${id}/messages`),
     enabled: !!id,
+  });
+export const useMainSettings = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["main-settings"],
+    queryFn: () => api<MainSettings>("/api/main/settings"),
+    enabled,
   });
 export const useTask = (id: string | null) =>
   useQuery({
@@ -136,6 +153,8 @@ export function useEvents(after: number | undefined) {
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
       applyTaskEvent(query, event);
+      if (event.data.mainSettings)
+        void query.invalidateQueries({ queryKey: ["main-settings"] });
       const chatMessage = event.data.message as Message | undefined;
       const incremental =
         event.data.phase === "update" || event.data.phase === "start";
@@ -166,6 +185,7 @@ export function useEvents(after: number | undefined) {
     });
     events.onopen = () => {
       void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({ queryKey: ["main-settings"] });
       void query.invalidateQueries({
         queryKey: ["task"],
         refetchType: "active",

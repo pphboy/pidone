@@ -17,6 +17,7 @@ export function taskFixture(store: Store, patch: Partial<Task> = {}): Task {
     title: "Test task",
     confirmedGoal: "Build a useful page",
     criteria: ["The page works"],
+    attachmentIds: [],
     originMainSessionId: session.id,
     relatedTaskId: null,
     goalRevision: 1,

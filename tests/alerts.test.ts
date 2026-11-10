@@ -20,6 +20,7 @@ function message(patch: Partial<Message> = {}): Message {
     role: "assistant",
     type: "normal",
     content: "Public content",
+    attachments: [],
     proposal: null,
     delivery: null,
     taskId: null,

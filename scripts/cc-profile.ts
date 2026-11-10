@@ -32,7 +32,13 @@ export async function ccProfile(path = join(homedir(), ".bashrc")) {
   const configuredModel = get("ANTHROPIC_MODEL");
   const model = configuredModel.replace(/\[1m\]$/i, "");
   const models = await ModelRuntime.create({ refreshOnCreate: false });
-  const provider = "pidone-cc-test";
+  const endpoint = new URL(baseUrl);
+  const provider =
+    endpoint.hostname === "opencode.ai"
+      ? /(?:^|\/)go(?:\/|$)/.test(endpoint.pathname)
+        ? "opencode-go"
+        : "opencode"
+      : "pidone-cc-test";
   models.registerProvider(provider, {
     name: "User supplied test interface",
     baseUrl,
@@ -44,7 +50,7 @@ export async function ccProfile(path = join(homedir(), ".bashrc")) {
         id: model,
         name: model,
         api: "anthropic-messages",
-        reasoning: false,
+        reasoning: true,
         input: ["text"],
         contextWindow: configuredModel.endsWith("[1m]") ? 1_000_000 : 200_000,
         maxTokens: 16_384,

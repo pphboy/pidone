@@ -248,3 +248,136 @@ Main SHALL 能通过结构化发送方式指定 `normal` 或 `attention` 类型�
 #### Scenario: The user reads typed messages without system notification permission
 - **WHEN** 用户未授权系统通知并打开包含完成及需关注消息的会话
 - **THEN** 完整正文与对应文字标签可读，消息仍属于原 Main 会话
+
+### Requirement: Chat keyboard submission respects multiline and composed input
+
+Main 和 Task Chat SHALL 使用 Enter 发送、Shift + Enter 换行，并继续支持 Ctrl/Cmd + Enter 发送。中文等输入法正在组合或确认候选词时，Enter MUST NOT 触发发送。没有有效文字和附件时 MUST NOT 提交；一次有效发送动作 SHALL 只提交一次消息。
+
+#### Scenario: Send or continue a multiline draft
+- **WHEN** 用户在有可发送内容的输入框中按 Enter，或使用 Ctrl/Cmd + Enter
+- **THEN** 当前会话提交一条消息
+- **AND** 用户按 Shift + Enter 时只插入换行，消息不会提交
+
+#### Scenario: Confirm an input method candidate
+- **WHEN** 用户正在使用中文输入法组合文字，并按 Enter 确认候选词
+- **THEN** 文字保留在输入框中，不产生消息请求
+
+#### Scenario: Submit an empty composer
+- **WHEN** 输入框只有空白字符且没有附件
+- **THEN** 发送按钮不可用，键盘发送也不产生请求
+
+### Requirement: Chat accepts reviewable local attachments
+
+Main 和 Task Chat SHALL 在现有输入区提供本地文件选择入口，支持多选图片、文本和代码文件，并支持粘贴剪贴板文件及拖入文件。图片 SHALL 显示缩略图，文本和代码文件 SHALL 显示名称、类型和大小；用户 SHALL 能在发送前逐项移除附件。只有附件而没有文字时 SHALL 允许发送。文件类型、数量或大小不符合支持范围时 MUST 给出具体反馈，不能将未接收的附件显示为已发送。
+
+#### Scenario: Add reference materials through different entry points
+- **WHEN** 用户选择多个支持的文件、粘贴截图，或把文件拖入 Chat
+- **THEN** 文件进入当前会话同一附件区，并展示相应的预览或文件信息
+- **AND** 普通文字粘贴继续作为文字输入
+
+#### Scenario: Remove an attachment before sending
+- **WHEN** 用户从待发送附件中移除一个文件
+- **THEN** 该文件不再包含在发送内容中，其他附件和文字保留
+
+#### Scenario: Send an attachment without a caption
+- **WHEN** 输入框没有文字，但至少有一个有效附件，用户点击发送或使用发送快捷键
+- **THEN** 当前会话提交包含该附件的消息
+
+#### Scenario: Reject an unsupported or oversized file
+- **WHEN** 用户添加不支持的文件，或超出已告知的附件数量及大小限制
+- **THEN** Chat 指明不符合限制的文件及原因，保留已有效添加的内容
+
+### Requirement: Chat attachment drafts and history preserve conversation ownership
+
+待发送文字和附件 SHALL 按会话保留，切换 Main 或 Task 会话不能混用或清空其他会话的草稿。服务端明确拒绝消息时，原会话 SHALL 保留待发送内容并显示原因。已接受消息的附件 SHALL 作为该消息的一部分出现在历史中，刷新后仍能查看图片或打开文件；发送后的模型错误 SHALL 反馈到所属会话，不把已接受消息伪装为尚未发送。
+
+#### Scenario: Switch conversations with an unfinished draft
+- **WHEN** 用户在会话 A 添加文字和附件，切到 B，再返回 A
+- **THEN** A 的文字和附件仍在，B 不显示或发送 A 的草稿
+
+#### Scenario: A message is explicitly rejected
+- **WHEN** 服务端因附件无效、超限或目标模型不支持图片而拒绝发送
+- **THEN** 原会话的文字和有效附件仍可编辑，界面显示具体原因
+
+#### Scenario: Return to accepted attachment history
+- **WHEN** 用户发送附件获得接受响应，随后刷新或重新打开所属会话
+- **THEN** 该消息仍展示已发送附件，图片可查看，文本和代码文件可打开或下载
+- **AND** 其他会话不会自动出现该消息
+
+### Requirement: Floating Chat keeps reading and composition usable
+
+Chat SHALL 在现有悬浮窗口中清晰区分会话身份、消息正文、待发送附件、文字输入与操作工具栏。输入框 SHALL 随文字增长至有限高度后在内部滚动；附件区和长消息 MUST NOT 将发送、停止生成或暂停任务控件挤出可操作区域。桌面和窄屏布局 SHALL 保持可读的文字、可见的键盘焦点以及具有可访问名称的附件和设置控件。
+
+#### Scenario: Compose a long message with several attachments
+- **WHEN** 用户输入多行文字并添加多个附件
+- **THEN** 用户能滚动编辑文字及查看附件，同时仍能访问发送和当前会话的停止控件
+
+#### Scenario: Use Chat in a narrow viewport
+- **WHEN** 用户在 360px 宽的视口中打开 Chat、选择文件并操作工具栏
+- **THEN** 关键控件可见且能通过键盘操作，长文件名及代码不会撑宽整个页面
+
+### Requirement: Main exposes the shared thinking preference in context
+
+Main Chat SHALL 在输入区提供 ThinkingLevel 控件，并明确说明该设置由所有 Main 会话共用。控件 SHALL 展示当前模型可用的档位和服务端确认的当前配置；Task Chat 不提供此 Main 设置。保存失败时 MUST 如实提示，不能把未保存的值显示为已保存。当前 Main 正在回复时，界面 SHALL 明确修改对后续新调用生效，不宣称已改变进行中的回复。
+
+#### Scenario: Change the preference and switch Main conversations
+- **WHEN** 用户在 Main A 保存一个有效档位，再切换到 Main B
+- **THEN** 两个会话的控件展示同一个服务端当前配置，并能识别其共享作用范围
+
+#### Scenario: Save while a Main response is running
+- **WHEN** 当前 Main 仍在生成回复，用户保存新的 ThinkingLevel
+- **THEN** 界面说明设置已保存且后续新调用生效，不把当前回复显示为已切换档位
+
+#### Scenario: The model cannot adjust thinking or saving fails
+- **WHEN** 当前模型不支持可调思考档位，或保存请求失败
+- **THEN** 界面分别给出能力说明或保存错误，不提供虚假的有效选项或成功反馈
+
+### Requirement: Chat presents a compact integrated composer
+
+Main 和 Task Chat SHALL 采用用户选定的 C 原型的紧凑结构，将文字输入与附件、输入区展开、发送及当前作用范围的停止操作组织为内聚组件。正常空态 SHALL 只占紧凑的输入行和工具行，正文及输入文字 MUST 保持现有 14px 阅读基线。正常可用时，共享范围和快捷键 SHALL 通过就近的按需说明与可访问描述提供，不再各自常驻占行；错误和能力限制 MUST 继续提供真实、可访问的反馈。窗口头部 SHALL 收拢间距并保留会话身份及既有窗口操作。
+
+#### Scenario: Open an empty compact composer
+- **WHEN** 用户在 1280×720 或 360×720 视口、100% 缩放和默认字体下，打开模型设置已加载且可调整、无附件、无错误、输入区未展开的空 Chat
+- **THEN** 输入区以原型约 76px 为目标，高度不超过 84px，文字保持可读
+- **AND** 附件、输入区展开及发送入口可见，键盘进入输入区时能识别焦点
+
+#### Scenario: Keep actions usable with long content and running work
+- **WHEN** 用户在长文字和多个附件存在时展开输入区，Main 正在回复或所选 Task 正在运行
+- **THEN** 发送、多行展开/收起以及对应的停止生成或暂停任务操作仍可访问
+- **AND** 长文件名、Thinking 档位和文字不会撑宽整个页面
+
+### Requirement: Main thinking choices remain visible as segments
+
+Main Chat SHALL 将当前模型支持的 ThinkingLevel 作为常驻分段选项呈现，用户单击或通过键盘选择一个档位即可提交既有共享设置。选中状态 MUST 与服务端确认的有效值一致，保存中 MUST 防止重复写入，失败时 MUST 保留此前确认值并说明原因。选项 SHALL 根据真实模型能力生成；较多选项在窄屏下仍需可访问，当前选中项可识别。共享范围及后续新调用生效边界 SHALL 可按需查看；Task Chat 不提供此 Main 设置。
+
+#### Scenario: Choose and revisit a shared thinking level
+- **WHEN** 用户在 Main A 选择一个有效分段档位，保存成功后切换到 Main B 或刷新页面
+- **THEN** 当前有效档位保持选中，两个 Main 使用同一份已保存设置
+
+#### Scenario: Preserve the confirmed selection when saving fails
+- **WHEN** Thinking 设置保存请求尚未完成或最终失败
+- **THEN** 保存中不能重复提交档位，失败后仍展示此前确认值与具体失败反馈
+- **AND** 模型不可调整或能力读取失败时，不呈现虚假的可用档位
+
+#### Scenario: Access thinking choices and their scope in a narrow viewport
+- **WHEN** 模型提供的多个 Thinking 档位超出窄屏工具栏可用宽度，或用户需要了解设置作用范围
+- **THEN** 用户仍能通过工具栏内的滚动及键盘访问有效档位，而无需横向滚动整页
+- **AND** 能通过说明入口得知所有 Main 共用设置及后续新调用生效的边界
+
+### Requirement: Chat multiline expansion preserves the draft
+
+Main 和 Task Chat SHALL 在发送按钮旁提供独立的多行展开/收起按钮，并通过名称和展开状态明确当前动作。紧凑模式 SHALL 随内容增长至两行后内部滚动；展开后 SHALL 提供至少四行的编辑空间，长内容继续内部滚动。切换 MUST 保留完整文字、换行、附件及当前 Thinking 设置，并将焦点交回输入框；该操作只改变编辑视图，MUST NOT 发送消息、修改模型设置或改变窗口整体展开状态。现有 Enter、Shift + Enter、Ctrl/Cmd + Enter 及输入法组合保护 SHALL 继续有效。
+
+#### Scenario: Expand and collapse a multiline draft
+- **WHEN** 用户输入至少四行文字并添加附件，点击展开后再收起输入区
+- **THEN** 展开时能同时查看至少四行，收起后仍保留全部文字与附件且能继续编辑
+- **AND** 操作过程中没有消息或设置写请求，输入焦点返回文字区域
+
+#### Scenario: Switch conversations after expanding an input area
+- **WHEN** 用户展开会话 A 的输入区后切到会话 B，再返回 A
+- **THEN** 各会话的文字和附件草稿分别保留，切换会话以紧凑编辑视图开始
+- **AND** 输入区展开状态不作为持久设置保存，不改变共享 Thinking 配置
+
+#### Scenario: Use the existing keyboard rules in either input mode
+- **WHEN** 用户在紧凑或多行展开模式使用发送、换行快捷键，或使用 Enter 确认输入法候选词
+- **THEN** 发送和换行分别遵循既有规则，输入法确认不会发送，单次发送动作不会因视图切换而重复提交

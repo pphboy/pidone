@@ -7,10 +7,100 @@ import {
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
-import { serverConfig, loadSettings } from "../src/server/config.js";
+import {
+  serverConfig,
+  loadSettings,
+  saveMainThinkingLevel,
+} from "../src/server/config.js";
 import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
 import { tempDir, taskFixture } from "./helpers.js";
+
+it("uses native SDK image queues and applies the shared Main preference only when idle, including restored actors", async () => {
+  const root = await tempDir(),
+    data = await tempDir(),
+    store = new Store(":memory:");
+  const config = serverConfig(root, data, 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("offline-chat", {
+    baseUrl: "http://127.0.0.1:9",
+    apiKey: "offline",
+    api: "anthropic-messages",
+    models: [
+      {
+        id: "offline",
+        name: "Offline Chat",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: 32000,
+        maxTokens: 1000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, {
+    models,
+    provider: "offline-chat",
+    model: "offline",
+  });
+  const session = store.createSession("Main");
+  const input = {
+    role: "main" as const,
+    taskId: null,
+    sessionId: session.id,
+    name: "Main",
+    cwd: root,
+    prompt: "Read materials",
+    tools: [],
+    readonly: true,
+    persistConversation: true,
+  };
+  const actor = await factory.createActor(input);
+  const image = {
+    type: "image" as const,
+    mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  };
+  const prompt = vi.spyOn(actor.sdk, "prompt").mockResolvedValue();
+  await saveMainThinkingLevel(config, "high");
+  await actor.run("input", undefined, [image]);
+  expect(prompt).toHaveBeenLastCalledWith("input", {
+    streamingBehavior: "followUp",
+    images: [image],
+  });
+  expect(actor.sdk.thinkingLevel).toBe("high");
+  const follow = vi.spyOn(actor.sdk.agent, "followUp"),
+    steer = vi.spyOn(actor.sdk.agent, "steer");
+  await actor.sdk.followUp("follow", [image]);
+  await actor.sdk.steer("steer", [image]);
+  expect(follow.mock.calls[0]?.[0]).toMatchObject({
+    role: "user",
+    content: [{ type: "text", text: "follow" }, image],
+  });
+  expect(steer.mock.calls[0]?.[0]).toMatchObject({
+    role: "user",
+    content: [{ type: "text", text: "steer" }, image],
+  });
+  const idle = vi.spyOn(actor.sdk, "isIdle", "get").mockReturnValue(false);
+  await saveMainThinkingLevel(config, "medium");
+  const set = vi.spyOn(actor.sdk, "setThinkingLevel");
+  await actor.run("queued boundary");
+  expect(set).not.toHaveBeenCalled();
+  expect(actor.sdk.thinkingLevel).toBe("high");
+  actor.sdk.clearQueue();
+  idle.mockRestore();
+  await actor.run("next idle");
+  expect(actor.sdk.thinkingLevel).toBe("medium");
+  expect((await factory.mainSettings()).thinkingLevel).toBe("medium");
+  actor.dispose();
+  const restored = await factory.createActor(input);
+  vi.spyOn(restored.sdk, "prompt").mockResolvedValue();
+  await restored.run("after restore");
+  expect(restored.sdk.thinkingLevel).toBe("medium");
+  restored.dispose();
+  store.close();
+});
 
 it("uses real SDK instances with independent context and selected role packages", async () => {
   const root = await tempDir(),
@@ -58,6 +148,11 @@ it("uses real SDK instances with independent context and selected role packages"
     provider: "offline-fixture",
     model: "offline",
   });
+  const options = await factory.mainSettings();
+  expect(options.thinkingLevel).toBe("low");
+  expect(options.effectiveThinkingLevel).toBe("off");
+  expect(options.availableThinkingLevels).toEqual(["off"]);
+  expect(options.reason).toContain("不支持调整思考强度");
   const mainSession = store.createSession("Main");
   const task = store.insertTask(taskFixture(store));
   const taskSession = store.createSession("Task", task.id);

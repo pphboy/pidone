@@ -7,6 +7,10 @@ import { loadSettings, serverConfig } from "../src/server/config.js";
 import type { Message } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 import { taskFixture, tempDir } from "./helpers.js";
+import {
+  prepareAttachments,
+  saveAttachmentFiles,
+} from "../src/server/attachments.js";
 
 it("confirms once, delegates actual scope work and pauses all workers without coupling Main stop", async () => {
   const root = await tempDir(),
@@ -219,6 +223,7 @@ it("applies a goal change only after stopped work and successful artifact valida
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
+  let planRevision = 0;
   const controlled = controlledFactory(
     config,
     store,
@@ -226,7 +231,7 @@ it("applies a goal change only after stopped work and successful artifact valida
       if (input.name.includes("目标更新")) {
         await writeFile(
           join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
-          "Updated confirmed goal",
+          `Updated confirmed goal ${++planRevision}`,
         );
         await invoke(
           input,
@@ -249,6 +254,18 @@ it("applies a goal change only after stopped work and successful artifact valida
       changeRoot,
     }),
   );
+  const materials = await prepareAttachments(
+    ["original.md", "updated.md"].map((name) => ({
+      name,
+      mimeType: "text/plain",
+      data: Buffer.from(name).toString("base64"),
+    })),
+  );
+  await saveAttachmentFiles(config.dataDir, materials);
+  store.message(task.originMainSessionId, "user", "Reference materials", {
+    attachments: materials,
+  });
+  store.patchTask(task.id, { attachmentIds: [materials[0]!.id] });
   vi.spyOn(runtime.engineering, "cli").mockResolvedValue("{}");
   vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () =>
     store.task(task.id),
@@ -270,12 +287,30 @@ it("applies a goal change only after stopped work and successful artifact valida
   expect(updated.id).toBe(task.id);
   expect(updated.goalRevision).toBe(2);
   expect(updated.confirmedGoal).toBe("New confirmed behavior");
+  expect(updated.attachmentIds).toEqual([materials[0]!.id]);
+  const replaced = await runtime.changeGoal(
+    task.originMainSessionId,
+    task.id,
+    2,
+    {
+      title: "Replaced materials",
+      goal: "Use the updated reference",
+      criteria: ["Updated"],
+      attachmentIds: [materials[1]!.id],
+    },
+  );
+  expect(replaced.attachmentIds).toEqual([materials[1]!.id]);
+  expect(
+    controlled.runs.filter((run) => run.input.name.includes("目标更新")).at(-1)
+      ?.text,
+  ).toContain(materials[1]!.id);
   const broken = store.insertTask(
     taskFixture(store, {
       status: "paused",
       worktree: root,
       changeName: "existing",
       changeRoot,
+      attachmentIds: [materials[0]!.id],
     }),
   );
   vi.mocked(runtime.engineering.cli).mockRejectedValue(
@@ -286,10 +321,12 @@ it("applies a goal change only after stopped work and successful artifact valida
       title: "Bad update",
       goal: "New goal",
       criteria: ["New"],
+      attachmentIds: [materials[1]!.id],
     }),
   ).rejects.toThrow();
   expect(store.task(broken.id).status).toBe("paused");
   expect(store.task(broken.id).goalRevision).toBe(1);
+  expect(store.task(broken.id).attachmentIds).toEqual([materials[0]!.id]);
   await runtime.close();
   store.close();
 });
