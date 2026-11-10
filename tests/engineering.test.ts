@@ -44,6 +44,7 @@ it("streams real command output before exit, attributed to the requesting execut
     name: "TaskLead",
     role: "taskLead" as const,
     model: "fixture/model",
+    thinkingLevel: null,
     status: "running" as const,
     assignment: "test",
     result: null,

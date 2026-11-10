@@ -25,6 +25,7 @@ it("confirms once, delegates actual scope work and pauses all workers without co
           {
             name: "Coder",
             assignment: "Wait for task cancellation",
+            thinkingLevel: "medium",
             mode: "write",
           },
           signal,
@@ -113,6 +114,7 @@ it("shares worker results, preserves task identity and rejects stale goal update
     role: "worker",
     name: "A",
     model: "fixture",
+    thinkingLevel: null,
     status: "completed",
     assignment: "Build",
     result: "Artifact is in app.js",
@@ -344,13 +346,13 @@ it("serializes code writers while making completed results available to another 
       await invoke(
         input,
         "delegate_worker",
-        { name: "A", assignment: "Write code", mode: "write" },
+        { name: "A", assignment: "Write code", mode: "write", profile: "worker", thinkingLevel: "low" },
         signal,
       );
       await invoke(
         input,
         "delegate_worker",
-        { name: "B", assignment: "Review result A", mode: "read" },
+        { name: "B", assignment: "Review result A", mode: "read", profile: "worker", thinkingLevel: "high" },
         signal,
       );
       await new Promise<void>((_resolve, reject) =>
@@ -387,14 +389,32 @@ it("serializes code writers while making completed results available to another 
     invoke(lead, "delegate_worker", {
       name: "Concurrent",
       assignment: "Also write",
+      thinkingLevel: "medium",
       mode: "write",
     }),
   ).rejects.toThrow("已有写代码 Worker");
+  const workerCount = controlled.inputs.filter((input) => input.role === "worker").length;
+  for (const thinkingLevel of [undefined, "ultra"]) {
+    await expect(
+      invoke(lead, "delegate_worker", {
+        name: "Invalid level",
+        assignment: "Read the code",
+        mode: "read",
+        thinkingLevel,
+      }),
+    ).rejects.toThrow();
+  }
+  expect(controlled.inputs.filter((input) => input.role === "worker")).toHaveLength(workerCount);
   release();
   await waitFor(() => consumed);
   expect(
     store.executions(task.id).filter((e) => e.role === "worker"),
   ).toHaveLength(2);
+  expect(
+    controlled.inputs
+      .filter((input) => input.role === "worker")
+      .map((input) => [input.name, input.profile, input.thinkingLevel]),
+  ).toEqual([["A", "worker", "low"], ["B", "worker", "high"]]);
   await runtime.pause(task.id);
   await runtime.close();
   store.close();
@@ -416,7 +436,7 @@ it("pauses when the configured execution allowance is reached", async () => {
         await invoke(
           input,
           "delegate_worker",
-          { name: "Coder", assignment: "Work", mode: "write" },
+          { name: "Coder", assignment: "Work", mode: "write", thinkingLevel: "medium" },
           signal,
         );
       await new Promise<void>((_resolve, reject) =>

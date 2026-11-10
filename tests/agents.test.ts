@@ -12,6 +12,63 @@ import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
 import { tempDir, taskFixture } from "./helpers.js";
 
+it.each([
+  { role: "worker", reasoning: true, requested: "high", expected: "high" },
+  { role: "worker", reasoning: true, requested: "max", expected: "high" },
+  { role: "worker", reasoning: false, requested: "high", expected: "off" },
+  { role: "main", reasoning: true, requested: undefined, expected: "low" },
+  { role: "taskLead", reasoning: true, requested: undefined, expected: "low" },
+] as const)("records $expected for $role requesting $requested (reasoning $reasoning)", async ({ role, reasoning, requested, expected }) => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("offline-thinking", {
+    baseUrl: "http://127.0.0.1:9",
+    apiKey: "offline",
+    api: "anthropic-messages",
+    models: [{
+      id: "offline", name: "offline", reasoning,
+      input: ["text"], contextWindow: 32000, maxTokens: 1000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }],
+  });
+  const create = vi.fn(createAgentSession),
+    factory = new AgentFactory(config, store, create, {
+      models, provider: "offline-thinking", model: "offline",
+    }),
+    task = store.insertTask(taskFixture(store)),
+    session = store.createSession("Thinking test", role === "main" ? undefined : task.id),
+    actor = await factory.createActor({
+      role, taskId: role === "main" ? null : task.id,
+      sessionId: session.id, name: "Thinking test", cwd: root,
+      prompt: "Offline SDK capability test", tools: [],
+      thinkingLevel: requested,
+    });
+  try {
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      thinkingLevel: requested ?? "low",
+    }));
+    expect(actor.sdk.thinkingLevel).toBe(expected);
+    expect(store.executions().find((row) => row.id === actor.record.id)?.thinkingLevel).toBe(expected);
+    expect(store.eventList().find((event) => event.data.execution)?.data.execution).toMatchObject({
+      id: actor.record.id, thinkingLevel: expected,
+    });
+
+    // Generation is controlled here; capability normalization uses the real SDK above.
+    const prompt = vi.spyOn(actor.sdk, "prompt").mockResolvedValueOnce(undefined);
+    await actor.run("Controlled completion");
+    expect(store.executions()[0]).toMatchObject({ status: "completed", thinkingLevel: expected });
+    prompt.mockRejectedValueOnce(new Error("Controlled failure"));
+    await expect(actor.run("Controlled failure")).rejects.toThrow("Controlled failure");
+    expect(store.executions()[0]).toMatchObject({ status: "failed", thinkingLevel: expected });
+  } finally {
+    actor.dispose();
+    store.close();
+  }
+});
+
 it("uses real SDK instances with independent context and selected role packages", async () => {
   const root = await tempDir(),
     data = await tempDir(),

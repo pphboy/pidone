@@ -2,6 +2,16 @@ import { z } from "zod";
 
 export const roleSchema = z.enum(["main", "taskLead", "worker"]);
 export type Role = z.infer<typeof roleSchema>;
+export const thinkingLevelSchema = z.enum([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+export type ThinkingLevel = z.infer<typeof thinkingLevelSchema>;
 export const taskStatusSchema = z.enum([
   "queued",
   "running",
@@ -82,6 +92,7 @@ export interface Execution {
   role: Role;
   name: string;
   model: string;
+  thinkingLevel: ThinkingLevel | null;
   status: "running" | "completed" | "paused" | "failed";
   assignment: string;
   result: string | null;

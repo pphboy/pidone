@@ -15,6 +15,7 @@ import type {
   Task,
   TaskEvent,
   TextDelta,
+  ThinkingLevel,
 } from "../shared/contracts.js";
 
 const tasks = sqliteTable("tasks", {
@@ -69,6 +70,7 @@ const executions = sqliteTable("executions", {
   role: text({ enum: ["main", "taskLead", "worker"] }).notNull(),
   name: text().notNull(),
   model: text().notNull(),
+  thinkingLevel: text().$type<ThinkingLevel>(),
   status: text({
     enum: ["running", "completed", "paused", "failed"],
   }).notNull(),
@@ -134,11 +136,16 @@ export class Store {
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, thinkingLevel TEXT, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
       CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
     `);
+    const executionColumns = this.raw.pragma("table_info(executions)") as {
+      name: string;
+    }[];
+    if (!executionColumns.some((column) => column.name === "thinkingLevel"))
+      this.raw.exec("ALTER TABLE executions ADD COLUMN thinkingLevel TEXT");
     this.db = drizzle(this.raw);
   }
   close() {

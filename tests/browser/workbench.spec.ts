@@ -126,8 +126,11 @@ for (const viewport of [
   test(`live logs follow actual updates and home workers refresh at ${viewport.width}x${viewport.height}`, async ({
     page,
     request,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize(viewport);
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
     const { task, other } = await (
       await request.post("/__test/live/setup")
     ).json();
@@ -141,6 +144,8 @@ for (const viewport of [
     const card = page.locator(`[data-task-id="${task.id}"]`),
       otherCard = page.locator(`[data-task-id="${other.id}"]`);
     await expect(card.getByText("等待团队就绪")).toBeVisible();
+    await expect(card.getByTestId("card-log")).toContainText("未知执行者");
+    await expect(otherCard.getByTestId("card-log")).toHaveText("暂无执行输出");
     expect(await page.getByRole("dialog", { name: "Task 详情" }).count()).toBe(
       0,
     );
@@ -150,30 +155,77 @@ for (const viewport of [
     await expect(card.locator(".avatar-stack > span")).toHaveCount(4);
     await expect(card.getByText("+2", { exact: true })).toBeVisible();
     await expect(
-      card.locator('[title="Developer 1 · fixture/model"]'),
+      card.locator('[title="Developer 1 · fixture/model · Thinking: high"]'),
     ).toBeVisible();
     await expect(otherCard.getByText("等待团队就绪")).toBeVisible();
+    await expect(card.locator('[title="Developer 2 · fixture/model · Thinking: off"]')).toBeVisible();
+    await expect(card.locator('[title="Developer 3 · fixture/model · Thinking: 未记录"]')).toBeVisible();
     await request.post(`/__test/live/${task.id}/members`, {
       data: { count: 5, update: true },
     });
     await expect(
-      card.locator('[title="Updated Developer · fixture/updated"]'),
+      card.locator('[title="Updated Developer · fixture/updated · Thinking: high"]'),
     ).toBeVisible();
     await expect(card.getByText("+2", { exact: true })).toBeVisible();
+
+    // The home card follows the newest public event without opening details.
     await request.post(`/__test/live/${task.id}/logs`, {
       data: { count: 45, label: "initial-log" },
     });
+    const initial = (await (
+      await request.get(`/api/tasks/${task.id}`)
+    ).json()) as TaskView;
+    const initialSeq = initial.events.at(-1)!.seq;
+    await expect(card.getByTestId("card-log")).toHaveAttribute(
+      "data-preview-key",
+      `seq-${initialSeq}`,
+    );
+    await expect(card.locator(".card-log b")).toHaveText("Updated Developer");
+    await expect(card.locator(".card-log-text")).toHaveText("实际输出示例");
+    const still = await card.locator(".card-log-text").innerText();
+    await page.waitForTimeout(600);
+    await expect(card.locator(".card-log-text")).toHaveText(still);
+    await expect(card.getByTestId("card-log")).not.toHaveClass(/entering/);
+    await request.post(`/__test/live/${task.id}/action`, {
+      data: { role: "worker", actorIndex: 1, label: "switch-log" },
+    });
+    await expect(card.locator(".card-log b")).toHaveText("Developer 2");
+    await expect(card.locator(".card-log-text")).toContainText("switch-log");
+    await request.post(`/__test/live/${task.id}/action`, {
+      data: { role: "taskLead", label: "lead-action" },
+    });
+    await expect(card.locator(".card-log b")).toHaveText("Fixture Lead");
+    await expect(card.locator(".card-log-text")).toContainText("lead-action");
+
     await card.click();
     const logs = page.getByRole("log", { name: "Task 执行日志" });
     await expect(logs).toBeVisible();
     await expect(logs.locator(".log-actor").filter({ hasText: /^未知执行者$/ })).toHaveCount(1);
     await expect(logs.locator(".log-actor").filter({ hasText: /^Runtime$/ })).toHaveCount(1);
+    const workerEntry = logs
+      .locator(".log-entry")
+      .filter({ hasText: "initial-log-44" })
+      .last();
+    await expect(workerEntry.locator(".log-actor")).toHaveText(
+      "Updated Developer",
+    );
+    await expect(workerEntry.locator(".pixel-avatar")).toHaveCount(1);
+    await expect(workerEntry.locator(".log-text")).toHaveText("initial-log-44");
     await expect(
-      page
+      logs
         .locator(".log-entry")
+        .filter({ hasText: "旧执行记录，没有执行者信息" })
         .last()
-        .getByText("initial-log-44", { exact: true }),
-    ).toBeVisible();
+        .locator(".log-avatar-unknown"),
+    ).toHaveCount(1);
+    await expect(
+      logs
+        .locator(".log-entry")
+        .filter({ hasText: "目标已确认，Task 已创建" })
+        .last()
+        .locator(".log-avatar-runtime"),
+    ).toHaveCount(1);
+    await expect(logs.locator("details.log-details[open]")).toHaveCount(0);
     const assertBottom = async () => {
       await expect
         .poll(() =>
@@ -196,14 +248,75 @@ for (const viewport of [
         .getByText("Updated Developer", { exact: true }),
     ).toBeVisible();
     await expect(page.locator(".worker-row")).toHaveCount(5);
-    const header = page.locator(".log-entry").last().locator(".log-meta");
+    for (const [index, level] of ["high", "off", "未记录", "low", "medium"].entries()) {
+      const row = page.locator(".worker-row").nth(index);
+      await row.scrollIntoViewIfNeeded();
+      await expect(row.locator(".worker-thinking")).toHaveText(`Thinking: ${level}`);
+      await expect(row.locator(".worker-thinking")).toBeVisible();
+      expect(await row.locator(".worker-thinking").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+    const longModel = page.locator(".worker-row").last().locator(".worker-model");
+    await expect(longModel).toBeVisible();
+    expect(await longModel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const firstRow = page.locator(".worker-row").first();
+    await expect(firstRow.locator(".worker-name")).toHaveText("Updated Developer");
+    await expect(firstRow.locator(".worker-status")).toHaveText("已提交结果");
+    await expect(
+      firstRow.getByRole("button", { name: "复制 Worker ID" }),
+    ).toBeVisible();
+    const avatarBox = await firstRow.locator(".pixel-avatar").boundingBox();
+    const infoBox = await firstRow.locator(".worker-info").boundingBox();
+    const actionsBox = await firstRow.locator(".worker-actions").boundingBox();
+    expect(avatarBox!.x + avatarBox!.width).toBeLessThanOrEqual(infoBox!.x);
+    expect(infoBox!.x + infoBox!.width).toBeLessThanOrEqual(actionsBox!.x);
+    const nameSize = await firstRow
+      .locator(".worker-name")
+      .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+    const modelSize = await firstRow
+      .locator(".worker-model")
+      .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+    expect(nameSize).toBeGreaterThan(modelSize);
+    expect(
+      await firstRow.evaluate((element) => element.scrollWidth <= element.clientWidth),
+    ).toBe(true);
+    const workerList = await page
+      .locator(".worker-list")
+      .evaluate((element) => ({
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      }));
+    expect(workerList.scrollHeight).toBeGreaterThan(workerList.clientHeight);
+    await firstRow.locator(".worker-id").click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(`${task.id}-W-0`);
+    await page.screenshot({
+      path: testInfo.outputPath(`team-${viewport.width}.png`),
+      fullPage: true,
+    });
+    await assertBottom();
+
+    const withActions = (await (
+      await request.get(`/api/tasks/${task.id}`)
+    ).json()) as TaskView;
+    const leadEvent = withActions.events.findLast((event) =>
+      event.summary.includes("lead-action"),
+    )!;
+    const leadEntry = logs.locator(`[data-seq="${leadEvent.seq}"]`);
+    const header = leadEntry.locator(".log-meta");
     expect(
       await header
         .locator(":scope > *")
         .evaluateAll((nodes) => nodes.map((el) => el.tagName)),
-    ).toEqual(["STRONG", "SPAN", "TIME"]);
-    await expect(header.locator("strong")).toHaveText("Updated Developer");
+    ).toEqual(["SPAN", "STRONG", "SPAN", "TIME"]);
+    await expect(header.locator("strong")).toHaveText("Fixture Lead");
     await expect(header.locator(".log-tag")).toHaveText("CMD");
+    await expect(header.locator(".pixel-avatar")).toHaveCount(1);
+    const leadDetails = leadEntry.locator("details.log-details");
+    await expect(leadDetails).toHaveJSProperty("open", false);
+    await leadDetails.locator("summary").click();
+    await expect(leadDetails).toHaveJSProperty("open", true);
+
     await logs.evaluate((el) => {
       el.scrollTop = 0;
     });
@@ -211,30 +324,97 @@ for (const viewport of [
       data: { count: 3, label: "latest-log" },
     });
     await expect(
-      page
+      logs
         .locator(".log-entry")
+        .filter({ hasText: "latest-log-2" })
         .last()
-        .getByText("latest-log-2", { exact: true }),
-    ).toBeVisible();
+        .locator(".log-text"),
+    ).toHaveText("latest-log-2");
+    const latest = (await (
+      await request.get(`/api/tasks/${task.id}`)
+    ).json()) as TaskView;
+    await expect(card.locator(".card-log b")).toHaveText("Updated Developer");
+    await expect(card.getByTestId("card-log")).toHaveAttribute(
+      "data-preview-key",
+      `seq-${latest.events.at(-1)!.seq}`,
+    );
+    await expect(leadDetails).toHaveJSProperty("open", true);
+    await expect(logs.locator("details.log-details[open]")).toHaveCount(1);
     await assertBottom();
+
     const before = await page.evaluate(() => window.scrollY);
     await request.post(`/__test/live/${task.id}/command`);
+    await expect(card.locator(".card-log-text")).toHaveText("live-first");
+    await expect(card.locator(".card-log b")).toHaveText("Updated Developer");
     await expect(
       logs.locator(".log-output").filter({ hasText: /^live-first\s*$/ }),
+    ).toBeVisible();
+    await expect(card.locator(".card-log-text")).toHaveText("live-second");
+    await expect(
+      logs.locator(".log-output").filter({ hasText: /^live-second\s*$/ }),
     ).toBeVisible();
     const running = (await (
       await request.get(`/api/tasks/${task.id}`)
     ).json()) as TaskView;
+    const second = running.events.findLast((event) =>
+      event.data.output?.includes("live-second"),
+    )!;
+    const commandActivity = second.data.activityId!;
     expect(
       running.events
-        .filter(
-          (e) => e.data.activityId === running.events.at(-1)?.data.activityId,
-        )
-        .some((e) => e.data.phase === "end"),
+        .filter((event) => event.data.activityId === commandActivity)
+        .some((event) => event.data.phase === "end"),
     ).toBe(false);
+    await expect(logs.locator("details.log-details[open]")).toHaveCount(1);
+    const commandStart = running.events.find(
+      (event) =>
+        event.data.activityId === commandActivity &&
+        event.data.phase === "start",
+    )!;
+    const commandDetails = logs
+      .locator(`[data-seq="${commandStart.seq}"]`)
+      .locator("details.log-details");
+    await expect(commandDetails).toHaveJSProperty("open", false);
+    await commandDetails.locator("summary").click();
+    await expect(commandDetails).toHaveJSProperty("open", true);
+    await expect(commandDetails.locator(".log-command")).toContainText("$ ");
+    await expect(commandDetails.locator("small")).toContainText("worker");
+    await expect(commandDetails.locator("small")).toContainText(second.actorId!);
+    await request.post(`/__test/live/${task.id}/logs`, {
+      data: { count: 3, label: "open-details" },
+    });
+    await expect(commandDetails).toHaveJSProperty("open", true);
+    await expect(leadDetails).toHaveJSProperty("open", true);
+    await expect(logs.locator("details.log-details[open]")).toHaveCount(2);
     await assertBottom();
+
     await request.post(`/__test/live/${task.id}/release`);
-    await expect(logs.getByText("命令退出 0", { exact: true })).toBeVisible();
+    await expect(
+      logs.locator(".log-text").filter({ hasText: /^命令退出 0$/ }),
+    ).toBeVisible();
+    await expect(card.locator(".card-log-text")).toHaveText("live-second");
+    await page.waitForTimeout(500);
+    await expect(card.locator(".card-log-text")).toHaveText("live-second");
+    const finished = (await (
+      await request.get(`/api/tasks/${task.id}`)
+    ).json()) as TaskView;
+    const endEvent = finished.events.find(
+      (event) =>
+        event.data.activityId === commandActivity &&
+        event.data.phase === "end",
+    )!;
+    const endEntry = logs.locator(`[data-seq="${endEvent.seq}"]`);
+    await expect(endEntry.locator("details.log-details")).toHaveJSProperty(
+      "open",
+      false,
+    );
+    await endEntry.locator("details.log-details summary").click();
+    await expect(endEntry.locator(".log-full-output")).toContainText(
+      "live-first",
+    );
+    await expect(endEntry.locator(".log-full-output")).toContainText(
+      "live-second",
+    );
     await assertBottom();
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
     await page.getByRole("button", { name: /执行日志/ }).click();
@@ -244,9 +424,37 @@ for (const viewport of [
     });
     await page.getByRole("button", { name: /执行日志/ }).click();
     await expect(
-      logs.getByText("while-folded-1", { exact: true }),
+      logs.locator(".log-text").filter({ hasText: /^while-folded-1$/ }),
     ).toBeVisible();
     await assertBottom();
+    // A paused Task keeps the last real preview and does not start rotating.
+    const pausedPreviewText = await card.locator(".card-log-text").innerText();
+    const pausedPreviewKey = await card
+      .getByTestId("card-log")
+      .getAttribute("data-preview-key");
+    await request.post(`/api/tasks/${task.id}/pause`, { data: {} });
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (
+              await request.get(`/api/tasks/${task.id}`)
+            ).json()) as TaskView
+          ).status,
+      )
+      .toBe("paused");
+    await expect(card.locator(".card-log-text")).toHaveText(
+      pausedPreviewText,
+    );
+    await expect(card.getByTestId("card-log")).toHaveAttribute(
+      "data-preview-key",
+      pausedPreviewKey!,
+    );
+    await page.waitForTimeout(600);
+    await expect(card.locator(".card-log-text")).toHaveText(
+      pausedPreviewText,
+    );
+    await expect(card.getByTestId("card-log")).not.toHaveClass(/entering/);
     await page.getByRole("button", { name: "关闭详情", exact: true }).click();
     await otherCard.click();
     await expect(page.getByRole("log").getByText("latest-log-2")).toHaveCount(

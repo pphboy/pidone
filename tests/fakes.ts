@@ -33,6 +33,7 @@ export function controlledFactory(
       role: input.role,
       name: input.name,
       model: "fixture/controlled",
+      thinkingLevel: input.thinkingLevel ?? null,
       status: "running" as const,
       assignment: "",
       result: null,

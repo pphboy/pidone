@@ -16,7 +16,7 @@ import { join, resolve, dirname } from "node:path";
 import { roleConfig, type ServerConfig } from "./config.js";
 import { AppError, newId, now, redactText, Store } from "./store.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
-import type { Execution, Role } from "../shared/contracts.js";
+import type { Execution, Role, ThinkingLevel } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 
 export interface Actor {
@@ -36,6 +36,7 @@ export interface ActorInput {
   tools: ToolDefinition[];
   readonly?: boolean;
   profile?: string;
+  thinkingLevel?: ThinkingLevel;
   onTurn?: () => void;
   persistConversation?: boolean;
 }
@@ -205,7 +206,7 @@ export class AgentFactory {
       agentDir: this.config.piDir,
       modelRuntime,
       model,
-      thinkingLevel: "low",
+      thinkingLevel: input.thinkingLevel ?? "low",
       sessionManager,
       settingsManager,
       resourceLoader: loader,
@@ -222,6 +223,7 @@ export class AgentFactory {
       role: input.role,
       name: input.name,
       model: `${session.model?.provider ?? "unknown"}/${session.model?.id ?? "unknown"}`,
+      thinkingLevel: session.thinkingLevel,
       status: "running",
       assignment: "",
       result: null,
