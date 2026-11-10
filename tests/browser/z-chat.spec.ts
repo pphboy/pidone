@@ -53,6 +53,23 @@ async function choose(
   await (await picker).setFiles(files);
 }
 
+test("bare confirmation remains dialogue instead of calling the execution confirmation endpoint", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  const before = await (await request.get("/api/snapshot")).json();
+  const confirmations: string[] = [];
+  page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
+  await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.locator('button[aria-label="确认目标并执行"]:enabled')).toBeVisible();
+  await page.getByRole("textbox", { name: "输入消息" }).fill("确认");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.locator(".message.user").last()).toContainText("确认");
+  await expect.poll(async () => (await (await request.get(`/api/sessions/${session.id}/messages`)).json()).filter((m: { role: string }) => m.role === "assistant").length).toBeGreaterThan(1);
+  expect(confirmations).toEqual([]);
+  const after = await (await request.get("/api/snapshot")).json();
+  expect(after.tasks.length).toBe(before.tasks.length);
+});
+
 for (const status of ["paused", "completed"] as const) {
   test(`stops a new ${status} Task conversation without changing the Task`, async ({ page, request }) => {
     const setup = await (await request.post("/__test/chat/task", { data: { status } })).json();

@@ -26,7 +26,7 @@ it.each([
     config = serverConfig(root, await tempDir(), 4310),
     store = new Store(":memory:");
   const settings = await loadSettings(config);
-  settings.roles.reviewer = { ...settings.roles.worker, prompt: "Review assignment context" };
+  settings.roles.reviewer = { ...settings.roles.worker };
   const rolePackage = join(root, "role-package");
   await mkdir(join(rolePackage, "skills", "role-method"), { recursive: true });
   await writeFile(join(rolePackage, "package.json"), JSON.stringify({
@@ -74,8 +74,7 @@ it.each([
     session = role === "main" ? store.session(task.originMainSessionId) : store.createSession("Task", task.id);
   const input = {
     role, profile, taskId: role === "main" ? null : task.id,
-    sessionId: session.id, name: "Full Agent", cwd: root,
-    prompt: "ROLE_CONTEXT_SENTINEL", persistConversation: true,
+    sessionId: session.id, name: "Full Agent", cwd: root, persistConversation: true,
     tools: [tool("context_ping", "Read current context", z.object({}), () => role)],
   };
   const exercise = async (actor: Awaited<ReturnType<AgentFactory["createActor"]>>) => {
@@ -96,7 +95,6 @@ it.each([
       command: `node -e "process.stdout.write(require('node:fs').readFileSync('capability.txt','utf8'))"`,
     }))).toContain("updated value");
     expect(actor.sdk.systemPrompt).toContain("expert coding assistant");
-    expect(actor.sdk.systemPrompt).toContain("ROLE_CONTEXT_SENTINEL");
     expect(actor.sdk.systemPrompt).toContain("GLOBAL_APPEND_SENTINEL");
     expect(actor.sdk.systemPrompt).toContain("PROJECT_GUIDELINE_SENTINEL");
     expect(actor.sdk.resourceLoader.getSkills().skills.map((skill) => skill.name))
@@ -151,7 +149,6 @@ it("uses native SDK image queues and applies the shared Main preference only whe
     sessionId: session.id,
     name: "Main",
     cwd: root,
-    prompt: "Read materials",
     tools: [],
     persistConversation: true,
   };
@@ -233,8 +230,7 @@ it.each([
     session = store.createSession("Thinking test", role === "main" ? undefined : task.id),
     actor = await factory.createActor({
       role, taskId: role === "main" ? null : task.id,
-      sessionId: session.id, name: "Thinking test", cwd: root,
-      prompt: "Offline SDK capability test", tools: [],
+      sessionId: session.id, name: "Thinking test", cwd: root, tools: [],
       thinkingLevel: requested,
     });
   try {
@@ -281,7 +277,6 @@ it("uses real SDK instances with independent context and selected role packages"
       `---\nname: ${name}\ndescription: Test role selection.\n---\nRole-specific instructions.\n`,
     );
     settings.roles[role].packages = [pkg];
-    settings.roles[role].prompt = `ONLY_${role}`;
   }
   await writeFile(config.settingsFile, JSON.stringify(settings));
   const models = await ModelRuntime.create({ refreshOnCreate: false });
@@ -320,7 +315,6 @@ it("uses real SDK instances with independent context and selected role packages"
     sessionId: mainSession.id,
     name: "Main",
     cwd: root,
-    prompt: "MAIN_CONTEXT",
     tools: [],
   });
   const otherSession = store.createSession("Another Main");
@@ -330,7 +324,6 @@ it("uses real SDK instances with independent context and selected role packages"
     sessionId: otherSession.id,
     name: "Main B",
     cwd: root,
-    prompt: "OTHER_MAIN_CONTEXT",
     tools: [],
   });
   const worker = await factory.createActor({
@@ -339,7 +332,6 @@ it("uses real SDK instances with independent context and selected role packages"
     sessionId: taskSession.id,
     name: "Worker",
     cwd: root,
-    prompt: "WORKER_CONTEXT",
     tools: [],
   });
   expect(main.sdk).not.toBe(worker.sdk);
@@ -363,7 +355,7 @@ it("uses real SDK instances with independent context and selected role packages"
   main.dispose();
   otherMain.dispose();
   worker.dispose();
-  settings.roles.worker.prompt = "UPDATED_CURRENT_ROLE";
+  settings.roles.worker.packages = [join(root, "main-brief")];
   await writeFile(config.settingsFile, JSON.stringify(settings));
   const next = await factory.createActor({
     role: "worker",
@@ -371,15 +363,13 @@ it("uses real SDK instances with independent context and selected role packages"
     sessionId: taskSession.id,
     name: "Worker",
     cwd: root,
-    prompt: "WORKER_CONTEXT",
     tools: [],
   });
-  expect(next.sdk.systemPrompt).toContain("UPDATED_CURRENT_ROLE");
+  expect(next.sdk.resourceLoader.getSkills().skills.map(s => s.name)).toContain("main-brief");
   expect(store.task(task.id).id).toBe(task.id);
   next.dispose();
   settings.roles.reviewer = {
     ...settings.roles.worker,
-    prompt: "CUSTOM_REVIEW_PROFILE",
   };
   await writeFile(config.settingsFile, JSON.stringify(settings));
   const reviewer = await factory.createActor({
@@ -389,10 +379,9 @@ it("uses real SDK instances with independent context and selected role packages"
     sessionId: taskSession.id,
     name: "Reviewer",
     cwd: root,
-    prompt: "REVIEW_CONTEXT",
     tools: [],
   });
-  expect(reviewer.sdk.systemPrompt).toContain("CUSTOM_REVIEW_PROFILE");
+  expect(reviewer.sdk.resourceLoader.getSkills().skills.map(s => s.name)).toContain("main-brief");
   expect(reviewer.sdk.getActiveToolNames()).toContain("write");
   reviewer.dispose();
   store.close();
@@ -449,7 +438,6 @@ it("publishes live Worker text and tool output with identity, without leaking th
     sessionId: session.id,
     name: "Frontend Developer",
     cwd: root,
-    prompt: "Offline event test",
     tools: [],
   });
   const deltas: unknown[] = [];
@@ -606,7 +594,6 @@ it("keeps ordinary Main text normal and saves only complete messages", async () 
     sessionId: session.id,
     name: "Main",
     cwd: root,
-    prompt: "Normal text stays normal",
     tools: [],
   });
   const message = {

@@ -52,9 +52,9 @@ const fixture = controlledFactory(
         return "";
       }
       if (text.includes("只讨论B")) return "这是 B 的独立讨论。";
-      if (text.includes("后台任务事件"))
+      if (text.includes('"event":"task_paused"'))
         return "Task 已暂停，原因是用户请求。可以在 Main 中讨论下一步处理。";
-      if (text.includes("Runtime 已创建")) return "Task 已在后台开始。";
+      if (text.includes('"event":"task_created"')) return "Task 已在后台开始。";
       if (text.includes("fixture:chat"))
         return (
           "已收到。可以继续补充需求和参考材料。\n\n```ts\nconst reference = '" +

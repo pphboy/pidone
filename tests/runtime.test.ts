@@ -1,6 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { join } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
@@ -229,11 +229,21 @@ it("applies a goal change only after stopped work and successful artifact valida
     config,
     store,
     async (input, _text, signal) => {
-      if (input.name.includes("目标更新")) {
+      if (input.role === "worker") {
+        expect(store.task(input.taskId!).status).toBe("paused");
+        const shared = await invoke(input, "read_scope", {}, signal);
+        const context = JSON.parse((shared.content[0] as { text: string }).text);
+        expect(context.control.kind).toBe("goal_update");
+        expect(context.control.attachments.map((file: { name: string }) => file.name))
+          .toEqual([planRevision ? "updated.md" : "original.md"]);
         await writeFile(
           join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
           `Updated confirmed goal ${++planRevision}`,
         );
+      } else if (input.name.includes("目标更新")) {
+        await invoke(input, "delegate_worker", {
+          name: "Goal editor", assignment: "Update the confirmed goal artifacts", thinkingLevel: "low",
+        }, signal);
         await invoke(
           input,
           "complete_plan_update",
@@ -271,10 +281,7 @@ it("applies a goal change only after stopped work and successful artifact valida
   vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () =>
     store.task(task.id),
   );
-  vi.spyOn(runtime, "resume").mockResolvedValue({
-    taskId: task.id,
-    accepted: true,
-  });
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
   const updated = await runtime.changeGoal(
     task.originMainSessionId,
     task.id,
@@ -494,10 +501,13 @@ it("allows complete workers to collaborate and share results without write modes
       if (input.role === "worker") {
         if (input.name === "A") {
           await gate;
+          await writeFile(join(input.cwd, "app.js"), "// actual Worker output\n");
           return "Result A: app.js";
         }
         const result = await invoke(input, "read_scope", {}, signal);
         consumed = JSON.stringify(result).includes("Result A");
+        if (input.name === "B")
+          expect(await readFile(join(input.cwd, "app.js"), "utf8")).toContain("actual Worker output");
         return "Reviewed A";
       }
       await invoke(

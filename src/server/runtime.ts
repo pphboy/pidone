@@ -27,7 +27,6 @@ import {
   materialPrompt,
   attachmentPrompt,
 } from "./attachments.js";
-import { mainPrompt, leadPrompt, workerPrompt } from "./prompts.js";
 import {
   goalSchema,
   imageMimeTypes,
@@ -42,14 +41,20 @@ import {
   type ThinkingLevel,
 } from "../shared/contracts.js";
 
+interface GoalControl {
+  controller: AbortController;
+  goal: Goal;
+  attachments: ReturnType<typeof materialReferences>;
+}
 interface Scope {
   taskId: string;
   controller: AbortController;
   lead?: Actor;
   workers: Map<string, Actor>;
+  workerJobs: Set<Promise<unknown>>;
   job?: Promise<void>;
   stopping: boolean;
-  control?: AbortController;
+  control?: GoalControl;
   leadPromise?: Promise<Actor>;
 }
 interface ConversationCall {
@@ -141,6 +146,7 @@ export class Runtime {
         taskId,
         controller: new AbortController(),
         workers: new Map(),
+        workerJobs: new Set(),
         stopping: false,
       };
       this.taskLayer.scopes.set(taskId, scope);
@@ -159,8 +165,12 @@ export class Runtime {
   }
   readScope(taskId: string) {
     const task = this.store.task(taskId);
+    const control = this.taskLayer.scopes.get(taskId)?.control;
     return {
       task,
+      control: control ? {
+        kind: "goal_update", goal: control.goal, attachments: control.attachments,
+      } : undefined,
       attachments: materialReferences(
         this.config.dataDir,
         task.attachmentIds.map((id) => this.store.attachment(id)),
@@ -256,7 +266,7 @@ export class Runtime {
       ).catch((error) => {
         this.tellMain(
           sessionId,
-          `已确认的目标变更尚未生效。proposalId=${proposal.id}，Task=${proposal.taskId}。原因：${errorText(error)}。读取最新目标；兼容时可 apply_confirmed_change，实质冲突询问用户。`,
+          JSON.stringify({ event: "goal_update_failed", proposal, error: errorText(error), scope: this.readScope(proposal.taskId!) }),
         );
       });
       return { taskId: proposal.taskId, accepted: true };
@@ -298,7 +308,7 @@ export class Runtime {
     );
     this.tellMain(
       sessionId,
-      `用户已明确确认目标；Runtime 已创建 Task ${task.id}，正在后台推进。告知用户已开始即可，不再创建同一任务。`,
+      JSON.stringify({ event: "task_created", scope: this.readScope(task.id) }),
     );
     this.schedule();
     return task;
@@ -470,7 +480,6 @@ export class Runtime {
         sessionId,
         name: "Main",
         cwd: this.config.project,
-        prompt: mainPrompt,
         tools: this.mainTools(sessionId),
         persistConversation: true,
       });
@@ -495,7 +504,7 @@ export class Runtime {
       session.target === "main" &&
       !inputs.length &&
       session.pendingProposal &&
-      /^(确认|确认并执行|确认目标并执行|开始执行|就按这个做)[。！!\s]*$/.test(
+      /^(确认并执行|确认目标并执行|开始执行|就按这个做)[。！!\s]*$/.test(
         content.trim(),
       )
     )
@@ -650,7 +659,7 @@ export class Runtime {
     const session = this.store.session(sessionId);
     if (session.taskId) {
       const task = this.store.task(session.taskId);
-      if (["running", "pausing"].includes(task.status))
+      if (["running", "pausing"].includes(task.status) || this.taskLayer.scopes.get(task.id)?.control)
         return this.pause(task.id);
     }
     const scope = session.taskId ? this.taskLayer.scopes.get(session.taskId) : undefined;
@@ -669,11 +678,11 @@ export class Runtime {
         : "当前对话执行已停止，Task 状态保持不变",
     });
   }
-  private notify(taskId: string, message: string) {
+  private notify(taskId: string, event: string, details: Record<string, unknown> = {}) {
     const task = this.store.task(taskId);
     this.tellMain(
       task.originMainSessionId,
-      `后台任务事件，非新需求：Task ${task.id} · ${task.title}\n${message}\n通过 get_task 可查看真实状态。`,
+      JSON.stringify({ event, scope: this.readScope(taskId), ...details }),
     );
   }
   private requireRunning(taskId: string) {
@@ -684,7 +693,15 @@ export class Runtime {
     scope.controller.signal.throwIfAborted();
     return { task, scope };
   }
-  private leadTools(taskId: string) {
+  private requireWork(taskId: string, control?: GoalControl) {
+    if (!control) return this.requireRunning(taskId);
+    const scope = this.scope(taskId);
+    control.controller.signal.throwIfAborted();
+    if (scope.control !== control || this.closed)
+      throw new AppError(409, "CONTROL_NOT_ACTIVE", "目标更新控制已结束");
+    return { task: this.store.task(taskId), scope };
+  }
+  private leadTools(taskId: string, control?: GoalControl) {
     const contextTools = [
       tool(
         "read_scope",
@@ -703,7 +720,7 @@ export class Runtime {
         "把目标变更或超范围决策交给发起 Main 会话",
         z.object({ message: z.string().min(1) }),
         (args) => {
-          this.notify(taskId, `Task 会话请求 Main 处理：${args.message}`);
+          this.notify(taskId, "lead_request", { message: args.message });
           return { forwarded: true };
         },
       ),
@@ -715,7 +732,7 @@ export class Runtime {
         "发布真实公开进展摘要，不传私有推理",
         z.object({ summary: z.string().min(1).max(1000) }),
         (args) => {
-          this.requireRunning(taskId);
+          this.requireWork(taskId, control);
           this.store.patchTask(taskId, { phase: args.summary });
           return { recorded: true };
         },
@@ -739,6 +756,7 @@ export class Runtime {
             args.thinkingLevel,
             signal,
             args.profile,
+            control,
           ),
       ),
       tool(
@@ -833,7 +851,6 @@ export class Runtime {
       sessionId: session.id,
       name: "TaskLead",
       cwd: task.worktree ?? this.config.project,
-      prompt: leadPrompt,
       tools: this.leadTools(task.id),
       persistConversation: true,
     });
@@ -885,14 +902,14 @@ export class Runtime {
         scope.lead = undefined;
       }
       scope.lead = await this.getLead(task);
-      let input = `开始或继续已确认任务。\n${JSON.stringify(this.readScope(taskId))}\n你负责自主交付。先读取实际工件，根据工作直接处理或安排协作，不需要再问用户普通操作许可。`;
+      let input = JSON.stringify({ event: "task_start", scope: this.readScope(taskId) });
       while (
         !scope.controller.signal.aborted &&
         this.store.task(taskId).status === "running"
       ) {
         await scope.lead.run(input);
         if (this.store.task(taskId).status !== "running") break;
-        input = `本轮模型对话结束，但 Task 尚未通过真实交付门槛。请继续处理实际工作，不要只声明完成。当前事实：${JSON.stringify(this.readScope(taskId))}`;
+        input = JSON.stringify({ event: "task_continue", scope: this.readScope(taskId) });
       }
     } catch (error) {
       if (
@@ -907,24 +924,43 @@ export class Runtime {
         });
         this.notify(
           taskId,
-          `执行未完成：${errorText(error)}。请说明原因与处理方式。`,
+          "task_failed", { error: errorText(error) },
         );
       }
     }
   }
-  private async delegate(
+  private delegate(
     taskId: string,
     name: string,
     assignment: string,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
     profile?: string,
+    control?: GoalControl,
   ) {
-    const { task, scope } = this.requireRunning(taskId);
+    const scope = this.scope(taskId);
+    const job = this.runWorker(taskId, name, assignment, thinkingLevel, signal, profile, control);
+    scope.workerJobs.add(job);
+    void job.then(
+      () => scope.workerJobs.delete(job),
+      () => scope.workerJobs.delete(job),
+    );
+    return job;
+  }
+  private async runWorker(
+    taskId: string,
+    name: string,
+    assignment: string,
+    thinkingLevel: ThinkingLevel,
+    signal?: AbortSignal,
+    profile?: string,
+    control?: GoalControl,
+  ) {
+    const { task, scope } = this.requireWork(taskId, control);
     if (!task.worktree) throw new Error("Missing workspace");
     let actor: Actor | undefined;
     const combined = AbortSignal.any([
-      scope.controller.signal,
+      (control?.controller ?? scope.controller).signal,
       ...(signal ? [signal] : []),
     ]);
     try {
@@ -937,7 +973,6 @@ export class Runtime {
         sessionId: this.store.createSession(task.title, taskId).id,
         name,
         cwd: task.worktree,
-        prompt: workerPrompt,
         tools: [
           tool(
             "read_scope",
@@ -956,7 +991,7 @@ export class Runtime {
       try {
         combined.throwIfAborted();
         const result = await actor.run(
-          `目标与边界：${JSON.stringify(this.readScope(taskId))}\n\n分工：${assignment}`,
+          JSON.stringify({ event: "worker_assignment", scope: this.readScope(taskId), assignment }),
         );
         if (
           await exists(`${task.worktree}/openspec/changes/${task.changeName}`)
@@ -1146,7 +1181,7 @@ export class Runtime {
     });
     this.notify(
       taskId,
-      "已验证并交付，使用 publish_delivery 发布实际入口和证据，不要再要求人工验收审批。",
+      "task_delivered", { result },
     );
     return result;
   }
@@ -1159,12 +1194,13 @@ export class Runtime {
         "TASK_COMPLETED",
         "Task 已交付，后续修改请交由 Main 创建关联 Task",
       );
-    scope.control?.abort();
+    scope.control?.controller.abort();
     if (
       scope.stopping &&
+      task.status === "paused" &&
       !scope.leadPromise &&
       !scope.lead?.sdk.isStreaming &&
-      !scope.workers.size
+      !scope.workers.size && !scope.workerJobs.size
     ) {
       await scope.job;
       return this.store.task(taskId);
@@ -1184,6 +1220,7 @@ export class Runtime {
       this.previews.stop(taskId),
     ]);
     await scope.job;
+    await Promise.allSettled([...scope.workerJobs]);
     scope.lead?.dispose();
     scope.lead = undefined;
     this.store.patchTask(taskId, {
@@ -1193,11 +1230,18 @@ export class Runtime {
     });
     this.notify(
       taskId,
-      `Task 已确认暂停，原因：${reason}。请与用户讨论下一步，明确继续可 resume_task，改变目标请 propose_change。`,
+      "task_paused", { reason },
     );
     return this.store.task(taskId);
   }
   async resume(taskId: string) {
+    if (this.mutations.has(taskId))
+      throw new AppError(
+        409, "GOAL_UPDATE_IN_PROGRESS", "目标工件正在更新，完成后将按新目标继续执行",
+      );
+    return this.queueTask(taskId);
+  }
+  private queueTask(taskId: string) {
     const task = this.store.task(taskId);
     if (!["paused", "failed"].includes(task.status))
       throw new AppError(
@@ -1262,7 +1306,10 @@ export class Runtime {
         const session = this.store.createSession(task.title, taskId);
         let completed = false;
         const scope = this.scope(taskId);
-        const control = new AbortController();
+        const control: GoalControl = {
+          controller: new AbortController(), goal,
+          attachments: materialReferences(this.config.dataDir, materials),
+        };
         scope.control = control;
         scope.leadPromise = this.factory
           .createActor({
@@ -1271,17 +1318,17 @@ export class Runtime {
             sessionId: session.id,
             name: "TaskLead · 目标更新",
             cwd: task.worktree!,
-            prompt:
-              leadPrompt +
-              "\n本次工作是整理已确认目标变更相关的 OpenSpec 工件。整理一致且 validate 通过后调用 complete_plan_update，由 Runtime 继续同一后台交付。",
             persistConversation: true,
             tools: [
+              ...this.leadTools(taskId, control),
               tool(
                 "complete_plan_update",
                 "确认已一致更新 proposal/specs/design/tasks 并通过实际校验",
                 z.object({ summary: z.string().min(1) }),
                 async () => {
-                  control.signal.throwIfAborted();
+                  control.controller.signal.throwIfAborted();
+                  if (scope.workerJobs.size)
+                    throw new AppError(409, "WORKERS_RUNNING", "目标更新 Workers 尚未结束");
                   await this.engineering.cli(
                     taskId,
                     task.worktree!,
@@ -1293,7 +1340,7 @@ export class Runtime {
                       "--strict",
                       "--no-interactive",
                     ],
-                    control.signal,
+                    control.controller.signal,
                   );
                   completed = true;
                   return { valid: true };
@@ -1308,20 +1355,24 @@ export class Runtime {
           .finally(() => {
             scope.leadPromise = undefined;
           });
-        const actor = await scope.leadPromise;
+        const actor = await scope.leadPromise.catch((error) => {
+          control.controller.abort();
+          scope.control = undefined;
+          throw error;
+        });
         scope.lead = actor;
         const cancel = () => {
           void actor.abort();
         };
-        control.signal.addEventListener("abort", cancel, { once: true });
+        control.controller.signal.addEventListener("abort", cancel, { once: true });
         try {
-          control.signal.throwIfAborted();
+          control.controller.signal.throwIfAborted();
           const prompt = await attachmentPrompt(
             this.config.dataDir,
-            `已确认的新目标：${JSON.stringify(goal)}\n原目标：${JSON.stringify(task)}\n更新 ${task.changeRoot} 内相关工件。若之前已同步过规格，以当前 main specs 为基线重写 delta。本次交付物是与新目标一致的规划工件及校验结果，完成后调用 complete_plan_update。`,
+            JSON.stringify({ event: "goal_update", goal, oldScope: this.readScope(taskId) }),
             materials,
           );
-          control.signal.throwIfAborted();
+          control.controller.signal.throwIfAborted();
           await actor.run(prompt.text, undefined, prompt.images);
           if (!completed)
             throw new AppError(
@@ -1335,9 +1386,9 @@ export class Runtime {
               "PLAN_UNCHANGED",
               "目标变更尚未实际更新工件，Task 保持暂停",
             );
-          control.signal.throwIfAborted();
-          await this.engineering.refresh(taskId, control.signal);
-          control.signal.throwIfAborted();
+          control.controller.signal.throwIfAborted();
+          await this.engineering.refresh(taskId, control.controller.signal);
+          control.controller.signal.throwIfAborted();
           this.store.patchTask(taskId, {
             title: goal.title,
             confirmedGoal: goal.goal,
@@ -1357,12 +1408,14 @@ export class Runtime {
           });
           throw error;
         } finally {
-          control.signal.removeEventListener("abort", cancel);
+          control.controller.abort();
+          await Promise.allSettled([...scope.workerJobs]);
+          control.controller.signal.removeEventListener("abort", cancel);
           actor.dispose();
           scope.lead = undefined;
           scope.control = undefined;
         }
-        await this.resume(taskId);
+        this.queueTask(taskId);
         return this.store.task(taskId);
       });
     const guarded = operation.catch((error) => {
@@ -1375,6 +1428,10 @@ export class Runtime {
       throw error;
     });
     this.mutations.set(taskId, guarded);
+    const release = () => {
+      if (this.mutations.get(taskId) === guarded) this.mutations.delete(taskId);
+    };
+    void guarded.then(release, release);
     return guarded;
   }
   private async reopenChange(task: Task) {
@@ -1402,7 +1459,7 @@ export class Runtime {
     for (const scope of this.taskLayer.scopes.values()) {
       scope.stopping = true;
       scope.controller.abort();
-      scope.control?.abort();
+      scope.control?.controller.abort();
     }
     const actors = [...this.mainLayer.agents.values()].map(async (promise) => {
       const actor = await promise.catch(() => null);
@@ -1420,6 +1477,7 @@ export class Runtime {
             this.runner.abort(scope.taskId),
           ]);
           await scope.job;
+          await Promise.allSettled([...scope.workerJobs]);
           scope.lead?.dispose();
         })(),
       );

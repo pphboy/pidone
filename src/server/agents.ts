@@ -18,6 +18,7 @@ import {
 import { z } from "zod";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { roleConfig, loadSettings, type ServerConfig } from "./config.js";
 import { AppError, newId, now, redactText, Store } from "./store.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
@@ -41,7 +42,6 @@ export interface ActorInput {
   sessionId: string;
   name: string;
   cwd: string;
-  prompt: string;
   tools: ToolDefinition[];
   profile?: string;
   thinkingLevel?: ThinkingLevel;
@@ -173,22 +173,40 @@ export class AgentFactory {
         ? resolve(dirname(this.config.settingsFile), source)
         : source;
     const settingsManager = SettingsManager.create(input.cwd, this.config.piDir);
+    const harness = profile.harness
+      ? localPath(profile.harness)
+      : fileURLToPath(new URL(
+          `../harness/${input.role === "taskLead" ? "task-lead" : input.role}/`,
+          import.meta.url,
+        ));
     const sharedAgentDir = join(this.config.dataDir, "agent");
     await mkdir(sharedAgentDir, { recursive: true });
     const manager = new DefaultPackageManager({
       cwd: input.cwd,
       agentDir: sharedAgentDir,
       settingsManager: SettingsManager.inMemory({
-        packages: profile.packages.map((pkg) =>
-          typeof pkg === "string"
+        packages: [
+          harness,
+          ...profile.packages.map((pkg) => typeof pkg === "string"
             ? localPath(pkg)
-            : { ...pkg, source: localPath(pkg.source) },
-        ),
+            : { ...pkg, source: localPath(pkg.source) }),
+        ],
       }),
     });
-    const resources = await manager.resolve(async () => "install");
-    // Only the explicit role packages are supplemental. The SDK loader below
-    // discovers normal global/project resources using the user's own settings.
+    let resources: Awaited<ReturnType<typeof manager.resolve>>;
+    try {
+      resources = await manager.resolve(async () => "install");
+      if (!resources.extensions.some(
+        (item) => item.enabled && item.metadata.source === harness,
+      ))
+        throw new Error("主 Harness package 没有可加载的常驻认知 extension");
+    } catch (error) {
+      throw new AppError(
+        400, "HARNESS_LOAD_FAILED",
+        `${input.profile ?? input.role} Harness ${harness}: ${(error as Error).message}`,
+      );
+    }
+    // The selected Harness and explicit supplements join normal SDK discovery.
     const supplemental = (items: typeof resources.extensions) =>
       items
         .filter((item) => item.enabled && item.metadata.origin === "package")
@@ -204,18 +222,13 @@ export class AgentFactory {
       ],
       additionalPromptTemplatePaths: supplemental(resources.prompts),
       additionalThemePaths: supplemental(resources.themes),
-      appendSystemPromptOverride: (base) => [
-        ...base,
-        input.prompt,
-        ...(profile.prompt ? ["Role context:\n" + profile.prompt] : []),
-      ],
     });
     await loader.reload();
     if (loader.getExtensions().errors.length)
       throw new AppError(
         400,
         "PACKAGE_LOAD_FAILED",
-        loader
+        `${input.profile ?? input.role} Harness ${harness}: ` + loader
           .getExtensions()
           .errors.map((e) => e.error)
           .join("\n"),

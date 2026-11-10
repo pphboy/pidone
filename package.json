@@ -9,7 +9,7 @@
   "packageManager": "pnpm@10.29.2",
   "scripts": {
     "dev": "tsx src/server/cli.ts serve",
-    "build": "vite build && tsup src/server/cli.ts --format esm --target node24 --out-dir dist/server --clean",
+    "build": "vite build && tsup src/server/cli.ts --format esm --target node24 --out-dir dist/server --clean && node scripts/copy-harness.mjs",
     "start": "node dist/server/cli.js serve",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

@@ -3,12 +3,14 @@ import { readFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { AppError } from "./store.js";
 import {
   thinkingLevelSchema,
   type ThinkingLevel,
 } from "../shared/contracts.js";
 
 const roleConfigSchema = z.object({
+  harness: z.string().trim().min(1).optional(),
   provider: z.string().optional(),
   model: z.string().optional(),
   packages: z
@@ -25,7 +27,8 @@ const roleConfigSchema = z.object({
     )
     .default([]),
   skillPaths: z.array(z.string()).default([]),
-  prompt: z.string().default(""),
+  // Accepted only to diagnose existing configurations without discarding them.
+  prompt: z.string().optional(),
 });
 const schema = z.object({
   roles: z
@@ -85,6 +88,11 @@ export async function loadSettings(config: ServerConfig): Promise<Settings> {
 export async function roleConfig(config: ServerConfig, role: string) {
   const profile = (await loadSettings(config)).roles[role];
   if (!profile) throw new Error(`没有配置角色 profile：${role}`);
+  if (profile.prompt?.trim())
+    throw new AppError(
+      400, "INLINE_PROMPT_MIGRATION_REQUIRED",
+      `${config.settingsFile}: roles.${role}.prompt 需迁入 Harness package，再清空此字段；原配置未修改`,
+    );
   return profile;
 }
 

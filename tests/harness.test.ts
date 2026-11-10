@@ -1,0 +1,159 @@
+import { it, expect } from "vitest";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { AgentFactory, type Actor } from "../src/server/agents.js";
+import { loadSettings } from "../src/server/config.js";
+import { Store } from "../src/server/store.js";
+import { ModelRuntime, createAgentSession } from "@earendil-works/pi-coding-agent";
+import { tempDir, testConfig } from "./helpers.js";
+import type { Role } from "../src/shared/contracts.js";
+
+async function fixture() {
+  const requests: { system: unknown; tools: { name: string }[] }[] = [];
+  const event = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    requests.push(JSON.parse(text));
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end([
+      event("message_start", { type: "message_start", message: { id: `m-${requests.length}`, type: "message", role: "assistant", model: "fixture", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } }),
+      event("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+      event("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Observed." } }),
+      event("content_block_stop", { type: "content_block_stop", index: 0 }),
+      event("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }),
+      event("message_stop", { type: "message_stop" }),
+    ].join(""));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const settings = await loadSettings(config);
+  if (process.env.PIDONE_TEST_HARNESS_ROOT) {
+    for (const [role, directory] of [["main", "main"], ["taskLead", "task-lead"], ["worker", "worker"]] as const)
+      settings.roles[role].harness = join(process.env.PIDONE_TEST_HARNESS_ROOT, directory);
+    await writeFile(config.settingsFile, JSON.stringify(settings));
+  }
+  const store = new Store(":memory:");
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("harness-test", {
+    baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "offline", api: "anthropic-messages",
+    models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "harness-test", model: "fixture" });
+  const actors: Actor[] = [];
+  const create = async (role: Role, profile?: string, sessionId = store.createSession("Harness test").id) => {
+    const actor = await factory.createActor({ role, profile, taskId: null, sessionId, name: role, cwd: config.project, tools: [], persistConversation: true });
+    actors.push(actor);
+    return actor;
+  };
+  return { config, settings, store, factory, create, requests,
+    save: () => writeFile(config.settingsFile, JSON.stringify(settings)),
+    system: () => JSON.stringify(requests.at(-1)?.system),
+    close: async () => {
+      for (const actor of actors) { await actor.abort(); actor.dispose(); }
+      store.close();
+      const closed = once(server, "close");
+      server.close(); server.closeAllConnections(); await closed;
+    },
+  };
+}
+
+async function packageAt(path: string, text: string) {
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, "package.json"), JSON.stringify({ name: "test-harness", pi: { extensions: ["index.ts"] } }));
+  await writeFile(join(path, "instructions.md"), text);
+  await writeFile(join(path, "index.ts"), `
+    import { readFileSync } from "node:fs";
+    export default function(pi) {
+      const text = readFileSync(new URL("./instructions.md", import.meta.url), "utf8");
+      pi.on("before_agent_start", event => { event.systemPromptOptions.sections.pidone_harness = text; });
+    }
+  `);
+}
+
+it("loads each default Harness before its first real SDK model request without reducing tools", async () => {
+  const f = await fixture();
+  try {
+    f.settings.roles.reviewer = { ...f.settings.roles.worker };
+    await f.save();
+    for (const [role, profile, marker] of [
+      ["main", undefined, "# PiDone Main Harness"],
+      ["taskLead", undefined, "# PiDone TaskLead Harness"],
+      ["worker", undefined, "# PiDone Worker Harness"],
+      ["worker", "reviewer", "# PiDone Worker Harness"],
+    ] as const) {
+      const actor = await f.create(role, profile);
+      await actor.run("Read the current request.");
+      const system = f.system();
+      expect(system).toContain(marker);
+      expect(system.match(/# PiDone \w+ Harness/g)).toHaveLength(1);
+      expect(system).toContain("expert coding assistant");
+      expect(f.requests.at(-1)!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
+    }
+  } finally { await f.close(); }
+});
+
+it("selects a custom Harness relative to settings and uses updated package contents after session restore", async () => {
+  const f = await fixture();
+  try {
+    const path = join(f.config.dataDir, "custom");
+    await packageAt(path, "CUSTOM_HARNESS_ALPHA");
+    f.settings.roles.main.harness = "./custom";
+    await f.save();
+    const actor = await f.create("main");
+    for (const input of ["First request", "Second request"]) {
+      await actor.run(input);
+      expect(f.system().match(/CUSTOM_HARNESS_ALPHA/g)).toHaveLength(1);
+      expect(f.system()).not.toContain("# PiDone Main Harness");
+    }
+    const sessionId = actor.record.sessionId;
+    expect(f.store.session(sessionId).sdkSessionFile).toBeTruthy();
+    actor.dispose();
+    await writeFile(join(path, "instructions.md"), "CUSTOM_HARNESS_BETA");
+    const restored = await f.create("main", undefined, sessionId);
+    await restored.run("Request after package update");
+    expect(f.system()).toContain("CUSTOM_HARNESS_BETA");
+    expect(f.system()).not.toContain("CUSTOM_HARNESS_ALPHA");
+    expect(restored.record.sessionId).toBe(sessionId);
+  } finally { await f.close(); }
+});
+
+it("rejects a missing entry or instruction resource before any model request", async () => {
+  const f = await fixture();
+  try {
+    f.settings.roles.main.harness = "./missing";
+    await f.save();
+    await expect(f.create("main")).rejects.toThrow(/main Harness/);
+    const path = join(f.config.dataDir, "broken");
+    await packageAt(path, "Temporary");
+    await writeFile(join(path, "index.ts"), `import { readFileSync } from "node:fs"; export default function() { readFileSync(new URL("./missing.md", import.meta.url), "utf8"); }`);
+    f.settings.roles.main.harness = "./broken";
+    await f.save();
+    await expect(f.create("main")).rejects.toThrow(/main Harness.*broken/);
+    expect(f.requests).toHaveLength(0);
+  } finally { await f.close(); }
+});
+
+it("reports legacy inline instructions without rewriting the configuration, then accepts package migration", async () => {
+  const f = await fixture();
+  try {
+    f.settings.roles.main.prompt = "Preserve my custom method";
+    await f.save();
+    const original = await readFile(f.config.settingsFile, "utf8");
+    await expect(f.create("main")).rejects.toThrow(/roles.main.prompt/);
+    expect(await readFile(f.config.settingsFile, "utf8")).toBe(original);
+    expect(f.requests).toHaveLength(0);
+    await packageAt(join(f.config.dataDir, "migrated"), f.settings.roles.main.prompt);
+    f.settings.roles.main.harness = "./migrated";
+    f.settings.roles.main.prompt = "";
+    await f.save();
+    const actor = await f.create("main");
+    await actor.run("After migration");
+    expect(f.system()).toContain("Preserve my custom method");
+  } finally { await f.close(); }
+});

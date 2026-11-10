@@ -24,7 +24,6 @@ try {
     sessionId: session.id,
     name: "SDK connectivity check",
     cwd: process.cwd(),
-    prompt: "Answer with exactly OK. Do not use any tools.",
     tools: [],
   });
   const response = await actor.run("Respond OK.");

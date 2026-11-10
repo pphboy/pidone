@@ -246,7 +246,6 @@ for (const api of [
       sessionId: session.id,
       name: "Main",
       cwd: root,
-      prompt: "Reply only OK. Do not call tools.",
       tools: [],
     });
     try {

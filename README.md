@@ -20,7 +20,7 @@ pnpm start --project /absolute/path/to/your/git-project
 
 运行数据默认保存在启动目录下的 `.pidone/`，包括 SQLite、当前角色配置、模型会话和 Task 工作区。Task 状态/公开事件归 SQLite，需求和检查项归 OpenSpec 工件，原始模型上下文归 Pi SDK SessionManager。
 
-Main、TaskLead、Worker 和自定义 profile 都使用完整的 Pi SDK Agent，具备文件读取、编辑、创建和命令执行能力。角色描述分工和上下文；Task 协作工具在基础能力之上追加。所有角色正常发现 Pi 用户配置及项目中的指令、skills、extensions 和提示模板，角色配置中的 package/skill 路径作为补充。SDK 基础提示与项目指令保留，角色说明追加到正常提示中。既有会话恢复后使用同一完整能力。
+Main、TaskLead、Worker 和自定义 profile 都使用完整的 Pi SDK Agent，具备文件读取、编辑、创建和命令执行能力。角色描述分工和上下文；Task 协作工具在基础能力之上追加。所有角色正常发现 Pi 用户配置及项目中的指令、skills、extensions 和提示模板，每个角色或 Worker profile 选择独立 Harness package，默认认知和协作方法由包加载，package/skill 路径仍可作为补充。SDK 基础提示与项目指令保留。既有会话恢复后使用同一完整能力。
 
 模型凭据使用本机 `~/.pi/agent/` 中已有的 Pi 配置，不复制到 Web UI 或项目源码。`.pidone/config.json` 中配置模型标识、Main 思考强度、package 来源与角色方法；角色配置直接覆盖。
 
@@ -32,10 +32,7 @@ Main、TaskLead、Worker 和自定义 profile 都使用完整的 Pi SDK Agent，
     "main": { "packages": [], "thinkingLevel": "low" },
     "taskLead": { "packages": [] },
     "worker": { "packages": [] },
-    "reviewer": {
-      "packages": [],
-      "prompt": "进行 Review，给出证据和具体问题；按后续分工处理修复。"
-    }
+    "reviewer": { "packages": [] }
   }
 }
 ```
@@ -86,15 +83,21 @@ pnpm test:live
 
 OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服务要求的会话路由头；不会把凭据或路由设置写入浏览器。
 
-TaskLead 自主组织工作；Workers 共用 Task Scope 的公开结果，各自的完整模型上下文不互相复制。每个正式 Task 使用独立 Worktree，TaskLead 根据实际工作直接实现或委派，并协调同一工作区的修改。Review 等分工不改变工具权限。验证记录绑定实际目标和版本，检查期间代码或目标发生变化时不能将本次结果作为当前交付已验证的证据。目标变更先暂停旧执行，再更新同一 change 工件；更新失败保持暂停。Main 会话的停止只影响该回复，Task 会话中的暂停覆盖负责人、Workers 和工具。
+TaskLead 自主组织工作；Workers 共用 Task Scope 的公开结果，各自的完整模型上下文不互相复制。每个正式 Task 使用独立 Worktree，TaskLead 组织 AgentTeam，将具体实现、工件编写、测试和修复交给 Workers，复核成果并协调同一工作区的修改。Review 等分工不改变工具权限。验证记录绑定实际目标和版本，检查期间代码或目标发生变化时不能将本次结果作为当前交付已验证的证据。目标变更先暂停旧执行，再更新同一 change 工件；更新失败保持暂停。Main 会话的停止只影响该回复，Task 会话中的暂停覆盖负责人、Workers 和工具。
 
 正式交付会完成真实验证、本地整合、启动应用和浏览器行为检查，再回到发起 Main 会话。用户明确选择新的持续交付时，后续反馈创建关联新 Task。服务关闭会停止受管理的成果进程，代码和报告仍保留；首版不实现完整的 Server 崩溃自动续跑，重启时中断任务如实显示为待处理。
 
-## 直接完成普通请求
+## 理解需求与团队执行
 
-在 Main 或已有 Task 对话中，可以直接要求修改文件、执行测试、排查问题或运行已有服务。Agent 使用完整工具处理明确指令，反馈实际结果，无需先创建 Task、切换权限模式或再次确认相同操作。服务已正常运行时复用现有入口；需要启动时读取实际项目入口并验证可访问性，失败如实反馈。涉及进度、版本和服务地址时查询当前事实，而不是复用旧对话中的状态。
+Main 先调查和理解需求，整理目标与验收条件，用户明确确认执行后创建 Task。TaskLead 组织 Workers 完成实际项目修改、测试、启动服务和修复，范围内普通步骤不重复询问许可。单独“确认”或认可理解不会自动开始任务；使用目标卡的“确认目标并执行”或明确执行短语。查询现状和已运行服务的有效入口可直接完成，反馈依据本次实际事实。
 
-暂停、失败或已完成 Task 的新对话同样具有完整能力，普通操作不自动恢复旧后台交付，也不改写原 Task 的验证记录。运行中 Task 的「暂停任务」停止整个 Scope；Main 以及非运行中 Task 的对话执行时，「停止生成」停止当前调用及其执行中的工具。下一次明确请求仍可正常工作。
+暂停、失败或已完成 Task 的对话仍使用完整 Agent 和当前 Harness，讨论不会恢复旧执行；继续或改变目标经 Main 明确，已完成后的新实施需求确认后创建关联 Task。原交付证据保留。运行中的“暂停任务”停止整个 Scope；Main 及非运行中 Task 对话的“停止生成”停止当前调用及工具。
+
+## 维护 Harness
+
+默认包在 `src/harness/main`、`task-lead`、`worker`。通过 `roles.<profile>.harness` 指定本地、npm 或 Git Pi package，`packages` 继续装载补充资源。修改包并重新创建/加载 Agent 后生效，当前运行中的调用不热切换。旧非空内联 `prompt` 需迁入包，执行前会明确提示且保留配置原文。配置、包结构和迁移步骤见 [Harness 维护指南](docs/harness.md)。
+
+`pnpm build` 同时复制包资源到 `dist/harness`，构建部署时需携带该目录。默认包按应用位置加载，不依赖被操作项目的目录结构。
 
 ## 实时执行展示
 

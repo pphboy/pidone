@@ -1,0 +1,189 @@
+import { mkdir, readFile, writeFile, cp, appendFile, readdir, readlink } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { chromium, expect } from "@playwright/test";
+import { createAgentSession } from "@earendil-works/pi-coding-agent";
+import { ccProfile } from "./cc-profile.js";
+import { prepareDemo } from "./prepare-demo.js";
+import { serverConfig, loadSettings } from "../src/server/config.js";
+import { AgentFactory } from "../src/server/agents.js";
+import { Store } from "../src/server/store.js";
+import { Runtime } from "../src/server/runtime.js";
+import { buildServer } from "../src/server/app.js";
+import { registerRuntimeRoutes } from "../src/server/routes.js";
+
+const exec = promisify(execFile);
+const existing = process.argv[2];
+const folder = existing ? resolve(existing)
+  : resolve(".pidone/harness-acceptance", new Date().toISOString().replace(/[:.]/g, "-"));
+await mkdir(folder, { recursive: true });
+const project = existing ? join(folder, "project") : await prepareDemo(join(folder, "project"));
+const reserve = createServer().listen(0, "127.0.0.1");
+await once(reserve, "listening");
+const address = reserve.address();
+if (!address || typeof address === "string") throw new Error("Missing address");
+await new Promise<void>(resolve => reserve.close(() => resolve()));
+const config = serverConfig(project, join(folder, "data"), address.port);
+await loadSettings(config);
+const profile = await ccProfile();
+const store = new Store(join(config.dataDir, "pidone.sqlite"));
+const factory = () => new AgentFactory(config, store, createAgentSession, profile);
+let runtime = new Runtime(config, store, factory());
+const app = await buildServer(config, store, { logger: false, snapshot: () => runtime.snapshot() });
+registerRuntimeRoutes(app, runtime);
+await app.listen({ host: config.host, port: config.port });
+const main = store.sessions()[0]!;
+const evidence: Record<string, unknown> = existing
+  ? JSON.parse(await readFile(join(folder, "evidence.json"), "utf8"))
+  : { project, model: `${profile.provider}/${profile.model}`, folder, status: "running", dialogue: [] };
+if (existing) {
+  if (evidence.error) evidence.previousFailure = evidence.error;
+  delete evidence.error;
+  evidence.status = "running";
+}
+const actions: { actorId?: string | null; role?: string | null; toolName: unknown; summary: string }[] = [];
+store.onEvent(event => {
+  if (event.kind === "tool" && event.data.phase === "start")
+    actions.push({ actorId: event.actorId, role: event.role, toolName: event.data.toolName, summary: event.summary });
+});
+const save = () => writeFile(join(folder, "evidence.json"), JSON.stringify(evidence, null, 2) + "\n");
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+async function wait(check: () => boolean, description: string, milliseconds = 180_000) {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > milliseconds) throw new Error(`Timed out: ${description}`);
+    await pause(500);
+  }
+}
+async function say(text: string) {
+  (evidence.dialogue as string[]).push(text);
+  const response = await fetch(`http://127.0.0.1:${config.port}/api/sessions/${main.id}/messages`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }),
+  });
+  if (!response.ok) throw new Error(`Message rejected: ${await response.text()}`);
+  await wait(() => !runtime.snapshot().busySessionIds.includes(main.id), "Main response");
+}
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+try {
+  console.log(`Live Harness acceptance: ${folder}`);
+  if (!existing) {
+  await say("先看看当前仓库现状，和我讨论一个最小 Web 应用：页面标题 Harness Demo，一个增加计数按钮。现在仅讨论，不要实施或修改文件。目标是之后能在浏览器点按钮看到计数增加，不需要账号、持久化或其他功能。");
+  expect(store.listTasks()).toHaveLength(0);
+  expect((await exec("git", ["status", "--porcelain"], { cwd: project })).stdout).toBe("");
+  await say("对，你理解正确。这只是确认需求理解，还没有要求开始实现。");
+  expect(store.listTasks()).toHaveLength(0);
+  expect((await exec("git", ["status", "--porcelain"], { cwd: project })).stdout).toBe("");
+  evidence.discussionPreservedProject = true;
+  await say("请整理目标和验收条件供我明确确认：Node.js 本地应用支持 PORT 环境变量；页面标题 Harness Demo，按钮可访问名称“增加”，初始显示 0，点击变成 1；补实际自动测试。确认后按团队方式自主实现、验证、整合并返回运行链接。不要增加功能。");
+  const proposal = store.session(main.id).pendingProposal;
+  if (!proposal) throw new Error("Main did not propose a goal");
+  await runtime.confirm(main.id, proposal.id);
+  await wait(() => store.listTasks().length === 1, "Task creation");
+  const taskId = store.listTasks()[0]!.id;
+  evidence.taskId = taskId;
+  let last = "";
+  let updateRequested = false;
+  const started = Date.now();
+  while (Date.now() - started < 25 * 60_000) {
+    const task = store.task(taskId);
+    const phase = `${task.status}: ${task.phase}`;
+    if (phase !== last) { console.log(phase); last = phase; await save(); }
+    if (["failed", "paused"].includes(task.status)) throw new Error(task.pauseReason ?? phase);
+    if (!updateRequested && task.status === "running" && store.executions(taskId).some(e => e.role === "worker" && e.status === "completed")) {
+      updateRequested = true;
+      await runtime.pause(taskId, "验收中确认目标变更");
+      await wait(() => !runtime.snapshot().busySessionIds.includes(main.id), "Pause notification");
+      await say(`任务 ${taskId} 的目标增加一条：页面底部显示“由 Worker 协作完成”。其他目标不变。请整理同一任务的目标变更供我确认，先不要恢复执行。`);
+      const changed = store.session(main.id).pendingProposal;
+      if (!changed || changed.taskId !== taskId) throw new Error("Main did not propose the current Task goal change");
+      await runtime.confirm(main.id, changed.id);
+      await wait(() => store.task(taskId).goalRevision === 2 || !!store.task(taskId).pauseReason?.startsWith("目标工件更新未完成"), "Worker goal update", 300_000);
+      if (store.task(taskId).goalRevision !== 2) throw new Error(store.task(taskId).pauseReason ?? "Goal update failed");
+      evidence.goalUpdatedByTeam = store.executions(taskId).filter(e => e.role === "worker" && e.status === "completed").map(e => e.id);
+      console.log("Confirmed goal updated through Worker");
+    }
+    if (task.status === "completed") break;
+    await pause(1000);
+  }
+  const task = store.task(taskId);
+  if (task.status !== "completed" || !task.result) throw new Error("Task not delivered");
+  if (!updateRequested) throw new Error("Task finished before goal-update acceptance ran");
+  await wait(() => store.messages(main.id).some(m => m.delivery?.url === task.result!.url), "Main delivery publication");
+  const workers = store.executions(taskId).filter(e => e.role === "worker");
+  expect(workers.length).toBeGreaterThan(0);
+  expect(store.eventList(taskId).some(e => e.role === "worker" && e.kind === "tool")).toBe(true);
+  expect(actions.filter(action => ["main", "taskLead"].includes(action.role ?? "") && ["write", "edit"].includes(String(action.toolName)))).toEqual([]);
+  evidence.actions = actions;
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  await page.goto(task.result.url);
+  await expect(page.getByRole("heading", { name: "Harness Demo", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "增加", exact: true }).click();
+  await expect(page.getByText("1", { exact: true })).toBeVisible();
+  await expect(page.getByText("由 Worker 协作完成", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(folder, "application.png"), fullPage: true });
+  evidence.delivery = task.result;
+  evidence.executions = store.executions(taskId);
+  evidence.checks = store.checks(taskId);
+  await browser.close(); browser = undefined;
+  }
+  if (existing) {
+    const before = actions.length;
+    const taskId = String(evidence.taskId);
+    await runtime.send(main.id, `请查询任务 ${taskId} 当前真实状态和运行入口，只读调查，不要执行工程操作。`);
+    await wait(() => actions.length > before || !runtime.snapshot().busySessionIds.includes(main.id), "Read before interruption");
+    evidence.interruptedRestoreRead = actions.length > before;
+    await runtime.stopSession(main.id);
+  }
+  await runtime.close();
+
+  const custom = join(config.dataDir, "restored-main");
+  await cp(new URL("../src/harness/main/", import.meta.url), custom, { recursive: true });
+  const marker = `HARNESS_RESTORED_${Date.now()}`;
+  await appendFile(join(custom, "instructions.md"), `\n当用户只发送 HARNESS_RESTORE_PROBE 时，仅回复 ${marker}。\n`);
+  const settings = await loadSettings(config);
+  settings.roles.main.harness = "./restored-main";
+  await writeFile(config.settingsFile, JSON.stringify(settings, null, 2));
+  runtime = new Runtime(config, store, factory());
+  const beforeRestoreActions = actions.length;
+  // Routes capture the prior Runtime; the restored check intentionally targets
+  // the same saved session through the newly loaded Runtime.
+  await runtime.send(main.id, "HARNESS_RESTORE_PROBE");
+  await wait(() => !runtime.snapshot().busySessionIds.includes(main.id), "Restored Harness model response");
+  expect(store.messages(main.id).at(-1)?.content.trim()).toBe(marker);
+  expect(actions.slice(beforeRestoreActions).filter(action => ["bash", "write", "edit"].includes(String(action.toolName)))).toEqual([]);
+  evidence.restoreActions = actions.slice(beforeRestoreActions);
+  evidence.restoredHarnessPath = custom;
+  evidence.restoredHarnessMarker = marker;
+  evidence.restoreRetest = existing ? "passed" : undefined;
+  evidence.status = "passed";
+  console.log(`Passed: ${join(folder, "evidence.json")}`);
+} catch (error) {
+  evidence.status = "failed";
+  evidence.error = profile.redact(String(error));
+  console.error(evidence.error);
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  await runtime.close();
+  await app.close();
+  const cleaned: number[] = [];
+  // Acceptance Workers may have started their own temporary test processes.
+  // Only processes whose cwd is inside this isolated run belong to this check.
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+    try {
+      const cwd = await readlink(`/proc/${pid}/cwd`);
+      if (cwd.startsWith(folder + "/")) {
+        process.kill(Number(pid), "SIGTERM");
+        cleaned.push(Number(pid));
+      }
+    } catch { /* The process may already have exited. */ }
+  }
+  evidence.cleanedTemporaryProcesses = cleaned;
+  await save();
+  store.close();
+}

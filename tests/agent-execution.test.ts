@@ -114,7 +114,7 @@ async function fixture() {
   } };
 }
 
-it("completes an ordinary Main file/command request through real SDK tools without creating a Task", async () => {
+it("retains real Main file/command tools when the controlled provider explicitly calls them", async () => {
   const f = await fixture();
   try {
     const session = f.store.sessions()[0]!;

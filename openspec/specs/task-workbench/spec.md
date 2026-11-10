@@ -16,7 +16,7 @@ Web UI SHALL 参考 v31 原型实现悬浮 Chat、Session 列表、三列 Task �
 
 ### Requirement: Main conversations remain independent and correctly routed
 
-用户 SHALL 能创建和切换多路独立 Main 对话，每路对话均连接完整功能的 Agent，可讨论目标、直接执行明确的普通操作或组织正式 Task。切换 SHALL 不停止后台对话或 Task。Task 的进展、暂停原因和交付消息 MUST 回到创建该 Task 的 Main 会话；其他 Main 会话可查询相同 Task 的当前事实，但不自动混入这些对话消息。涉及任务进展、成果是否运行及当前入口的回复 SHALL 依据本次实际查询或执行结果，不以旧对话中的状态代替当前事实。
+用户 SHALL 能创建和切换多路独立 Main 对话，各自连接使用 Main Harness 的完整 Agent。Main SHALL 负责需求理解、目标确认、创建 Task 及汇报，实际项目工作通过 TaskLead 组织 Workers 执行。切换 SHALL 不停止后台对话或 Task。Task 进展、暂停原因和交付消息 MUST 回到发起 Main；其他 Main 可查询当前事实但不自动混入这些消息。涉及进展、成果运行和入口的回复 SHALL 依据本次实际查询，不复用旧状态。
 
 #### Scenario: Delivery returns to the initiating conversation
 - **WHEN** 会话 A 创建 Task，用户切到会话 B，而该 Task 完成交付
@@ -28,16 +28,16 @@ Web UI SHALL 参考 v31 原型实现悬浮 Chat、Session 列表、三列 Task �
 
 ### Requirement: Task conversations address their responsible lead
 
-选择 Task 会话 SHALL 将输入投递给其同一个完整功能的 TaskLead，Task 的运行、暂停、失败或完成状态 MUST NOT 将该 Agent 降级为只读；全局会话连接完整功能的 Main。用户明确要求的普通操作 SHALL 能在当前对话执行。正式 Task 的目标变更 SHALL 继续经 Main 明确并按既有版本规则处理，普通对话和工具操作不自动替换已确认目标。
+选择 Task 会话 SHALL 将输入投递给同一个使用 TaskLead Harness 的完整 Agent；Task 状态 MUST NOT 导致基础工具降级。运行中确认范围内的实施请求 SHALL 由该 TaskLead 组织 Workers 处理；正式目标变更 SHALL 交 Main 明确并遵循既有版本规则。暂停或失败时 SHALL 先明确继续或变更意图，已完成后的新实施需求 SHALL 交 Main 确认关联 Task。普通对话不自动替换已确认目标或恢复后台交付。
 
 #### Scenario: Inspect and direct a running task
 - **WHEN** 用户从 Task 进入聊天并询问进展或调整范围内执行顺序
 - **THEN** 回复来自该 TaskLead，Task 的身份和负责人不因界面入口变化而改变
 
 #### Scenario: Use a completed or paused task conversation
-- **WHEN** 用户在已完成或已暂停 Task 的对话中明确要求运行诊断或修改一个文件
-- **THEN** 对应 TaskLead 能实际使用完整工具处理请求，不要求切换权限模式或新建对话
-- **AND** 不因这条普通请求自动恢复后台交付或覆盖原交付记录
+- **WHEN** 用户在已完成或已暂停 Task 对话中讨论后续修改
+- **THEN** 同一个 TaskLead 查询现状、解释处理方式并将需确认的新目标交 Main，完整能力仍在
+- **AND** 讨论不自动恢复旧后台交付或覆盖原记录
 
 ### Requirement: Task conversation pause has scope-wide meaning
 
@@ -512,11 +512,12 @@ Main 和 Task Chat SHALL 在发送按钮旁提供独立的多行展开/收起按
 
 ### Requirement: Chat completes ordinary requests with actual results
 
-Main 与 Task Chat SHALL 沿用现有输入区承接用户明确提出的普通项目请求，提供实际操作后的结果或具体失败原因；基础操作 MUST NOT 以新增 Task、权限开关或重复审批作为前置步骤。服务运行请求 SHALL 根据当前项目、明确指定的成果及本次实际检查确定对象，已正常运行的目标 SHALL 复用现有入口，需要启动时 SHALL 实际启动并检查入口后反馈。结果 SHALL 区分普通操作与正式交付，不把一次普通命令成功标为一个 Task 已验证完成。
+Main 与 Task Chat SHALL 沿用现有输入区承接需求，调查查询提供当前事实，项目实施及工程执行在目标确认后由 TaskLead 组织 Workers 完成。默认 Main SHALL 先理解并对齐目标与验收条件，不自行修改项目；已明确执行确认的同一目标不反复要求普通步骤许可。启动服务的实际执行 SHALL 根据当前项目与确认目标检查已有进程，复用有效入口或由 Worker 启动并验证；已运行成果的入口查询不创建 Task。结果 SHALL 依据实际操作或具体失败原因，普通工具成功不自动等于正式交付完成。
 
 #### Scenario: Start an existing service from Main
-- **WHEN** 用户在 Main 明确要求把已有项目服务跑起来，且启动入口可从实际项目确定
-- **THEN** Main 检查实际状态，必要时执行启动，并提供经检查可访问的地址；过程不创建正式 Task 或要求再次确认同一启动指令
+- **WHEN** 用户在 Main 要求启动尚未运行的项目服务，并确认了明确的执行目标
+- **THEN** Main 创建 Task，TaskLead 组织 Worker 检查实际入口、启动服务并验证可访问性，随后由 Main 返回实际结果
+- **AND** 不因每个普通执行步骤重复询问许可
 
 #### Scenario: Reuse an application that is already running
 - **WHEN** 用户请求查看的目标服务已运行且入口可访问
@@ -525,6 +526,14 @@ Main 与 Task Chat SHALL 沿用现有输入区承接用户明确提出的普通�
 #### Scenario: Report an actual ordinary-operation failure
 - **WHEN** 用户请求的命令或服务启动实际失败
 - **THEN** 原会话能读取失败原因和已产生的公开结果，Agent 不编造成功、可用链接或已完成交付
+
+#### Scenario: Keep demand alignment inside the current conversation
+- **WHEN** Main 需要澄清影响结果的需求并给出当前目标摘要
+- **THEN** 用户可在原 Chat 补充或修改需求，通过明确执行确认开始 Task，已有确认卡和归属规则继续可用
+
+#### Scenario: Confirm understanding without starting a task
+- **WHEN** 存在待确认摘要，但用户只确认某个事实或表达理解正确
+- **THEN** 消息作为对话交给 Main 解释，不因单独的普通确认词自动开工
 
 ### Requirement: Collapsed Chat supports direct editing and explicit history access
 
