@@ -14,10 +14,15 @@ import { AppError, errorText } from "./store.js";
 import { existingWithin } from "./engineering.js";
 import type { Runtime } from "./runtime.js";
 import { attachmentPath } from "./attachments.js";
+import { readEvolution } from "./evolution.js";
 
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   const store = runtime.store;
+  app.get("/api/evolution", (request) => {
+    z.object({}).strict().parse(request.query);
+    return readEvolution(runtime.config, store, runtime.runner);
+  });
   app.post("/api/sessions", async (request, reply) => {
     const body = createSessionInput.parse(request.body);
     const session = store.createSession(

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   useQuery,
   useQueryClient,
+  queryOptions,
   type QueryClient,
 } from "@tanstack/react-query";
 import type {
@@ -13,6 +14,7 @@ import type {
   TaskEvent,
   TaskView,
   TextDelta,
+  EvolutionView,
 } from "../shared/contracts";
 import { useUI } from "./state";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
@@ -47,6 +49,18 @@ export const useSnapshot = () =>
     queryFn: () => api<Snapshot>("/api/snapshot"),
     staleTime: 1000,
   });
+export const evolutionQueryOptions = (enabled: boolean) => queryOptions({
+  queryKey: ["evolution"],
+  queryFn: () => api<EvolutionView>("/api/evolution"),
+  enabled,
+  retry: false,
+  refetchOnWindowFocus: false,
+});
+export const useEvolution = (enabled: boolean) => useQuery(evolutionQueryOptions(enabled));
+export function refreshEvolution(query: QueryClient, event: TaskEvent) {
+  if (event.taskId && ((event.kind === "task" && event.data.task) || event.kind === "delivery"))
+    void query.invalidateQueries({ queryKey: ["evolution"] });
+}
 export const useMessages = (id: string | null) =>
   useQuery({
     queryKey: ["messages", id],
@@ -153,6 +167,7 @@ export function useEvents(after: number | undefined) {
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
       applyTaskEvent(query, event);
+      refreshEvolution(query, event);
       if (event.data.mainSettings)
         void query.invalidateQueries({ queryKey: ["main-settings"] });
       const chatMessage = event.data.message as Message | undefined;
@@ -184,6 +199,7 @@ export function useEvents(after: number | undefined) {
       useUI.getState().delta(event.sessionId, event.text);
     });
     events.onopen = () => {
+      void query.invalidateQueries({ queryKey: ["evolution"] });
       void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["main-settings"] });
       void query.invalidateQueries({

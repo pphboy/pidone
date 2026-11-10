@@ -200,6 +200,26 @@ export interface Snapshot {
   busySessionIds: string[];
   lastSeq: number;
 }
+// Version identities stay internal to layout; UI labels use task/outcome language.
+export interface EvolutionUpdate {
+  id: string;
+  parentIds: string[];
+  createdAt: string;
+  project: boolean;
+}
+export interface EvolutionTask {
+  taskId: string;
+  baseId: string | null;
+  tipId: string | null;
+  integrationId: string | null;
+  updateIds: string[];
+  historyUnavailable: boolean;
+}
+export interface EvolutionView {
+  projectTipId: string | null;
+  updates: EvolutionUpdate[];
+  tasks: EvolutionTask[];
+}
 export interface TextDelta {
   sessionId: string;
   actorId: string;

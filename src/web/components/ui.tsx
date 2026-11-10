@@ -40,6 +40,8 @@ export function Sheet({
   children,
   wide = false,
   className,
+  onCloseAutoFocus,
+  onOpenAutoFocus,
 }: {
   open: boolean;
   onOpenChange(value: boolean): void;
@@ -47,12 +49,16 @@ export function Sheet({
   children: React.ReactNode;
   wide?: boolean;
   className?: string;
+  onCloseAutoFocus?: DialogPrimitive.DialogContentProps["onCloseAutoFocus"];
+  onOpenAutoFocus?: DialogPrimitive.DialogContentProps["onOpenAutoFocus"];
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="sheet-overlay" />
         <DialogPrimitive.Content
+          onCloseAutoFocus={onCloseAutoFocus}
+          onOpenAutoFocus={onOpenAutoFocus}
           className={cn("sheet", wide && "sheet-wide", className)}
         >
           <DialogPrimitive.Title className="sr-only">
