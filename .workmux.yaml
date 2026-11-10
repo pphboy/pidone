@@ -1,0 +1,16 @@
+
+# 每个需求独立一个 tmux session
+mode: session
+
+# 默认编码 Agent
+agent: codexdanger
+
+# 每个任务启动两个 pane
+windows:
+  - name: codex
+    panes:
+      - command: codexdanger
+        focus: true
+  - name: editor
+    panes:
+      - command: ef .
