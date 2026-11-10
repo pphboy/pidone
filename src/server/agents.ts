@@ -21,7 +21,7 @@ import { join, resolve, dirname } from "node:path";
 import { roleConfig, loadSettings, type ServerConfig } from "./config.js";
 import { AppError, newId, now, redactText, Store } from "./store.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
-import type { Execution, Role, MainSettings } from "../shared/contracts.js";
+import type { Execution, Role, MainSettings, ThinkingLevel } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 
 export interface Actor {
@@ -45,6 +45,7 @@ export interface ActorInput {
   tools: ToolDefinition[];
   readonly?: boolean;
   profile?: string;
+  thinkingLevel?: ThinkingLevel;
   onTurn?: () => void;
   persistConversation?: boolean;
 }
@@ -271,7 +272,7 @@ export class AgentFactory {
       thinkingLevel:
         input.role === "main"
           ? (await loadSettings(this.config)).roles.main.thinkingLevel
-          : "low",
+          : (input.thinkingLevel ?? "low"),
       sessionManager,
       settingsManager,
       resourceLoader: loader,
@@ -288,6 +289,7 @@ export class AgentFactory {
       role: input.role,
       name: input.name,
       model: `${session.model?.provider ?? "unknown"}/${session.model?.id ?? "unknown"}`,
+      thinkingLevel: session.thinkingLevel,
       status: "running",
       assignment: "",
       result: null,
@@ -428,7 +430,6 @@ export class AgentFactory {
         record.assignment = text.slice(0, 3000);
         record.status = "running";
         record.updatedAt = now();
-        this.store.putExecution(record);
         try {
           if (input.role === "main") {
             const level = (await loadSettings(this.config)).roles.main
@@ -436,6 +437,8 @@ export class AgentFactory {
             if (session.isIdle)
               session.setThinkingLevel(level, { persist: false });
           }
+          record.thinkingLevel = session.thinkingLevel;
+          this.store.putExecution(record);
           await session.prompt(text, { streamingBehavior: behavior, images });
           const last = session.messages.findLast(
             (message) => message.role === "assistant",

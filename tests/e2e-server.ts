@@ -7,7 +7,7 @@ import { loadSettings, serverConfig } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
-import type { MessageType } from "../src/shared/contracts.js";
+import type { Execution, MessageType } from "../src/shared/contracts.js";
 const root = await gitProject(),
   data = await tempDir(),
   config = serverConfig(root, data, 4410),
@@ -88,6 +88,7 @@ const fixture = controlledFactory(
         {
           name: "Fixture Coder",
           assignment: "Wait for cancellation",
+          thinkingLevel: "medium",
           mode: "write",
         },
         signal,
@@ -166,7 +167,12 @@ app.post<{ Params: { id: string }; Body: { count: number; update?: boolean } }>(
             ? "Updated Developer"
             : `Developer ${i + 1}`,
         model:
-          request.body.update && i === 0 ? "fixture/updated" : "fixture/model",
+          request.body.update && i === 0
+            ? "fixture/updated"
+            : i === 4
+              ? "fixture/a-long-model-name-that-wraps-without-hiding-thinking"
+              : "fixture/model",
+        thinkingLevel: (["high", "off", null, "low", "medium"] as const)[i] ?? null,
         status: request.body.update
           ? i === 0
             ? "completed"
@@ -181,40 +187,89 @@ app.post<{ Params: { id: string }; Body: { count: number; update?: boolean } }>(
     return { accepted: true };
   },
 );
-app.post<{ Params: { id: string }; Body: { count: number; label: string } }>(
-  "/__test/live/:id/logs",
-  async (request) => {
-    const task = store.task(request.params.id),
-      worker = store.executions(task.id)[0]!;
-    for (let i = 0; i < request.body.count; i++)
-      store.event({
+app.post<{
+  Params: { id: string };
+  Body: { count: number; label: string; actorIndex?: number };
+}>("/__test/live/:id/logs", async (request) => {
+  const task = store.task(request.params.id),
+    workers = store.executions(task.id).filter((row) => row.role === "worker"),
+    worker = workers[request.body.actorIndex ?? 0]!;
+  for (let i = 0; i < request.body.count; i++)
+    store.event({
+      taskId: task.id,
+      actorId: worker.id,
+      role: worker.role,
+      model: worker.model,
+      kind: i % 2 ? "message" : "tool",
+      summary: `${request.body.label}-${i}`,
+      data: {
+        phase: "update",
+        logOnly: true,
+        output: i % 2 ? "公开进展" : "实际输出示例\n".repeat(20),
+      },
+    });
+  return { accepted: true };
+});
+app.post<{
+  Params: { id: string };
+  Body: { role: "taskLead" | "worker"; actorIndex?: number; label: string };
+}>("/__test/live/:id/action", async (request) => {
+  const task = store.task(request.params.id);
+  let actor: Execution | undefined;
+  if (request.body.role === "taskLead") {
+    actor = store
+      .executions(task.id)
+      .find((row) => row.role === "taskLead");
+    if (!actor) {
+      const lead: Execution = {
+        id: `${task.id}-L-0`,
         taskId: task.id,
-        actorId: worker.id,
-        role: worker.role,
-        model: worker.model,
-        kind: i % 2 ? "message" : "tool",
-        summary: `${request.body.label}-${i}`,
-        data: {
-          phase: "update",
-          logOnly: true,
-          output: i % 2 ? "公开进展" : "实际输出示例\n".repeat(20),
-        },
-      });
-    return { accepted: true };
-  },
-);
+        sessionId: store.createSession(task.title, task.id).id,
+        role: "taskLead",
+        name: "Fixture Lead",
+        model: "fixture/lead",
+        thinkingLevel: "high",
+        status: "running",
+        assignment: "Controlled TaskLead action",
+        result: null,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      actor = lead;
+      store.putExecution(lead);
+    }
+  } else
+    actor = store
+      .executions(task.id)
+      .filter((row) => row.role === "worker")
+      [request.body.actorIndex ?? 0];
+  if (!actor) throw new Error("Controlled actor is missing");
+  store.event({
+    taskId: task.id,
+    actorId: actor.id,
+    role: actor.role,
+    model: actor.model,
+    kind: "tool",
+    summary: `${request.body.label} · 动作`,
+    data: {
+      activityId: `${request.body.label}-${Date.now()}`,
+      phase: "start",
+    },
+  });
+  return { actorId: actor.id, name: actor.name };
+});
 app.post<{ Params: { id: string } }>(
   "/__test/live/:id/command",
   async (request) => {
     const task = store.task(request.params.id),
-      actor = store.executions(task.id)[0]!;
+      actor = store.executions(task.id).find((row) => row.role === "worker")!;
     void runtime.runner.exec(
       task.id,
       task.worktree!,
       process.execPath,
       [
         "-e",
-        "const fs=require('node:fs');console.log('live-first');let t=setInterval(()=>{if(fs.existsSync('finish-command')){console.log('live-last');clearInterval(t)}},30)",
+        "const fs=require('node:fs');console.log('live-first');setTimeout(()=>console.log('live-second'),250);let t=setInterval(()=>{if(fs.existsSync('finish-command'))clearInterval(t)},30)",
       ],
       { actor },
     );

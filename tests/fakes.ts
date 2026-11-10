@@ -67,7 +67,7 @@ export function controlledFactory(
     let thinkingLevel: ThinkingLevel =
       input.role === "main"
         ? (await loadSettings(config)).roles.main.thinkingLevel
-        : "low";
+        : (input.thinkingLevel ?? "low");
     let busy = false,
       controller = new AbortController(),
       pending: Promise<string> | undefined;
@@ -81,6 +81,7 @@ export function controlledFactory(
       role: input.role,
       name: input.name,
       model: "fixture/controlled",
+      thinkingLevel,
       status: "running" as const,
       assignment: "",
       result: null,
@@ -119,6 +120,7 @@ export function controlledFactory(
         controller = new AbortController();
         busy = true;
         actor.record.status = "running";
+        actor.record.thinkingLevel = thinkingLevel;
         store.putExecution(actor.record);
         const signal = controller.signal;
         pending = (async () => {

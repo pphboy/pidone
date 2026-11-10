@@ -130,6 +130,7 @@ export interface Execution {
   role: Role;
   name: string;
   model: string;
+  thinkingLevel: ThinkingLevel | null;
   status: "running" | "completed" | "paused" | "failed";
   assignment: string;
   result: string | null;

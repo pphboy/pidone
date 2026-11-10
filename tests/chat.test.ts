@@ -312,7 +312,12 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
       await invoke(
         input,
         "delegate_worker",
-        { name: "Reader", assignment: "Read the reference", mode: "read" },
+        {
+          name: "Reader",
+          assignment: "Read the reference",
+          mode: "read",
+          thinkingLevel: "low",
+        },
         signal,
       );
       await new Promise<void>((_resolve, reject) =>

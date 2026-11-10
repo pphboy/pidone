@@ -16,6 +16,7 @@ describe("durable task facts", () => {
       role: "worker",
       name: "Coder",
       model: "test/model",
+      thinkingLevel: "high",
       status: "running",
       assignment: "Code",
       result: null,
@@ -30,8 +31,40 @@ describe("durable task facts", () => {
       task.originMainSessionId,
     );
     expect(restored.executions(task.id)[0]?.status).toBe("paused");
+    expect(restored.executions(task.id)[0]?.thinkingLevel).toBe("high");
+    expect(
+      restored.eventList(task.id).find((event) => event.data.execution)?.data
+        .execution,
+    ).toMatchObject({ thinkingLevel: "high" });
     expect(restored.eventList(task.id).length).toBeGreaterThan(0);
     restored.close();
+  });
+  it("adds the thinking column to existing executions without inventing historical levels", async () => {
+    const path = join(await tempDir(), "legacy.sqlite"),
+      legacy = new Database(path);
+    legacy.exec(`
+      CREATE TABLE executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    `);
+    legacy.prepare("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      "W-legacy", "T-legacy", "S-legacy", "worker", "Original worker",
+      "test/legacy", "completed", "Original assignment", "Original result", now(), now(),
+    );
+    legacy.close();
+
+    const upgraded = new Store(path),
+      original = upgraded.executions()[0]!;
+    expect(original).toMatchObject({
+      id: "W-legacy", name: "Original worker", result: "Original result",
+      thinkingLevel: null,
+    });
+    upgraded.putExecution({ ...original, id: "W-new", thinkingLevel: "high" });
+    upgraded.close();
+
+    const reopened = new Store(path);
+    expect(reopened.executions().map((execution) => [execution.id, execution.thinkingLevel])).toEqual([
+      ["W-legacy", null], ["W-new", "high"],
+    ]);
+    reopened.close();
   });
   it("publishes changes after commit and keeps conversations separate", () => {
     const store = new Store(":memory:");

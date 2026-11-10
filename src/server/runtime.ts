@@ -32,13 +32,14 @@ import {
   goalSchema,
   imageMimeTypes,
   type AttachmentInput,
-  type ThinkingLevel,
+  thinkingLevelSchema,
   type BrowserStep,
   type Goal,
   type Proposal,
   type Snapshot,
   type Task,
   type TaskView,
+  type ThinkingLevel,
 } from "../shared/contracts.js";
 
 interface Scope {
@@ -693,10 +694,13 @@ export class Runtime {
       ),
       tool(
         "delegate_worker",
-        "委派独立 Worker 完成工作；可选择配置中的 profile，write 一次一个，read 只读 Review",
+        "委派独立 Worker，按本次任务选择 thinkingLevel；可选择配置中的 profile，write 一次一个，read 只读 Review",
         z.object({
           name: z.string().min(1).max(80),
           assignment: z.string().min(1).max(30_000),
+          thinkingLevel: thinkingLevelSchema.describe(
+            "根据本次分工的复杂度和判断需求选择思考档位，模型能力适配后采用可用值",
+          ),
           profile: z.string().optional(),
           mode: z.enum(["write", "read"]).default("write"),
         }),
@@ -706,6 +710,7 @@ export class Runtime {
             args.name,
             args.assignment,
             args.mode === "read",
+            args.thinkingLevel,
             signal,
             args.profile,
           ),
@@ -921,6 +926,7 @@ export class Runtime {
     name: string,
     assignment: string,
     readonly: boolean,
+    thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
     profile?: string,
   ) {
@@ -943,6 +949,7 @@ export class Runtime {
       actor = await this.factory.createActor({
         role: "worker",
         profile,
+        thinkingLevel,
         taskId,
         sessionId: this.store.createSession(task.title, taskId).id,
         name,

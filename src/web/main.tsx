@@ -31,6 +31,14 @@ import {
   soundLabel,
   useAlertState,
 } from "./alert-runtime";
+import {
+  outputPreview,
+  resolveLogIdentity,
+  summaryPreview,
+  taskLogPreview,
+  type LogIdentity,
+  type LogPreviewEntry,
+} from "./logs";
 import type {
   ChatSession,
   Message,
@@ -38,6 +46,7 @@ import type {
   Task,
   TaskEvent,
   TaskView,
+  ThinkingLevel,
 } from "../shared/contracts";
 import { Chat } from "./components/chat";
 import "./styles.css";
@@ -46,6 +55,8 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 const short = (id: string) => id.slice(0, 10);
+const thinkingLabel = (level: ThinkingLevel | null | undefined) =>
+  `Thinking: ${level ?? "未记录"}`;
 const statusText: Record<Task["status"], string> = {
   queued: "待开始",
   running: "执行中",
@@ -66,6 +77,79 @@ const tags: Record<TaskEvent["kind"], string> = {
 };
 function copy(value: string) {
   void navigator.clipboard?.writeText(value);
+}
+const clock = (value: string) =>
+  new Date(value).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
+  if (identity.kind === "agent")
+    return <Avatar seed={identity.seed} small />;
+  if (identity.kind === "runtime")
+    return (
+      <span
+        className="log-avatar log-avatar-runtime"
+        role="img"
+        aria-label="Runtime 系统图标"
+      >
+        <Terminal size={12} />
+      </span>
+    );
+  if (identity.kind === "user")
+    return (
+      <span className="log-avatar log-avatar-user" role="img" aria-label="用户">
+        你
+      </span>
+    );
+  return (
+    <span
+      className="log-avatar log-avatar-unknown"
+      role="img"
+      aria-label="未知执行者"
+    >
+      ?
+    </span>
+  );
+}
+function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
+  const previous = useRef<string | undefined>(entry?.key),
+    [entering, setEntering] = useState(false);
+  useEffect(() => {
+    if (
+      entry &&
+      previous.current !== undefined &&
+      entry.key !== previous.current
+    ) {
+      setEntering(true);
+      previous.current = entry.key;
+      const timer = setTimeout(() => setEntering(false), 360);
+      return () => clearTimeout(timer);
+    }
+    previous.current = entry?.key;
+  }, [entry?.key]);
+  if (!entry)
+    return (
+      <div className="card-log empty" data-testid="card-log">
+        暂无执行输出
+      </div>
+    );
+  return (
+    <div
+      className={cn("card-log", entering && "entering")}
+      data-testid="card-log"
+      data-preview-key={entry.key}
+      title={`${entry.identity.name} · ${entry.action}\n${entry.text}`}
+    >
+      <LogIdentityAvatar identity={entry.identity} />
+      <span className="card-log-content" key={entry.key}>
+        <b>{entry.identity.name}</b>
+        <span className="card-log-text">{entry.text}</span>
+      </span>
+      <time dateTime={entry.createdAt}>{clock(entry.createdAt)}</time>
+    </div>
+  );
 }
 
 function App() {
@@ -256,7 +340,8 @@ function TaskCard({ task }: { task: Task }) {
     ui = useUI(),
     workers = data?.executions.filter((e) => e.role === "worker") ?? [],
     todos = data?.todos ?? [],
-    done = todos.filter((t) => t.done).length;
+    done = todos.filter((t) => t.done).length,
+    preview = data ? taskLogPreview(data).at(-1) : undefined;
   return (
     <article
       className="task-card"
@@ -301,7 +386,7 @@ function TaskCard({ task }: { task: Task }) {
       <div className="card-bottom">
         <div className="avatar-stack">
           {workers.slice(0, 3).map((w) => (
-            <span title={`${w.name} · ${w.model}`} key={w.id}>
+            <span title={`${w.name} · ${w.model} · ${thinkingLabel(w.thinkingLevel)}`} key={w.id}>
               <Avatar seed={w.id} small />
             </span>
           ))}
@@ -310,6 +395,7 @@ function TaskCard({ task }: { task: Task }) {
           )}
           {!workers.length && <span className="muted tiny">等待团队就绪</span>}
         </div>
+        <CardLog entry={preview} />
         <span className="todo-count">
           {todos.length ? `${done} / ${todos.length}` : "计划整理中"}
         </span>
@@ -395,19 +481,13 @@ function TaskLog({
                 <div className="detail-empty">暂无执行记录</div>
               )}
               {events.map((event) => {
-                const actor = task.executions.find(
-                  (execution) => execution.id === event.actorId,
-                );
+                const identity = resolveLogIdentity(task, event);
+                const actor = event.actorId
+                  ? task.executions.find(
+                      (execution) => execution.id === event.actorId,
+                    )
+                  : undefined;
                 const chat = event.data.message as Message | undefined;
-                const name =
-                  actor?.name ??
-                  (event.actorId
-                    ? `未知执行者 · ${short(event.actorId)}`
-                    : chat?.role === "user"
-                      ? "用户"
-                      : chat?.role === "assistant"
-                        ? "未知执行者"
-                        : "Runtime");
                 const output = event.data.output;
                 const visibleOutput =
                   output &&
@@ -423,7 +503,8 @@ function TaskLog({
                     data-actor-id={event.actorId ?? ""}
                   >
                     <div className="log-meta">
-                      <strong className="log-actor">{name}</strong>
+                      <LogIdentityAvatar identity={identity} />
+                      <strong className="log-actor">{identity.name}</strong>
                       <span className="log-tag">{tags[event.kind]}</span>
                       <time dateTime={event.createdAt}>
                         {new Date(event.createdAt).toLocaleTimeString("zh-CN", {
@@ -431,9 +512,13 @@ function TaskLog({
                         })}
                       </time>
                     </div>
-                    <div className="log-text">{event.summary}</div>
+                    <div className="log-text">
+                      {summaryPreview(event.summary)}
+                    </div>
                     {visibleOutput && (
-                      <pre className="log-output">{output.slice(-4000)}</pre>
+                      <div className="log-output" title={output}>
+                        {outputPreview(output)}
+                      </div>
                     )}
                     <details className="log-details">
                       <summary>执行详情</summary>
@@ -442,7 +527,13 @@ function TaskLog({
                         {event.model ?? actor?.model ?? ""}{" "}
                         {event.actorId ?? ""}
                       </small>
-                      {output && <pre>{output}</pre>}
+                      <div className="log-command">{event.summary}</div>
+                      {chat?.content && (
+                        <pre className="log-message">{chat.content}</pre>
+                      )}
+                      {output && (
+                        <pre className="log-full-output">{output}</pre>
+                      )}
                     </details>
                   </article>
                 );
@@ -550,10 +641,17 @@ function TaskDetails() {
                   .map((worker) => (
                     <div className="worker-row" key={worker.id}>
                       <Avatar seed={worker.id} />
-                      <div>
-                        <b>{worker.name}</b>
-                        <small>{worker.model}</small>
-                        <span>
+                      <div className="worker-info">
+                        <b className="worker-name">{worker.name}</b>
+                        <small className="worker-facts">
+                          <span className="worker-model">{worker.model}</span>
+                          <span className="worker-thinking">
+                            {thinkingLabel(worker.thinkingLevel)}
+                          </span>
+                        </small>
+                      </div>
+                      <div className="worker-actions">
+                        <span className="worker-status">
                           {worker.status === "running"
                             ? "执行中"
                             : worker.status === "completed"
@@ -562,14 +660,15 @@ function TaskDetails() {
                                 ? "已暂停"
                                 : "执行失败"}
                         </span>
+                        <button
+                          className="worker-id"
+                          aria-label="复制 Worker ID"
+                          title="复制 Worker ID"
+                          onClick={() => copy(worker.id)}
+                        >
+                          {short(worker.id)} <Copy size={10} />
+                        </button>
                       </div>
-                      <button
-                        className="worker-id"
-                        title="复制 Worker ID"
-                        onClick={() => copy(worker.id)}
-                      >
-                        {short(worker.id)} <Copy size={10} />
-                      </button>
                     </div>
                   ))}
               </div>
