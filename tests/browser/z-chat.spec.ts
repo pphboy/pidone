@@ -19,12 +19,14 @@ async function openMain(
   page: Page,
   request: APIRequestContext,
   name = "Chat 交互验证",
+  preserveStored = false,
 ) {
   const session = (await (
     await request.post("/api/sessions", { data: { name } })
   ).json()) as ChatSession;
   await page.addInitScript(
-    (id) =>
+    ({ id, preserveStored }) => {
+      if (preserveStored && localStorage.getItem("pidone-ui")) return;
       localStorage.setItem(
         "pidone-ui",
         JSON.stringify({
@@ -37,8 +39,9 @@ async function openMain(
           },
           version: 0,
         }),
-      ),
-    session.id,
+      );
+    },
+    { id: session.id, preserveStored },
   );
   await page.goto("/");
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
@@ -845,6 +848,314 @@ test("session avatars resolve the corresponding lead and update with real execut
   await expect(row(taskSession.id).getByRole("img", { name: "Recent Lead 头像" })).toBeVisible();
   await row(main.id).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("Main 的独立草稿");
+});
+
+test("floating title and toolbar dragging stay bounded without taking over editing", async ({ page, request }) => {
+  await openMain(page, request, "浮动移动区域");
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await expect(page.getByRole("combobox", { name: "Main 思考强度" })).toBeEnabled();
+  await input.fill("移动与编辑分别保留");
+  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+  const deck = page.getByRole("region", { name: "聊天指挥台" });
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+  const context = (await page.locator(".composer-tools").boundingBox())!, actions = (await page.locator(".composer-actions").boundingBox())!;
+  let before = (await deck.boundingBox())!;
+  const x = (context.x + context.width + actions.x) / 2, y = context.y + context.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x + 80, y - 50, { steps: 5 }); await page.mouse.up();
+  let after = (await deck.boundingBox())!;
+  expect(after.x - before.x).toBeCloseTo(80, 0); expect(after.y - before.y).toBeCloseTo(-50, 0);
+  await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+  const grip = page.getByRole("button", { name: "移动聊天窗口", exact: true });
+  await grip.focus(); before = (await deck.boundingBox())!; await grip.press("ArrowLeft");
+  expect((await deck.boundingBox())!.x - before.x).toBeCloseTo(-10, 0);
+  await page.getByRole("button", { name: "查看对话", exact: true }).click();
+  const title = (await page.locator(".chat-title-drag").boundingBox())!;
+  before = (await deck.boundingBox())!;
+  await page.mouse.move(title.x + title.width * .65, title.y + title.height / 2); await page.mouse.down();
+  await page.mouse.move(title.x + title.width * .65 - 60, title.y + title.height / 2 + 40, { steps: 5 }); await page.mouse.up();
+  after = (await deck.boundingBox())!;
+  expect(after.x - before.x).toBeCloseTo(-60, 0); expect(after.y - before.y).toBeCloseTo(40, 0);
+  const handle = (await grip.boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2); await page.mouse.down();
+  await page.mouse.move(-1000, -1000, { steps: 5 }); await page.mouse.up();
+  after = (await deck.boundingBox())!;
+  const headerBottom = (await page.locator(".project-header").boundingBox())!.height;
+  expect(after.x).toBeGreaterThanOrEqual(7); expect(after.y).toBeGreaterThanOrEqual(headerBottom + 7);
+  await page.mouse.move(600, 600); expect((await deck.boundingBox())!.x).toBeCloseTo(after.x, 0);
+  before = (await deck.boundingBox())!;
+  await input.click();
+  expect((await deck.boundingBox())!.x).toBeCloseTo(before.x, 0);
+  await expect(input).toHaveValue("移动与编辑分别保留");
+  expect(writes).toEqual([]);
+});
+
+test("collapsed floating grip supports touch movement", async ({ browser, request, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 768, height: 900 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage(); await openMain(page, request, "触屏移动");
+    await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+    const deck = page.getByRole("region", { name: "聊天指挥台" }), grip = page.getByRole("button", { name: "移动聊天窗口", exact: true });
+    const before = (await deck.boundingBox())!, r = (await grip.boundingBox())!;
+    const cdp = await context.newCDPSession(page), x = r.x + r.width / 2, y = r.y + r.height / 2;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 60 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => (await deck.boundingBox())!.y).toBeLessThan(before.y - 50);
+    await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+  } finally { await context.close(); }
+});
+
+test("top-positioned compact Chat stays below the header when a background reply changes its height", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  const session = await openMain(page, request, "贴顶状态变化");
+  await expect(page.getByRole("combobox", { name: "Main 思考强度" })).toBeEnabled();
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("后台回复期间保留草稿");
+  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+  const deck = page.getByRole("region", { name: "聊天指挥台" });
+  const grip = (await page.getByRole("button", { name: "移动聊天窗口", exact: true }).boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2); await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, -1000, { steps: 5 }); await page.mouse.up();
+  const headerBottom = (await page.locator(".project-header").boundingBox())!.height;
+  const idle = (await deck.boundingBox())!;
+  expect(idle.y).toBeCloseTo(headerBottom + 8, 0);
+  try {
+    // Start through the existing API so Chat is already compact when busy changes.
+    await request.post(`/api/sessions/${session.id}/messages`, { data: { content: "fixture:chat:slow" } });
+    await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+    await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+    await expect.poll(async () => (await deck.boundingBox())!.y).toBeGreaterThanOrEqual(headerBottom + 7);
+    expect((await deck.boundingBox())!.height).toBeGreaterThan(idle.height);
+    const text = (await input.boundingBox())!;
+    expect(text.y).toBeGreaterThan(headerBottom);
+    expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".project-header"), { x: text.x + 20, y: text.y + 4 })).toBe(false);
+    await expect(input).toHaveValue("后台回复期间保留草稿");
+  } finally { await request.post(`/api/sessions/${session.id}/stop`); }
+});
+
+for (const target of ["main", "task"] as const) {
+  test(`${target} conversation header keeps window controls separate across responsive layouts`, async ({ page, request }) => {
+    let session: ChatSession, identity: string;
+    if (target === "main") {
+      session = await openMain(page, request, "需要保持标题与窗口操作分开的长会话名称".repeat(5));
+      identity = "Main";
+    } else {
+      const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+      session = setup.session;
+      identity = `TaskLead · ${setup.task.id.slice(0, 10)}`;
+      await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
+      await page.goto("/");
+    }
+    const checkHeader = async () => {
+      const title = page.locator(".deck-context b"), context = page.locator(".deck-context"), controls = page.locator(".deck-controls"), status = page.locator(".deck-activity");
+      await expect(title).toHaveText(identity);
+      await expect(title).toHaveAttribute("title", identity);
+      const t = (await title.boundingBox())!, c = (await context.boundingBox())!, buttons = (await controls.boundingBox())!, pane = (await page.locator(".command-deck").boundingBox())!;
+      expect(t.width).toBeGreaterThan(target === "main" ? 15 : 60);
+      expect(t.x + t.width).toBeLessThanOrEqual(c.x + c.width + .5);
+      expect(c.x + c.width).toBeLessThanOrEqual(buttons.x);
+      expect(buttons.x + buttons.width).toBeLessThanOrEqual(pane.x + pane.width);
+      if (await status.isVisible()) {
+        const s = (await status.boundingBox())!;
+        expect(c.x + c.width).toBeLessThanOrEqual(s.x);
+        expect(s.x + s.width).toBeLessThanOrEqual(buttons.x);
+      }
+    };
+    let started = false;
+    try {
+      for (const busy of [false, true]) {
+        if (busy) {
+          await request.post(`/api/sessions/${session.id}/messages`, { data: { content: target === "main" ? "fixture:chat:slow" : "fixture:conversation:slow" } });
+          started = true;
+          await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+        }
+        for (const width of [1280, 768, 600, 360]) {
+          await page.setViewportSize({ width, height: 720 });
+          await checkHeader();
+        }
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+        const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+        await divider.focus(); for (let i = 0; i < 3; i++) await divider.press("ArrowLeft");
+        await expect(divider).toHaveAttribute("aria-valuenow", "320");
+        await checkHeader();
+        await page.getByRole("button", { name: "切回浮动", exact: true }).click();
+        await checkHeader();
+      }
+    } finally { if (started) await request.post(`/api/sessions/${session.id}/stop`); }
+  });
+}
+
+test("minimum-width Task sidebar keeps reply status separate from its full identity", async ({ page, request }) => {
+  const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+  await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), setup.session.id);
+  await page.goto("/");
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await divider.focus(); for (let i = 0; i < 3; i++) await divider.press("ArrowLeft");
+  await expect(divider).toHaveAttribute("aria-valuenow", "320");
+  try {
+    await request.post(`/api/sessions/${setup.session.id}/messages`, { data: { content: "fixture:conversation:slow" } });
+    await expect(page.locator(".deck-activity")).toHaveText("回复中");
+    const title = page.locator(".deck-context b");
+    const identity = `TaskLead · ${setup.task.id.slice(0, 10)}`;
+    await expect(title).toHaveText(identity);
+    const region = (await page.locator(".deck-context").boundingBox())!, text = (await title.boundingBox())!, status = (await page.locator(".deck-activity").boundingBox())!, controls = (await page.locator(".deck-controls").boundingBox())!;
+    expect(text.x + text.width).toBeLessThanOrEqual(region.x + region.width + .5);
+    expect(text.x + text.width).toBeLessThanOrEqual(status.x);
+    expect(status.x + status.width).toBeLessThanOrEqual(controls.x);
+    await expect(title).toHaveAttribute("title", identity);
+  } finally { await request.post(`/api/sessions/${setup.session.id}/stop`); }
+  expect((await (await request.get(`/api/tasks/${setup.task.id}`)).json()).status).toBe("paused");
+});
+
+test("placement changes preserve the conversation, pending files and existing storage", async ({ page, request }) => {
+  const session = await openMain(page, request, "侧栏状态保留", true);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("fixture:chat:layout"); await input.press("Enter");
+  await expect(page.locator(".message.assistant pre")).toBeVisible();
+  await input.fill("模式切换草稿\n第二行");
+  await choose(page, [file("placement-reference.md")]);
+  const deck = page.getByRole("region", { name: "聊天指挥台" });
+  const geometry = (await deck.boundingBox())!;
+  const thinking = await page.getByRole("combobox", { name: "Main 思考强度" }).inputValue();
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await expect(input).toHaveValue("模式切换草稿\n第二行");
+  await expect(page.getByRole("button", { name: "移除附件 placement-reference.md", exact: true })).toBeVisible();
+  await expect(page.locator(".message.assistant pre")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Main 思考强度" })).toHaveValue(thinking);
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  await expect(page.getByRole("button", { name: "展开左侧对话", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "展开左侧对话", exact: true }).click();
+  await expect(input).toBeFocused();
+  await page.getByRole("button", { name: "切回浮动", exact: true }).click();
+  const restored = (await deck.boundingBox())!;
+  expect(restored.x).toBeCloseTo(geometry.x, 0);
+  expect(restored.y).toBeCloseTo(geometry.y, 0);
+  expect(restored.height).toBeCloseTo(geometry.height, 0);
+  expect(writes).toEqual([]);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state);
+  expect(stored.sessionId).toBe(session.id);
+  expect(stored.drafts[session.id]).toBe("模式切换草稿\n第二行");
+  expect(stored).not.toHaveProperty("chatPlacement");
+  expect(stored).not.toHaveProperty("sidebarWidth");
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "嵌入左侧", exact: true })).toBeVisible();
+  await expect(input).toHaveValue("模式切换草稿\n第二行");
+  await expect(page.locator(".draft-file")).toHaveCount(0);
+  await expect(page.locator(".message.assistant pre")).toBeVisible();
+});
+
+test("left Chat resizes, switches sessions and returns to the board on a narrow screen", async ({ page, request }, info) => {
+  const a = await openMain(page, request, "左侧会话 A");
+  const b = (await (await request.post("/api/sessions", { data: { name: "左侧会话 B" } })).json()) as ChatSession;
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("A 的草稿"); await choose(page, [file("a-layout.md")]);
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  const deck = page.getByRole("region", { name: "聊天指挥台" });
+  const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  expect((await deck.boundingBox())!.width).toBe(380);
+  await divider.focus(); await divider.press("ArrowRight");
+  await expect(divider).toHaveAttribute("aria-valuenow", "400");
+  const box = (await divider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 100); await page.mouse.down();
+  await page.mouse.move(440, box.y + 100, { steps: 5 }); await page.mouse.up();
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
+  expect((await page.locator(".task-area").boundingBox())!.x).toBe(440);
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).focus();
+  const resizing = (await divider.boundingBox())!;
+  await page.mouse.move(resizing.x + resizing.width / 2, resizing.y + 100); await page.mouse.down();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("body")).not.toHaveClass(/chat-resizing/);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "展开左侧对话", exact: true }).click();
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.locator(`button[data-session-id="${b.id}"]`).click();
+  await expect(page.getByRole("complementary", { name: "会话列表" })).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(""); await input.fill("B 的草稿");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.locator(`button[data-session-id="${a.id}"]`).click();
+  await expect(input).toHaveValue("A 的草稿");
+  await expect(page.getByRole("button", { name: "移除附件 a-layout.md" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("left-chat-1440.png") });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect((await deck.boundingBox())!.x).toBe(0);
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(page.locator(".task-area")).toBeHidden();
+  expect((await deck.boundingBox())!.width).toBe(360);
+  await input.fill("长草稿\n".repeat(30));
+  await choose(page, [file("two-long-file-name.md"), file("three-long-file-name.ts"), file("four-long-file-name.css"), file("five-long-file-name.txt")]);
+  await page.getByRole("button", { name: "展开多行输入", exact: true }).click();
+  for (const name of ["切回浮动", "收起左侧对话", "发送消息", "收起多行输入"]) {
+    const r = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(0); expect(r.x + r.width).toBeLessThanOrEqual(360);
+    expect(r.y).toBeGreaterThanOrEqual(0); expect(r.y + r.height).toBeLessThanOrEqual(720);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.screenshot({ path: info.outputPath("left-chat-360-large-draft.png") });
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  await expect(page.locator(".task-area")).toBeVisible();
+  await expect(page.getByRole("button", { name: "展开左侧对话", exact: true })).toBeFocused();
+  expect(await page.locator(".chat-rail").innerText()).toBe("");
+  await page.getByRole("button", { name: "展开左侧对话", exact: true }).click();
+  await expect(input).toHaveValue("长草稿\n".repeat(30));
+  await expect(page.locator(".draft-file")).toHaveCount(5);
+});
+
+test("placement and D1 toolbar operations do not stop an in-flight Main response", async ({ page, request }) => {
+  const session = await openMain(page, request, "侧栏运行中");
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("fixture:chat:slow"); await input.press("Enter");
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  await page.getByRole("button", { name: "以浮动方式打开对话", exact: true }).click();
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
+  expect((await (await request.get("/api/snapshot")).json()).busySessionIds).toContain(session.id);
+  await input.fill("下一条草稿");
+  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+  await page.setViewportSize({ width: 360, height: 720 });
+  const names: Array<string | null> = [];
+  await input.focus();
+  for (let i = 0; i < 9; i++) { await page.keyboard.press("Tab"); names.push(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)); }
+  expect(names).toEqual(["移动聊天窗口", "嵌入左侧", "会话列表", "查看对话", "选择文件", "Main 思考强度", "展开多行输入", "停止生成", "发送消息"]);
+  for (const name of ["停止生成", "发送消息"]) {
+    const r = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+    expect(r.x + r.width).toBeLessThanOrEqual(360); expect(r.y + r.height).toBeLessThanOrEqual(720);
+  }
+  await page.getByRole("button", { name: "停止生成", exact: true }).click();
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toHaveCount(0);
+  await expect(input).toHaveValue("下一条草稿");
+});
+
+test("left Task details and target cards keep existing conversation entry paths", async ({ page, request }) => {
+  await openMain(page, request, "侧栏入口");
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await page.getByRole("textbox", { name: "输入消息" }).fill("侧栏中的待确认目标");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("button", { name: "确认目标并执行", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+  await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+  await page.getByRole("button", { name: "与 TaskLead 对话", exact: true }).click();
+  await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
+  await expect(page.locator(".deck-context")).toContainText(setup.task.id.slice(0, 10));
+  await expect(page.getByRole("combobox", { name: "Main 思考强度" })).toHaveCount(0);
+  await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:conversation:slow");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "停止生成", exact: true }).click();
+  expect((await (await request.get(`/api/tasks/${setup.task.id}`)).json()).status).toBe("paused");
 });
 
 test("complete history retains read failure feedback and retry", async ({ page, request }) => {

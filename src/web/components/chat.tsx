@@ -9,6 +9,10 @@ import {
   ChevronDown,
   FileText,
   GripHorizontal,
+  GripVertical,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelsTopLeft,
   List,
   Maximize2,
   Minimize2,
@@ -105,13 +109,29 @@ function ThinkingMenu({
   );
 }
 
-function windowBounds(element: HTMLElement) {
-  const bottom = parseFloat(getComputedStyle(element).bottom);
+function windowBounds(element: HTMLElement, offset: { x: number; y: number }) {
+  const rect = element.getBoundingClientRect();
+  const top = Math.max(8, (document.querySelector(".project-header")?.getBoundingClientRect().bottom ?? 0) + 8);
   return {
-    maxX: Math.max(0, (window.innerWidth - element.offsetWidth) / 2 - 8),
-    minY: -Math.max(0, window.innerHeight - bottom - element.offsetHeight - 8),
-    maxHeight: Math.max(0, window.innerHeight - bottom - 8),
+    minX: offset.x + 8 - rect.left,
+    maxX: offset.x + window.innerWidth - 8 - rect.right,
+    minY: offset.y + top - rect.top,
+    maxY: offset.y + window.innerHeight - 8 - rect.bottom,
+    maxHeight: Math.max(0, rect.bottom - top),
   };
+}
+function focusChat() {
+  requestAnimationFrame(() => document.getElementById("chat-draft")?.focus({ preventScroll: true }));
+}
+function placeChat(placement: "floating" | "left") {
+  useUI.getState().set({ chatPlacement: placement, expanded: true, showSessions: false });
+  focusChat();
+}
+function PlacementButton() {
+  const docked = useUI(state => state.chatPlacement === "left");
+  return <Button type="button" className="chat-placement-button" aria-label={docked ? "切回浮动" : "嵌入左侧"} title={docked ? "切回浮动" : "嵌入左侧"} onClick={() => placeChat(docked ? "floating" : "left")}>
+    {docked ? <PanelsTopLeft size={15} /> : <PanelLeftOpen size={15} />}
+  </Button>;
 }
 function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -207,9 +227,14 @@ function Attachments({
 export function Chat({ data }: { data: Snapshot }) {
   const ui = useUI(),
     query = useQueryClient();
+  const docked = ui.chatPlacement === "left";
+  const compact = !docked && !ui.expanded;
   const session = ui.sessionId
     ? data.sessions.find((row) => row.id === ui.sessionId)
     : data.sessions[0];
+  const task = data.tasks.find((row) => row.id === session?.taskId),
+    busy = !!session && data.busySessionIds.includes(session.id),
+    taskRunning = !!task && ["running", "pausing"].includes(task.status);
   const history = useMessages(session?.id ?? null),
     messages = history.data ?? [];
   const assistantDeliveries = new Set(
@@ -228,11 +253,12 @@ export function Chat({ data }: { data: Snapshot }) {
     [creatingMain, setCreatingMain] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
   const [inputExpanded, setInputExpanded] = useState(false);
+  const [movingWindow, setMovingWindow] = useState(false);
   const [viewport, setViewport] = useState({
     width: window.innerWidth,
     height: window.innerHeight,
   });
-  const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number; pointerId: number } | null>(
     null,
   );
   const resize = useRef<{ y: number; height: number } | null>(null);
@@ -270,21 +296,16 @@ export function Chat({ data }: { data: Snapshot }) {
       setViewport({ width: window.innerWidth, height: window.innerHeight });
     const move = (event: PointerEvent) => {
       if (!deck.current || (!drag.current && !resize.current)) return;
-      const { maxX, minY, maxHeight } = windowBounds(deck.current);
+      if (drag.current && event.pointerId !== drag.current.pointerId) return;
+      const { minX, maxX, minY, maxY, maxHeight } = windowBounds(deck.current, useUI.getState().offset);
       if (drag.current)
         ui.set({
           offset: {
             x: Math.max(
-              -maxX,
+              minX,
               Math.min(maxX, drag.current.ox + event.clientX - drag.current.x),
             ),
-            y: Math.min(
-              0,
-              Math.max(
-                minY,
-                drag.current.oy + event.clientY - drag.current.y,
-              ),
-            ),
+            y: Math.max(minY, Math.min(maxY, drag.current.oy + event.clientY - drag.current.y)),
           },
         });
       if (resize.current)
@@ -301,6 +322,7 @@ export function Chat({ data }: { data: Snapshot }) {
     const up = () => {
       drag.current = null;
       resize.current = null;
+      setMovingWindow(false);
     };
     window.addEventListener("resize", onResize);
     window.addEventListener("pointermove", move);
@@ -314,12 +336,21 @@ export function Chat({ data }: { data: Snapshot }) {
     };
   }, [ui.set]);
   useLayoutEffect(() => {
+    if (docked) {
+      drag.current = null;
+      resize.current = null;
+      setMovingWindow(false);
+      return;
+    }
     if (!deck.current) return;
-    const { maxX, minY } = windowBounds(deck.current);
-    const x = Math.max(-maxX, Math.min(maxX, ui.offset.x));
-    const y = Math.max(minY, Math.min(0, ui.offset.y));
+    const { minX, maxX, minY, maxY } = windowBounds(deck.current, ui.offset);
+    const x = Math.max(minX, Math.min(maxX, ui.offset.x));
+    const y = Math.max(minY, Math.min(maxY, ui.offset.y));
     if (x !== ui.offset.x || y !== ui.offset.y) ui.set({ offset: { x, y } });
   }, [
+    docked,
+    busy,
+    taskRunning,
     ui.expanded,
     ui.height,
     viewport,
@@ -385,9 +416,6 @@ export function Chat({ data }: { data: Snapshot }) {
     onError: (error, value) => setError(error.message, value.sessionId),
   });
   if (!session) return null;
-  const task = data.tasks.find((row) => row.id === session.taskId),
-    busy = data.busySessionIds.includes(session.id),
-    taskRunning = !!task && ["running", "pausing"].includes(task.status);
   const stream = ui.streams[session.id] ?? "",
     targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
   const addFiles = (selected: File[]) => {
@@ -468,15 +496,81 @@ export function Chat({ data }: { data: Snapshot }) {
   };
   const deckHeight = Math.min(ui.height, viewport.height - 90);
   const beginDrag = (event: React.PointerEvent) => {
+    if (event.button !== 0 || docked) return;
     event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setMovingWindow(true);
     drag.current = {
       x: event.clientX,
       y: event.clientY,
       ox: ui.offset.x,
       oy: ui.offset.y,
+      pointerId: event.pointerId,
     };
   };
+  const beginTitleDrag = (event: React.PointerEvent) => {
+    if ((event.target as Element).closest("button, input, textarea, select, label, a, summary")) return;
+    beginDrag(event);
+  };
+  const nudgeWindow = (event: React.KeyboardEvent) => {
+    if (!deck.current || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault(); event.stopPropagation();
+    const offset = useUI.getState().offset, bounds = windowBounds(deck.current, offset);
+    ui.set({ offset: {
+      x: Math.max(bounds.minX, Math.min(bounds.maxX, offset.x + (event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0))),
+      y: Math.max(bounds.minY, Math.min(bounds.maxY, offset.y + (event.key === "ArrowUp" ? -10 : event.key === "ArrowDown" ? 10 : 0))),
+    } });
+  };
+  const collapse = () => {
+    ui.set({ expanded: false });
+    if (docked) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.chat-rail button[aria-label="展开左侧对话"]')?.focus());
+  };
   const mainSettings = settings.data;
+  const sessionControl = compact ? (<Button type="button" className="session-toggle" aria-label="会话列表"
+                aria-description={`当前会话：${session.name}`} title={`切换会话 · ${session.name}`}
+                aria-expanded={false} aria-controls="chat-sessions"
+                onClick={() => ui.set({ expanded: true, showSessions: true })}>
+                <SessionAvatar session={session} /><span>{task ? "TaskLead" : "Main"}</span><ChevronDown size={11} />
+              </Button>) : null;
+  const historyControl = (<Button type="button" className="history-toggle" aria-label="查看对话" title="展开完整对话"
+                aria-expanded={false} onClick={() => ui.set({ expanded: true })}>
+                <MessageSquare size={15} /><span><span className="desktop-word">查看</span>对话</span>
+              </Button>);
+  const attachmentControl = <><input
+              ref={fileInput}
+              type="file"
+              multiple
+              className="sr-only"
+              tabIndex={-1}
+              aria-label="选择附件"
+              onChange={(event) => {
+                addFiles(Array.from(event.target.files ?? []));
+                event.target.value = "";
+              }}
+            /><Button
+              type="button"
+              className="attach-button"
+              aria-label="选择文件"
+              title="最多 5 个附件；图片 5 MiB，文本 1 MiB，总计 10 MiB"
+              disabled={creatingMain}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Paperclip size={16} />
+            </Button></>;
+  const thinkingControl = !task ? (<ThinkingMenu
+                settings={mainSettings}
+                pending={settings.isPending || preference.isPending}
+                unavailable={!!settings.error}
+                onChange={(level) => {
+                  if (
+                    !preference.isPending &&
+                    mainSettings?.thinkingLevel !== level
+                  )
+                    preference.mutate({ level, sessionId: session.id });
+                }}
+              />) : null;
+  const moveControl = <Button type="button" className="chat-move" aria-label="移动聊天窗口" title="拖动聊天窗口；聚焦后可用方向键微调" onPointerDown={beginDrag} onKeyDown={nudgeWindow}>{ui.expanded ? <GripVertical size={15} /> : <GripHorizontal size={16} />}</Button>;
   return (
     <section
       ref={deck}
@@ -484,11 +578,14 @@ export function Chat({ data }: { data: Snapshot }) {
         "command-deck",
         ui.expanded && "expanded",
         draggingFiles && "dragging-files",
+        docked && "docked-chat",
+        compact && "compact-chat",
+        movingWindow && "moving-window",
       )}
       aria-label="聊天指挥台"
       style={{
-        transform: `translate(calc(-50% + ${ui.offset.x}px), ${ui.offset.y}px)`,
-        height: ui.expanded ? deckHeight : undefined,
+        transform: docked ? undefined : `translate(calc(-50% + ${ui.offset.x}px), ${ui.offset.y}px)`,
+        height: !docked && ui.expanded ? deckHeight : undefined,
       }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
@@ -518,7 +615,7 @@ export function Chat({ data }: { data: Snapshot }) {
         }
       }}
     >
-      {ui.expanded && (
+      {ui.expanded && !docked && (
         <div
           className="deck-resize"
           title="调整聊天窗口高度"
@@ -531,11 +628,12 @@ export function Chat({ data }: { data: Snapshot }) {
         </div>
       )}
       {ui.expanded && <div className="deck-head">
-        <div className="deck-identity">
+        <div className={cn("deck-identity", !docked && "chat-title-drag")} onPointerDown={!docked ? beginTitleDrag : undefined} title={!docked ? "拖动标题区域移动窗口" : undefined}>
+          {!docked && moveControl}
           <SessionAvatar session={session} />
           <div className="deck-context">
-            <b>{targetName}</b>
-            <span title={session.name}>{session.name}</span>
+            <b title={targetName}>{targetName}</b>
+            {session.name !== targetName && <span title={session.name}>{session.name}</span>}
           </div>
           {busy && (
             <span className="deck-activity">
@@ -545,13 +643,7 @@ export function Chat({ data }: { data: Snapshot }) {
           )}
         </div>
         <div className="deck-controls">
-          <Button
-            aria-label="移动聊天窗口"
-            title="拖动聊天窗口"
-            onPointerDown={beginDrag}
-          >
-            <GripHorizontal size={16} />
-          </Button>
+          <PlacementButton />
           <Button
             aria-label="会话列表"
             title="会话列表"
@@ -564,13 +656,13 @@ export function Chat({ data }: { data: Snapshot }) {
             <MessageSquare size={16} />
           </Button>
           <Button
-            aria-label="折叠聊天"
-            title="折叠聊天"
-            onClick={() => ui.set({ expanded: !ui.expanded })}
+            aria-label={docked ? "收起左侧对话" : "折叠聊天"}
+            title={docked && viewport.width < 960 ? "返回看板" : docked ? "收起左侧对话" : "折叠聊天"}
+            onClick={collapse}
           >
-            <ChevronDown size={17} />
+            {docked ? <PanelLeftClose size={17} /> : <ChevronDown size={17} />}
           </Button>
-          {ui.expanded && (
+          {ui.expanded && !docked && (
             <Button
               aria-label="最大化聊天"
               title="最大化聊天"
@@ -599,6 +691,7 @@ export function Chat({ data }: { data: Snapshot }) {
             >
               <div className="sessions-head">
                 <span>会话</span>
+                {docked && <Button aria-label="返回当前对话" title="返回当前对话" onClick={() => { ui.set({ showSessions: false }); focusChat(); }}><X size={14} /></Button>}
                 <Button
                   aria-label="新建 Main 会话"
                   title="新建 Main 会话"
@@ -627,13 +720,14 @@ export function Chat({ data }: { data: Snapshot }) {
                           row.id === session.id ? "true" : undefined
                         }
                         title={row.name}
-                        onClick={() =>
+                        onClick={() => {
                           ui.set({
                             sessionId: row.id,
                             showSessions:
-                              viewport.width <= 600 ? false : ui.showSessions,
-                          })
-                        }
+                              docked || viewport.width <= 600 ? false : ui.showSessions,
+                          });
+                          if (docked) focusChat();
+                        }}
                       >
                         <SessionAvatar session={row} />
                         <span>{row.name}</span>
@@ -784,63 +878,14 @@ export function Chat({ data }: { data: Snapshot }) {
             }
           }}
         />
-        <div className="composer-toolbar">
+        <div className="composer-toolbar" onPointerDown={compact ? beginTitleDrag : undefined}>
+          {compact && <div className="composer-window-tools">{moveControl}<PlacementButton /></div>}
           <div className="composer-tools">
-            {!ui.expanded && (
-              <Button type="button" className="session-toggle" aria-label="会话列表"
-                aria-description={`当前会话：${session.name}`} title={`切换会话 · ${session.name}`}
-                aria-expanded={false} aria-controls="chat-sessions"
-                onClick={() => ui.set({ expanded: true, showSessions: true })}>
-                <SessionAvatar session={session} /><span>{task ? "TaskLead" : "Main"}</span><ChevronDown size={11} />
-              </Button>
-            )}
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              className="sr-only"
-              tabIndex={-1}
-              aria-label="选择附件"
-              onChange={(event) => {
-                addFiles(Array.from(event.target.files ?? []));
-                event.target.value = "";
-              }}
-            />
-            <Button
-              type="button"
-              className="attach-button"
-              aria-label="选择文件"
-              title="最多 5 个附件；图片 5 MiB，文本 1 MiB，总计 10 MiB"
-              disabled={creatingMain}
-              onClick={() => fileInput.current?.click()}
-            >
-              <Paperclip size={16} />
-            </Button>
-            {!task && (
-              <ThinkingMenu
-                settings={mainSettings}
-                pending={settings.isPending || preference.isPending}
-                unavailable={!!settings.error}
-                onChange={(level) => {
-                  if (
-                    !preference.isPending &&
-                    mainSettings?.thinkingLevel !== level
-                  )
-                    preference.mutate({ level, sessionId: session.id });
-                }}
-              />
-            )}
+            {sessionControl}
+            {compact ? historyControl : <>{attachmentControl}{thinkingControl}</>}
           </div>
           <div className="composer-actions">
-            {!ui.expanded && <>
-              <Button type="button" aria-label="移动聊天窗口" title="拖动聊天窗口" onPointerDown={beginDrag}>
-                <GripHorizontal size={16} />
-              </Button>
-              <Button type="button" className="history-toggle" aria-label="查看对话" title="展开完整对话"
-                aria-expanded={false} onClick={() => ui.set({ expanded: true })}>
-                <MessageSquare size={15} /><span><span className="desktop-word">查看</span>对话</span>
-              </Button>
-            </>}
+            {compact && <>{attachmentControl}{thinkingControl}</>}
             <Button
               type="button"
               aria-label={inputExpanded ? "收起多行输入" : "展开多行输入"}
@@ -911,6 +956,25 @@ export function Chat({ data }: { data: Snapshot }) {
       )}
     </section>
   );
+}
+
+export function ChatSidebar({ width, maxWidth }: { width: number; maxWidth: number }) {
+  const ui = useUI();
+  const pointer = useRef<number | null>(null);
+  const docked = ui.chatPlacement === "left";
+  useEffect(() => () => { pointer.current = null; document.body.classList.remove("chat-resizing"); }, [docked, ui.expanded, maxWidth]);
+  const setWidth = (value: number) => ui.set({ sidebarWidth: Math.max(320, Math.min(maxWidth, value)) });
+  const endResize = () => { pointer.current = null; document.body.classList.remove("chat-resizing"); };
+  if (!docked) return null;
+  if (!ui.expanded) return <aside className="chat-rail" aria-label="已收起的左侧对话">
+    <Button aria-label="展开左侧对话" title="展开左侧对话" onClick={() => { ui.set({ expanded: true }); focusChat(); }}><PanelLeftOpen size={18} /></Button>
+    <Button className="rail-floating" aria-label="以浮动方式打开对话" title="以浮动方式打开对话" onClick={() => placeChat("floating")}><PanelsTopLeft size={17} /></Button>
+  </aside>;
+  return <div className="chat-sidebar-resize" role="separator" aria-label="调整左侧 Chat 宽度" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0}
+    onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); document.body.classList.add("chat-resizing"); }}
+    onPointerMove={event => { if (pointer.current === event.pointerId) setWidth(event.clientX); }}
+    onPointerUp={endResize} onPointerCancel={endResize} onLostPointerCapture={endResize}
+    onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setWidth(width + (event.key === "ArrowLeft" ? -20 : 20)); } }}><span /></div>;
 }
 
 function ChatMessage({

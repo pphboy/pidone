@@ -5,6 +5,8 @@ export interface DraftFile {
   file: File;
 }
 interface UIState {
+  chatPlacement: "floating" | "left";
+  sidebarWidth: number;
   sessionId: string | null;
   drafts: Record<string, string>;
   files: Record<string, DraftFile[]>;
@@ -28,6 +30,8 @@ interface UIState {
 export const useUI = create<UIState>()(
   persist(
     (set) => ({
+      chatPlacement: "floating",
+      sidebarWidth: 380,
       sessionId: null,
       drafts: {},
       files: {},

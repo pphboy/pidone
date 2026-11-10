@@ -108,6 +108,12 @@ async function readFixture(page: Page) {
   });
 }
 
+async function openReminders(page: Page) {
+  const trigger = page.getByRole("button", { name: "提醒设置", exact: true });
+  await expect(trigger).toBeVisible();
+  if (await page.locator(".reminder-control").getAttribute("open") === null) await trigger.click();
+}
+
 test("alerts once for typed Main messages and returns to the source conversation", async ({
   page,
   request,
@@ -116,6 +122,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
+  await openReminders(page);
   await expect(
     page.getByRole("button", { name: "开启提醒", exact: true }),
   ).toBeVisible();
@@ -135,6 +142,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   ).json()) as Snapshot;
   const b = current.sessions.filter((session) => session.target === "main").at(-1)!;
   expect(b.id).not.toBe(a.id);
+  await openReminders(page);
   await page.getByRole("button", { name: "开启提醒", exact: true }).click();
   await expect(page.getByText("通知已开启", { exact: true })).toBeVisible();
   await expect(page.getByText("声音可用", { exact: true })).toBeVisible();
@@ -181,6 +189,8 @@ test("alerts once for typed Main messages and returns to the source conversation
   fixture = await readFixture(page);
   expect(fixture.notifications[1]?.title).toContain("已完成");
   expect(fixture.beeps).toBe(3);
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -191,6 +201,7 @@ test("alerts once for typed Main messages and returns to the source conversation
     ).__alertFixture.notifications[0]?.onclick?.();
   });
   await expect(textbox).toHaveValue("A 草稿");
+  await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
   await expect(page.getByText("需要处理的事项")).toBeVisible();
   await expect(page.locator(".message-type.attention")).toHaveText("需关注");
   await expect(page.getByText("交付已完成")).toBeVisible();
@@ -201,6 +212,7 @@ test("alerts once for typed Main messages and returns to the source conversation
     await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(`button[data-session-id="${b.id}"]`).click();
   await expect(textbox).toHaveValue("B 草稿");
+  await openReminders(page);
   await page.getByRole("button", { name: "关闭提醒", exact: true }).click();
   await expect(page.getByText("提醒已关闭", { exact: true })).toBeVisible();
   const quiet = await readFixture(page);
@@ -212,6 +224,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications).toHaveLength(quiet.notifications.length);
   expect(fixture.beeps).toBe(quiet.beeps);
   await page.reload();
+  await openReminders(page);
   await expect(
     page.getByRole("button", { name: "开启提醒", exact: true }),
   ).toBeVisible();
@@ -226,9 +239,11 @@ test("keeps sound working when notification permission is denied", async ({
 }) => {
   await installAlertFixture(page, { permission: "denied", soundFails: false });
   await page.goto("/");
+  await openReminders(page);
   const session = ((await (
     await request.get("/api/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
+  await openReminders(page);
   await page.getByRole("button", { name: "开启提醒", exact: true }).click();
   await expect(
     page.getByText("通知未授权，请在浏览器网站权限中调整", { exact: true }),
@@ -248,9 +263,11 @@ test("keeps notifications working when sound is unavailable", async ({
 }) => {
   await installAlertFixture(page, { permission: "granted", soundFails: true });
   await page.goto("/");
+  await openReminders(page);
   const session = ((await (
     await request.get("/api/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
+  await openReminders(page);
   await page.getByRole("button", { name: "开启提醒", exact: true }).click();
   await expect(page.getByText("通知已开启", { exact: true })).toBeVisible();
   await expect(page.getByText("声音不可用", { exact: true })).toBeVisible();
@@ -268,7 +285,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "让任务向前推进。" }),
+    page.getByRole("heading", { name: "任务看板", exact: true }),
   ).toBeVisible();
   expect(
     ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks,
@@ -326,6 +343,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
     page.locator(".worker-list").getByText("Fixture Coder", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "与 TaskLead 对话" }).click();
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "暂停任务", exact: true }),
   ).toBeVisible();
@@ -352,6 +370,8 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
       .filter((e) => e.role === "worker")
       .every((e) => e.status === "paused"),
   ).toBe(true);
+  if (!(await page.locator(`button[data-session-id="${b.id}"]`).isVisible()))
+    await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(`button[data-session-id="${b.id}"]`).click();
   await request.post(`/api/sessions/${a}/messages`, {
     data: { content: "fixture:deliver" },
@@ -369,6 +389,8 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await expect(
     page.getByRole("link", { name: "打开运行中的应用" }),
   ).toHaveCount(0);
+  if (!(await page.locator(`button[data-session-id="${a}"]`).isVisible()))
+    await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(`button[data-session-id="${a}"]`).click();
   await expect(
     page.getByRole("link", { name: "打开运行中的应用" }),
@@ -724,3 +746,94 @@ for (const viewport of [
     expect(errors).toEqual([]);
   });
 }
+
+test("compact header keeps search contextual and reminder details passive", async ({ page, request }, info) => {
+  await installAlertFixture(page);
+  const { task } = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("任务看板");
+  await expect(page.locator(".title-row, .eyebrow")).toHaveCount(0);
+  const writes: string[] = [];
+  page.on("request", request => { if (request.method() === "POST") writes.push(request.url()); });
+  await openReminders(page);
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+  expect((await readFixture(page)).beeps).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "提醒设置", exact: true })).toBeFocused();
+  await expect(page.getByRole("group", { name: "提醒详情" })).toBeHidden();
+  await openReminders(page);
+  await page.getByRole("heading", { level: 1 }).click();
+  await expect(page.getByRole("group", { name: "提醒详情" })).toBeHidden();
+
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("searchbox", { name: "搜索任务" });
+  await expect(search).toBeFocused();
+  await search.fill(task.id);
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await page.getByRole("button", { name: "清空搜索", exact: true }).click();
+  await search.press("Escape");
+  await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
+  await expect(page.getByRole("dialog", { name: "Task 详情" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "任务演进" })).toBeVisible();
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+
+  await page.setViewportSize({ width: 360, height: 720 });
+  const trigger = page.getByRole("button", { name: "展开任务搜索", exact: true });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.fill(task.id);
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await search.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(search).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+  expect((await readFixture(page)).beeps).toBe(0);
+  expect(writes).toEqual([]);
+  await page.screenshot({ path: info.outputPath("compact-header-360.png") });
+});
+
+test("compact cards retain long titles, real members and live log previews", async ({ page, request }, info) => {
+  const { task, other } = await (await request.post("/__test/live/setup")).json();
+  const title = "紧凑看板应完整展示这个较长的任务标题，同时保留真实执行记录、成员归属和检查项进度";
+  for (const pattern of ["**/api/snapshot", `**/api/tasks/${task.id}`]) {
+    await page.route(pattern, async route => {
+      const response = await route.fetch();
+      const value = await response.json();
+      if (value.tasks) value.tasks = value.tasks.map((row: { id: string }) => row.id === task.id ? { ...row, title } : row);
+      else value.title = title;
+      await route.fulfill({ response, json: value });
+    });
+  }
+  await request.post(`/__test/live/${task.id}/members`, { data: { count: 6 } });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
+  await expect(card.getByRole("heading")).toHaveText(title);
+  await expect(card.getByText("+3", { exact: true })).toBeVisible();
+  await expect(card.getByText("执行中", { exact: true })).toBeVisible();
+  await expect(page.locator(`.task-card[data-task-id="${other.id}"]`).getByText("已暂停", { exact: true })).toBeVisible();
+  await expect(card.locator(".todo-count")).toHaveText("0 / 60");
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "compact-log" } });
+  await expect(card.getByTestId("card-log")).toContainText("Developer 1");
+  const height = (await card.boundingBox())!.height;
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 31, label: "compact-long-log" } });
+  const latest = (await (await request.get(`/api/tasks/${task.id}`)).json()) as TaskView;
+  await expect(card.getByTestId("card-log")).toHaveAttribute("data-preview-key", `seq-${latest.events.at(-1)!.seq}`);
+  await expect(card.locator(".card-log-text")).toHaveText("实际输出示例");
+  expect((await card.boundingBox())!.height).toBe(height);
+  await card.getByRole("button", { name: "复制任务 ID", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await card.focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Task 详情" }).getByText(title, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await page.screenshot({ path: info.outputPath("compact-card-1440.png") });
+  await page.setViewportSize({ width: 360, height: 720 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  expect(await page.locator(".board").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+});
