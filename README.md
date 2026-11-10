@@ -1,6 +1,6 @@
 # PiDone
 
-本机运行的 Task 开发工作台。正式前端参考 `PiDone-2026-11-09/prototypes/Pi-Agent-Team-Task-Details-v31.html`，运行时由 Main/Task 两个固定 Layer 和同一 Pi SDK 执行底座组成。
+本机运行的 Task 开发工作台，运行时由 Main/Task 两个固定 Layer 和同一 Pi SDK 执行底座组成。当前正式规格见 `openspec/specs/`。
 
 ## 开发
 

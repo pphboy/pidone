@@ -2,7 +2,7 @@
 
 ## Context
 
-动机见 [proposal.md](proposal.md)。当前仓库没有应用源码、package.json 或已有数据库，只有 OpenSpec 配置、架构文档与 HTML 原型。正式前端以 [v31 HTML](../../../PiDone-2026-11-09/prototypes/Pi-Agent-Team-Task-Details-v31.html) 为视觉/交互参考，组件结构重新实现，不沿用其中的演示任务、定时推进和模拟回复。
+动机见 [proposal.md](proposal.md)。设计时仓库没有应用源码、package.json 或已有数据库，只有 OpenSpec 配置、架构文档与 HTML 原型。正式前端以历史 v31 HTML 原型为视觉/交互参考，组件结构重新实现，不沿用其中的演示任务、定时推进和模拟回复。原型资料已从工作树移除，可从 Git 提交 `a7c7a49` 查看。
 
 本设计以本轮确认的产品规则为准：Main/Task 两个固定 Layer、统一 Pi SDK Agent 运行单位、一个 Task 对应一个 Scope/change/Worktree、汇报回到发起会话、Task 会话可暂停整个任务，以及运行成果验证后自动完成。早期文档中的框架“待确认”、CoreFlow 独立层和人工确认完成等口径不作为实现依据。
 
