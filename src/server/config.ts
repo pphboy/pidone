@@ -37,13 +37,7 @@ const schema = z.object({
       worker: roleConfigSchema,
     })
     .catchall(roleConfigSchema),
-  limits: z
-    .object({
-      taskMinutes: z.number().positive().default(30),
-      modelTurns: z.number().int().positive().default(100),
-      commandSeconds: z.number().positive().default(180),
-    })
-    .default({ taskMinutes: 30, modelTurns: 100, commandSeconds: 180 }),
+
 });
 export type RoleConfig = z.infer<typeof roleConfigSchema>;
 export type Settings = z.infer<typeof schema>;

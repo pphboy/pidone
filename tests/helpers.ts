@@ -5,7 +5,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Task } from "../src/shared/contracts.js";
 import { Store, newId, now } from "../src/server/store.js";
+import { serverConfig } from "../src/server/config.js";
 export const exec = promisify(execFile);
+export function testConfig(project: string, dataDir: string, port: number) {
+  return { ...serverConfig(project, dataDir, port), piDir: join(dataDir, "pi") };
+}
 export async function tempDir() {
   return mkdtemp(join(tmpdir(), "pidone-test-"));
 }

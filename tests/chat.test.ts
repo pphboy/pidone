@@ -315,7 +315,6 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
         {
           name: "Reader",
           assignment: "Read the reference",
-          mode: "read",
           thinkingLevel: "low",
         },
         signal,

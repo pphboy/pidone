@@ -1,20 +1,120 @@
 import { it, expect, vi } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ModelRuntime,
   createAgentSession,
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
-import { AgentFactory } from "../src/server/agents.js";
+import { AgentFactory, tool } from "../src/server/agents.js";
+import { z } from "zod";
 import {
-  serverConfig,
   loadSettings,
   saveMainThinkingLevel,
 } from "../src/server/config.js";
 import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
-import { tempDir, taskFixture } from "./helpers.js";
+import { tempDir, taskFixture, testConfig as serverConfig } from "./helpers.js";
+
+it.each([
+  { role: "main", profile: undefined },
+  { role: "taskLead", profile: undefined },
+  { role: "worker", profile: undefined },
+  { role: "worker", profile: "reviewer" },
+] as const)("keeps complete SDK capabilities and normal resources for $role/$profile, including restoration", async ({ role, profile }) => {
+  const root = await tempDir(),
+    config = serverConfig(root, await tempDir(), 4310),
+    store = new Store(":memory:");
+  const settings = await loadSettings(config);
+  settings.roles.reviewer = { ...settings.roles.worker, prompt: "Review assignment context" };
+  const rolePackage = join(root, "role-package");
+  await mkdir(join(rolePackage, "skills", "role-method"), { recursive: true });
+  await writeFile(join(rolePackage, "package.json"), JSON.stringify({
+    name: "role-method-package", pi: { skills: ["skills"] },
+  }));
+  await writeFile(join(rolePackage, "skills", "role-method", "SKILL.md"),
+    "---\nname: role-method\ndescription: Supplemental role method.\n---\nUse actual results.\n");
+  settings.roles[profile ?? role]!.packages = [rolePackage];
+  await writeFile(config.settingsFile, JSON.stringify(settings));
+  for (const directory of [
+    join(config.piDir, "skills", "common-method"),
+    join(config.piDir, "extensions"),
+    join(config.piDir, "prompts"),
+    join(root, ".pi", "skills", "project-method"),
+  ]) await mkdir(directory, { recursive: true });
+  await writeFile(join(config.piDir, "skills", "common-method", "SKILL.md"),
+    "---\nname: common-method\ndescription: Shared method.\n---\nUse the project tools.\n");
+  await writeFile(join(root, ".pi", "skills", "project-method", "SKILL.md"),
+    "---\nname: project-method\ndescription: Project method.\n---\nFollow project conventions.\n");
+  await writeFile(join(config.piDir, "prompts", "common-prompt.md"), "Shared prompt template.");
+  await writeFile(join(config.piDir, "APPEND_SYSTEM.md"), "GLOBAL_APPEND_SENTINEL");
+  await writeFile(join(root, "AGENTS.md"), "PROJECT_GUIDELINE_SENTINEL");
+  await writeFile(join(config.piDir, "extensions", "common.ts"), `
+    export default function (pi) {
+      const definition = (name) => ({
+        name, label: name, description: "Public extension tool",
+        parameters: { type: "object", properties: {} },
+        execute: async () => ({ content: [{ type: "text", text: name }], details: {} }),
+      });
+      pi.registerTool(definition("common_echo"));
+      pi.on("session_start", () => { pi.registerTool(definition("late_echo")); });
+    }
+  `);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("full-capabilities", {
+    baseUrl: "http://127.0.0.1:9", apiKey: "offline", api: "anthropic-messages",
+    models: [{ id: "offline", name: "Offline", reasoning: false, input: ["text"],
+      contextWindow: 32000, maxTokens: 1000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, {
+    models, provider: "full-capabilities", model: "offline",
+  });
+  const task = store.insertTask(taskFixture(store)),
+    session = role === "main" ? store.session(task.originMainSessionId) : store.createSession("Task", task.id);
+  const input = {
+    role, profile, taskId: role === "main" ? null : task.id,
+    sessionId: session.id, name: "Full Agent", cwd: root,
+    prompt: "ROLE_CONTEXT_SENTINEL", persistConversation: true,
+    tools: [tool("context_ping", "Read current context", z.object({}), () => role)],
+  };
+  const exercise = async (actor: Awaited<ReturnType<AgentFactory["createActor"]>>) => {
+    const invoke = (name: string, args: unknown) =>
+      actor.sdk.getToolDefinition(name)!.execute("full-tool-call", args, undefined, undefined, {
+        cwd: root, sessionManager: actor.sdk.sessionManager,
+      } as never);
+    expect(actor.sdk.getActiveToolNames()).toEqual(expect.arrayContaining([
+      "read", "bash", "edit", "write", "context_ping", "common_echo", "late_echo",
+    ]));
+    actor.sdk.setActiveToolsByName([...actor.sdk.getActiveToolNames(), "grep"]);
+    expect(actor.sdk.getActiveToolNames()).toContain("grep");
+    await invoke("write", { path: "capability.txt", content: "initial value" });
+    await invoke("edit", { path: "capability.txt", edits: [{ oldText: "initial", newText: "updated" }] });
+    expect(await readFile(join(root, "capability.txt"), "utf8")).toBe("updated value");
+    expect(JSON.stringify(await invoke("read", { path: "capability.txt" }))).toContain("updated value");
+    expect(JSON.stringify(await invoke("bash", {
+      command: `node -e "process.stdout.write(require('node:fs').readFileSync('capability.txt','utf8'))"`,
+    }))).toContain("updated value");
+    expect(actor.sdk.systemPrompt).toContain("expert coding assistant");
+    expect(actor.sdk.systemPrompt).toContain("ROLE_CONTEXT_SENTINEL");
+    expect(actor.sdk.systemPrompt).toContain("GLOBAL_APPEND_SENTINEL");
+    expect(actor.sdk.systemPrompt).toContain("PROJECT_GUIDELINE_SENTINEL");
+    expect(actor.sdk.resourceLoader.getSkills().skills.map((skill) => skill.name))
+      .toEqual(expect.arrayContaining(["common-method", "project-method", "role-method"]));
+    expect(actor.sdk.resourceLoader.getPrompts().prompts.map((prompt) => prompt.name)).toContain("common-prompt");
+  };
+  const actor = await factory.createActor(input);
+  try {
+    await exercise(actor);
+    actor.sdk.sessionManager.appendMessage({ role: "user", content: "Previous request", timestamp: Date.now() });
+    store.patchSession(session.id, { sdkSessionFile: actor.sdk.sessionManager.getSessionFile()! });
+  } finally { actor.dispose(); }
+  const restored = await factory.createActor(input);
+  try {
+    expect(restored.sdk.messages.some((message) => message.role === "user")).toBe(true);
+    await exercise(restored);
+  } finally { restored.dispose(); store.close(); }
+});
 
 it("uses native SDK image queues and applies the shared Main preference only when idle, including restored actors", async () => {
   const root = await tempDir(),
@@ -53,7 +153,6 @@ it("uses native SDK image queues and applies the shared Main preference only whe
     cwd: root,
     prompt: "Read materials",
     tools: [],
-    readonly: true,
     persistConversation: true,
   };
   const actor = await factory.createActor(input);
@@ -223,7 +322,6 @@ it("uses real SDK instances with independent context and selected role packages"
     cwd: root,
     prompt: "MAIN_CONTEXT",
     tools: [],
-    readonly: true,
   });
   const otherSession = store.createSession("Another Main");
   const otherMain = await factory.createActor({
@@ -234,7 +332,6 @@ it("uses real SDK instances with independent context and selected role packages"
     cwd: root,
     prompt: "OTHER_MAIN_CONTEXT",
     tools: [],
-    readonly: true,
   });
   const worker = await factory.createActor({
     role: "worker",
@@ -261,7 +358,7 @@ it("uses real SDK instances with independent context and selected role packages"
   expect(
     worker.sdk.resourceLoader.getSkills().skills.map((s) => s.name),
   ).toContain("worker-code");
-  expect(main.sdk.getActiveToolNames()).not.toContain("write");
+  expect(main.sdk.getActiveToolNames()).toContain("write");
   expect(worker.sdk.getActiveToolNames()).toContain("write");
   main.dispose();
   otherMain.dispose();
@@ -294,10 +391,9 @@ it("uses real SDK instances with independent context and selected role packages"
     cwd: root,
     prompt: "REVIEW_CONTEXT",
     tools: [],
-    readonly: true,
   });
   expect(reviewer.sdk.systemPrompt).toContain("CUSTOM_REVIEW_PROFILE");
-  expect(reviewer.sdk.getActiveToolNames()).not.toContain("write");
+  expect(reviewer.sdk.getActiveToolNames()).toContain("write");
   reviewer.dispose();
   store.close();
 });
@@ -512,7 +608,6 @@ it("keeps ordinary Main text normal and saves only complete messages", async () 
     cwd: root,
     prompt: "Normal text stays normal",
     tools: [],
-    readonly: true,
   });
   const message = {
     role: "assistant",

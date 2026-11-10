@@ -20,7 +20,9 @@ pnpm start --project /absolute/path/to/your/git-project
 
 运行数据默认保存在启动目录下的 `.pidone/`，包括 SQLite、当前角色配置、模型会话和 Task 工作区。Task 状态/公开事件归 SQLite，需求和检查项归 OpenSpec 工件，原始模型上下文归 Pi SDK SessionManager。
 
-模型凭据使用本机 `~/.pi/agent/` 中已有的 Pi 配置，不复制到 Web UI 或项目源码。`.pidone/config.json` 中配置模型标识、Main 思考强度、用户信任的 package 来源与执行上限；角色配置直接覆盖。
+Main、TaskLead、Worker 和自定义 profile 都使用完整的 Pi SDK Agent，具备文件读取、编辑、创建和命令执行能力。角色描述分工和上下文；Task 协作工具在基础能力之上追加。所有角色正常发现 Pi 用户配置及项目中的指令、skills、extensions 和提示模板，角色配置中的 package/skill 路径作为补充。SDK 基础提示与项目指令保留，角色说明追加到正常提示中。既有会话恢复后使用同一完整能力。
+
+模型凭据使用本机 `~/.pi/agent/` 中已有的 Pi 配置，不复制到 Web UI 或项目源码。`.pidone/config.json` 中配置模型标识、Main 思考强度、package 来源与角色方法；角色配置直接覆盖。
 
 角色配置例子（不包含凭据；省略 provider/model 时复用 Pi 默认配置）：
 
@@ -32,14 +34,13 @@ pnpm start --project /absolute/path/to/your/git-project
     "worker": { "packages": [] },
     "reviewer": {
       "packages": [],
-      "prompt": "进行只读 Review，给出证据和具体问题。"
+      "prompt": "进行 Review，给出证据和具体问题；按后续分工处理修复。"
     }
-  },
-  "limits": { "taskMinutes": 30, "modelTurns": 100, "commandSeconds": 180 }
+  }
 }
 ```
 
-可以为不同 Worker profile 选择不同模型/package；TaskLead 只能选择已配置的 profile。局部 package/skill 路径相对配置文件解析；安装资源在 Server 端共享，不复制到每个 Task。当前调用先结束/中止，再重新装载配置。执行上限限制一次持续运行，暂停后由 Main 与用户讨论继续。
+可以为不同 Worker profile 选择不同模型/package；TaskLead 可选择当前已配置的 profile。局部 package/skill 路径相对配置文件解析；安装资源在 Server 端共享，不复制到每个 Task。当前调用先结束/中止，再重新装载配置。应用不再设置模型轮数、连续执行时间或命令执行总额度；旧配置中的 limits 字段仍能读取，但不再触发自动暂停或中断。用户可主动停止当前执行或暂停后台 Task。
 
 TaskLead 每次委派 Worker 时，会按该次任务的复杂度和判断需求自动选择 ThinkingLevel，无需用户逐次配置或确认。明确、机械的局部修改通常适合 `low`，常规实现通常适合 `medium`，复杂排障或深入审查通常适合 `high`；具体选档由 TaskLead 结合上下文判断，同一 Task 和 profile 的不同分工可以使用不同档位。选档仅用于当次委派，Pi SDK 会按所选模型能力采用可用值，执行记录保存采用值，不修改角色配置。
 
@@ -75,9 +76,15 @@ pnpm test:live
 
 OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服务要求的会话路由头；不会把凭据或路由设置写入浏览器。
 
-TaskLead 自主组织工作；Workers 共用 Task Scope 的公开结果，各自的完整模型上下文不互相复制。每个 Task 使用独立 Worktree，写代码委派串行化。目标变更先暂停旧执行，再更新同一 change 工件；更新失败保持暂停。Main 会话的停止只影响该回复，Task 会话中的暂停覆盖负责人、Workers 和工具。
+TaskLead 自主组织工作；Workers 共用 Task Scope 的公开结果，各自的完整模型上下文不互相复制。每个正式 Task 使用独立 Worktree，TaskLead 根据实际工作直接实现或委派，并协调同一工作区的修改。Review 等分工不改变工具权限。验证记录绑定实际目标和版本，检查期间代码或目标发生变化时不能将本次结果作为当前交付已验证的证据。目标变更先暂停旧执行，再更新同一 change 工件；更新失败保持暂停。Main 会话的停止只影响该回复，Task 会话中的暂停覆盖负责人、Workers 和工具。
 
-交付会完成真实验证、本地整合、启动应用和浏览器行为检查，再回到发起 Main 会话。已完成后的反馈创建关联新 Task。服务关闭会停止受管理的成果进程，代码和报告仍保留；首版不实现完整的 Server 崩溃自动续跑，重启时中断任务如实显示为待处理。
+正式交付会完成真实验证、本地整合、启动应用和浏览器行为检查，再回到发起 Main 会话。用户明确选择新的持续交付时，后续反馈创建关联新 Task。服务关闭会停止受管理的成果进程，代码和报告仍保留；首版不实现完整的 Server 崩溃自动续跑，重启时中断任务如实显示为待处理。
+
+## 直接完成普通请求
+
+在 Main 或已有 Task 对话中，可以直接要求修改文件、执行测试、排查问题或运行已有服务。Agent 使用完整工具处理明确指令，反馈实际结果，无需先创建 Task、切换权限模式或再次确认相同操作。服务已正常运行时复用现有入口；需要启动时读取实际项目入口并验证可访问性，失败如实反馈。涉及进度、版本和服务地址时查询当前事实，而不是复用旧对话中的状态。
+
+暂停、失败或已完成 Task 的新对话同样具有完整能力，普通操作不自动恢复旧后台交付，也不改写原 Task 的验证记录。运行中 Task 的「暂停任务」停止整个 Scope；Main 以及非运行中 Task 的对话执行时，「停止生成」停止当前调用及其执行中的工具。下一次明确请求仍可正常工作。
 
 ## 实时执行展示
 

@@ -104,7 +104,6 @@ export function controlledFactory(
         setThinkingLevel: (level: ThinkingLevel) => {
           thinkingLevel = level;
         },
-        setActiveToolsByName: () => {},
         followUp: async (text: string, images: ImageContent[] = []) => {
           queued.push({ text, images });
           return "queued";
@@ -131,7 +130,6 @@ export function controlledFactory(
           };
           try {
             while (next !== undefined) {
-              input.onTurn?.();
               signal.throwIfAborted();
               result = await Promise.race([
                 (runs.push({

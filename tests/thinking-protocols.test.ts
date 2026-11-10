@@ -12,10 +12,9 @@ import { AgentFactory } from "../src/server/agents.js";
 import {
   loadSettings,
   saveMainThinkingLevel,
-  serverConfig,
 } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
-import { tempDir } from "./helpers.js";
+import { tempDir, testConfig as serverConfig } from "./helpers.js";
 
 it("declares the confirmed demo model as reasoning-capable and exposes usable Main levels", async () => {
   const root = await tempDir(),
@@ -249,7 +248,6 @@ for (const api of [
       cwd: root,
       prompt: "Reply only OK. Do not call tools.",
       tools: [],
-      readonly: true,
     });
     try {
       for (const level of ["low", "high", "off"] as const) {

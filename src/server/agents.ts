@@ -43,10 +43,8 @@ export interface ActorInput {
   cwd: string;
   prompt: string;
   tools: ToolDefinition[];
-  readonly?: boolean;
   profile?: string;
   thinkingLevel?: ThinkingLevel;
-  onTurn?: () => void;
   persistConversation?: boolean;
 }
 
@@ -174,66 +172,43 @@ export class AgentFactory {
       source.startsWith(".")
         ? resolve(dirname(this.config.settingsFile), source)
         : source;
-    let defaults: { defaultProvider?: string; defaultModel?: string } = {};
-    try {
-      defaults = JSON.parse(
-        await readFile(join(this.config.piDir, "settings.json"), "utf8"),
-      );
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    const settingsManager = SettingsManager.create(input.cwd, this.config.piDir);
     const sharedAgentDir = join(this.config.dataDir, "agent");
     await mkdir(sharedAgentDir, { recursive: true });
-    const roleSettings = SettingsManager.inMemory({
-      defaultProvider:
-        profile.provider ?? this.override?.provider ?? defaults.defaultProvider,
-      defaultModel:
-        profile.model ?? this.override?.model ?? defaults.defaultModel,
-      packages: profile.packages.map((pkg) =>
-        typeof pkg === "string"
-          ? localPath(pkg)
-          : { ...pkg, source: localPath(pkg.source) },
-      ),
-      cacheWarming: "off",
-    });
-    // Pi resolves selected packages. Ignore implicit global/project resources;
-    // role selection uses the SDK's filtered package paths, not copied installs.
     const manager = new DefaultPackageManager({
       cwd: input.cwd,
       agentDir: sharedAgentDir,
-      settingsManager: roleSettings,
+      settingsManager: SettingsManager.inMemory({
+        packages: profile.packages.map((pkg) =>
+          typeof pkg === "string"
+            ? localPath(pkg)
+            : { ...pkg, source: localPath(pkg.source) },
+        ),
+      }),
     });
     const resources = await manager.resolve(async () => "install");
-    const selected = (items: typeof resources.extensions) =>
+    // Only the explicit role packages are supplemental. The SDK loader below
+    // discovers normal global/project resources using the user's own settings.
+    const supplemental = (items: typeof resources.extensions) =>
       items
         .filter((item) => item.enabled && item.metadata.origin === "package")
         .map((item) => item.path);
-    const settingsManager = SettingsManager.inMemory({
-      defaultProvider:
-        profile.provider ?? this.override?.provider ?? defaults.defaultProvider,
-      defaultModel:
-        profile.model ?? this.override?.model ?? defaults.defaultModel,
-      packages: [],
-      cacheWarming: "off",
-      retry: { enabled: true, maxRetries: 2, baseDelayMs: 1000 },
-    });
     const loader = new DefaultResourceLoader({
       cwd: input.cwd,
-      agentDir: sharedAgentDir,
+      agentDir: this.config.piDir,
       settingsManager,
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      additionalExtensionPaths: selected(resources.extensions),
+      additionalExtensionPaths: supplemental(resources.extensions),
       additionalSkillPaths: [
-        ...selected(resources.skills),
+        ...supplemental(resources.skills),
         ...profile.skillPaths.map(localPath),
       ],
-      additionalPromptTemplatePaths: selected(resources.prompts),
-      systemPrompt:
-        input.prompt +
-        (profile.prompt ? "\n\nRole customization:\n" + profile.prompt : ""),
+      additionalPromptTemplatePaths: supplemental(resources.prompts),
+      additionalThemePaths: supplemental(resources.themes),
+      appendSystemPromptOverride: (base) => [
+        ...base,
+        input.prompt,
+        ...(profile.prompt ? ["Role context:\n" + profile.prompt] : []),
+      ],
     });
     await loader.reload();
     if (loader.getExtensions().errors.length)
@@ -258,12 +233,6 @@ export class AgentFactory {
     const sessionManager = saved
       ? SessionManager.open(uiSession.sdkSessionFile!, sessionDir, input.cwd)
       : SessionManager.create(input.cwd, sessionDir);
-    const extensionTools = loader
-      .getExtensions()
-      .extensions.flatMap((extension) => [...extension.tools.keys()]);
-    const builtin = input.readonly
-      ? ["read", "grep", "find", "ls"]
-      : ["read", "bash", "edit", "write", "grep", "find", "ls"];
     const { session } = await this.create({
       cwd: input.cwd,
       agentDir: this.config.piDir,
@@ -276,7 +245,6 @@ export class AgentFactory {
       sessionManager,
       settingsManager,
       resourceLoader: loader,
-      tools: [...builtin, ...input.tools.map((t) => t.name), ...extensionTools],
       customTools: input.tools,
     });
     await session.bindExtensions({});
@@ -329,7 +297,6 @@ export class AgentFactory {
     };
     const onEvent = (event: AgentSessionEvent) => {
       saveSession();
-      if (event.type === "turn_start") input.onTurn?.();
       if (event.type === "message_start" && event.message.role === "assistant")
         startMessage();
       if (
@@ -423,10 +390,16 @@ export class AgentFactory {
       }
     };
     const unsubscribe = session.subscribe(onEvent);
+    let abortRevision = 0;
     const actor: Actor = {
       record,
       sdk: session,
       run: async (text, behavior = "followUp", images) => {
+        const revision = abortRevision;
+        const checkAbort = () => {
+          if (revision !== abortRevision)
+            throw new DOMException("Agent execution aborted", "AbortError");
+        };
         record.assignment = text.slice(0, 3000);
         record.status = "running";
         record.updatedAt = now();
@@ -437,9 +410,11 @@ export class AgentFactory {
             if (session.isIdle)
               session.setThinkingLevel(level, { persist: false });
           }
+          checkAbort();
           record.thinkingLevel = session.thinkingLevel;
           this.store.putExecution(record);
           await session.prompt(text, { streamingBehavior: behavior, images });
+          checkAbort();
           const last = session.messages.findLast(
             (message) => message.role === "assistant",
           );
@@ -456,11 +431,14 @@ export class AgentFactory {
           record.result = result;
           return result;
         } catch (error) {
+          const failure = revision !== abortRevision
+            ? new DOMException("Agent execution aborted", "AbortError")
+            : error;
           record.status =
-            error instanceof Error && error.name === "AbortError"
+            failure instanceof Error && failure.name === "AbortError"
               ? "paused"
               : "failed";
-          throw error;
+          throw failure;
         } finally {
           flushOutputs();
           saveSession();
@@ -469,8 +447,14 @@ export class AgentFactory {
         }
       },
       abort: async () => {
+        abortRevision++;
         try {
           await session.abort();
+          if (session.isIdle && record.status === "running") {
+            record.status = "paused";
+            record.updatedAt = now();
+            this.store.putExecution(record);
+          }
         } finally {
           flushOutputs();
         }

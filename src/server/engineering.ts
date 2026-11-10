@@ -154,10 +154,10 @@ export class CommandRunner {
     this.active.set(taskId, entries);
     const onAbort = () => stop();
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    const timeout = setTimeout(() => {
+    const timeout = options.timeoutMs === undefined ? undefined : setTimeout(() => {
       timedOut = true;
       stop();
-    }, options.timeoutMs ?? 180_000);
+    }, options.timeoutMs);
     try {
       const result = await done;
       live?.flush();
@@ -183,7 +183,7 @@ export class CommandRunner {
       return result;
     } finally {
       live?.flush();
-      clearTimeout(timeout);
+      if (timeout) clearTimeout(timeout);
       options.signal?.removeEventListener("abort", onAbort);
       entries.delete(entry);
       if (!entries.size) this.active.delete(taskId);
@@ -217,7 +217,6 @@ export class Engineering {
   async cli(taskId: string, cwd: string, args: string[], signal?: AbortSignal) {
     const result = await this.runner.exec(taskId, cwd, "openspec", args, {
       signal,
-      timeoutMs: 120_000,
     });
     if (result.exitCode)
       throw new AppError(409, "OPENSPEC_FAILED", result.output);

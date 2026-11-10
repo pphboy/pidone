@@ -26,7 +26,6 @@ try {
     cwd: process.cwd(),
     prompt: "Answer with exactly OK. Do not use any tools.",
     tools: [],
-    readonly: true,
   });
   const response = await actor.run("Respond OK.");
   console.log(

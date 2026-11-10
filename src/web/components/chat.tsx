@@ -405,7 +405,8 @@ export function Chat({ data }: { data: Snapshot }) {
   });
   if (!session) return null;
   const task = data.tasks.find((row) => row.id === session.taskId),
-    busy = data.busySessionIds.includes(session.id);
+    busy = data.busySessionIds.includes(session.id),
+    taskRunning = !!task && ["running", "pausing"].includes(task.status);
   const stream = ui.streams[session.id] ?? "",
     targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
   const addFiles = (selected: File[]) => {
@@ -458,7 +459,7 @@ export function Chat({ data }: { data: Snapshot }) {
   };
   const stop = async () => {
     try {
-      if (task) {
+      if (task && taskRunning) {
         await api(`/api/tasks/${task.id}/pause`, {});
         ui.set({ sessionId: task.originMainSessionId, expanded: true });
       } else await api(`/api/sessions/${session.id}/stop`, {});
@@ -873,16 +874,15 @@ export function Chat({ data }: { data: Snapshot }) {
                 <Maximize2 size={15} />
               )}
             </Button>
-            {((task && ["running", "pausing"].includes(task.status)) ||
-              (!task && busy)) && (
+            {(taskRunning || busy) && (
               <Button
                 type="button"
-                aria-label={task ? "暂停任务" : "停止生成"}
-                title={task ? "暂停整个任务与 Workers" : "停止当前 Main 回复"}
+                aria-label={taskRunning ? "暂停任务" : "停止生成"}
+                title={taskRunning ? "暂停整个任务与 Workers" : "停止当前对话及执行中的工具"}
                 onClick={() => void stop()}
                 disabled={task?.status === "pausing"}
               >
-                {task ? <Pause size={16} /> : <Square size={14} />}
+                {taskRunning ? <Pause size={16} /> : <Square size={14} />}
               </Button>
             )}
             <Button

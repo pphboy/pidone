@@ -48,12 +48,14 @@ interface Scope {
   lead?: Actor;
   workers: Map<string, Actor>;
   job?: Promise<void>;
-  writer: boolean;
   stopping: boolean;
-  turns: number;
-  maxTurns: number;
   control?: AbortController;
   leadPromise?: Promise<Actor>;
+}
+interface ConversationCall {
+  cancelled: boolean;
+  actor?: Actor;
+  done?: Promise<void>;
 }
 export class MainLayer {
   readonly agents = new Map<string, Promise<Actor>>();
@@ -99,11 +101,10 @@ export class Runtime {
   readonly runner: CommandRunner;
   readonly engineering: Engineering;
   readonly previews: Previews;
-  private starting = new Set<string>();
   private activeTask: string | null = null;
   private closed = false;
   private mutations = new Map<string, Promise<unknown>>();
-  private conversations = new Set<Promise<void>>();
+  private conversations = new Map<string, Set<ConversationCall>>();
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -122,7 +123,7 @@ export class Runtime {
       tasks: this.store.listTasks(),
       busySessionIds: [
         ...new Set([
-          ...this.starting,
+          ...this.conversations.keys(),
           ...this.store
             .executions()
             .filter((e) => e.status === "running" && e.role !== "worker")
@@ -140,10 +141,7 @@ export class Runtime {
         taskId,
         controller: new AbortController(),
         workers: new Map(),
-        writer: false,
         stopping: false,
-        turns: 0,
-        maxTurns: 100,
       };
       this.taskLayer.scopes.set(taskId, scope);
     }
@@ -474,7 +472,6 @@ export class Runtime {
         cwd: this.config.project,
         prompt: mainPrompt,
         tools: this.mainTools(sessionId),
-        readonly: true,
         persistConversation: true,
       });
       this.mainLayer.agents.set(sessionId, promise);
@@ -561,13 +558,17 @@ export class Runtime {
     if (session.target === "main") this.tellMain(sessionId, text, images);
     else {
       const task = this.store.task(session.taskId!);
-      const scope = this.scope(task.id);
-      void (async () => {
-        const actor = await this.getLead(task, task.status !== "running");
-        if (this.store.task(task.id).status === "pausing") return;
+      this.startConversation(sessionId, task.id, async (call) => {
+        const actor = await this.getLead(task);
+        call.actor = actor;
+        if (this.closed || this.store.task(task.id).status === "pausing") return;
+        if (call.cancelled) {
+          await actor.abort();
+          return;
+        }
         if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
         else await actor.run(text, undefined, images);
-      })().catch((error) => this.chatError(sessionId, error, task.id));
+      });
     }
     return { accepted: true, message };
   }
@@ -576,25 +577,39 @@ export class Runtime {
     content: string,
     images: ImageContent[] = [],
   ) {
-    if (this.closed) return;
-    this.starting.add(sessionId);
-    const conversation = (async () => {
+    this.startConversation(sessionId, null, async (call) => {
       const actor = await this.mainActor(sessionId);
+      call.actor = actor;
       if (this.closed) return;
+      if (call.cancelled) {
+        await actor.abort();
+        return;
+      }
       if (!actor.sdk.isIdle) await actor.sdk.followUp(content, images);
       else await actor.run(content, undefined, images);
-    })()
-      .catch((error) => this.chatError(sessionId, error))
+    });
+  }
+  private startConversation(
+    sessionId: string,
+    taskId: string | null,
+    execute: (call: ConversationCall) => Promise<void>,
+  ) {
+    if (this.closed) return;
+    const call: ConversationCall = { cancelled: false };
+    const calls = this.conversations.get(sessionId) ?? new Set<ConversationCall>();
+    calls.add(call);
+    this.conversations.set(sessionId, calls);
+    call.done = execute(call)
+      .catch((error) => this.chatError(sessionId, error, taskId))
       .finally(() => {
-        this.starting.delete(sessionId);
+        calls.delete(call);
+        if (!calls.size) this.conversations.delete(sessionId);
         this.store.event({
           sessionId,
           kind: "system",
           summary: "会话执行状态已更新",
         });
       });
-    this.conversations.add(conversation);
-    void conversation.finally(() => this.conversations.delete(conversation));
   }
   async setMainThinkingLevel(level: ThinkingLevel) {
     const settings = await this.factory.mainSettings();
@@ -631,13 +646,27 @@ export class Runtime {
       taskId,
     });
   }
-  async stopMain(sessionId: string) {
-    const actor = await this.mainLayer.agents.get(sessionId);
-    if (actor) await actor.abort();
+  async stopSession(sessionId: string) {
+    const session = this.store.session(sessionId);
+    if (session.taskId) {
+      const task = this.store.task(session.taskId);
+      if (["running", "pausing"].includes(task.status))
+        return this.pause(task.id);
+    }
+    const scope = session.taskId ? this.taskLayer.scopes.get(session.taskId) : undefined;
+    const actors = new Set<Actor>();
+    for (const call of this.conversations.get(sessionId) ?? []) {
+      call.cancelled = true;
+      if (call.actor) actors.add(call.actor);
+    }
+    if (scope?.lead) actors.add(scope.lead);
+    await Promise.all([...actors].map((actor) => actor.abort()));
     this.store.event({
       sessionId,
       kind: "system",
-      summary: "当前 Main 回复已停止，后台 Task 不受影响",
+      summary: session.target === "main"
+        ? "当前 Main 执行已停止，后台 Task 不受影响"
+        : "当前对话执行已停止，Task 状态保持不变",
     });
   }
   private notify(taskId: string, message: string) {
@@ -655,8 +684,8 @@ export class Runtime {
     scope.controller.signal.throwIfAborted();
     return { task, scope };
   }
-  private leadTools(taskId: string, readonly: boolean) {
-    const readTools = [
+  private leadTools(taskId: string) {
+    const contextTools = [
       tool(
         "read_scope",
         "读取此 Task 的目标、工件位置、共享结果及证据",
@@ -679,9 +708,8 @@ export class Runtime {
         },
       ),
     ];
-    if (readonly) return readTools;
     return [
-      ...readTools,
+      ...contextTools,
       tool(
         "report_progress",
         "发布真实公开进展摘要，不传私有推理",
@@ -694,7 +722,7 @@ export class Runtime {
       ),
       tool(
         "delegate_worker",
-        "委派独立 Worker，按本次任务选择 thinkingLevel；可选择配置中的 profile，write 一次一个，read 只读 Review",
+        "委派完整功能的独立 Worker，按本次分工选择 thinkingLevel，可选择配置中的 profile",
         z.object({
           name: z.string().min(1).max(80),
           assignment: z.string().min(1).max(30_000),
@@ -702,14 +730,12 @@ export class Runtime {
             "根据本次分工的复杂度和判断需求选择思考档位，模型能力适配后采用可用值",
           ),
           profile: z.string().optional(),
-          mode: z.enum(["write", "read"]).default("write"),
         }),
         (args, signal) =>
           this.delegate(
             taskId,
             args.name,
             args.assignment,
-            args.mode === "read",
             args.thinkingLevel,
             signal,
             args.profile,
@@ -799,32 +825,23 @@ export class Runtime {
       ),
     ];
   }
-  private async makeLead(task: Task, readonly = false): Promise<Actor> {
-    const scope = this.scope(task.id),
-      session = this.store.createSession(task.title, task.id);
-    if (!task.worktree)
-      throw new AppError(409, "WORKSPACE_NOT_READY", "Task 工作区尚未就绪");
+  private async makeLead(task: Task): Promise<Actor> {
+    const session = this.store.createSession(task.title, task.id);
     return this.factory.createActor({
       role: "taskLead",
       taskId: task.id,
       sessionId: session.id,
       name: "TaskLead",
-      cwd: task.worktree,
-      prompt:
-        leadPrompt +
-        (readonly
-          ? "\n当前 Task 未在执行。只能查询或转交 Main，不要继续代码修改。"
-          : ""),
-      tools: this.leadTools(task.id, readonly),
-      readonly,
+      cwd: task.worktree ?? this.config.project,
+      prompt: leadPrompt,
+      tools: this.leadTools(task.id),
       persistConversation: true,
-      onTurn: readonly ? undefined : () => this.recordTurn(task.id),
     });
   }
-  private getLead(task: Task, readonly = false): Promise<Actor> {
+  private getLead(task: Task): Promise<Actor> {
     const scope = this.scope(task.id);
     if (scope.lead) return Promise.resolve(scope.lead);
-    return (scope.leadPromise ??= this.makeLead(task, readonly)
+    return (scope.leadPromise ??= this.makeLead(task)
       .then((actor) => {
         scope.lead = actor;
         return actor;
@@ -832,23 +849,6 @@ export class Runtime {
       .finally(() => {
         scope.leadPromise = undefined;
       }));
-  }
-  private recordTurn(taskId: string) {
-    const scope = this.scope(taskId);
-    scope.turns++;
-    if (scope.turns > scope.maxTurns)
-      this.pauseForLimit(taskId, "达到模型执行轮数上限");
-  }
-  private pauseForLimit(taskId: string, reason: string) {
-    if (this.closed || this.store.task(taskId).status !== "running") return;
-    void this.pause(taskId, reason).catch((error) => {
-      if (!this.closed)
-        this.store.event({
-          taskId,
-          kind: "error",
-          summary: `执行上限暂停尚未确认：${errorText(error)}`,
-        });
-    });
   }
   private schedule() {
     if (this.closed || this.activeTask) return;
@@ -861,7 +861,6 @@ export class Runtime {
     const scope = this.scope(next.id);
     scope.controller = new AbortController();
     scope.stopping = false;
-    scope.turns = 0;
     scope.job = this.runTask(next.id).finally(() => {
       if (this.activeTask === next.id) this.activeTask = null;
       this.schedule();
@@ -869,13 +868,7 @@ export class Runtime {
   }
   private async runTask(taskId: string) {
     const scope = this.scope(taskId);
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const settings = await loadSettings(this.config);
-      scope.maxTurns = settings.limits.modelTurns;
-      timer = setTimeout(() => {
-        this.pauseForLimit(taskId, "达到连续执行时间上限");
-      }, settings.limits.taskMinutes * 60_000);
       this.store.patchTask(taskId, {
         status: "running",
         phase: "正在准备工程工作区",
@@ -892,7 +885,7 @@ export class Runtime {
         scope.lead = undefined;
       }
       scope.lead = await this.getLead(task);
-      let input = `开始或继续已确认任务。\n${JSON.stringify(this.readScope(taskId))}\n你负责自主交付。先读取实际工件并安排 Worker，不需要再问用户普通操作许可。`;
+      let input = `开始或继续已确认任务。\n${JSON.stringify(this.readScope(taskId))}\n你负责自主交付。先读取实际工件，根据工作直接处理或安排协作，不需要再问用户普通操作许可。`;
       while (
         !scope.controller.signal.aborted &&
         this.store.task(taskId).status === "running"
@@ -917,28 +910,18 @@ export class Runtime {
           `执行未完成：${errorText(error)}。请说明原因与处理方式。`,
         );
       }
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   }
   private async delegate(
     taskId: string,
     name: string,
     assignment: string,
-    readonly: boolean,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
     profile?: string,
   ) {
     const { task, scope } = this.requireRunning(taskId);
-    if (!readonly && scope.writer)
-      throw new AppError(
-        409,
-        "WRITER_BUSY",
-        "已有写代码 Worker，请先等待它结束",
-      );
     if (!task.worktree) throw new Error("Missing workspace");
-    if (!readonly) scope.writer = true;
     let actor: Actor | undefined;
     const combined = AbortSignal.any([
       scope.controller.signal,
@@ -954,10 +937,7 @@ export class Runtime {
         sessionId: this.store.createSession(task.title, taskId).id,
         name,
         cwd: task.worktree,
-        prompt:
-          workerPrompt +
-          (readonly ? "\n当前分工只读，提交 Review 结果，不修改文件。" : ""),
-        readonly,
+        prompt: workerPrompt,
         tools: [
           tool(
             "read_scope",
@@ -966,7 +946,6 @@ export class Runtime {
             () => this.readScope(taskId),
           ),
         ],
-        onTurn: () => this.recordTurn(taskId),
       });
       scope.workers.set(actor.record.id, actor);
       const activeActor = actor;
@@ -997,7 +976,6 @@ export class Runtime {
         combined.removeEventListener("abort", abort);
       }
     } finally {
-      if (!readonly) scope.writer = false;
       if (actor) {
         scope.workers.delete(actor.record.id);
         actor.dispose();
@@ -1011,8 +989,6 @@ export class Runtime {
     signal?: AbortSignal,
   ) {
     const { task, scope } = this.requireRunning(taskId);
-    if (scope.writer)
-      throw new AppError(409, "WRITER_BUSY", "请等待写入工作完成再验证");
     const combined = AbortSignal.any([
       scope.controller.signal,
       ...(signal ? [signal] : []),
@@ -1022,12 +998,24 @@ export class Runtime {
       "Checkpoint for verification",
       combined,
     );
-    const settings = await loadSettings(this.config);
     const result = await this.runner.run(taskId, task.worktree!, command, {
       signal: combined,
-      timeoutMs: settings.limits.commandSeconds * 1000,
       actor: scope.lead?.record,
     });
+    const [currentSha, dirty] = await Promise.all([
+      this.engineering.git(taskId, task.worktree!, ["rev-parse", "HEAD"], combined),
+      this.engineering.git(taskId, task.worktree!, ["status", "--porcelain"], combined),
+    ]);
+    if (
+      currentSha !== codeSha ||
+      dirty ||
+      this.store.task(taskId).goalRevision !== task.goalRevision
+    )
+      throw new AppError(
+        409,
+        "CHECK_INPUT_CHANGED",
+        "验证期间代码或目标发生变化；命令结果已记录，请针对当前版本重新验证",
+      );
     return this.store.check({
       id: newId("check"),
       taskId,
@@ -1099,7 +1087,7 @@ export class Runtime {
   }
   async finish(taskId: string, summary: string) {
     const { task, scope } = this.requireRunning(taskId);
-    if (scope.writer || scope.workers.size)
+    if (scope.workers.size)
       throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 未结束");
     const codeSha = await this.engineering.git(
       taskId,
@@ -1149,14 +1137,6 @@ export class Runtime {
       previewStatus: "running" as const,
     };
     this.store.completeTask(taskId, result);
-    scope.lead?.sdk.setActiveToolsByName([
-      "read",
-      "grep",
-      "find",
-      "ls",
-      "read_scope",
-      "ask_main",
-    ]);
     this.store.event({
       taskId,
       sessionId: task.originMainSessionId,
@@ -1293,7 +1273,7 @@ export class Runtime {
             cwd: task.worktree!,
             prompt:
               leadPrompt +
-              "\n当前仅允许在暂停状态整理目标变更相关的 OpenSpec 工件。禁止启动 Worker、实现代码或恢复执行。整理一致且 validate 通过后必须调用 complete_plan_update。",
+              "\n本次工作是整理已确认目标变更相关的 OpenSpec 工件。整理一致且 validate 通过后调用 complete_plan_update，由 Runtime 继续同一后台交付。",
             persistConversation: true,
             tools: [
               tool(
@@ -1338,7 +1318,7 @@ export class Runtime {
           control.signal.throwIfAborted();
           const prompt = await attachmentPrompt(
             this.config.dataDir,
-            `已确认的新目标：${JSON.stringify(goal)}\n原目标：${JSON.stringify(task)}\n仅更新 ${task.changeRoot} 内相关工件。若之前已同步过规格，必须以当前 main specs 为基线正确重写 delta。保持代码不变，完成后调用 complete_plan_update。`,
+            `已确认的新目标：${JSON.stringify(goal)}\n原目标：${JSON.stringify(task)}\n更新 ${task.changeRoot} 内相关工件。若之前已同步过规格，以当前 main specs 为基线重写 delta。本次交付物是与新目标一致的规划工件及校验结果，完成后调用 complete_plan_update。`,
             materials,
           );
           control.signal.throwIfAborted();
@@ -1444,7 +1424,9 @@ export class Runtime {
         })(),
       );
     await Promise.all(actors);
-    await Promise.all([...this.conversations]);
+    await Promise.all([...this.conversations.values()].flatMap((calls) =>
+      [...calls].map((call) => call.done),
+    ));
     await Promise.allSettled([...this.mutations.values()]);
     await this.runner.close();
     await this.previews.close();

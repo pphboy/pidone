@@ -6,7 +6,7 @@ import { Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import type { Message } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
-import { taskFixture, tempDir } from "./helpers.js";
+import { gitProject, taskFixture, tempDir } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,
@@ -31,7 +31,6 @@ it("confirms once, delegates actual scope work and pauses all workers without co
             name: "Coder",
             assignment: "Wait for task cancellation",
             thinkingLevel: "medium",
-            mode: "write",
           },
           signal,
         );
@@ -82,7 +81,7 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   const read = await invoke(worker, "read_scope", { taskId: "not-this-scope" });
   expect(JSON.stringify(read)).toContain(id);
   expect(JSON.stringify(read)).not.toContain("not-this-scope");
-  await runtime.stopMain(a.id);
+  await runtime.stopSession(a.id);
   expect(store.task(id).status).toBe("running");
   await runtime.pause(id, "Scope-wide pause");
   expect(store.task(id).status).toBe("paused");
@@ -333,6 +332,24 @@ it("applies a goal change only after stopped work and successful artifact valida
   store.close();
 });
 
+it("does not record passing evidence when a real command changes its verification input", async () => {
+  const root = await gitProject(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const runtime = new Runtime(config, store),
+    task = store.insertTask(taskFixture(store, { status: "running", worktree: root }));
+  try {
+    await expect(runtime.runCheck(task.id, "Changing input", `node -e "require('node:fs').appendFileSync('README.md','changed')"`))
+      .rejects.toThrow("验证期间代码或目标发生变化");
+    expect(store.checks(task.id)).toEqual([]);
+    expect(store.eventList(task.id).some((event) => event.data.exitCode === 0)).toBe(true);
+    const checked = await runtime.runCheck(task.id, "Stable input", `node -e "console.log('verified')"`);
+    expect(checked.exitCode).toBe(0);
+    expect(checked.codeSha).toBe(await runtime.engineering.git(task.id, root, ["rev-parse", "HEAD"]));
+  } finally { await runtime.close(); store.close(); }
+});
+
 it("does not accept self-reports or stale evidence and retains completed deliveries on feedback", async () => {
   const root = await tempDir(),
     store = new Store(":memory:"),
@@ -459,7 +476,7 @@ it("does not accept self-reports or stale evidence and retains completed deliver
   store.close();
 });
 
-it("serializes code writers while making completed results available to another worker", async () => {
+it("allows complete workers to collaborate and share results without write modes", async () => {
   const root = await tempDir(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
@@ -486,13 +503,13 @@ it("serializes code writers while making completed results available to another 
       await invoke(
         input,
         "delegate_worker",
-        { name: "A", assignment: "Write code", mode: "write", profile: "worker", thinkingLevel: "low" },
+        { name: "A", assignment: "Write code", profile: "worker", thinkingLevel: "low" },
         signal,
       );
       await invoke(
         input,
         "delegate_worker",
-        { name: "B", assignment: "Review result A", mode: "read", profile: "worker", thinkingLevel: "high" },
+        { name: "B", assignment: "Review result A", profile: "worker", thinkingLevel: "high" },
         signal,
       );
       await new Promise<void>((_resolve, reject) =>
@@ -523,23 +540,20 @@ it("serializes code writers while making completed results available to another 
     store.session(session.id).pendingProposal!.id,
   );
   const task = store.listTasks()[0]!;
-  await waitFor(() => runtime.scope(task.id).writer);
+  await waitFor(() => runtime.scope(task.id).workers.size === 1);
   const lead = controlled.inputs.find((input) => input.role === "taskLead")!;
-  await expect(
-    invoke(lead, "delegate_worker", {
-      name: "Concurrent",
-      assignment: "Also write",
-      thinkingLevel: "medium",
-      mode: "write",
-    }),
-  ).rejects.toThrow("已有写代码 Worker");
+  await invoke(lead, "delegate_worker", {
+    name: "Concurrent",
+    assignment: "Also write",
+    thinkingLevel: "medium",
+  });
+  expect(controlled.inputs.find((input) => input.name === "Concurrent")).toBeDefined();
   const workerCount = controlled.inputs.filter((input) => input.role === "worker").length;
   for (const thinkingLevel of [undefined, "ultra"]) {
     await expect(
       invoke(lead, "delegate_worker", {
         name: "Invalid level",
         assignment: "Read the code",
-        mode: "read",
         thinkingLevel,
       }),
     ).rejects.toThrow();
@@ -549,34 +563,36 @@ it("serializes code writers while making completed results available to another 
   await waitFor(() => consumed);
   expect(
     store.executions(task.id).filter((e) => e.role === "worker"),
-  ).toHaveLength(2);
+  ).toHaveLength(3);
   expect(
     controlled.inputs
       .filter((input) => input.role === "worker")
       .map((input) => [input.name, input.profile, input.thinkingLevel]),
-  ).toEqual([["A", "worker", "low"], ["B", "worker", "high"]]);
+  ).toEqual([["A", "worker", "low"], ["Concurrent", undefined, "medium"], ["B", "worker", "high"]]);
   await runtime.pause(task.id);
   await runtime.close();
   store.close();
 });
 
-it("pauses when the configured execution allowance is reached", async () => {
+it("ignores former execution allowances and still stops all work on user pause", async () => {
   const root = await tempDir(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310),
     settings = await loadSettings(config);
-  settings.limits.modelTurns = 1;
-  await writeFile(config.settingsFile, JSON.stringify(settings));
+  await writeFile(config.settingsFile, JSON.stringify({
+    ...settings, limits: { modelTurns: 1, taskMinutes: 0.0001, commandSeconds: 0.001 },
+  }));
+  expect(await loadSettings(config)).not.toHaveProperty("limits");
   const controlled = controlledFactory(
     config,
     store,
     async (input, _text, signal) => {
-      if (input.role === "main") return "Budget is exhausted.";
+      if (input.role === "main") return "Actual task state.";
       if (input.role === "taskLead")
         await invoke(
           input,
           "delegate_worker",
-          { name: "Coder", assignment: "Work", mode: "write", thinkingLevel: "medium" },
+          { name: "Coder", assignment: "Work", thinkingLevel: "medium" },
           signal,
         );
       await new Promise<void>((_resolve, reject) =>
@@ -598,14 +614,18 @@ it("pauses when the configured execution allowance is reached", async () => {
   );
   const main = store.sessions()[0]!;
   runtime.proposal(main.id, {
-    title: "Limited",
-    goal: "Use a bounded allowance",
+    title: "Continuous",
+    goal: "Continue until the user stops",
     criteria: ["Done"],
   });
   await runtime.confirm(main.id, store.session(main.id).pendingProposal!.id);
   const task = store.listTasks()[0]!;
-  await waitFor(() => store.task(task.id).status === "paused");
-  expect(store.task(task.id).pauseReason).toContain("轮数上限");
+  await waitFor(() => runtime.scope(task.id).workers.size === 1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(store.task(task.id).status).toBe("running");
+  await runtime.pause(task.id, "Explicit user pause");
+  expect(store.task(task.id).status).toBe("paused");
+  expect(store.task(task.id).pauseReason).toBe("Explicit user pause");
   await runtime.close();
   store.close();
 });

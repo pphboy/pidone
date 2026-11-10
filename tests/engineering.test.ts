@@ -1,4 +1,5 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
+import { setTimeout as realDelay } from "node:timers/promises";
 import { writeFile, readFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -127,6 +128,35 @@ it("creates real worktrees/changes and reads live OpenSpec checkboxes", async ()
   expect((await engineering.todos(ready))[0]?.done).toBe(true);
   await runner.close();
   store.close();
+});
+
+it("keeps an ordinary command running beyond the former default deadline until explicitly stopped", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    runner = new CommandRunner(store),
+    controller = new AbortController();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let exited = false;
+  const work = runner.exec("T-no-deadline", root, process.execPath, ["-e",
+    "setInterval(()=>require('node:fs').appendFileSync('heartbeat','x'),20)",
+  ], { signal: controller.signal }).then((result) => { exited = true; return result; });
+  try {
+    for (let i = 0; i < 100 && !(await exists(join(root, "heartbeat"))); i++) await realDelay(10);
+    expect(await exists(join(root, "heartbeat"))).toBe(true);
+    await vi.advanceTimersByTimeAsync(181_000);
+    expect(exited).toBe(false);
+    const before = await readFile(join(root, "heartbeat"), "utf8");
+    await realDelay(60);
+    expect((await readFile(join(root, "heartbeat"), "utf8")).length).toBeGreaterThan(before.length);
+    controller.abort();
+    expect((await work).exitCode).toBe(130);
+  } finally {
+    controller.abort();
+    await runner.close();
+    await work;
+    vi.useRealTimers();
+    store.close();
+  }
 });
 
 it("cancels a real writing command before acknowledging it stopped", async () => {

@@ -83,12 +83,10 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
     return reply.code(202).send(result);
   });
   app.post("/api/sessions/:id/stop", async (request, reply) => {
-    const { id } = idParams.parse(request.params),
-      session = store.session(id);
-    if (session.target !== "main")
-      throw new AppError(400, "USE_TASK_PAUSE", "Task 会话应使用暂停任务");
+    const { id } = idParams.parse(request.params);
+    store.session(id);
     void runtime
-      .stopMain(id)
+      .stopSession(id)
       .catch((error) => store.message(id, "system", errorText(error)));
     return reply.code(202).send({ accepted: true });
   });

@@ -53,6 +53,26 @@ async function choose(
   await (await picker).setFiles(files);
 }
 
+for (const status of ["paused", "completed"] as const) {
+  test(`stops a new ${status} Task conversation without changing the Task`, async ({ page, request }) => {
+    const setup = await (await request.post("/__test/chat/task", { data: { status } })).json();
+    await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({
+      state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0,
+    })), setup.session.id);
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:conversation:slow");
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    const stop = page.getByRole("button", { name: "停止生成", exact: true });
+    await expect(stop).toBeVisible();
+    await expect(page.getByRole("button", { name: "暂停任务", exact: true })).toHaveCount(0);
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    const task = await (await request.get(`/api/tasks/${setup.task.id}`)).json();
+    expect(task.status).toBe(status);
+    await expect(page.locator(".chat-error")).toHaveCount(0);
+  });
+}
+
 for (const expanded of [false, true]) {
   test(`keyboard submission supports composition and repeated-key protection in ${expanded ? "expanded" : "compact"} mode`, async ({
     page,

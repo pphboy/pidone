@@ -18,6 +18,12 @@ const fixture = controlledFactory(
   config,
   store,
   async (input, text, signal) => {
+    if (text.includes("fixture:conversation:slow")) {
+      await runtime.runner.exec(input.taskId ?? "", input.cwd, process.execPath, [
+        "-e", "setInterval(()=>{},50)",
+      ], { signal });
+      return "Stopped";
+    }
     if (input.role === "main") {
       if (text.includes("fixture:deliver")) {
         const task = store.listTasks()[0]!;
@@ -75,7 +81,8 @@ const fixture = controlledFactory(
       return "请确认目标。";
     }
     if (input.role === "taskLead") {
-      if (input.readonly) return "This is the same task lead.";
+      if (store.task(input.taskId!).status !== "running")
+        return "This is the same task lead.";
       await invoke(
         input,
         "report_progress",
@@ -89,7 +96,6 @@ const fixture = controlledFactory(
           name: "Fixture Coder",
           assignment: "Wait for cancellation",
           thinkingLevel: "medium",
-          mode: "write",
         },
         signal,
       );
@@ -120,6 +126,12 @@ const app = await buildServer(config, store, {
 });
 registerRuntimeRoutes(app, runtime);
 // Test-only event controls. Never registered by the application server.
+app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {
+  const task = store.insertTask(taskFixture(store, {
+    title: `后续对话 ${request.body.status}`, status: request.body.status, worktree: root,
+  }));
+  return { task, session: store.createSession(task.title, task.id) };
+});
 app.post("/__test/live/setup", async () => {
   const workspace = await tempDir();
   const tasks = join(workspace, "tasks.md");
