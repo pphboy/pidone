@@ -4,11 +4,9 @@ import ReactMarkdown from "react-markdown";
 import {
   ArrowUpRight,
   ArrowUp,
-  ChartNoAxesColumnIncreasing,
   Check,
   CheckCheck,
   ChevronDown,
-  ChevronUp,
   FileText,
   GripHorizontal,
   List,
@@ -21,7 +19,8 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { Avatar, Button, cn } from "./ui";
+import { Button, cn } from "./ui";
+import { SessionAvatar } from "./session-avatar";
 import {
   api,
   ApiError,
@@ -65,7 +64,7 @@ const thinkingLabels: Record<ThinkingLevel, string> = {
   xhigh: "更高",
   max: "最高",
 };
-function ThinkingSegments({
+function ThinkingMenu({
   settings,
   pending,
   unavailable,
@@ -76,79 +75,43 @@ function ThinkingSegments({
   unavailable: boolean;
   onChange(level: ThinkingLevel): void;
 }) {
-  const rail = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = rail.current;
-    if (!element) return;
-    const revealSelection = () => {
-      const selected = element.querySelector<HTMLButtonElement>(
-        '[aria-pressed="true"]',
-      );
-      if (!selected) return;
-      const left = selected.offsetLeft,
-        right = left + selected.offsetWidth;
-      if (left < element.scrollLeft) element.scrollLeft = left;
-      else if (right > element.scrollLeft + element.clientWidth)
-        element.scrollLeft = right - element.clientWidth;
-    };
-    revealSelection();
-    const observer = new ResizeObserver(revealSelection);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [
-    settings?.effectiveThinkingLevel,
-    settings?.availableThinkingLevels.join(","),
-  ]);
   return (
-    <div className="thinking-control">
-      <details
-        className="thinking-info"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            event.currentTarget.open = false;
-            event.currentTarget.querySelector("summary")?.focus();
-          }
-        }}
-      >
-        <summary aria-label="思考强度说明" title="Thinking · 所有 Main 共用">
-          <ChartNoAxesColumnIncreasing size={14} aria-hidden="true" />
-        </summary>
-        <div className="thinking-explanation">
-          所有 Main 共用思考设置；后续新调用生效，当前回复保持原档位。
-        </div>
-      </details>
-      <div
-        ref={rail}
-        className="thinking-segments"
-        role="group"
+    <label className="thinking-control">
+      <span aria-hidden="true">思考：</span>
+      <select
         aria-label="Main 思考强度"
         aria-describedby="main-thinking-description"
         aria-busy={pending}
+        value={settings?.effectiveThinkingLevel ?? ""}
+        disabled={
+          unavailable || pending ||
+          (settings?.availableThinkingLevels.length ?? 0) < 2
+        }
+        onChange={(event) => onChange(event.target.value as ThinkingLevel)}
       >
-        {(settings?.availableThinkingLevels ?? []).map((level) => (
-          <button
-            key={level}
-            type="button"
-            aria-label={thinkingLabels[level]}
-            title={`${thinkingLabels[level]} (${level}) · 所有 Main 共用，后续新调用生效`}
-            aria-pressed={settings?.effectiveThinkingLevel === level}
-            disabled={
-              unavailable ||
-              pending ||
-              (settings?.availableThinkingLevels.length ?? 0) < 2
-            }
-            onClick={() => onChange(level)}
-          >
-            {thinkingLabels[level]}
-          </button>
-        ))}
-      </div>
+        {!settings && <option value="">读取中</option>}
+        <optgroup label="所有 Main 共用 · 后续新调用生效">
+          {(settings?.availableThinkingLevels ?? []).map((level) => (
+            <option key={level} value={level}>
+              {thinkingLabels[level]}
+            </option>
+          ))}
+        </optgroup>
+      </select>
       <span id="main-thinking-description" className="sr-only">
         所有 Main 共用；后续新调用生效，当前回复保持原档位。
       </span>
-    </div>
+    </label>
   );
+}
+
+function windowBounds(element: HTMLElement) {
+  const bottom = parseFloat(getComputedStyle(element).bottom);
+  return {
+    maxX: Math.max(0, (window.innerWidth - element.offsetWidth) / 2 - 8),
+    minY: -Math.max(0, window.innerHeight - bottom - element.offsetHeight - 8),
+    maxHeight: Math.max(0, window.innerHeight - bottom - 8),
+  };
 }
 function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -255,7 +218,8 @@ export function Chat({ data }: { data: Snapshot }) {
       .map((message) => message.taskId),
   );
   const settings = useMainSettings(session?.target === "main");
-  const input = useRef<HTMLTextAreaElement>(null),
+  const deck = useRef<HTMLElement>(null),
+    input = useRef<HTMLTextAreaElement>(null),
     fileInput = useRef<HTMLInputElement>(null),
     messageList = useRef<HTMLDivElement>(null);
   const composing = useRef(false),
@@ -305,10 +269,8 @@ export function Chat({ data }: { data: Snapshot }) {
     const onResize = () =>
       setViewport({ width: window.innerWidth, height: window.innerHeight });
     const move = (event: PointerEvent) => {
-      const maxX = Math.max(
-        0,
-        (window.innerWidth - Math.min(680, window.innerWidth - 24)) / 2 - 8,
-      );
+      if (!deck.current || (!drag.current && !resize.current)) return;
+      const { maxX, minY, maxHeight } = windowBounds(deck.current);
       if (drag.current)
         ui.set({
           offset: {
@@ -319,7 +281,7 @@ export function Chat({ data }: { data: Snapshot }) {
             y: Math.min(
               0,
               Math.max(
-                -window.innerHeight + 180,
+                minY,
                 drag.current.oy + event.clientY - drag.current.y,
               ),
             ),
@@ -330,7 +292,7 @@ export function Chat({ data }: { data: Snapshot }) {
           height: Math.max(
             300,
             Math.min(
-              window.innerHeight - 90,
+              maxHeight,
               resize.current.height + resize.current.y - event.clientY,
             ),
           ),
@@ -351,6 +313,25 @@ export function Chat({ data }: { data: Snapshot }) {
       window.removeEventListener("pointercancel", up);
     };
   }, [ui.set]);
+  useLayoutEffect(() => {
+    if (!deck.current) return;
+    const { maxX, minY } = windowBounds(deck.current);
+    const x = Math.max(-maxX, Math.min(maxX, ui.offset.x));
+    const y = Math.max(minY, Math.min(0, ui.offset.y));
+    if (x !== ui.offset.x || y !== ui.offset.y) ui.set({ offset: { x, y } });
+  }, [
+    ui.expanded,
+    ui.height,
+    viewport,
+    sessionId,
+    draft,
+    inputExpanded,
+    ui.files[sessionId],
+    error,
+    settings.isPending,
+    settings.error,
+    settings.data?.reason,
+  ]);
   const send = useMutation({
     mutationFn: async (value: {
       sessionId: string;
@@ -486,17 +467,19 @@ export function Chat({ data }: { data: Snapshot }) {
     }
   };
   const deckHeight = Math.min(ui.height, viewport.height - 90);
-  const maxX = Math.max(
-    0,
-    (viewport.width - Math.min(680, viewport.width - 24)) / 2 - 8,
-  );
-  const minY = -Math.max(
-    0,
-    viewport.height - (ui.expanded ? deckHeight : 230) - 80,
-  );
+  const beginDrag = (event: React.PointerEvent) => {
+    event.preventDefault();
+    drag.current = {
+      x: event.clientX,
+      y: event.clientY,
+      ox: ui.offset.x,
+      oy: ui.offset.y,
+    };
+  };
   const mainSettings = settings.data;
   return (
     <section
+      ref={deck}
       className={cn(
         "command-deck",
         ui.expanded && "expanded",
@@ -504,7 +487,7 @@ export function Chat({ data }: { data: Snapshot }) {
       )}
       aria-label="聊天指挥台"
       style={{
-        transform: `translate(calc(-50% + ${Math.max(-maxX, Math.min(maxX, ui.offset.x))}px), ${Math.max(minY, ui.offset.y)}px)`,
+        transform: `translate(calc(-50% + ${ui.offset.x}px), ${ui.offset.y}px)`,
         height: ui.expanded ? deckHeight : undefined,
       }}
       onDragOver={(event) => {
@@ -547,9 +530,9 @@ export function Chat({ data }: { data: Snapshot }) {
           <span />
         </div>
       )}
-      <div className="deck-head">
+      {ui.expanded && <div className="deck-head">
         <div className="deck-identity">
-          <Avatar seed={session.id} small />
+          <SessionAvatar session={session} />
           <div className="deck-context">
             <b>{targetName}</b>
             <span title={session.name}>{session.name}</span>
@@ -565,15 +548,7 @@ export function Chat({ data }: { data: Snapshot }) {
           <Button
             aria-label="移动聊天窗口"
             title="拖动聊天窗口"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              drag.current = {
-                x: event.clientX,
-                y: event.clientY,
-                ox: Math.max(-maxX, Math.min(maxX, ui.offset.x)),
-                oy: Math.max(minY, Math.min(0, ui.offset.y)),
-              };
-            }}
+            onPointerDown={beginDrag}
           >
             <GripHorizontal size={16} />
           </Button>
@@ -589,11 +564,11 @@ export function Chat({ data }: { data: Snapshot }) {
             <MessageSquare size={16} />
           </Button>
           <Button
-            aria-label={ui.expanded ? "折叠聊天" : "展开聊天"}
-            title={ui.expanded ? "折叠聊天" : "展开聊天"}
+            aria-label="折叠聊天"
+            title="折叠聊天"
             onClick={() => ui.set({ expanded: !ui.expanded })}
           >
-            {ui.expanded ? <ChevronDown size={17} /> : <ChevronUp size={17} />}
+            <ChevronDown size={17} />
           </Button>
           {ui.expanded && (
             <Button
@@ -613,8 +588,8 @@ export function Chat({ data }: { data: Snapshot }) {
             </Button>
           )}
         </div>
-      </div>
-      {ui.expanded ? (
+      </div>}
+      {ui.expanded && (
         <div className={cn("chat-body", ui.showSessions && "sessions-open")}>
           {ui.showSessions && (
             <aside
@@ -660,6 +635,7 @@ export function Chat({ data }: { data: Snapshot }) {
                           })
                         }
                       >
+                        <SessionAvatar session={row} />
                         <span>{row.name}</span>
                         {data.busySessionIds.includes(row.id) && (
                           <i className="thinking-dot" />
@@ -685,7 +661,7 @@ export function Chat({ data }: { data: Snapshot }) {
             ) : (
               !messages.length && (
                 <div className="empty-chat">
-                  <Avatar seed={session.target} />
+                  <SessionAvatar session={session} />
                   <h3>{task ? "与 TaskLead 对话" : "从一个交付目标开始。"}</h3>
                   <p>
                     {task
@@ -733,18 +709,6 @@ export function Chat({ data }: { data: Snapshot }) {
             )}
           </div>
         </div>
-      ) : (
-        <button
-          className="latest-bubble"
-          onClick={() => ui.set({ expanded: true })}
-        >
-          {stream
-            ? stream.slice(-130)
-            : (messages
-                .findLast((message) => message.role !== "user")
-                ?.content.slice(0, 150) ??
-              "描述目标，或添加参考材料开始讨论。")}
-        </button>
       )}
       {error && (
         <div className="chat-error" role="alert">
@@ -756,6 +720,12 @@ export function Chat({ data }: { data: Snapshot }) {
       )}
       <form
         className={cn("composer", inputExpanded && "input-expanded")}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !(event.target instanceof Element) ||
+              event.target.closest("button, textarea, input, select, label, summary, a")) return;
+          event.preventDefault();
+          input.current?.focus({ preventScroll: true });
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -816,6 +786,14 @@ export function Chat({ data }: { data: Snapshot }) {
         />
         <div className="composer-toolbar">
           <div className="composer-tools">
+            {!ui.expanded && (
+              <Button type="button" className="session-toggle" aria-label="会话列表"
+                aria-description={`当前会话：${session.name}`} title={`切换会话 · ${session.name}`}
+                aria-expanded={false} aria-controls="chat-sessions"
+                onClick={() => ui.set({ expanded: true, showSessions: true })}>
+                <SessionAvatar session={session} /><span>{task ? "TaskLead" : "Main"}</span><ChevronDown size={11} />
+              </Button>
+            )}
             <input
               ref={fileInput}
               type="file"
@@ -839,7 +817,7 @@ export function Chat({ data }: { data: Snapshot }) {
               <Paperclip size={16} />
             </Button>
             {!task && (
-              <ThinkingSegments
+              <ThinkingMenu
                 settings={mainSettings}
                 pending={settings.isPending || preference.isPending}
                 unavailable={!!settings.error}
@@ -854,6 +832,15 @@ export function Chat({ data }: { data: Snapshot }) {
             )}
           </div>
           <div className="composer-actions">
+            {!ui.expanded && <>
+              <Button type="button" aria-label="移动聊天窗口" title="拖动聊天窗口" onPointerDown={beginDrag}>
+                <GripHorizontal size={16} />
+              </Button>
+              <Button type="button" className="history-toggle" aria-label="查看对话" title="展开完整对话"
+                aria-expanded={false} onClick={() => ui.set({ expanded: true })}>
+                <MessageSquare size={15} /><span><span className="desktop-word">查看</span>对话</span>
+              </Button>
+            </>}
             <Button
               type="button"
               aria-label={inputExpanded ? "收起多行输入" : "展开多行输入"}

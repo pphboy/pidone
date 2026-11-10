@@ -132,6 +132,21 @@ app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", asyn
   }));
   return { task, session: store.createSession(task.title, task.id) };
 });
+app.post<{
+  Params: { id: string };
+  Body: { id: string; name: string; role: Execution["role"]; status: Execution["status"]; createdAt: string; sessionId?: string };
+}>("/__test/live/:id/identity", async (request) => {
+  const task = store.task(request.params.id);
+  const execution: Execution = {
+    ...request.body,
+    taskId: task.id,
+    sessionId: request.body.sessionId ?? store.createSession(task.title, task.id).id,
+    model: "fixture/identity", thinkingLevel: "low", assignment: "Chat identity verification",
+    result: null, updatedAt: now(),
+  };
+  store.putExecution(execution);
+  return execution;
+});
 app.post("/__test/live/setup", async () => {
   const workspace = await tempDir();
   const tasks = join(workspace, "tasks.md");
