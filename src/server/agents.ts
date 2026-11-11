@@ -25,6 +25,7 @@ import { ModelSettingsStore, type ModelConfiguration } from "./model-settings.js
 import { createManagedModelRuntime, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
 import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
+import { ExecutionMonitorCollector } from "./monitor.js";
 import type { Execution, Role, MainSettings, ThinkingLevel } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 
@@ -324,6 +325,15 @@ export class AgentFactory {
       updatedAt: now(),
     };
     this.store.putExecution(record);
+    // Main is not part of any task ledger. TaskLead/Worker usage is captured
+    // from the entries appended after the saved-session baseline.
+    const monitor = input.taskId
+      ? new ExecutionMonitorCollector(this.store, record, {
+          getEntries: () => session.sessionManager.getEntries(),
+          getSessionId: () => session.sessionManager.getSessionId(),
+          getContextUsage: () => session.getContextUsage(),
+        })
+      : undefined;
     const saveSession = () => {
       const file = session.sessionManager.getSessionFile();
       if (input.persistConversation && file)
@@ -356,6 +366,16 @@ export class AgentFactory {
     };
     const onEvent = (event: AgentSessionEvent) => {
       saveSession();
+      // `message_end` is public before the SDK appends its entry, so sample on
+      // a coalesced microtask that reads the final entry list.
+      if (
+        event.type === "message_end" ||
+        event.type === "turn_end" ||
+        event.type === "entry_appended" ||
+        event.type === "compaction_end" ||
+        event.type === "agent_settled"
+      )
+        monitor?.schedule();
       if (event.type === "message_start" && event.message.role === "assistant")
         startMessage();
       if (
@@ -463,6 +483,7 @@ export class AgentFactory {
         record.assignment = text.slice(0, 3000);
         record.status = "running";
         record.updatedAt = now();
+        monitor?.startRun();
         try {
           if (input.role === "main") {
             const level = (await loadSettings(this.config)).roles.main
@@ -501,6 +522,7 @@ export class AgentFactory {
           throw failure;
         } finally {
           flushOutputs();
+          monitor?.finishRun();
           saveSession();
           record.updatedAt = now();
           this.store.putExecution(record);
@@ -517,10 +539,13 @@ export class AgentFactory {
           }
         } finally {
           flushOutputs();
+          if (record.status === "running") monitor?.finishRun();
         }
       },
       dispose: () => {
         flushOutputs();
+        if (record.status === "running") monitor?.finishRun();
+        monitor?.stop();
         unsubscribe();
         session.dispose();
         if (record.status === "running") {

@@ -116,6 +116,30 @@ const events = sqliteTable("events", {
   data: text({ mode: "json" }).$type<Record<string, unknown>>().notNull(),
   createdAt: text().notNull(),
 });
+// Absolute checkpoint of model-reported usage for one execution. Source ids
+// stay internal and are never part of the public monitor query.
+export interface ExecutionMonitorSnapshot {
+  executionId: string;
+  taskId: string;
+  sessionId: string;
+  baselineEntryId: string | null;
+  latestEntryId: string | null;
+  startedAt: string;
+  sampledAt: string;
+  finishedAt: string | null;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number | null;
+  /** Number of unique valid usage records behind the counters. */
+  sources: number;
+  compactions: number;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  contextSampledAt: string | null;
+  incomplete: boolean;
+}
 const checks = sqliteTable("checks", {
   id: text().primaryKey(),
   taskId: text().notNull(),
@@ -147,6 +171,46 @@ function normalizeMessageEvent(event: TaskEvent): TaskEvent {
 }
 type NewEvent = Partial<Omit<TaskEvent, "seq" | "createdAt">> &
   Pick<TaskEvent, "kind" | "summary">;
+interface RawMonitorSnapshot {
+  executionId: string;
+  taskId: string;
+  sessionId: string;
+  baselineEntryId: string | null;
+  latestEntryId: string | null;
+  startedAt: string;
+  sampledAt: string;
+  finishedAt: string | null;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number | null;
+  sources: number;
+  compactions: number;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  contextSampledAt: string | null;
+  incomplete: number;
+}
+function parseMonitorSnapshot(row: RawMonitorSnapshot): ExecutionMonitorSnapshot {
+  return { ...row, incomplete: row.incomplete === 1 };
+}
+// Sampling time and source boundaries may advance without a business change.
+function monitorFacts(value: ExecutionMonitorSnapshot) {
+  return JSON.stringify([
+    value.finishedAt,
+    value.input,
+    value.output,
+    value.cacheRead,
+    value.cacheWrite,
+    value.reasoning,
+    value.sources,
+    value.compactions,
+    value.contextTokens,
+    value.contextWindow,
+    value.incomplete,
+  ]);
+}
 
 export class Store {
   readonly raw: Database.Database;
@@ -167,6 +231,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
       CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS execution_monitor_snapshots (executionId TEXT PRIMARY KEY, taskId TEXT NOT NULL, sessionId TEXT NOT NULL, baselineEntryId TEXT, latestEntryId TEXT, startedAt TEXT NOT NULL, sampledAt TEXT NOT NULL, finishedAt TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cacheRead INTEGER NOT NULL DEFAULT 0, cacheWrite INTEGER NOT NULL DEFAULT 0, reasoning INTEGER, sources INTEGER NOT NULL DEFAULT 0, compactions INTEGER NOT NULL DEFAULT 0, contextTokens INTEGER, contextWindow INTEGER, contextSampledAt TEXT, incomplete INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS task_monitor_snapshots ON execution_monitor_snapshots(taskId);
     `);
     const messageColumns = this.raw
       .prepare("PRAGMA table_info(messages)")
@@ -521,6 +587,82 @@ export class Store {
       .where(eq(checks.taskId, taskId))
       .orderBy(asc(checks.createdAt))
       .all();
+  }
+  // Executions, snapshots and the bounded public log are read in one
+  // transaction so a monitor query sees one consistent set of facts.
+  monitorData(taskId: string) {
+    return this.raw.transaction(() => ({
+      executions: this.executions(taskId),
+      snapshots: this.monitorSnapshots(taskId),
+      events: this.eventList(taskId),
+    }))();
+  }
+  monitorSnapshots(taskId: string): ExecutionMonitorSnapshot[] {
+    const rows = this.raw
+      .prepare(
+        "SELECT * FROM execution_monitor_snapshots WHERE taskId = ? ORDER BY startedAt",
+      )
+      .all(taskId) as RawMonitorSnapshot[];
+    return rows.map(parseMonitorSnapshot);
+  }
+  monitorSnapshot(executionId: string): ExecutionMonitorSnapshot | undefined {
+    const row = this.raw
+      .prepare("SELECT * FROM execution_monitor_snapshots WHERE executionId = ?")
+      .get(executionId) as RawMonitorSnapshot | undefined;
+    return row ? parseMonitorSnapshot(row) : undefined;
+  }
+  // The caller supplies an absolute checkpoint. Replacing the row therefore
+  // never accumulates twice, and lifecycle timestamps stay on `executions`.
+  saveMonitorSnapshot(value: ExecutionMonitorSnapshot) {
+    const previous = this.monitorSnapshot(value.executionId);
+    const changed =
+      !previous || monitorFacts(previous) !== monitorFacts(value);
+    this.raw
+      .prepare(
+        `INSERT INTO execution_monitor_snapshots (
+          executionId, taskId, sessionId, baselineEntryId, latestEntryId,
+          startedAt, sampledAt, finishedAt, input, output, cacheRead, cacheWrite,
+          reasoning, sources, compactions, contextTokens, contextWindow,
+          contextSampledAt, incomplete
+        ) VALUES (
+          @executionId, @taskId, @sessionId, @baselineEntryId, @latestEntryId,
+          @startedAt, @sampledAt, @finishedAt, @input, @output, @cacheRead,
+          @cacheWrite, @reasoning, @sources, @compactions, @contextTokens,
+          @contextWindow, @contextSampledAt, @incomplete
+        ) ON CONFLICT(executionId) DO UPDATE SET
+          taskId = excluded.taskId, sessionId = excluded.sessionId,
+          baselineEntryId = excluded.baselineEntryId,
+          latestEntryId = excluded.latestEntryId,
+          sampledAt = excluded.sampledAt, finishedAt = excluded.finishedAt,
+          input = excluded.input, output = excluded.output,
+          cacheRead = excluded.cacheRead, cacheWrite = excluded.cacheWrite,
+          reasoning = excluded.reasoning, sources = excluded.sources,
+          compactions = excluded.compactions,
+          contextTokens = excluded.contextTokens,
+          contextWindow = excluded.contextWindow,
+          contextSampledAt = excluded.contextSampledAt,
+          incomplete = excluded.incomplete`,
+      )
+      .run({
+        ...value,
+        incomplete: value.incomplete ? 1 : 0,
+      });
+    // A collection boundary with no reported usage is not a usage event.
+    if (!changed || value.sources === 0) return value;
+    this.publish(
+      this.insertEvent({
+        taskId: value.taskId,
+        actorId: value.executionId,
+        kind: "agent",
+        summary: "执行用量已更新",
+        data: {
+          monitorChanged: true,
+          hideFromLog: true,
+          executionId: value.executionId,
+        },
+      }),
+    );
+    return value;
   }
   completeTask(id: string, result: Delivery) {
     const current = this.task(id);

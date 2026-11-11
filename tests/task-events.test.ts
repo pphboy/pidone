@@ -1,6 +1,10 @@
 import { it, expect } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { applyTaskEvent, mergeTaskView } from "../src/web/api.js";
+import {
+  applyMonitorEvent,
+  applyTaskEvent,
+  mergeTaskView,
+} from "../src/web/api.js";
 import {
   resolveLogIdentity,
   taskLogPreview,
@@ -57,6 +61,60 @@ function event(
     createdAt: "2026-11-10T00:00:00.000Z",
   };
 }
+
+it("keeps hidden numeric notifications out of logs and caches while refreshing only their monitor query", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store),
+    worker = member(task.id);
+  query.setQueryData(["task", task.id], { ...task, executions: [worker] });
+  const invalidated: unknown[] = [];
+  const original = query.invalidateQueries.bind(query);
+  query.invalidateQueries = ((filters?: unknown) => {
+    invalidated.push(filters);
+    return original(filters as never);
+  }) as typeof query.invalidateQueries;
+  const numeric = {
+    ...event(task.id, 30, {
+      monitorChanged: true,
+      hideFromLog: true,
+      executionId: worker.id,
+    }),
+    kind: "agent" as const,
+    actorId: worker.id,
+  };
+  expect(applyMonitorEvent(query, numeric)).toBe("monitor-only");
+  expect(invalidated).toEqual([{ queryKey: ["task-monitor", task.id] }]);
+  expect(
+    query.getQueryData<TaskView>(["task", task.id])?.events,
+  ).toEqual([]);
+
+  invalidated.length = 0;
+  expect(
+    applyMonitorEvent(
+      query,
+      logEvent(task.id, 31, "bash", { phase: "start" }),
+    ),
+  ).toBe("monitor");
+  expect(invalidated).toEqual([{ queryKey: ["task-monitor", task.id] }]);
+
+  invalidated.length = 0;
+  expect(
+    applyMonitorEvent(query, {
+      ...logEvent(task.id, 32, "check", {}),
+      kind: "test",
+    }),
+  ).toBe("monitor");
+  expect(
+    applyMonitorEvent(
+      query,
+      logEvent(task.id, 33, "progress", { phase: "update" }),
+    ),
+  ).toBe("none");
+  expect(invalidated).toHaveLength(1);
+  query.clear();
+  store.close();
+});
 
 it("updates cached home card members without a detail query, retaining completed members and task isolation", () => {
   const store = new Store(":memory:"),

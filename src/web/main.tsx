@@ -40,6 +40,7 @@ import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
+import { TaskMonitor } from "./components/task-monitor";
 import "./styles.css";
 import "./workspace.css";
 
@@ -584,6 +585,7 @@ function TaskDetails() {
               filter={filter}
               setFilter={setFilter}
             />
+            <TaskMonitor key={`monitor-${task.id}`} task={task} />
           </div>
         </>
       )}

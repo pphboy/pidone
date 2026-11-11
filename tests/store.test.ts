@@ -1,8 +1,126 @@
 import { describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
 import { join } from "node:path";
-import { Store, newId, now } from "../src/server/store.js";
+import {
+  Store,
+  newId,
+  now,
+  type ExecutionMonitorSnapshot,
+} from "../src/server/store.js";
 import { taskFixture, tempDir } from "./helpers.js";
+
+function monitorFixture(
+  taskId: string,
+  executionId: string,
+  patch: Partial<ExecutionMonitorSnapshot> = {},
+): ExecutionMonitorSnapshot {
+  const stamp = now();
+  return {
+    executionId,
+    taskId,
+    sessionId: "S-sdk",
+    baselineEntryId: null,
+    latestEntryId: "entry-1",
+    startedAt: stamp,
+    sampledAt: stamp,
+    finishedAt: null,
+    input: 100,
+    output: 40,
+    cacheRead: 900,
+    cacheWrite: 10,
+    reasoning: 5,
+    sources: 2,
+    compactions: 0,
+    contextTokens: 1200,
+    contextWindow: 32000,
+    contextSampledAt: stamp,
+    incomplete: false,
+    ...patch,
+  };
+}
+
+describe("execution monitor snapshots", () => {
+  it("keeps old databases unknown without inventing rows", async () => {
+    const path = join(await tempDir(), "legacy-monitor.sqlite"),
+      legacy = new Database(path);
+    legacy.exec(
+      "CREATE TABLE executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+    );
+    legacy.close();
+    const store = new Store(path);
+    expect(store.monitorSnapshots("T-legacy")).toEqual([]);
+    expect(store.monitorSnapshot("W-legacy")).toBeUndefined();
+    store.close();
+  });
+  it("replaces absolute checkpoints without accumulating or touching lifecycle times", () => {
+    const store = new Store(":memory:"),
+      task = store.insertTask(taskFixture(store)),
+      execution = {
+        id: newId("W"),
+        taskId: task.id,
+        sessionId: task.originMainSessionId,
+        role: "worker" as const,
+        name: "Coder",
+        model: "test/model",
+        thinkingLevel: "high" as const,
+        status: "completed" as const,
+        assignment: "Code",
+        result: "done",
+        createdAt: now(),
+        updatedAt: now(),
+      };
+    store.putExecution(execution);
+    const lifecycle = store.executions(task.id)[0]!,
+      events: { monitor: boolean; committed: boolean }[] = [];
+    store.onEvent((event) => {
+      if (event.data.monitorChanged)
+        events.push({
+          monitor: true,
+          committed: !store.raw.inTransaction,
+        });
+    });
+    const checkpoint = monitorFixture(task.id, execution.id);
+    store.saveMonitorSnapshot(checkpoint);
+    store.saveMonitorSnapshot({
+      ...checkpoint,
+      sampledAt: new Date(Date.now() + 1000).toISOString(),
+    });
+    expect(events).toEqual([{ monitor: true, committed: true }]);
+    expect(store.monitorSnapshot(execution.id)).toMatchObject({
+      input: 100,
+      output: 40,
+      cacheRead: 900,
+      cacheWrite: 10,
+    });
+    store.saveMonitorSnapshot({
+      ...checkpoint,
+      sampledAt: new Date(Date.now() + 2000).toISOString(),
+      output: 80,
+    });
+    expect(store.monitorSnapshot(execution.id)?.output).toBe(80);
+    expect(store.monitorSnapshots(task.id)).toHaveLength(1);
+    expect(store.executions(task.id)).toEqual([lifecycle]);
+    store.close();
+  });
+  it("retains absolute values and source boundaries across a normal restart", async () => {
+    const path = join(await tempDir(), "monitor.sqlite"),
+      first = new Store(path),
+      task = first.insertTask(taskFixture(first));
+    first.saveMonitorSnapshot(monitorFixture(task.id, "W-kept", { output: 1234 }));
+    first.close();
+    const reopened = new Store(path);
+    expect(reopened.monitorSnapshot("W-kept")).toMatchObject({
+      taskId: task.id,
+      output: 1234,
+      reasoning: 5,
+      sources: 2,
+      contextTokens: 1200,
+      incomplete: false,
+    });
+    expect(reopened.task(task.id).status).toBe("queued");
+    reopened.close();
+  });
+});
 
 describe("durable task facts", () => {
   it("persists tasks and marks missing executions interrupted after restart", async () => {
