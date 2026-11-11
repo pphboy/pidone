@@ -56,9 +56,6 @@
 .model-settings-test-result.success { color:#46705d; background:#edf6f0; }
 .model-settings-test-result.error { color:#9b4840; background:#fff2f0; }
 .model-settings-loading { padding:24px; font-size:13px; color:#7a8691; }
-.settings-model-draft { display:flex; align-items:center; justify-content:space-between; gap:18px; min-height:44px; margin:0 24px; padding:10px 0; border-top:1px solid #edf0f3; }
-.settings-model-draft small { font-size:11px; color:#6b7884; }
-.settings-model-draft button { padding:5px 0; color:#497c9d; font-size:11px; }
 .notification-settings { padding:22px 24px 18px; display:flex; flex-direction:column; flex:1; max-width:620px; }
 .notification-settings > h3 { margin:0; font-size:15px; font-weight:650; line-height:1.6; }
 .notification-master { display:flex; align-items:center; justify-content:space-between; gap:18px; margin-top:17px; padding-bottom:18px; border-bottom:1px solid #e3e9ee; }
@@ -106,5 +103,4 @@
   .notification-master p { font-size:11px; }
   .notification-switch-value { gap:8px; }
   .notification-channels li,.notification-recovery { gap:10px; }
-  .settings-model-draft { margin-inline:18px; }
 }

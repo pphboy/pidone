@@ -175,7 +175,6 @@ function ModelSettingsDialog() {
           </section>
           <section role="tabpanel" className="settings-panel settings-notifications" id="settings-panel-notifications" aria-labelledby="settings-tab-notifications" hidden={active !== "notifications"}>
             <NotificationSettings />
-            {editor && <footer className="settings-model-draft"><small>模型表单已保留。</small><button type="button" onClick={() => { setActive("models"); categoryButtons.current[0]?.focus(); }}>返回模型表单</button></footer>}
           </section>
         </div>
       </div>

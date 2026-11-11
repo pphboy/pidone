@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import {
@@ -7,6 +8,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChartNoAxesColumnIncreasing,
   FileText,
   GripHorizontal,
   GripVertical,
@@ -20,6 +22,7 @@ import {
   Paperclip,
   Pause,
   Plus,
+  Search,
   Square,
   X,
 } from "lucide-react";
@@ -75,6 +78,13 @@ const thinkingLabels: Record<ThinkingLevel, string> = {
   xhigh: "更高",
   max: "最高",
 };
+type PopoverPosition = {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+};
 function ThinkingMenu({
   settings,
   pending,
@@ -88,35 +98,383 @@ function ThinkingMenu({
   onChange(level: ThinkingLevel): void;
   onOpen(): void;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null),
+    menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false),
+    [position, setPosition] = useState<PopoverPosition>();
+  const levels = settings?.availableThinkingLevels ?? [],
+    current = settings?.effectiveThinkingLevel,
+    disabled = unavailable || !settings || levels.length < 2,
+    busy = pending && !!settings;
+  const place = () => {
+    if (!trigger.current) return;
+    const rect = trigger.current.getBoundingClientRect(),
+      width = Math.min(216, window.innerWidth - 16),
+      left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+      spaceAbove = rect.top - 14,
+      spaceBelow = window.innerHeight - rect.bottom - 14,
+      estimate = 44 + levels.length * 34 + 58,
+      above = spaceAbove >= Math.min(estimate, 220) || spaceAbove >= spaceBelow;
+    setPosition(
+      above
+        ? {
+            left,
+            bottom: window.innerHeight - rect.top + 6,
+            width,
+            maxHeight: Math.max(80, spaceAbove),
+          }
+        : {
+            left,
+            top: rect.bottom + 6,
+            width,
+            maxHeight: Math.max(80, spaceBelow),
+          },
+    );
+  };
+  const close = (restoreFocus: boolean) => {
+    setOpen(false);
+    if (restoreFocus)
+      requestAnimationFrame(() => trigger.current?.focus());
+  };
+  const openMenu = () => {
+    if (open || disabled || busy) return;
+    place();
+    setOpen(true);
+    onOpen();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const focus = requestAnimationFrame(() => {
+      const options =
+        menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+      const selected = menu.current?.querySelector<HTMLElement>(
+        '[role="menuitemradio"][aria-checked="true"]',
+      );
+      (selected ?? options?.[0])?.focus();
+    });
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        menu.current?.contains(target) ||
+        trigger.current?.contains(target)
+      )
+        return;
+      setOpen(false);
+    };
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && menu.current?.contains(event.target))
+        return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      cancelAnimationFrame(focus);
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (open && unavailable) setOpen(false);
+  }, [open, unavailable]);
+  const choose = (level: ThinkingLevel) => {
+    close(true);
+    if (level !== current) onChange(level);
+  };
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const items = Array.from(
+      menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ??
+        [],
+    );
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      close(true);
+      return;
+    }
+    if (!items.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      items[(index + step + items.length) % items.length]?.focus();
+      return;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      (document.activeElement as HTMLElement | null)?.click();
+    }
+  };
   return (
-    <label className="thinking-control">
-      <span aria-hidden="true">思考：</span>
-      <select
-        aria-label="Main 思考强度"
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className={cn("thinking-control", open && "open")}
+        aria-label={`Main 思考强度：${current ? thinkingLabels[current] : "读取中"}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? "main-thinking-menu" : undefined}
         aria-describedby="main-thinking-description"
-        aria-busy={pending}
-        value={settings?.effectiveThinkingLevel ?? ""}
-        disabled={
-          unavailable || pending ||
-          (settings?.availableThinkingLevels.length ?? 0) < 2
-        }
-        onChange={(event) => onChange(event.target.value as ThinkingLevel)}
-        onFocus={onOpen}
-        onPointerDown={onOpen}
+        aria-busy={busy}
+        aria-disabled={disabled || busy}
+        disabled={disabled}
+        onClick={() => (open ? close(true) : openMenu())}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            openMenu();
+          }
+        }}
       >
-        {!settings && <option value="">读取中</option>}
-        <optgroup label="所有 Main 共用 · 后续新调用生效">
-          {(settings?.availableThinkingLevels ?? []).map((level) => (
-            <option key={level} value={level}>
-              {thinkingLabels[level]}
-            </option>
-          ))}
-        </optgroup>
-      </select>
+        <ChartNoAxesColumnIncreasing size={14} aria-hidden="true" />
+        <span className="thinking-value">
+          {settings ? thinkingLabels[settings.effectiveThinkingLevel] : "读取中"}
+        </span>
+        <ChevronDown size={11} className="thinking-chevron" aria-hidden="true" />
+      </button>
       <span id="main-thinking-description" className="sr-only">
         所有 Main 共用；后续新调用生效，当前回复保持原档位。
       </span>
-    </label>
+      {open &&
+        position &&
+        createPortal(
+          <div
+            ref={menu}
+            id="main-thinking-menu"
+            role="menu"
+            aria-label="Main 思考强度"
+            className="thinking-popover"
+            style={{
+              left: position.left,
+              top: position.top,
+              bottom: position.bottom,
+              width: position.width,
+              maxHeight: position.maxHeight,
+            }}
+            onKeyDown={onKeyDown}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              if (!(event.target as Element).closest("button"))
+                event.preventDefault();
+            }}
+          >
+            <span className="thinking-popover-title" role="none">
+              思考强度
+            </span>
+            {levels.map((level) => (
+              <button
+                key={level}
+                type="button"
+                role="menuitemradio"
+                aria-checked={level === current}
+                data-level={level}
+                onClick={() => choose(level)}
+              >
+                <span>{thinkingLabels[level]}</span>
+                {level === current && (
+                  <Check size={14} aria-hidden="true" />
+                )}
+              </button>
+            ))}
+            <p className="thinking-popover-note" role="none">
+              所有 Main 共用 · 后续新调用生效；当前回复保持原档位。
+            </p>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+const sessionTime = (value: string) =>
+  new Date(value).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+function SessionPicker({
+  session,
+  sessions,
+  busySessionIds,
+  creatingMain,
+  onClose,
+  onCreate,
+  onSelect,
+}: {
+  session: ChatSession;
+  sessions: ChatSession[];
+  busySessionIds: string[];
+  creatingMain: boolean;
+  onClose(): void;
+  onCreate(): void;
+  onSelect(id: string): void;
+}) {
+  const [category, setCategory] = useState<ChatSession["target"]>(
+      session.target,
+    ),
+    [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase(),
+    matches = (row: ChatSession) =>
+      !query ||
+      row.name.toLowerCase().includes(query) ||
+      (row.taskId ?? "").toLowerCase().includes(query),
+    rows = sessions
+      .filter((row) => row.target === category && matches(row))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    categoryLabel = category === "main" ? "Main 讨论" : "Task 会话";
+  return (
+    <aside
+      id="chat-sessions"
+      className="session-picker"
+      aria-label="会话列表"
+    >
+      <header className="session-picker-head">
+        <h2>会话</h2>
+        <div>
+          <Button
+            aria-label="新建 Main 会话"
+            title="新建 Main 会话"
+            disabled={creatingMain}
+            onClick={onCreate}
+          >
+            <Plus size={16} />
+          </Button>
+          <Button
+            aria-label="关闭会话列表"
+            title="返回当前对话"
+            onClick={onClose}
+          >
+            <X size={14} />
+          </Button>
+        </div>
+      </header>
+      <div className="session-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          aria-label="搜索会话"
+          type="search"
+          value={search}
+          placeholder="搜索会话名称或任务 ID"
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        {search && (
+          <button
+            type="button"
+            aria-label="清空搜索"
+            title="清空搜索"
+            onClick={() => setSearch("")}
+          >
+            <X size={13} />
+          </button>
+        )}
+      </div>
+      <div
+        className="session-categories"
+        role="tablist"
+        aria-label="会话分类"
+      >
+        {(["main", "task"] as const).map((target) => (
+          <button
+            key={target}
+            type="button"
+            role="tab"
+            id={`session-tab-${target}`}
+            aria-selected={category === target}
+            aria-controls="session-picker-list"
+            tabIndex={category === target ? 0 : -1}
+            onClick={() => setCategory(target)}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+                return;
+              event.preventDefault();
+              const next =
+                event.key === "Home"
+                  ? "main"
+                  : event.key === "End"
+                    ? "task"
+                    : target === "main"
+                      ? "task"
+                      : "main";
+              setCategory(next);
+              document.getElementById(`session-tab-${next}`)?.focus();
+            }}
+          >
+            {target === "main" ? "Main 讨论" : "Task 会话"}
+          </button>
+        ))}
+      </div>
+      <div
+        className="session-picker-list"
+        id="session-picker-list"
+        role="tabpanel"
+        aria-labelledby={`session-tab-${category}`}
+        tabIndex={0}
+      >
+        {rows.map((row) => (
+          <button
+            className={cn(
+              "session-row",
+              row.id === session.id && "selected",
+            )}
+            key={row.id}
+            data-session-id={row.id}
+            aria-current={row.id === session.id ? "true" : undefined}
+            title={row.name}
+            onClick={() => onSelect(row.id)}
+          >
+            <SessionAvatar session={row} />
+            <span className="session-row-name">{row.name}</span>
+            <span className="session-row-meta">
+              {busySessionIds.includes(row.id) && (
+                <i
+                  className="thinking-dot"
+                  role="img"
+                  aria-label="回复中"
+                />
+              )}
+              {row.id === session.id ? (
+                <span className="session-current">
+                  <Check size={14} aria-hidden="true" />
+                  <span className="sr-only">当前会话</span>
+                </span>
+              ) : (
+                <time
+                  dateTime={row.updatedAt}
+                  title={new Date(row.updatedAt).toLocaleString("zh-CN")}
+                >
+                  {sessionTime(row.updatedAt)}
+                </time>
+              )}
+            </span>
+          </button>
+        ))}
+        {!rows.length && (
+          <p className="session-empty" role="status">
+            {query
+              ? "没有匹配的会话。可清空搜索或切换分类继续查找。"
+              : `暂无 ${categoryLabel}。`}
+            {query && (
+              <button type="button" onClick={() => setSearch("")}>
+                清空搜索
+              </button>
+            )}
+          </p>
+        )}
+      </div>
+    </aside>
   );
 }
 
@@ -294,7 +652,13 @@ export function Chat({ data }: { data: Snapshot }) {
   useLayoutEffect(() => {
     if (messageList.current)
       messageList.current.scrollTop = messageList.current.scrollHeight;
-  }, [messages.length, ui.streams[sessionId], ui.expanded, sessionId]);
+  }, [
+    messages.length,
+    ui.streams[sessionId],
+    ui.expanded,
+    ui.showSessions,
+    sessionId,
+  ]);
   useEffect(() => {
     if (session?.pendingProposal) ui.set({ expanded: true });
   }, [session?.pendingProposal?.id]);
@@ -501,17 +865,22 @@ export function Chat({ data }: { data: Snapshot }) {
     try {
       const next = await api<ChatSession>("/api/sessions", {});
       cacheSession(query, next);
-      ui.set({
-        sessionId: next.id,
-        expanded: true,
-        showSessions: viewport.width <= 600 ? false : ui.showSessions,
-      });
+      ui.set({ sessionId: next.id, expanded: true, showSessions: false });
       await query.invalidateQueries({ queryKey: ["snapshot"] });
+      focusChat();
     } catch (error) {
       setError((error as Error).message);
     } finally {
       setCreatingMain(false);
     }
+  };
+  const closeSessions = () => {
+    ui.set({ showSessions: false });
+    focusChat();
+  };
+  const chooseSession = (id: string) => {
+    ui.set({ sessionId: id, showSessions: false });
+    focusChat();
   };
   const deckHeight = Math.min(ui.height, viewport.height - 90);
   const beginDrag = (event: React.PointerEvent) => {
@@ -542,13 +911,13 @@ export function Chat({ data }: { data: Snapshot }) {
     } });
   };
   const collapse = () => {
-    ui.set({ expanded: false });
+    ui.set({ expanded: false, showSessions: false });
     if (docked) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.chat-rail button[aria-label="展开左侧对话"]')?.focus());
   };
   const mainSettings = settings.data;
   const sessionControl = compact ? (<Button type="button" className="session-toggle" aria-label="会话列表"
                 aria-description={`当前会话：${session.name}`} title={`切换会话 · ${session.name}`}
-                aria-expanded={false} aria-controls="chat-sessions"
+                aria-expanded={ui.showSessions} aria-controls="chat-sessions"
                 onClick={() => ui.set({ expanded: true, showSessions: true })}>
                 <SessionAvatar session={session} /><span>{task ? "TaskLead" : "Main"}</span><ChevronDown size={11} />
               </Button>) : null;
@@ -577,7 +946,8 @@ export function Chat({ data }: { data: Snapshot }) {
             >
               <Paperclip size={16} />
             </Button></>;
-  const thinkingControl = !task ? (<ThinkingMenu
+  const thinkingControl = session.target === "main" ? (<ThinkingMenu
+                key={session.id}
                 settings={mainSettings}
                 pending={settings.isPending || preference.isPending}
                 unavailable={!!settings.error}
@@ -630,8 +1000,7 @@ export function Chat({ data }: { data: Snapshot }) {
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && ui.showSessions) {
-          ui.set({ showSessions: false });
-          input.current?.focus();
+          closeSessions();
         }
       }}
     >
@@ -702,64 +1071,18 @@ export function Chat({ data }: { data: Snapshot }) {
         </div>
       </div>}
       {ui.expanded && (
-        <div className={cn("chat-body", ui.showSessions && "sessions-open")}>
-          {ui.showSessions && (
-            <aside
-              id="chat-sessions"
-              className="session-list"
-              aria-label="会话列表"
-            >
-              <div className="sessions-head">
-                <span>会话</span>
-                {docked && <Button aria-label="返回当前对话" title="返回当前对话" onClick={() => { ui.set({ showSessions: false }); focusChat(); }}><X size={14} /></Button>}
-                <Button
-                  aria-label="新建 Main 会话"
-                  title="新建 Main 会话"
-                  disabled={creatingMain}
-                  onClick={() => void makeMain()}
-                >
-                  <Plus size={16} />
-                </Button>
-              </div>
-              {(["main", "task"] as const).map((target) => (
-                <div key={target}>
-                  <div className="session-group">
-                    {target === "main" ? "Main 讨论" : "Task 会话"}
-                  </div>
-                  {data.sessions
-                    .filter((row) => row.target === target)
-                    .map((row) => (
-                      <button
-                        className={cn(
-                          "session-row",
-                          row.id === session.id && "selected",
-                        )}
-                        key={row.id}
-                        data-session-id={row.id}
-                        aria-current={
-                          row.id === session.id ? "true" : undefined
-                        }
-                        title={row.name}
-                        onClick={() => {
-                          ui.set({
-                            sessionId: row.id,
-                            showSessions:
-                              docked || viewport.width <= 600 ? false : ui.showSessions,
-                          });
-                          if (docked) focusChat();
-                        }}
-                      >
-                        <SessionAvatar session={row} />
-                        <span>{row.name}</span>
-                        {data.busySessionIds.includes(row.id) && (
-                          <i className="thinking-dot" />
-                        )}
-                      </button>
-                    ))}
-                </div>
-              ))}
-            </aside>
-          )}
+        <div className="chat-body">
+          {ui.showSessions ? (
+            <SessionPicker
+              session={session}
+              sessions={data.sessions}
+              busySessionIds={data.busySessionIds}
+              creatingMain={creatingMain}
+              onClose={closeSessions}
+              onCreate={() => void makeMain()}
+              onSelect={chooseSession}
+            />
+          ) : (
           <div ref={messageList} className="messages" aria-label="聊天消息">
             {history.isPending ? (
               <p className="chat-notice" role="status">
@@ -822,6 +1145,7 @@ export function Chat({ data }: { data: Snapshot }) {
               </div>
             )}
           </div>
+          )}
         </div>
       )}
       {error?.message && (

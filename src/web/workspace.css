@@ -84,11 +84,9 @@
 .docked-chat .composer-tools, .docked-chat .composer-actions { gap: 1px; }
 .docked-chat .composer-toolbar { gap: 4px; }
 .docked-chat .composer .btn-icon { width: 27px; height: 27px; }
-.docked-chat .session-list { position: absolute; inset: 0; width: 100%; z-index: 3; padding: 12px; background: white; border: 0; }
-.docked-chat .sessions-open .messages { visibility: hidden; }
-.docked-chat .sessions-head { color: #647283; font-size: 12px; }
-.docked-chat .session-row { padding-block: 10px; }
-.docked-chat .session-group { font-weight: 600; letter-spacing: 0; color: #99a2ae; }
+.docked-chat .session-picker { padding: 12px; background: white; }
+.docked-chat .session-picker-head h2 { color: #647283; font-size: 13px; }
+.docked-chat .session-row { padding-block: 9px; }
 .chat-rail { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 10px; background: white; border-right: 1px solid #dbe1e7; }
 .chat-rail .rail-floating { margin-top: auto; margin-bottom: 12px; }
 .chat-sidebar-resize { position: fixed; z-index: 31; left: calc(var(--sidebar-width) - 3px); top: 48px; bottom: 0; width: 7px; display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; }

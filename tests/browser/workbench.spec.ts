@@ -315,13 +315,16 @@ test("unified settings keep a model draft while reminders change independently",
     await navigation.getByRole("tab", { name: "模型", exact: true }).focus();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
+    expect((await readFixture(page)).permissionRequests).toBe(0);
+    expect((await readFixture(page)).beeps).toBe(0);
     await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
     await expect(page.locator(".notification-summary")).toHaveText("已开启");
     expect(await dialog.boundingBox()).toEqual(before);
     expect(await (await request.get("/api/model-settings")).json()).toEqual(settings);
     expect(writes).toEqual([]);
-    await page.getByRole("button", { name: "返回模型表单", exact: true }).click();
-    await expect(navigation.getByRole("tab", { name: "模型", exact: true })).toBeFocused();
+    await expect(page.getByText("模型表单已保留。", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "返回模型表单", exact: true })).toHaveCount(0);
+    await navigation.getByRole("tab", { name: "模型", exact: true }).click();
     await expect(page.getByLabel("模型 ID", { exact: true })).toHaveValue("retained-draft-model");
     await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
     await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
