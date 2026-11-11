@@ -477,9 +477,11 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await page.getByRole("textbox", { name: "输入消息" }).fill("A 未发送的草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
   const b = (
     (await (await request.get("/api/snapshot")).json()) as Snapshot
-  ).sessions.find((s) => s.target === "main" && s.id !== a)!;
+  ).sessions.filter((s) => s.target === "main").at(-1)!;
+  expect(b.id).not.toBe(a);
   await page.getByRole("textbox", { name: "输入消息" }).fill("只讨论B");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByText("这是 B 的独立讨论。")).toBeVisible();

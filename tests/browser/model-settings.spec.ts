@@ -54,7 +54,12 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   expect(settings.source).toBe("legacy");
   expect(settings.effective.main.configured).toBe(true);
   const snapshot = await (await request.get("/api/snapshot")).json();
-  const main = snapshot.sessions.find((session: { target: string }) => session.target === "main");
+  const created = await request.post("/api/sessions", { data: { name: "模型确认验证" } });
+  expect(created.ok()).toBe(true);
+  const main = await created.json() as { id: string };
+  await page.addInitScript((sessionId) => {
+    localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId }, version: 0 }));
+  }, main.id);
 
   let confirmations = 0;
   await page.route(`**/api/sessions/${main.id}/confirm`, async (route) => {
