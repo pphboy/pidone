@@ -51,6 +51,7 @@ export interface ServerConfig {
   host: "127.0.0.1";
   settingsFile: string;
   piDir: string;
+  globalModelSettingsFile: string;
 }
 export function serverConfig(
   project: string,
@@ -64,6 +65,7 @@ export function serverConfig(
     host: "127.0.0.1",
     settingsFile: join(resolve(dataDir), "config.json"),
     piDir: join(homedir(), ".pi", "agent"),
+    globalModelSettingsFile: join(homedir(), ".pidone", "model-settings.sqlite"),
   };
 }
 export async function loadSettings(config: ServerConfig): Promise<Settings> {

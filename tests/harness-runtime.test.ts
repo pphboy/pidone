@@ -55,8 +55,9 @@ for (const stopping of ["pause", "session", "close"] as const) {
       return "";
     });
     const original = controlled.factory.createActor.bind(controlled.factory);
+    let initializing = false;
     controlled.factory.createActor = async input => {
-      if (input.role === "worker") await gate;
+      if (input.role === "worker") { initializing = true; await gate; }
       return original(input);
     };
     const runtime = new Runtime(config, store, controlled.factory);
@@ -69,7 +70,7 @@ for (const stopping of ["pause", "session", "close"] as const) {
     try {
       const update = runtime.changeGoal(task.originMainSessionId, task.id, 1, { title: "New", goal: "New goal", criteria: ["Works"] });
       const result = update.then(() => null, error => error);
-      await waitFor(() => runtime.scope(task.id).workerJobs.size === 1);
+      await waitFor(() => initializing && runtime.scope(task.id).workerJobs.size === 1);
       let stopped = false;
       const leadSession = controlled.inputs.find(input => input.role === "taskLead")!.sessionId;
       const stop = (stopping === "pause" ? runtime.pause(task.id)

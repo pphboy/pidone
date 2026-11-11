@@ -15,10 +15,35 @@ import { existingWithin } from "./engineering.js";
 import type { Runtime } from "./runtime.js";
 import { attachmentPath } from "./attachments.js";
 import { readEvolution } from "./evolution.js";
+import { modelAssignmentsSchema, modelSaveSchema, modelTestSchema } from "../shared/model-settings.js";
+import { testModelConnection } from "./model-test.js";
 
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   const store = runtime.store;
+  const settingsChanged = () => store.event({ kind: "system", summary: "全局模型配置已更新",
+    data: { modelSettings: true, mainSettings: true } });
+  app.get("/api/model-settings", (request) => {
+    z.object({}).strict().parse(request.query);
+    return runtime.factory.modelSettings();
+  });
+  app.post("/api/models", (request) => {
+    const result = runtime.factory.modelSettingsStore.save(modelSaveSchema.parse(request.body));
+    settingsChanged(); return result;
+  });
+  app.post("/api/model-settings", (request) => {
+    const result = runtime.factory.modelSettingsStore.assign(modelAssignmentsSchema.parse(request.body));
+    settingsChanged(); return result;
+  });
+  app.post("/api/models/test", async (request, reply) => {
+    const draft = runtime.factory.modelSettingsStore.draft(modelTestSchema.parse(request.body));
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const close = () => { if (!reply.raw.writableFinished) abort(); };
+    request.raw.once("aborted", abort); reply.raw.once("close", close);
+    try { return await testModelConnection(draft, { signal: controller.signal }); }
+    finally { request.raw.off("aborted", abort); reply.raw.off("close", close); }
+  });
   app.get("/api/evolution", (request) => {
     z.object({}).strict().parse(request.query);
     return readEvolution(runtime.config, store, runtime.runner);

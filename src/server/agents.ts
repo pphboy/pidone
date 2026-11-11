@@ -10,7 +10,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import {
   clampThinkingLevel,
   getSupportedThinkingLevels,
@@ -19,13 +19,17 @@ import { z } from "zod";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { roleConfig, loadSettings, type ServerConfig } from "./config.js";
-import { AppError, newId, now, redactText, Store } from "./store.js";
+import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
+import { AppError, newId, now, redactText, errorText, Store } from "./store.js";
+import { ModelSettingsStore, type ModelConfiguration } from "./model-settings.js";
+import { createManagedModelRuntime, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
+import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
 import type { Execution, Role, MainSettings, ThinkingLevel } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 
 export interface Actor {
+  preparedModel?: ModelResolution;
   record: Execution;
   sdk: AgentSession;
   run(
@@ -37,6 +41,7 @@ export interface Actor {
   dispose(): void;
 }
 export interface ActorInput {
+  preparedModel?: ModelResolution;
   role: Role;
   taskId: string | null;
   sessionId: string;
@@ -46,6 +51,13 @@ export interface ActorInput {
   profile?: string;
   thinkingLevel?: ThinkingLevel;
   persistConversation?: boolean;
+}
+export interface ModelResolution {
+  profile: RoleConfig;
+  defaults: { defaultProvider?: string; defaultModel?: string };
+  modelRuntime: ModelRuntime;
+  model: Model<Api>;
+  key?: string;
 }
 
 export function tool<T extends z.ZodType>(
@@ -82,6 +94,8 @@ export function tool<T extends z.ZodType>(
 
 export class AgentFactory {
   private modelRuntime?: Promise<ModelRuntime>;
+  private managedRuntime?: { revision: number; value: Promise<ModelRuntime> };
+  readonly modelSettingsStore: ModelSettingsStore;
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -91,7 +105,7 @@ export class AgentFactory {
       provider: string;
       model: string;
     },
-  ) {}
+  ) { this.modelSettingsStore = new ModelSettingsStore(config.globalModelSettingsFile); }
   models() {
     return (this.modelRuntime ??= this.override
       ? Promise.resolve(this.override.models)
@@ -100,40 +114,73 @@ export class AgentFactory {
           modelsPath: join(this.config.piDir, "models.json"),
         }));
   }
-  async resolveModel(profileName: string) {
+  private managedModels(config: ModelConfiguration) {
+    if (this.managedRuntime?.revision !== config.revision)
+      this.managedRuntime = { revision: config.revision, value: createManagedModelRuntime(config.models) };
+    return this.managedRuntime.value;
+  }
+  async resolveModel(profileName: string, role?: Role, configuration?: ModelConfiguration): Promise<ModelResolution> {
+    const modelRole = role ?? (profileName === "main" || profileName === "taskLead" ? profileName : "worker");
+    const roleName = { main: "Main", taskLead: "TaskLead", worker: "Worker" }[modelRole];
     const profile = await roleConfig(this.config, profileName);
+    let global: ModelConfiguration;
+    try {
+      global = configuration ?? this.modelSettingsStore.read();
+    } catch (error) {
+      if (error instanceof AppError)
+        throw new AppError(error.status, error.code, `${roleName}：${errorText(error)}`);
+      throw error;
+    }
+    if (global.defaultModelId) {
+      const connection = global.models.find((item) => item.id === (global.roles[modelRole] ?? global.defaultModelId))!;
+      const modelRuntime = await this.managedModels(global);
+      const model = modelRuntime.getModel(managedProviderId(connection), connection.modelId)!;
+      return { profile, defaults: {}, modelRuntime, model, key: modelConnectionKey(connection) };
+    }
     let defaults: { defaultProvider?: string; defaultModel?: string } = {};
     try {
       defaults = JSON.parse(
         await readFile(join(this.config.piDir, "settings.json"), "utf8"),
       );
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw new AppError(503, "MODEL_SETTINGS_UNAVAILABLE", `${roleName}：无法读取既有 Pi 模型设置，请检查本机配置`);
     }
     const modelRuntime = await this.models();
     const provider =
       profile.provider ?? this.override?.provider ?? defaults.defaultProvider;
     const modelId =
       profile.model ?? this.override?.model ?? defaults.defaultModel;
-    const available =
-      provider && modelId ? [] : await modelRuntime.getAvailable();
     const model =
       provider && modelId
         ? modelRuntime.getModel(provider, modelId)
-        : available.find(
-            (item) =>
-              (!provider || item.provider === provider) &&
-              (!modelId || item.id === modelId),
-          );
+        : undefined;
     if (!model)
       throw new AppError(
         400,
-        "MODEL_NOT_FOUND",
+        "MODEL_CONFIGURATION_REQUIRED",
         provider && modelId
-          ? `Pi 没有找到已配置模型 ${provider}/${modelId}`
-          : "请先在 Pi 中配置可用模型",
+          ? `${roleName}：Pi 没有找到已配置模型 ${provider}/${modelId}`
+          : `${roleName}：请先配置默认模型`,
       );
-    return { profile, defaults, modelRuntime, model };
+    if (!supportedModelApis.has(model.api))
+      throw new AppError(400, "MODEL_INTERFACE_UNSUPPORTED", `${roleName}：仅支持 Anthropic 和 OpenAI 兼容接口，请打开模型设置`);
+    if (!await modelRuntime.checkAuth(model.provider))
+      throw new AppError(400, "MODEL_CONFIGURATION_REQUIRED", `${roleName}：模型缺少认证配置，请打开模型设置`);
+    return { profile, defaults, modelRuntime, model, key: `legacy:${model.provider}/${model.id}:${JSON.stringify(model)}` };
+  }
+  async modelSettings(): Promise<ModelSettings> {
+    const configuration = this.modelSettingsStore.read();
+    const settings = this.modelSettingsStore.public(configuration);
+    if (settings.source === "global") return settings;
+    const effective = { ...settings.effective };
+    await Promise.all((["main", "taskLead", "worker"] as const).map(async (role) => {
+      try {
+        const { model } = await this.resolveModel(role, role, configuration);
+        effective[role] = { configured: true, model: `${model.provider}/${model.id}`, reason: null };
+      } catch (error) { effective[role] = { configured: false, model: null, reason: errorText(error) }; }
+    }));
+    return { ...settings, effective, source: Object.values(effective).some((value) => value.configured) ? "legacy" : "unconfigured" };
   }
   async mainSettings(): Promise<MainSettings> {
     const thinkingLevel = (await loadSettings(this.config)).roles.main
@@ -167,7 +214,8 @@ export class AgentFactory {
     }
   }
   async createActor(input: ActorInput): Promise<Actor> {
-    const profile = await roleConfig(this.config, input.profile ?? input.role);
+    const prepared = input.preparedModel ?? await this.resolveModel(input.profile ?? input.role, input.role);
+    const profile = prepared.profile;
     const localPath = (source: string) =>
       source.startsWith(".")
         ? resolve(dirname(this.config.settingsFile), source)
@@ -233,9 +281,7 @@ export class AgentFactory {
           .errors.map((e) => e.error)
           .join("\n"),
       );
-    const { modelRuntime, model } = await this.resolveModel(
-      input.profile ?? input.role,
-    );
+    const { modelRuntime, model } = prepared;
     const uiSession = this.store.session(input.sessionId);
     const sessionDir = join(this.config.dataDir, "sessions");
     await mkdir(sessionDir, { recursive: true });
@@ -405,6 +451,7 @@ export class AgentFactory {
     const unsubscribe = session.subscribe(onEvent);
     let abortRevision = 0;
     const actor: Actor = {
+      preparedModel: prepared,
       record,
       sdk: session,
       run: async (text, behavior = "followUp", images) => {

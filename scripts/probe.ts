@@ -10,8 +10,9 @@ const profile = await ccProfile();
 const root = await mkdtemp(join(tmpdir(), "pidone-agent-probe-"));
 const store = new Store(":memory:");
 const session = store.createSession("Real SDK probe");
+const config = { ...serverConfig(process.cwd(), root, 4310), globalModelSettingsFile: join(root, "models.sqlite") };
 const factory = new AgentFactory(
-  serverConfig(process.cwd(), root, 4310),
+  config,
   store,
   createAgentSession,
   profile,
@@ -42,5 +43,6 @@ try {
   process.exitCode = 1;
 } finally {
   actor?.dispose();
+  factory.modelSettingsStore.close();
   store.close();
 }

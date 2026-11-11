@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
+import { useModelConfiguration } from "./model-settings";
 import {
   api,
   ApiError,
@@ -59,6 +60,12 @@ const sizeLabel = (bytes: number) =>
       : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 const fileUrl = (file: Attachment) =>
   `/api/sessions/${file.sessionId}/attachments/${file.id}`;
+const isModelConfigurationError = (code?: string) => [
+  "MODEL_CONFIGURATION_REQUIRED",
+  "MODEL_INTERFACE_UNSUPPORTED",
+  "MODEL_SETTINGS_UNAVAILABLE",
+  "INVALID_MODEL_REFERENCE",
+].includes(code ?? "");
 const thinkingLabels: Record<ThinkingLevel, string> = {
   off: "关闭",
   minimal: "极简",
@@ -73,11 +80,13 @@ function ThinkingMenu({
   pending,
   unavailable,
   onChange,
+  onOpen,
 }: {
   settings: MainSettings | undefined;
   pending: boolean;
   unavailable: boolean;
   onChange(level: ThinkingLevel): void;
+  onOpen(): void;
 }) {
   return (
     <label className="thinking-control">
@@ -92,6 +101,8 @@ function ThinkingMenu({
           (settings?.availableThinkingLevels.length ?? 0) < 2
         }
         onChange={(event) => onChange(event.target.value as ThinkingLevel)}
+        onFocus={onOpen}
+        onPointerDown={onOpen}
       >
         {!settings && <option value="">读取中</option>}
         <optgroup label="所有 Main 共用 · 后续新调用生效">
@@ -227,6 +238,7 @@ function Attachments({
 export function Chat({ data }: { data: Snapshot }) {
   const ui = useUI(),
     query = useQueryClient();
+  const models = useModelConfiguration();
   const docked = ui.chatPlacement === "left";
   const compact = !docked && !ui.expanded;
   const session = ui.sessionId
@@ -265,8 +277,8 @@ export function Chat({ data }: { data: Snapshot }) {
   const sessionId = session?.id ?? "",
     draft = ui.drafts[sessionId] ?? "",
     files = ui.files[sessionId] ?? [];
-  const error = ui.chatErrors[sessionId] ?? "";
-  const setError = (value: string, id = sessionId) => ui.chatError(id, value);
+  const error = ui.chatErrors[sessionId];
+  const setError = (value: string, id = sessionId, code?: string) => ui.chatError(id, value, code);
   useLayoutEffect(() => setInputExpanded(false), [sessionId]);
   useLayoutEffect(() => {
     if (input.current) {
@@ -392,13 +404,15 @@ export function Chat({ data }: { data: Snapshot }) {
       void query.invalidateQueries({ queryKey: ["snapshot"] });
     },
     onError: (error, value) => {
+      const configurationError = error instanceof ApiError && isModelConfigurationError(error.code);
       const message =
-        error instanceof ApiError && error.status < 500
+        configurationError || (error instanceof ApiError && error.status < 500)
           ? error.message
           : error.message.includes("读取失败")
             ? error.message
             : "发送状态未确认，请先核对会话记录，再决定是否重发。";
       setError(message, value.sessionId);
+      if (configurationError) { models.openSettings(); void models.query.refetch(); }
       void query.invalidateQueries({ queryKey: ["messages", value.sessionId] });
     },
     onSettled: (_result, _error, value) => {
@@ -461,6 +475,11 @@ export function Chat({ data }: { data: Snapshot }) {
       (!content.trim() && !pending.length)
     )
       return;
+    const role = session.target === "main" ? "main" : "taskLead";
+    if (!busy && models.query.data && !models.query.data.effective[role].configured) {
+      models.openSettings(input.current ?? undefined);
+      return;
+    }
     inFlight.current.add(session.id);
     setSending(new Set(inFlight.current));
     ui.set({ expanded: true });
@@ -562,6 +581,7 @@ export function Chat({ data }: { data: Snapshot }) {
                 settings={mainSettings}
                 pending={settings.isPending || preference.isPending}
                 unavailable={!!settings.error}
+                onOpen={() => { void settings.refetch({ cancelRefetch: false }); }}
                 onChange={(level) => {
                   if (
                     !preference.isPending &&
@@ -776,7 +796,7 @@ export function Chat({ data }: { data: Snapshot }) {
                   message.role === "assistant" ||
                   !assistantDeliveries.has(message.taskId)
                 }
-                onError={(value) => setError(value, message.sessionId)}
+                onError={(value, code) => setError(value, message.sessionId, code)}
               />
             ))}
             {stream && (
@@ -804,9 +824,14 @@ export function Chat({ data }: { data: Snapshot }) {
           </div>
         </div>
       )}
-      {error && (
+      {error?.message && (
         <div className="chat-error" role="alert">
-          <span>{error}</span>
+          <span>{error.message}</span>
+          {isModelConfigurationError(error.code) && (
+            <Button type="button" size="small" variant="outline" onClick={(event) => models.openSettings(event.currentTarget)}>
+              配置模型
+            </Button>
+          )}
           <Button aria-label="关闭错误提示" onClick={() => setError("")}>
             <X size={14} />
           </Button>
@@ -990,7 +1015,7 @@ function ChatMessage({
   pending: boolean;
   tasks: Task[];
   showDelivery: boolean;
-  onError(value: string): void;
+  onError(value: string, code?: string): void;
 }) {
   const query = useQueryClient(),
     [confirming, setConfirming] = useState(false),
@@ -1001,13 +1026,14 @@ function ChatMessage({
       message.role === "assistant" ? messageTypeLabel(message.type) : null;
   const confirm = async () => {
     setConfirming(true);
+    onError("");
     try {
       await api(`/api/sessions/${message.sessionId}/confirm`, {
         proposalId: proposal!.id,
       });
       await query.invalidateQueries({ queryKey: ["snapshot"] });
-    } catch (e) {
-      onError((e as Error).message);
+    } catch (error) {
+      onError((error as Error).message, error instanceof ApiError ? error.code : undefined);
     } finally {
       setConfirming(false);
     }

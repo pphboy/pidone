@@ -18,29 +18,32 @@ import type {
 } from "../shared/contracts";
 import { useUI } from "./state";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
+import type { ModelSettings } from "../shared/model-settings";
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
 }
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, options: { signal?: AbortSignal } = {}): Promise<T> {
   const response = await fetch(
     path,
     body === undefined
-      ? undefined
+      ? { signal: options.signal }
       : {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          signal: options.signal,
         },
   );
   const value = await response.json();
   if (!response.ok)
-    throw new ApiError(response.status, value.message ?? "请求未成功");
+    throw new ApiError(response.status, value.message ?? "请求未成功", value.code);
   return value as T;
 }
 export const useSnapshot = () =>
@@ -72,7 +75,12 @@ export const useMainSettings = (enabled: boolean) =>
     queryKey: ["main-settings"],
     queryFn: () => api<MainSettings>("/api/main/settings"),
     enabled,
+    refetchOnWindowFocus: true,
   });
+export const useModelSettings = () => useQuery({
+  queryKey: ["model-settings"], queryFn: () => api<ModelSettings>("/api/model-settings"),
+  staleTime: 1000, refetchOnWindowFocus: true,
+});
 export const useTask = (id: string | null) =>
   useQuery({
     queryKey: ["task", id],
@@ -170,6 +178,8 @@ export function useEvents(after: number | undefined) {
       refreshEvolution(query, event);
       if (event.data.mainSettings)
         void query.invalidateQueries({ queryKey: ["main-settings"] });
+      if (event.data.modelSettings)
+        void query.invalidateQueries({ queryKey: ["model-settings"] });
       const chatMessage = event.data.message as Message | undefined;
       const incremental =
         event.data.phase === "update" || event.data.phase === "start";

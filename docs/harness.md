@@ -6,7 +6,7 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 负责理解
 
 三个默认包分别位于 `src/harness/main/`、`src/harness/task-lead/`、`src/harness/worker/`。每个包包含独立 `package.json`、extension `index.ts` 和认知正文 `instructions.md`。维护角色行为时修改包内正文；工作方法需要独立复用时可以加入原生 package skills。
 
-`roles.<profile>.harness` 选择该角色的主包，支持 Pi 已有的本地路径、npm 和 Git 来源。未配置时采用对应默认包，自定义 Worker profile 未指定时采用默认 Worker 包。`packages` 仍是补充资源，模型、Thinking 和 `skillPaths` 保持原有作用。
+`roles.<profile>.harness` 选择该角色的主包，支持 Pi 已有的本地路径、npm 和 Git 来源。未配置时采用对应默认包，自定义 Worker profile 未指定时采用默认 Worker 包。`packages` 仍是补充资源，Thinking 和 `skillPaths` 保持原有作用。模型采用用户级默认和 Main/TaskLead/Worker 覆盖；启用全局配置后，自定义 Worker profile 只选择方法与资源，模型统一使用 Worker 角色设置。尚未启用全局模型配置时，受支持的旧模型配置继续有效，原文件不自动改写。
 
 例如，在数据目录的 `config.json` 中指定：
 

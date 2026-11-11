@@ -10,7 +10,7 @@ interface UIState {
   sessionId: string | null;
   drafts: Record<string, string>;
   files: Record<string, DraftFile[]>;
-  chatErrors: Record<string, string>;
+  chatErrors: Record<string, { message: string; code?: string }>;
   expanded: boolean;
   height: number;
   offset: { x: number; y: number };
@@ -23,7 +23,7 @@ interface UIState {
   addFiles(id: string, files: DraftFile[]): void;
   removeFile(id: string, fileId: string): void;
   sent(id: string, content: string, fileIds: string[]): void;
-  chatError(id: string, value: string): void;
+  chatError(id: string, message: string, code?: string): void;
   delta(id: string, value: string): void;
   clearStream(id: string): void;
 }
@@ -73,8 +73,8 @@ export const useUI = create<UIState>()(
             ),
           },
         })),
-      chatError: (id, value) =>
-        set((state) => ({ chatErrors: { ...state.chatErrors, [id]: value } })),
+      chatError: (id, message, code) =>
+        set((state) => ({ chatErrors: { ...state.chatErrors, [id]: { message, code } } })),
       delta: (id, value) =>
         set((state) => ({
           streams: {

@@ -17,6 +17,7 @@ export type SoundStatus = "unknown" | "ready" | "unsupported" | "unavailable";
 
 interface AlertState {
   enabled: boolean;
+  preparing: boolean;
   notification: NotificationStatus;
   sound: SoundStatus;
 }
@@ -28,6 +29,7 @@ function initialNotification(): NotificationStatus {
 
 export const useAlertState = create<AlertState>(() => ({
   enabled: false,
+  preparing: false,
   notification: initialNotification(),
   sound: "unknown",
 }));
@@ -84,21 +86,6 @@ async function prepareAudio(): Promise<SoundStatus> {
   }
 }
 
-export function notificationLabel(status: NotificationStatus): string {
-  if (status === "unsupported") return "通知不支持";
-  if (status === "default") return "通知待授权";
-  if (status === "granted") return "通知已开启";
-  if (status === "denied") return "通知未授权，请在浏览器网站权限中调整";
-  return "通知申请失败，请检查浏览器权限";
-}
-
-export function soundLabel(status: SoundStatus): string {
-  if (status === "ready") return "声音可用";
-  if (status === "unsupported") return "声音不支持";
-  if (status === "unavailable") return "声音不可用";
-  return "声音未启用";
-}
-
 function deliverAlert(message: Message, sessionName: string) {
   const state = useAlertState.getState();
   if (!state.enabled) return;
@@ -150,12 +137,13 @@ export function handleAlertEvent(event: TaskEvent, sessions: ChatSession[]) {
 }
 
 export async function enableAlerts() {
+  if (useAlertState.getState().preparing) return;
   messageAlerts.setEnabled(true);
-  useAlertState.setState({ enabled: true });
+  useAlertState.setState({ enabled: true, preparing: true });
   // Start both capabilities inside the same user gesture before awaiting.
   const notification = requestNotifications();
   const sound = await prepareAudio();
-  useAlertState.setState({ notification: await notification, sound });
+  useAlertState.setState({ notification: await notification, sound, preparing: false });
 }
 
 export function disableAlerts() {

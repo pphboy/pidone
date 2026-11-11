@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { rename } from "node:fs/promises";
 import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import type { Actor } from "./agents.js";
+import type { Actor, ModelResolution } from "./agents.js";
 import { AgentFactory, tool } from "./agents.js";
 import {
   CommandRunner,
@@ -56,14 +56,25 @@ interface Scope {
   stopping: boolean;
   control?: GoalControl;
   leadPromise?: Promise<Actor>;
+  leadSlot?: ActorSlot;
+  leadPrepared?: ModelResolution;
 }
+interface ActorSlot {
+  prepared: ModelResolution;
+  users: number;
+  actor?: Actor;
+  promise?: Promise<Actor>;
+  failed?: boolean;
+  control?: GoalControl;
+}
+interface ActorLease { slot: ActorSlot; release(): void }
 interface ConversationCall {
   cancelled: boolean;
   actor?: Actor;
   done?: Promise<void>;
 }
 export class MainLayer {
-  readonly agents = new Map<string, Promise<Actor>>();
+  readonly agents = new Map<string, ActorSlot>();
 }
 export class TaskLayer {
   readonly scopes = new Map<string, Scope>();
@@ -110,6 +121,7 @@ export class Runtime {
   private closed = false;
   private mutations = new Map<string, Promise<unknown>>();
   private conversations = new Map<string, Set<ConversationCall>>();
+  private actorPreparations = new Map<string, Promise<void>>();
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -255,6 +267,7 @@ export class Runtime {
         "当前目标摘要已变化，请刷新后确认",
       );
     this.goalMaterials(sessionId, proposal, proposal.taskId);
+    await Promise.all([this.factory.resolveModel("taskLead"), this.factory.resolveModel("worker")]);
     this.store.message(sessionId, "user", "确认目标并执行", { proposal });
     this.store.patchSession(sessionId, { pendingProposal: null });
     if (proposal.taskId && proposal.baseRevision) {
@@ -469,24 +482,57 @@ export class Runtime {
       ),
     ];
   }
-  private async mainActor(sessionId: string) {
-    if (this.store.session(sessionId).target !== "main")
-      throw new AppError(403, "MAIN_REQUIRED", "此入口需要 Main 会话");
-    let promise = this.mainLayer.agents.get(sessionId);
-    if (!promise) {
-      promise = this.factory.createActor({
-        role: "main",
-        taskId: null,
-        sessionId,
-        name: "Main",
-        cwd: this.config.project,
-        tools: this.mainTools(sessionId),
-        persistConversation: true,
-      });
-      this.mainLayer.agents.set(sessionId, promise);
-      promise.catch(() => this.mainLayer.agents.delete(sessionId));
+  // Serialize only connection selection/cache binding, never SDK initialization
+  // or model execution. Pending accepted messages reserve their original slot.
+  private async prepareActor<T>(key: string, action: () => Promise<T>): Promise<T> {
+    const previous = this.actorPreparations.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tail = previous.then(() => gate);
+    this.actorPreparations.set(key, tail);
+    await previous;
+    try {
+      if (this.closed) throw new DOMException("Server is closing", "AbortError");
+      return await action();
+    } finally {
+      release();
+      if (this.actorPreparations.get(key) === tail) this.actorPreparations.delete(key);
     }
-    return promise;
+  }
+  private pinned(slot: ActorSlot) {
+    return slot.users > 0 || (!!slot.promise && !slot.actor && !slot.failed) ||
+      (!!slot.actor && (!slot.actor.sdk.isIdle || slot.actor.sdk.pendingMessageCount > 0));
+  }
+  private lease(slot: ActorSlot, forget: () => void): ActorLease {
+    slot.users++;
+    let released = false;
+    return { slot, release: () => {
+      if (released) return;
+      released = true; slot.users--;
+      if (!slot.users && (!slot.promise || slot.failed)) forget();
+    } };
+  }
+  private acquireMain(sessionId: string, validate?: (model: ModelResolution["model"]) => void) {
+    return this.prepareActor(`main:${sessionId}`, async () => {
+      let slot = this.mainLayer.agents.get(sessionId);
+      const prepared = slot && this.pinned(slot) ? slot.prepared : await this.factory.resolveModel("main");
+      validate?.(prepared.model);
+      if (!slot || slot.failed || (!this.pinned(slot) && prepared.key !== slot.prepared.key)) {
+        slot?.actor?.dispose(); slot = { prepared, users: 0 };
+        this.mainLayer.agents.set(sessionId, slot);
+      }
+      const selected = slot;
+      return this.lease(selected, () => {
+        if (this.mainLayer.agents.get(sessionId) === selected) this.mainLayer.agents.delete(sessionId);
+      });
+    });
+  }
+  private startMain(slot: ActorSlot, sessionId: string) {
+    return slot.promise ??= this.factory.createActor({
+      role: "main", taskId: null, sessionId, name: "Main", cwd: this.config.project,
+      tools: this.mainTools(sessionId), persistConversation: true, preparedModel: slot.prepared,
+    }).then((actor) => { slot.actor = actor; return actor; })
+      .catch((error) => { slot.failed = true; throw error; });
   }
   async send(
     sessionId: string,
@@ -510,34 +556,26 @@ export class Runtime {
     )
       return this.confirm(sessionId, session.pendingProposal.id);
     const files = await prepareAttachments(inputs);
-    if (files.some((file) => imageMimeTypes.includes(file.mimeType))) {
-      const existing =
-        session.target === "main"
-          ? this.mainLayer.agents.get(sessionId)
-          : this.taskLayer.scopes.get(session.taskId!)?.lead;
-      const actor = existing ? await existing : undefined;
-      const model =
-        actor?.sdk.model ??
-        (
-          await this.factory.resolveModel(
-            session.target === "main" ? "main" : "taskLead",
-          )
-        ).model;
-      if (!model.input.includes("image"))
+    const validate = (model: ModelResolution["model"]) => {
+      if (files.some((file) => imageMimeTypes.includes(file.mimeType)) && !model.input.includes("image"))
         throw new AppError(
           400,
           "IMAGES_UNSUPPORTED",
           "当前会话模型不支持图片，请移除图片或配置支持视觉的模型",
         );
-    }
-    await saveAttachmentFiles(this.config.dataDir, files);
+    };
+    const lease = session.target === "main" ? await this.acquireMain(sessionId, validate)
+      : await this.acquireLead(this.store.task(session.taskId!), validate);
     let message;
     try {
+      await saveAttachmentFiles(this.config.dataDir, files);
+      if (this.closed) throw new DOMException("Server is closing", "AbortError");
       message = this.store.message(sessionId, "user", content, {
         taskId: session.taskId,
         attachments: files,
       });
     } catch (error) {
+      lease.release();
       await removeAttachmentFiles(this.config.dataDir, files);
       throw error;
     }
@@ -564,19 +602,19 @@ export class Runtime {
           28,
         ),
       });
-    if (session.target === "main") this.tellMain(sessionId, text, images);
+    if (session.target === "main") this.tellMain(sessionId, text, images, lease);
     else {
       const task = this.store.task(session.taskId!);
+      if (this.closed) { lease.release(); return { accepted: true, message }; }
       this.startConversation(sessionId, task.id, async (call) => {
-        const actor = await this.getLead(task);
-        call.actor = actor;
-        if (this.closed || this.store.task(task.id).status === "pausing") return;
-        if (call.cancelled) {
-          await actor.abort();
-          return;
-        }
-        if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
-        else await actor.run(text, undefined, images);
+        try {
+          const actor = await this.startLead(lease.slot, task);
+          call.actor = actor;
+          if (this.closed || this.store.task(task.id).status === "pausing") return;
+          if (call.cancelled) { await actor.abort(); return; }
+          if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
+          else await actor.run(text, undefined, images);
+        } finally { lease.release(); }
       });
     }
     return { accepted: true, message };
@@ -585,17 +623,19 @@ export class Runtime {
     sessionId: string,
     content: string,
     images: ImageContent[] = [],
+    preparedLease?: ActorLease,
   ) {
+    if (this.closed) { preparedLease?.release(); return; }
     this.startConversation(sessionId, null, async (call) => {
-      const actor = await this.mainActor(sessionId);
-      call.actor = actor;
-      if (this.closed) return;
-      if (call.cancelled) {
-        await actor.abort();
-        return;
-      }
-      if (!actor.sdk.isIdle) await actor.sdk.followUp(content, images);
-      else await actor.run(content, undefined, images);
+      const lease = preparedLease ?? await this.acquireMain(sessionId);
+      try {
+        const actor = await this.startMain(lease.slot, sessionId);
+        call.actor = actor;
+        if (this.closed) return;
+        if (call.cancelled) { await actor.abort(); return; }
+        if (!actor.sdk.isIdle) await actor.sdk.followUp(content, images);
+        else await actor.run(content, undefined, images);
+      } finally { lease.release(); }
     });
   }
   private startConversation(
@@ -843,29 +883,44 @@ export class Runtime {
       ),
     ];
   }
-  private async makeLead(task: Task): Promise<Actor> {
-    const session = this.store.createSession(task.title, task.id);
-    return this.factory.createActor({
-      role: "taskLead",
-      taskId: task.id,
-      sessionId: session.id,
-      name: "TaskLead",
-      cwd: task.worktree ?? this.config.project,
-      tools: this.leadTools(task.id),
-      persistConversation: true,
+  private acquireLead(task: Task, validate?: (model: ModelResolution["model"]) => void) {
+    return this.prepareActor(`lead:${task.id}`, async () => {
+      const scope = this.scope(task.id);
+      let slot = scope.leadSlot;
+      if (scope.lead && slot?.actor !== scope.lead) {
+        slot = { prepared: scope.lead.preparedModel ?? await this.factory.resolveModel("taskLead"),
+          users: 0, actor: scope.lead, promise: Promise.resolve(scope.lead), control: scope.control };
+      } else if (!slot && scope.leadPromise) {
+        slot = { prepared: scope.leadPrepared ?? await this.factory.resolveModel("taskLead"),
+          users: 0, promise: scope.leadPromise, control: scope.control };
+        const pending = slot;
+        void scope.leadPromise.then((actor) => { pending.actor = actor; }, () => { pending.failed = true; });
+      }
+      const prepared = slot && (scope.control || this.pinned(slot)) ? slot.prepared : await this.factory.resolveModel("taskLead");
+      validate?.(prepared.model);
+      if (!slot || slot.failed || (!this.pinned(slot) && !scope.control && (prepared.key !== slot.prepared.key || !!slot.control))) {
+        slot?.actor?.dispose(); scope.lead = undefined;
+        slot = { prepared, users: 0 };
+      }
+      scope.leadSlot = slot;
+      const selected = slot;
+      return this.lease(selected, () => { if (scope.leadSlot === selected) scope.leadSlot = undefined; });
     });
   }
-  private getLead(task: Task): Promise<Actor> {
+  private startLead(slot: ActorSlot, task: Task) {
+    if (slot.promise) return slot.promise;
     const scope = this.scope(task.id);
-    if (scope.lead) return Promise.resolve(scope.lead);
-    return (scope.leadPromise ??= this.makeLead(task)
-      .then((actor) => {
-        scope.lead = actor;
-        return actor;
-      })
-      .finally(() => {
-        scope.leadPromise = undefined;
-      }));
+    const session = this.store.createSession(task.title, task.id);
+    scope.leadPrepared = slot.prepared;
+    const promise = this.factory.createActor({
+      role: "taskLead", taskId: task.id, sessionId: session.id, name: "TaskLead",
+      cwd: task.worktree ?? this.config.project, tools: this.leadTools(task.id),
+      persistConversation: true, preparedModel: slot.prepared,
+    }).then((actor) => { slot.actor = actor; scope.lead = actor; return actor; })
+      .catch((error) => { slot.failed = true; throw error; })
+      .finally(() => { if (scope.leadPromise === promise) scope.leadPromise = undefined; });
+    scope.leadPromise = slot.promise = promise;
+    return promise;
   }
   private schedule() {
     if (this.closed || this.activeTask) return;
@@ -901,13 +956,19 @@ export class Runtime {
         scope.lead.dispose();
         scope.lead = undefined;
       }
-      scope.lead = await this.getLead(task);
+      scope.leadSlot = undefined;
       let input = JSON.stringify({ event: "task_start", scope: this.readScope(taskId) });
       while (
         !scope.controller.signal.aborted &&
         this.store.task(taskId).status === "running"
       ) {
-        await scope.lead.run(input);
+        const lease = await this.acquireLead(task);
+        try {
+          scope.controller.signal.throwIfAborted();
+          const lead = await this.startLead(lease.slot, task);
+          scope.controller.signal.throwIfAborted();
+          await lead.run(input);
+        } finally { lease.release(); }
         if (this.store.task(taskId).status !== "running") break;
         input = JSON.stringify({ event: "task_continue", scope: this.readScope(taskId) });
       }
@@ -965,7 +1026,10 @@ export class Runtime {
     ]);
     try {
       combined.throwIfAborted();
+      const preparedModel = await this.factory.resolveModel(profile ?? "worker", "worker");
+      combined.throwIfAborted();
       actor = await this.factory.createActor({
+        preparedModel,
         role: "worker",
         profile,
         thinkingLevel,
@@ -1223,6 +1287,7 @@ export class Runtime {
     await Promise.allSettled([...scope.workerJobs]);
     scope.lead?.dispose();
     scope.lead = undefined;
+    scope.leadSlot = undefined;
     this.store.patchTask(taskId, {
       status: "paused",
       phase: "已暂停",
@@ -1306,13 +1371,17 @@ export class Runtime {
         const session = this.store.createSession(task.title, taskId);
         let completed = false;
         const scope = this.scope(taskId);
+        const preparedModel = await this.factory.resolveModel("taskLead");
         const control: GoalControl = {
           controller: new AbortController(), goal,
           attachments: materialReferences(this.config.dataDir, materials),
         };
         scope.control = control;
+        scope.leadSlot = undefined;
+        scope.leadPrepared = preparedModel;
         scope.leadPromise = this.factory
           .createActor({
+            preparedModel,
             role: "taskLead",
             taskId,
             sessionId: session.id,
@@ -1413,6 +1482,7 @@ export class Runtime {
           control.controller.signal.removeEventListener("abort", cancel);
           actor.dispose();
           scope.lead = undefined;
+          scope.leadSlot = undefined;
           scope.control = undefined;
         }
         this.queueTask(taskId);
@@ -1461,8 +1531,8 @@ export class Runtime {
       scope.controller.abort();
       scope.control?.controller.abort();
     }
-    const actors = [...this.mainLayer.agents.values()].map(async (promise) => {
-      const actor = await promise.catch(() => null);
+    const actors = [...this.mainLayer.agents.values()].map(async (slot) => {
+      const actor = slot.promise ? await slot.promise.catch(() => null) : slot.actor;
       if (actor) {
         await actor.abort();
         actor.dispose();
@@ -1486,7 +1556,9 @@ export class Runtime {
       [...calls].map((call) => call.done),
     ));
     await Promise.allSettled([...this.mutations.values()]);
+    await Promise.allSettled([...this.actorPreparations.values()]);
     await this.runner.close();
     await this.previews.close();
+    this.factory.modelSettingsStore.close();
   }
 }

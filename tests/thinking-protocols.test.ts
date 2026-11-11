@@ -15,6 +15,7 @@ import {
 } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
+import { createManagedModelRuntime, managedProviderId } from "../src/server/model-runtime.js";
 import { tempDir, testConfig as serverConfig } from "./helpers.js";
 
 it("declares the confirmed demo model as image- and reasoning-capable and exposes usable Main levels", async () => {
@@ -375,3 +376,53 @@ for (const api of [
     }
   });
 }
+
+it.each([
+  ["https://opencode.ai/v2/console/go", "anthropic"],
+  ["https://opencode.ai/zen", "openai"],
+] as const)("keeps native session routing for managed connection %s", async (baseUrl, protocol) => {
+  const connection = { id: "native-managed", protocol, baseUrl, apiKey: "managed-routing-key", modelId: "thinking-fixture" };
+  const runtime = await createManagedModelRuntime([connection]);
+  const model = runtime.getModel(managedProviderId(connection), connection.modelId)!;
+  let header: string | null = null;
+  const result = await runtime.completeSimple(model, {
+    messages: [{ role: "user", content: "Reply OK", timestamp: Date.now() }],
+  }, {
+    reasoning: "low", sessionId: "actual-managed-session",
+    fetch: async (input, init) => {
+      header = new Request(input, init).headers.get("x-opencode-session");
+      return new Response(response(protocol === "anthropic" ? "anthropic-messages" : "openai-completions"), {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  });
+  expect(header).toBe("actual-managed-session");
+  expect(result.stopReason).toBe("stop");
+});
+
+it.each(["anthropic", "openai"] as const)("sends managed %s images and Thinking through the real SDK HTTP adapter", async (protocol) => {
+  const requests: { path: string; body: Record<string, any> }[] = [];
+  const api = protocol === "anthropic" ? "anthropic-messages" : "openai-completions";
+  const server = createServer(async (request, reply) => {
+    const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    requests.push({ path: request.url!, body: JSON.parse(Buffer.concat(chunks).toString()) });
+    reply.writeHead(200, { "Content-Type": "text/event-stream" }); reply.end(response(api));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const connection = { id: "managed-http", protocol, baseUrl: `http://127.0.0.1:${address.port}${protocol === "openai" ? "/v1" : ""}`, apiKey: "managed-http-key", modelId: "thinking-fixture" };
+  try {
+    const runtime = await createManagedModelRuntime([connection]);
+    const model = runtime.getModel(managedProviderId(connection), connection.modelId)!;
+    const result = await runtime.completeSimple(model, { messages: [{ role: "user", timestamp: Date.now(), content: [
+      { type: "text", text: "Describe this image" }, { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" },
+    ] }] }, { reasoning: "low", maxRetries: 0 });
+    expect(result.stopReason).toBe("stop"); expect(requests).toHaveLength(1);
+    const request = requests[0]!;
+    expect(new URL(request.path, "http://localhost").pathname).toMatch(protocol === "anthropic" ? /\/messages$/ : /\/chat\/completions$/);
+    const content = request.body.messages.find((message: any) => message.role === "user").content;
+    expect(content.some((part: any) => part.type === (protocol === "anthropic" ? "image" : "image_url"))).toBe(true);
+    if (protocol === "anthropic") expect(request.body.thinking.type).toBe("enabled");
+    else expect(request.body.reasoning_effort).toBe("low");
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});

@@ -1,0 +1,76 @@
+import { expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { join } from "node:path";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { ModelSettingsStore } from "../src/server/model-settings.js";
+import { modelSaveSchema, modelAssignmentsSchema } from "../src/shared/model-settings.js";
+import { tempDir, testConfig } from "./helpers.js";
+
+const connection = { protocol: "anthropic" as const, baseUrl: "https://gateway.example.test", apiKey: "private-model-key", modelId: "multimodal-thinking" };
+it("validates connection contracts and isolates the global test path", async () => {
+  const root = await tempDir(), config = testConfig(root, root, 4310);
+  expect(config.globalModelSettingsFile.startsWith(root)).toBe(true);
+  expect(modelSaveSchema.safeParse({ ...connection, expectedRevision: 0 }).success).toBe(true);
+  for (const patch of [{ protocol: "google" }, { baseUrl: "not-a-url" }, { baseUrl: "file:///tmp/key" }, { baseUrl: "https://name:password@example.test" }, { modelId: "" }])
+    expect(modelSaveSchema.safeParse({ ...connection, ...patch, expectedRevision: 0 }).success).toBe(false);
+  expect(modelAssignmentsSchema.safeParse({ expectedRevision: 0, roles: { invented: null } }).success).toBe(false);
+});
+it("shares durable settings, assigns atomically, and rejects stale and invalid updates", async () => {
+  const path = join(await tempDir(), "global", "settings.sqlite");
+  const first = new ModelSettingsStore(path), second = new ModelSettingsStore(path);
+  expect(first.public().source).toBe("unconfigured");
+  const one = first.save({ ...connection, expectedRevision: 0 });
+  expect(one.revision).toBe(1);
+  expect(one.defaultModelId).toBe(one.models[0]!.id);
+  expect(one.roles).toEqual({ main: null, taskLead: null, worker: null });
+  expect(second.public()).toEqual(one);
+  expect(() => second.save({ ...connection, modelId: "stale", expectedRevision: 0 })).toThrow("其他项目已更新");
+  const two = second.save({ ...connection, protocol: "openai", baseUrl: "https://other.example.test/v1", expectedRevision: 1, assignTo: "worker" });
+  expect(two.roles.worker).toBe(two.models[1]!.id);
+  const prior = first.read();
+  expect(() => first.assign({ expectedRevision: 2, roles: { main: "absent" } })).toThrow("引用无效");
+  expect(first.read()).toEqual(prior);
+  const updated = first.assign({ expectedRevision: 2, defaultModelId: two.models[1]!.id });
+  expect(updated.roles.worker).toBe(two.models[1]!.id);
+  const inherited = first.assign({ expectedRevision: 3, roles: { worker: null } });
+  expect(inherited.roles.worker).toBe(null);
+  first.close(); second.close();
+  const reopened = new ModelSettingsStore(path);
+  expect(reopened.public()).toEqual(inherited);
+  expect((await stat(path)).mode & 0o777).toBe(0o600);
+  expect((await stat(join(path, ".."))).mode & 0o777).toBe(0o700);
+  reopened.close();
+});
+it("never returns keys, preserves a key when editing, and does not save test drafts", async () => {
+  const store = new ModelSettingsStore(join(await tempDir(), "models.sqlite"));
+  const saved = store.save({ ...connection, expectedRevision: 0 });
+  expect(JSON.stringify(saved)).not.toContain(connection.apiKey);
+  expect(saved.models[0]!.hasApiKey).toBe(true);
+  const id = saved.defaultModelId!;
+  const next = store.save({ id, expectedRevision: 1, protocol: "openai", baseUrl: "https://new.example.test/v1", modelId: "updated" });
+  expect(store.read().models[0]!.apiKey).toBe(connection.apiKey);
+  const draft = store.draft({ id, protocol: "anthropic", baseUrl: connection.baseUrl, modelId: "not-saved" });
+  expect(draft.apiKey).toBe(connection.apiKey);
+  expect(store.public()).toEqual(next);
+  expect(() => store.save({ ...connection, apiKey: undefined, expectedRevision: 2 })).toThrow("请填写 API Key");
+  expect(store.public()).toEqual(next);
+  store.close();
+});
+it("reports corrupt configuration without overwriting it", async () => {
+  const path = join(await tempDir(), "corrupt.sqlite");
+  await writeFile(path, "original unreadable configuration");
+  const store = new ModelSettingsStore(path);
+  expect(() => store.read()).toThrow("无法读取或保存");
+  expect(await readFile(path, "utf8")).toBe("original unreadable configuration");
+  store.close();
+});
+it("rolls back a failed write without replacing a saved key", async () => {
+  const path = join(await tempDir(), "models.sqlite"), store = new ModelSettingsStore(path);
+  const previous = store.save({ ...connection, expectedRevision: 0 });
+  const db = new Database(path);
+  db.exec("CREATE TRIGGER reject_update BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'write failed'); END");
+  expect(() => store.save({ ...connection, id: previous.defaultModelId!, apiKey: "replacement-key", expectedRevision: 1 })).toThrow("无法读取或保存");
+  expect(store.public()).toEqual(previous);
+  expect(store.read().models[0]!.apiKey).toBe(connection.apiKey);
+  db.close(); store.close();
+});

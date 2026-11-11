@@ -1,17 +1,25 @@
 import { join } from "node:path";
-import { tempDir, gitProject, taskFixture } from "./helpers.js";
+import { tempDir, gitProject, taskFixture, testConfig as serverConfig } from "./helpers.js";
 import { writeFile } from "node:fs/promises";
 import { controlledFactory, invoke } from "./fakes.js";
 import { Store, now } from "../src/server/store.js";
-import { loadSettings, serverConfig } from "../src/server/config.js";
+import { loadSettings } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import type { Execution, MessageType } from "../src/shared/contracts.js";
 import { evolutionFixture } from "./evolution-fixture.js";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import Database from "better-sqlite3";
+import { anthropicTextResponse } from "./model-http.js";
+import { AppError } from "../src/server/store.js";
+import { ModelSettingsStore } from "../src/server/model-settings.js";
+import type { ModelSave } from "../src/shared/model-settings.js";
+const port = Number(process.env.PIDONE_E2E_PORT ?? 4410);
 const root = await gitProject(),
   data = await tempDir(),
-  config = serverConfig(root, data, 4410),
+  config = serverConfig(root, data, port),
   store = new Store(join(data, "test.sqlite"));
 await loadSettings(config);
 let runtime: Runtime;
@@ -32,7 +40,7 @@ const fixture = controlledFactory(
         store.patchTask(task.id, { commitSha: sha, mergeSha: sha });
         store.completeTask(task.id, {
           summary: "Controlled UI fixture, not real Agent delivery evidence.",
-          url: "http://127.0.0.1:4410/api/health",
+          url: `http://127.0.0.1:${port}/api/health`,
           commitSha: sha,
           mergeSha: sha,
           checks: [],
@@ -116,16 +124,58 @@ const fixture = controlledFactory(
     return "Command stopped";
   },
 );
+let modelUnconfigured = false;
+const resolveFixture = fixture.factory.resolveModel.bind(fixture.factory);
+fixture.factory.resolveModel = async (name, role, configuration) => {
+  if (modelUnconfigured && !fixture.factory.modelSettingsStore.read().defaultModelId)
+    throw new AppError(400, "MODEL_CONFIGURATION_REQUIRED", "请先配置默认模型");
+  return resolveFixture(name, role, configuration);
+};
+let modelMode: "success" | "auth" | "slow" = "success";
+const modelServer = createServer(async (request, reply) => {
+  for await (const _chunk of request) { /* consume real SDK HTTP input */ }
+  const mode = modelMode;
+  const respond = () => {
+    if (reply.destroyed) return;
+    if (mode === "auth") { reply.writeHead(401, { "Content-Type": "application/json" }); reply.end(JSON.stringify({ error: { type: "authentication_error", message: "Invalid test key" } })); return; }
+    reply.writeHead(200, { "Content-Type": "text/event-stream" });
+    reply.end(request.url?.includes("chat/completions")
+      ? `data: ${JSON.stringify({ id: "browser-test", object: "chat.completion.chunk", model: "fixture-model", choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`
+      : anthropicTextResponse());
+  };
+  if (mode === "slow") { const timer = setTimeout(respond, 1500); reply.once("close", () => clearTimeout(timer)); }
+  else respond();
+});
+modelServer.listen(0, "127.0.0.1"); await once(modelServer, "listening");
+const modelAddress = modelServer.address();
+if (!modelAddress || typeof modelAddress === "string") throw new Error("No model fixture address");
 runtime = new Runtime(config, store, fixture.factory);
 const app = await buildServer(config, store, {
   logger: false,
   snapshot: () => runtime.snapshot(),
   onClose: async () => {
+    modelServer.closeAllConnections();
+    await new Promise<void>((resolve) => modelServer.close(() => resolve()));
     await runtime.close();
     store.close();
   },
 });
 registerRuntimeRoutes(app, runtime);
+app.get("/__test/models/fixture", () => ({ protocol: "anthropic", baseUrl: `http://127.0.0.1:${modelAddress.port}`, modelId: "fixture-model", apiKey: "browser-test-model-key" }));
+app.post<{ Body: { unconfigured?: boolean; mode?: "success" | "auth" | "slow" } }>("/__test/models/reset", async (request) => {
+  fixture.factory.modelSettingsStore.public();
+  const db = new Database(config.globalModelSettingsFile);
+  try { db.prepare("UPDATE settings SET revision = revision + 1, value = ? WHERE id = 1")
+    .run(JSON.stringify({ models: [], defaultModelId: null, roles: { main: null, taskLead: null, worker: null } })); }
+  finally { db.close(); }
+  modelUnconfigured = request.body.unconfigured ?? false; modelMode = request.body.mode ?? "success";
+  return { ok: true };
+});
+app.post<{ Body: { mode: "success" | "auth" | "slow" } }>("/__test/models/mode", async (request) => { modelMode = request.body.mode; return { ok: true }; });
+app.post<{ Body: ModelSave }>("/__test/models/external", async (request) => {
+  const external = new ModelSettingsStore(config.globalModelSettingsFile);
+  try { return external.save(request.body); } finally { external.close(); }
+});
 const evolutionContexts = new Map<string, { task: Awaited<ReturnType<typeof evolutionFixture>>["a"]; save: Awaited<ReturnType<typeof evolutionFixture>>["save"] }>();
 const evolutionTasks = new Set<string>();
 app.post("/__test/evolution/setup", async () => {
@@ -400,7 +450,7 @@ app.post<{ Body: { sessionId: string } }>(
     return { accepted: true };
   },
 );
-await app.listen({ host: "127.0.0.1", port: 4410 });
+await app.listen({ host: "127.0.0.1", port });
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
     void app.close().then(() => process.exit(0));

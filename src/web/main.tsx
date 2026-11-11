@@ -39,6 +39,7 @@ import type {
 import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { Evolution } from "./components/evolution";
+import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import "./styles.css";
 import "./workspace.css";
 
@@ -194,6 +195,7 @@ function App() {
       <Chat data={data} />
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} />
       <main className="task-area">
+        <ModelSetupNotice />
         <TaskToolbar tasks={data.tasks} search={search} onSearch={setSearch} />
         <div className="workspace">
         <div className="board">
@@ -592,7 +594,7 @@ function TaskDetails() {
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={client}>
-      <App />
+      <ModelSettingsProvider><App /></ModelSettingsProvider>
     </QueryClientProvider>
   </React.StrictMode>,
 );

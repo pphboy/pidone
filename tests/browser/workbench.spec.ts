@@ -4,6 +4,8 @@ import type { Message, Snapshot, TaskView } from "../../src/shared/contracts.js"
 type AlertFixtureOptions = {
   permission: "default" | "granted" | "denied";
   soundFails: boolean;
+  deferPermission?: boolean;
+  unsupported?: boolean;
 };
 
 async function installAlertFixture(
@@ -21,11 +23,16 @@ async function installAlertFixture(
       permissionRequests: 0,
       notifications: [] as Note[],
       beeps: 0,
+      allowPermission: () => {},
+      allowSound: () => { settings.soundFails = false; },
     };
     class FakeNotification {
       static permission: NotificationPermission = settings.permission;
       static requestPermission() {
         fixture.permissionRequests++;
+        if (settings.deferPermission) return new Promise<NotificationPermission>((resolve) => {
+          fixture.allowPermission = () => { FakeNotification.permission = "granted"; resolve("granted"); };
+        });
         FakeNotification.permission = "granted";
         return Promise.resolve("granted" as NotificationPermission);
       }
@@ -70,11 +77,11 @@ async function installAlertFixture(
     }
     Object.defineProperty(window, "Notification", {
       configurable: true,
-      value: FakeNotification,
+      value: settings.unsupported ? undefined : FakeNotification,
     });
     Object.defineProperty(window, "AudioContext", {
       configurable: true,
-      value: FakeAudioContext,
+      value: settings.unsupported ? undefined : FakeAudioContext,
     });
     (window as unknown as { __alertFixture: typeof fixture }).__alertFixture =
       fixture;
@@ -109,9 +116,10 @@ async function readFixture(page: Page) {
 }
 
 async function openReminders(page: Page) {
-  const trigger = page.getByRole("button", { name: "提醒设置", exact: true });
-  await expect(trigger).toBeVisible();
-  if (await page.locator(".reminder-control").getAttribute("open") === null) await trigger.click();
+  if (!await page.getByRole("dialog", { name: "设置", exact: true }).isVisible()) {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+  }
+  await page.getByRole("tab", { name: "通知", exact: true }).click();
 }
 
 test("alerts once for typed Main messages and returns to the source conversation", async ({
@@ -124,9 +132,10 @@ test("alerts once for typed Main messages and returns to the source conversation
   await page.goto("/");
   await openReminders(page);
   await expect(
-    page.getByRole("button", { name: "开启提醒", exact: true }),
+    page.getByRole("switch", { name: "任务提醒", exact: true }),
   ).toBeVisible();
   expect((await readFixture(page)).permissionRequests).toBe(0);
+  await page.keyboard.press("Escape");
   const initial = (await (
     await request.get("/api/snapshot")
   ).json()) as Snapshot;
@@ -143,10 +152,11 @@ test("alerts once for typed Main messages and returns to the source conversation
   const b = current.sessions.filter((session) => session.target === "main").at(-1)!;
   expect(b.id).not.toBe(a.id);
   await openReminders(page);
-  await page.getByRole("button", { name: "开启提醒", exact: true }).click();
-  await expect(page.getByText("通知已开启", { exact: true })).toBeVisible();
-  await expect(page.getByText("声音可用", { exact: true })).toBeVisible();
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  await expect(page.locator(".notification-channel-state.is-ready").last()).toBeVisible();
   expect((await readFixture(page)).beeps).toBe(1);
+  await page.keyboard.press("Escape");
   const normal = (await (
     await request.post(`/__test/messages/${a.id}`, {
       data: { type: "normal", content: "普通进展" },
@@ -213,8 +223,8 @@ test("alerts once for typed Main messages and returns to the source conversation
   await page.locator(`button[data-session-id="${b.id}"]`).click();
   await expect(textbox).toHaveValue("B 草稿");
   await openReminders(page);
-  await page.getByRole("button", { name: "关闭提醒", exact: true }).click();
-  await expect(page.getByText("提醒已关闭", { exact: true })).toBeVisible();
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
   const quiet = await readFixture(page);
   await request.post(`/__test/messages/${a.id}`, {
     data: { type: "attention", content: "关闭后的提醒" },
@@ -226,9 +236,9 @@ test("alerts once for typed Main messages and returns to the source conversation
   await page.reload();
   await openReminders(page);
   await expect(
-    page.getByRole("button", { name: "开启提醒", exact: true }),
+    page.getByRole("switch", { name: "任务提醒", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("提醒已关闭", { exact: true })).toBeVisible();
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
   expect((await readFixture(page)).permissionRequests).toBe(0);
   expect(errors).toEqual([]);
 });
@@ -244,11 +254,12 @@ test("keeps sound working when notification permission is denied", async ({
     await request.get("/api/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
   await openReminders(page);
-  await page.getByRole("button", { name: "开启提醒", exact: true }).click();
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(
-    page.getByText("通知未授权，请在浏览器网站权限中调整", { exact: true }),
+    page.getByText("请在浏览器网站权限中允许通知。", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("声音可用", { exact: true })).toBeVisible();
+  await expect(page.locator(".notification-channel-state.is-ready").last()).toBeVisible();
+  await expect(page.locator(".notification-summary")).toHaveText("仅提示音");
   expect((await readFixture(page)).beeps).toBe(1);
   await request.post(`/__test/messages/${session.id}`, {
     data: { type: "attention", content: "仅声音提醒" },
@@ -268,15 +279,153 @@ test("keeps notifications working when sound is unavailable", async ({
     await request.get("/api/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
   await openReminders(page);
-  await page.getByRole("button", { name: "开启提醒", exact: true }).click();
-  await expect(page.getByText("通知已开启", { exact: true })).toBeVisible();
-  await expect(page.getByText("声音不可用", { exact: true })).toBeVisible();
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("仅系统通知");
+  await expect(page.locator(".notification-channel-state.is-problem")).toBeVisible();
   await request.post(`/__test/messages/${session.id}`, {
     data: { type: "attention", content: "仅通知提醒" },
   });
   await expect.poll(async () => (await readFixture(page)).notifications.length).toBe(1);
   expect((await readFixture(page)).beeps).toBe(0);
 });
+test("unified settings keep a model draft while reminders change independently", async ({ page, request }) => {
+  await installAlertFixture(page);
+  await request.post("/__test/models/reset", { data: {} });
+  try {
+    const model = await (await request.get("/__test/models/fixture")).json();
+    const current = await (await request.get("/api/model-settings")).json();
+    expect((await request.post("/api/models", { data: { ...model, expectedRevision: current.revision } })).ok()).toBe(true);
+    await page.goto("/");
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+    const before = await dialog.boundingBox();
+    const navigation = page.getByRole("tablist", { name: "设置分类" });
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "通知"]);
+    await expect(page.getByRole("button", { name: "提醒设置", exact: true })).toHaveCount(0);
+    await expect(page.locator(".model-settings-trigger")).toHaveText("");
+    await page.getByRole("button", { name: "添加模型", exact: true }).click();
+    await page.getByLabel("API 地址", { exact: true }).fill(model.baseUrl);
+    await page.getByLabel("API Key", { exact: true }).fill(model.apiKey);
+    await page.getByLabel("模型 ID", { exact: true }).fill("retained-draft-model");
+    await page.getByRole("button", { name: "测试连接", exact: true }).click();
+    await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
+    const settings = await (await request.get("/api/model-settings")).json();
+    const writes: string[] = [];
+    page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+    await navigation.getByRole("tab", { name: "模型", exact: true }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+    await expect(page.locator(".notification-summary")).toHaveText("已开启");
+    expect(await dialog.boundingBox()).toEqual(before);
+    expect(await (await request.get("/api/model-settings")).json()).toEqual(settings);
+    expect(writes).toEqual([]);
+    await page.getByRole("button", { name: "返回模型表单", exact: true }).click();
+    await expect(navigation.getByRole("tab", { name: "模型", exact: true })).toBeFocused();
+    await expect(page.getByLabel("模型 ID", { exact: true })).toHaveValue("retained-draft-model");
+    await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
+    await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "通知"]);
+    await page.getByRole("button", { name: "保存模型", exact: true }).click();
+    await expect(page.locator(".model-settings-library-list")).toContainText("retained-draft-model");
+    await expect(dialog).toBeVisible();
+    await navigation.getByRole("tab", { name: "通知", exact: true }).click();
+    await expect(page.locator(".notification-summary")).toHaveText("已开启");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "添加模型", exact: true }).click();
+    await page.getByLabel("API Key", { exact: true }).fill("discard-on-close");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "添加模型", exact: true }).click();
+    await expect(page.getByLabel("API Key", { exact: true })).toHaveValue("");
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(model.apiKey);
+    expect((await readFixture(page)).beeps).toBe(1);
+  } finally { await request.post("/__test/models/reset", { data: {} }); }
+});
+
+test("notification preparation survives closing settings without repeating permission or sound", async ({ page }) => {
+  await installAlertFixture(page, { permission: "default", soundFails: false, deferPermission: true });
+  await page.goto("/");
+  await openReminders(page);
+  const toggle = page.getByRole("switch", { name: "任务提醒", exact: true });
+  await toggle.click();
+  await expect(toggle).toBeDisabled();
+  await expect(page.locator(".notification-summary")).toHaveText("正在开启…");
+  expect((await readFixture(page)).permissionRequests).toBe(1);
+  expect((await readFixture(page)).beeps).toBe(1);
+  await page.keyboard.press("Escape");
+  await openReminders(page);
+  await expect(toggle).toBeDisabled();
+  expect((await readFixture(page)).permissionRequests).toBe(1);
+  await page.evaluate(() => (window as unknown as { __alertFixture: { allowPermission(): void } }).__alertFixture.allowPermission());
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  await expect(toggle).toBeEnabled();
+  expect((await readFixture(page)).beeps).toBe(1);
+});
+
+test("notification recovery works despite a model read failure and fits desktop and mobile", async ({ page }, info) => {
+  await installAlertFixture(page, { permission: "denied", soundFails: true });
+  await page.route("**/api/model-settings", route => route.fulfill({ status: 503, json: { message: "模型配置暂不可读" } }));
+  const writes: string[] = [];
+  page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
+  await page.goto("/");
+  await openReminders(page);
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("暂不可用");
+  await expect(page.getByText("当前没有可用的提醒方式。", { exact: true })).toBeVisible();
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 720 });
+    const recovery = page.getByRole("button", { name: "重新尝试", exact: true });
+    await recovery.scrollIntoViewIfNeeded();
+    await expect(recovery).toBeInViewport();
+    await expect(page.getByRole("button", { name: "关闭设置", exact: true })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "通知"]);
+    await page.screenshot({ path: info.outputPath(`t2-notifications-${width}.png`) });
+  }
+  const models = page.getByRole("tab", { name: "模型", exact: true });
+  await models.focus(); await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: "通知", exact: true })).toBeFocused();
+  await page.keyboard.press("Home"); await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => (window as unknown as { __alertFixture: { allowSound(): void } }).__alertFixture.allowSound());
+  await page.getByRole("button", { name: "重新尝试", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("仅提示音");
+  expect((await readFixture(page)).beeps).toBe(1);
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+  await page.reload(); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  await expect(page.locator(".notification-channel-state")).toHaveCount(0);
+  expect((await readFixture(page)).beeps).toBe(0);
+  expect(writes).toEqual([]);
+});
+
+test("existing browser authorization does not enable reminders after refresh", async ({ page }) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false });
+  await page.goto("/"); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  await expect(page.getByText("浏览器已允许通知，开启提醒后生效。", { exact: true })).toBeVisible();
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+  expect((await readFixture(page)).beeps).toBe(0);
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  await page.reload(); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  expect((await readFixture(page)).beeps).toBe(0);
+});
+
+test("unsupported reminder capabilities offer no futile retry", async ({ page }) => {
+  await installAlertFixture(page, { permission: "default", soundFails: false, unsupported: true });
+  await page.goto("/"); await openReminders(page);
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("暂不可用");
+  await expect(page.locator(".notification-channel-state")).toHaveText(["不支持", "不支持"]);
+  await expect(page.getByRole("button", { name: "重新尝试", exact: true })).toHaveCount(0);
+  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+});
+
 test("workbench routes real commands, stops the right unit and shows origin-scoped delivery", async ({
   page,
   request,
@@ -759,11 +908,12 @@ test("compact header keeps search contextual and reminder details passive", asyn
   expect((await readFixture(page)).permissionRequests).toBe(0);
   expect((await readFixture(page)).beeps).toBe(0);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "提醒设置", exact: true })).toBeFocused();
-  await expect(page.getByRole("group", { name: "提醒详情" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "设置", exact: true })).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "设置", exact: true })).toBeHidden();
   await openReminders(page);
-  await page.getByRole("heading", { level: 1 }).click();
-  await expect(page.getByRole("group", { name: "提醒详情" })).toBeHidden();
+  await page.locator(".model-settings-overlay").click({ position: { x: 5, y: 5 } });
+  await expect(page.getByRole("dialog", { name: "设置", exact: true })).toBeHidden();
+  await expect(page.getByRole("button", { name: "设置", exact: true })).toBeFocused();
 
   await page.keyboard.press("Control+k");
   const search = page.getByRole("searchbox", { name: "搜索任务" });
