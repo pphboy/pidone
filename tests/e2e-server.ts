@@ -1,6 +1,8 @@
 import { join } from "node:path";
-import { tempDir, gitProject, taskFixture, testConfig as serverConfig } from "./helpers.js";
+import { exec, tempDir, gitProject, taskFixture, testConfig as serverConfig } from "./helpers.js";
 import { writeFile } from "node:fs/promises";
+import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { AgentFactory } from "../src/server/agents.js";
 import { controlledFactory, invoke } from "./fakes.js";
 import { Store, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
@@ -149,6 +151,74 @@ const modelServer = createServer(async (request, reply) => {
 modelServer.listen(0, "127.0.0.1"); await once(modelServer, "listening");
 const modelAddress = modelServer.address();
 if (!modelAddress || typeof modelAddress === "string") throw new Error("No model fixture address");
+// A real SDK session for the monitor evidence chain: the first model call
+// reports usage and asks for a tool; the second reports more usage after a
+// delay, so the open B view can observe the SSE-driven update.
+const streamEvent = (name: string, data: unknown) =>
+  `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+const monitorUsageResponse = (usage: Record<string, number>, tool: boolean) => [
+  streamEvent("message_start", { type: "message_start", message: {
+    id: `monitor-${Math.random()}`, type: "message", role: "assistant",
+    model: "fixture", content: [], stop_reason: null, usage: { output_tokens: 0, ...usage },
+  } }),
+  streamEvent("content_block_start", { type: "content_block_start", index: 0,
+    content_block: tool
+      ? { type: "tool_use", id: "monitor-call", name: "bash", input: {} }
+      : { type: "text", text: "" } }),
+  streamEvent("content_block_delta", { type: "content_block_delta", index: 0,
+    delta: tool
+      ? { type: "input_json_delta", partial_json: JSON.stringify({ command: `node -e "console.log('monitor-tool-ok')"` }) }
+      : { type: "text_delta", text: "Monitor evidence complete." } }),
+  streamEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+  streamEvent("message_delta", { type: "message_delta",
+    delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null },
+    usage: { output_tokens: tool ? 20 : 5 } }),
+  streamEvent("message_stop", { type: "message_stop" }),
+].join("");
+const monitorProvider = createServer(async (request, reply) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  const messages = (JSON.parse(body) as { messages: { content: unknown }[] }).messages;
+  const last = messages.at(-1)?.content;
+  const toolResult = Array.isArray(last) &&
+    last.some((part: { type?: string }) => part.type === "tool_result");
+  if (toolResult) await new Promise((resolve) => setTimeout(resolve, 8_000));
+  if (reply.destroyed) return;
+  reply.writeHead(200, { "Content-Type": "text/event-stream" });
+  reply.end(
+    toolResult
+      ? monitorUsageResponse({ input_tokens: 50, cache_read_input_tokens: 30 }, false)
+      : monitorUsageResponse(
+          {
+            input_tokens: 100,
+            cache_read_input_tokens: 200,
+            cache_creation_input_tokens: 10,
+          },
+          true,
+        ),
+  );
+});
+monitorProvider.listen(0, "127.0.0.1");
+await once(monitorProvider, "listening");
+const monitorAddress = monitorProvider.address();
+if (!monitorAddress || typeof monitorAddress === "string")
+  throw new Error("No monitor provider address");
+const monitorModels = await ModelRuntime.create({ refreshOnCreate: false });
+monitorModels.registerProvider("e2e-monitor", {
+  baseUrl: `http://127.0.0.1:${monitorAddress.port}`,
+  apiKey: "offline",
+  api: "anthropic-messages",
+  models: [{
+    id: "fixture", name: "Monitor fixture", reasoning: false, input: ["text"],
+    contextWindow: 32000, maxTokens: 1000,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  }],
+});
+const monitorFactory = new AgentFactory(config, store, createAgentSession, {
+  models: monitorModels,
+  provider: "e2e-monitor",
+  model: "fixture",
+});
 runtime = new Runtime(config, store, fixture.factory);
 const app = await buildServer(config, store, {
   logger: false,
@@ -156,6 +226,8 @@ const app = await buildServer(config, store, {
   onClose: async () => {
     modelServer.closeAllConnections();
     await new Promise<void>((resolve) => modelServer.close(() => resolve()));
+    monitorProvider.closeAllConnections();
+    await new Promise<void>((resolve) => monitorProvider.close(() => resolve()));
     await runtime.close();
     store.close();
   },
@@ -218,6 +290,274 @@ app.post("/__test/evolution/cleanup", async () => {
   }
   evolutionTasks.clear(); evolutionContexts.clear();
   return { removed: true };
+});
+// Test-only monitor fixtures. Usage values are seeded facts, never model calls.
+const monitorTasks = new Set<string>();
+async function monitorWorkspace() {
+  const workspace = await tempDir();
+  await exec("git", ["init", "--initial-branch=main", workspace]);
+  await writeFile(join(workspace, "README.md"), "# monitor base\n");
+  await exec("git", ["add", "."], { cwd: workspace });
+  await exec(
+    "git",
+    [
+      "-c",
+      "user.name=PiDone Test",
+      "-c",
+      "user.email=test@localhost",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "monitor base",
+    ],
+    { cwd: workspace },
+  );
+  const base = (await exec("git", ["rev-parse", "HEAD"], { cwd: workspace })).stdout.trim();
+  await writeFile(join(workspace, "src file.ts"), "export const value = 1;\n");
+  await writeFile(join(workspace, "untracked file.ts"), "export const next = 2;\n");
+  return { workspace, base };
+}
+const cleanupMonitor = () => {
+  for (const id of monitorTasks) {
+    store.raw.prepare("DELETE FROM execution_monitor_snapshots WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM checks WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM executions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM messages WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM events WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  }
+  monitorTasks.clear();
+};
+app.post("/__test/monitor/cleanup", async () => {
+  cleanupMonitor();
+  return { removed: true };
+});
+app.post<{ Body: { state?: "full" | "zero" | "partial" | "incomplete" | "empty" | "waiting" | "not_started" } }>(
+  "/__test/monitor/setup",
+  async (request) => {
+    cleanupMonitor();
+    const state = request.body.state ?? "full";
+    const workspace = await monitorWorkspace();
+    const task = store.insertTask(
+      taskFixture(store, {
+        title: `运行监视 ${state} ${Date.now()}`,
+        status:
+          state === "not_started"
+            ? "queued"
+            : state === "empty"
+              ? "completed"
+              : "running",
+        worktree: workspace.workspace,
+        baseSha: workspace.base,
+        commitSha: workspace.base,
+        result:
+          state === "empty"
+            ? {
+                summary: "受控历史交付",
+                url: `http://127.0.0.1:${port}/api/health`,
+                commitSha: workspace.base,
+                mergeSha: workspace.base,
+                checks: [],
+                deliveredAt: now(),
+                previewStatus: "running",
+              }
+            : null,
+      }),
+    );
+    monitorTasks.add(task.id);
+    const session = store.createSession(task.title, task.id);
+    const addExecution = (
+      name: string,
+      role: Execution["role"],
+      status: Execution["status"],
+      patch: Partial<Execution> = {},
+    ) => {
+      const execution: Execution = {
+        id: `${task.id}-${role}-${monitorTasks.size}-${Math.random().toString(16).slice(2, 8)}`,
+        taskId: task.id,
+        sessionId: session.id,
+        role,
+        name,
+        model: patch.model ?? "fixture/monitor",
+        thinkingLevel: patch.thinkingLevel ?? "high",
+        status,
+        assignment: patch.assignment ?? "Controlled monitor fixture",
+        result: patch.result ?? null,
+        createdAt: patch.createdAt ?? new Date(Date.now() - 600_000).toISOString(),
+        updatedAt: patch.updatedAt ?? now(),
+        ...patch,
+      } as Execution;
+      store.putExecution(execution);
+      return execution;
+    };
+    const snapshot = (
+      execution: Execution,
+      values: {
+        input: number;
+        output: number;
+        cacheRead: number;
+        cacheWrite?: number;
+        reasoning?: number | null;
+        contextTokens?: number | null;
+        compactions?: number;
+        incomplete?: boolean;
+      },
+    ) =>
+      store.saveMonitorSnapshot({
+        executionId: execution.id,
+        taskId: task.id,
+        sessionId: "S-monitor-sdk",
+        baselineEntryId: null,
+        latestEntryId: "entry-monitor",
+        startedAt: execution.createdAt,
+        sampledAt: now(),
+        finishedAt: execution.updatedAt,
+        input: values.input,
+        output: values.output,
+        cacheRead: values.cacheRead,
+        cacheWrite: values.cacheWrite ?? 0,
+        reasoning:
+          values.reasoning === undefined ? 0 : values.reasoning,
+        sources: 1,
+        compactions: values.compactions ?? 0,
+        contextTokens:
+          values.contextTokens === undefined ? 12000 : values.contextTokens,
+        contextWindow: 32000,
+        contextSampledAt: now(),
+        incomplete: values.incomplete ?? false,
+      });
+    let lead: Execution | undefined;
+    let worker: Execution | undefined;
+    if (state !== "not_started") {
+      lead = addExecution("TaskLead", "taskLead", state === "waiting" ? "running" : "completed");
+      store.event({
+        taskId: task.id,
+        actorId: lead.id,
+        role: "taskLead",
+        model: lead.model,
+        kind: "tool",
+        summary: "正在核对缓存与上下文",
+        data: { phase: "end", output: "run_check 完成" },
+      });
+      if (state === "incomplete")
+        snapshot(lead, {
+          input: 100,
+          output: 50,
+          cacheRead: 0,
+          incomplete: true,
+        });
+      else if (state === "zero")
+        snapshot(lead, {
+          input: 100,
+          output: 50,
+          cacheRead: 0,
+          reasoning: 0,
+        });
+      else if (state !== "waiting" && state !== "empty")
+        snapshot(lead, {
+          input: 100_000,
+          output: 50_000,
+          cacheRead: 300_000,
+          cacheWrite: 10_000,
+          reasoning: 5_000,
+          compactions: 1,
+        });
+      if (state === "full" || state === "partial" || state === "empty") {
+        worker = addExecution(
+          "Fixture Coder",
+          "worker",
+          state === "partial" ? "running" : "completed",
+          { model: "fixture/coder" },
+        );
+        if (state === "full")
+          snapshot(worker, {
+            input: 50_000,
+            output: 30_000,
+            cacheRead: 200_000,
+            contextTokens: 8000,
+          });
+      }
+    }
+    if (state === "full") {
+      store.check({
+        id: `${task.id}-check-current`,
+        taskId: task.id,
+        name: "typecheck",
+        kind: "test",
+        command: "pnpm typecheck",
+        codeSha: workspace.base,
+        goalRevision: 1,
+        exitCode: 0,
+        output: "passed",
+        createdAt: now(),
+      });
+      store.check({
+        id: `${task.id}-check-old`,
+        taskId: task.id,
+        name: "旧测试",
+        kind: "test",
+        command: "pnpm test",
+        codeSha: "f".repeat(40),
+        goalRevision: 1,
+        exitCode: 0,
+        output: "passed",
+        createdAt: now(),
+      });
+    }
+    return { task, session, workspace: workspace.workspace, lead, worker };
+  },
+);
+app.post<{
+  Params: { id: string };
+  Body: {
+    executionId: string;
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite?: number;
+  };
+}>("/__test/monitor/:id/usage", async (request) => {
+  const task = store.task(request.params.id);
+  const previous = store.monitorSnapshot(request.body.executionId);
+  if (!previous || previous.taskId !== task.id)
+    throw new Error("Monitor snapshot is missing");
+  store.saveMonitorSnapshot({
+    ...previous,
+    sampledAt: now(),
+    input: request.body.input,
+    output: request.body.output,
+    cacheRead: request.body.cacheRead,
+    cacheWrite: request.body.cacheWrite ?? 0,
+  });
+  return { accepted: true };
+});
+app.post("/__test/monitor/execute", async () => {
+  cleanupMonitor();
+  const task = store.insertTask(
+    taskFixture(store, {
+      title: `实时采集 ${Date.now()}`,
+      status: "running",
+      phase: "真实 SDK 采集",
+    }),
+  );
+  monitorTasks.add(task.id);
+  const session = store.createSession(task.title, task.id);
+  const actor = await monitorFactory.createActor({
+    role: "taskLead",
+    taskId: task.id,
+    sessionId: session.id,
+    name: "TaskLead",
+    cwd: config.project,
+    tools: [],
+    persistConversation: true,
+  });
+  void actor
+    .run("monitor evidence chain")
+    .catch(() => {})
+    .finally(() => actor.dispose());
+  return { task, executionId: actor.record.id };
 });
 // Test-only event controls. Never registered by the application server.
 app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {

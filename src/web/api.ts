@@ -12,6 +12,7 @@ import type {
   MainSettings,
   Snapshot,
   TaskEvent,
+  TaskMonitorView,
   TaskView,
   TextDelta,
   EvolutionView,
@@ -89,6 +90,49 @@ export const useTask = (id: string | null) =>
     structuralSharing: (previous, incoming) =>
       mergeTaskView(previous as TaskView | undefined, incoming as TaskView),
   });
+// Enabled only while the monitor dialog is open; closing cancels the request.
+export const useTaskMonitor = (id: string | null, enabled: boolean) =>
+  useQuery({
+    queryKey: ["task-monitor", id],
+    queryFn: ({ signal }) =>
+      api<TaskMonitorView>(`/api/tasks/${id}/monitor`, undefined, { signal }),
+    enabled: !!id && enabled,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+// Numeric notifications only refresh the matching monitor query. Public
+// activity boundaries, checks and delivery also refresh detail evidence.
+export function monitorRefreshEvent(event: TaskEvent) {
+  if (!event.taskId || event.data.monitorChanged) return false;
+  if (event.kind === "test" || event.kind === "delivery") return true;
+  if (event.kind === "agent" && event.data.execution) return true;
+  return (
+    !event.data.hideFromLog &&
+    (event.data.phase === "start" || event.data.phase === "end")
+  );
+}
+// Hidden numeric notifications touch only the matching monitor query. Returning
+// `monitor-only` keeps them out of the task log, chat, alerts and evolution.
+export function applyMonitorEvent(
+  query: QueryClient,
+  event: TaskEvent,
+): "monitor-only" | "monitor" | "none" {
+  if (event.data.monitorChanged) {
+    if (event.taskId)
+      void query.invalidateQueries({
+        queryKey: ["task-monitor", event.taskId],
+      });
+    return "monitor-only";
+  }
+  if (monitorRefreshEvent(event)) {
+    void query.invalidateQueries({
+      queryKey: ["task-monitor", event.taskId],
+    });
+    return "monitor";
+  }
+  return "none";
+}
 
 // Merge server query responses with newer SSE facts, including responses that
 // were already in flight when those facts arrived. This is one Query cache.
@@ -174,6 +218,7 @@ export function useEvents(after: number | undefined) {
     const events = new EventSource(`/api/events?after=${after}`);
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
+      if (applyMonitorEvent(query, event) === "monitor-only") return;
       applyTaskEvent(query, event);
       refreshEvolution(query, event);
       if (event.data.mainSettings)

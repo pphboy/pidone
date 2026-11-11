@@ -13,6 +13,7 @@ import {
   planContent,
 } from "./engineering.js";
 import { Previews } from "./preview.js";
+import { buildMonitorView, deliveryEvidence } from "./monitor.js";
 import { AppError, errorText, newId, now, redactText, Store } from "./store.js";
 import {
   loadSettings,
@@ -174,6 +175,17 @@ export class Runtime {
       events: this.store.eventList(taskId),
       checks: this.store.checks(taskId),
     };
+  }
+  // Read-only projection: no model request, task/session mutation or git write.
+  async monitor(taskId: string) {
+    const task = this.store.task(taskId);
+    const delivery = await deliveryEvidence(
+      this.store,
+      this.runner,
+      this.config,
+      task,
+    );
+    return buildMonitorView(this.store, task, delivery);
   }
   readScope(taskId: string) {
     const task = this.store.task(taskId);

@@ -200,6 +200,82 @@ export interface Snapshot {
   busySessionIds: string[];
   lastSeq: number;
 }
+// Per-execution token facts reported by the model. `input` excludes cache,
+// `reasoning` is an optional subset of `output`, and `cost` is never exposed.
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  inputTotal: number;
+  total: number;
+  /** Cache read divided by all input, as a percentage; null when input is zero. */
+  hitRate: number | null;
+  reasoning: number | null;
+}
+export interface MonitorContextUsage {
+  /** Estimated occupied context, or null when a successful compaction invalidated it. */
+  tokens: number | null;
+  window: number;
+  percent: number | null;
+  sampledAt: string;
+}
+export type MonitorUsageState =
+  | "not_started"
+  | "waiting"
+  | "unrecorded"
+  | "recorded"
+  | "partial";
+export interface MonitorExecution {
+  id: string;
+  taskId: string | null;
+  sessionId: string;
+  role: Role;
+  name: string;
+  model: string;
+  thinkingLevel: ThinkingLevel | null;
+  status: Execution["status"];
+  usageStatus: "waiting" | "unrecorded" | "recorded";
+  usage: TokenUsage | null;
+  context: MonitorContextUsage | null;
+  compactions: number | null;
+  currentStep: string | null;
+  /** Execution lifetime in milliseconds; frozen at the last real call end. */
+  elapsedMs: number;
+  finishedAt: string | null;
+  incomplete: boolean;
+}
+export interface MonitorCoverage {
+  recorded: number;
+  total: number;
+  complete: boolean;
+}
+export interface MonitorDeliveryFile {
+  path: string;
+  /** `workspace` or `integration:<sha>`; never a raw SDK value. */
+  source: string;
+}
+export interface MonitorDelivery {
+  files: MonitorDeliveryFile[];
+  filesComplete: boolean;
+  filesNote: string | null;
+  checks: Check[];
+  currentSha: string | null;
+  goalRevision: number;
+  result: Delivery | null;
+  status: TaskStatus;
+}
+export interface TaskMonitorView {
+  taskId: string;
+  title: string;
+  status: TaskStatus;
+  sampledAt: string;
+  state: MonitorUsageState;
+  usage: TokenUsage | null;
+  coverage: MonitorCoverage;
+  executions: MonitorExecution[];
+  delivery: MonitorDelivery;
+}
 // Version identities stay internal to layout; UI labels use task/outcome language.
 export interface EvolutionUpdate {
   id: string;
