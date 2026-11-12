@@ -89,6 +89,7 @@
 .notification-recovery p { color:#8a6737; font-size:11px; line-height:1.8; }
 .notification-recovery .btn { flex-shrink:0; font-size:11px; min-height:30px; padding:6px 10px; }
 .notification-scope { margin-top:auto; padding-top:20px; font-size:11px; color:#6b7884; line-height:1.8; }
+.notification-storage { margin-top:14px; padding:9px 11px; border-left:2px solid #c8a06a; background:#fbf5ea; color:#7c5b2c; font-size:11px; line-height:1.8; }
 @media (max-width:700px) {
   .settings-body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   .settings-nav { flex-direction:row; gap:12px; padding:0 14px; border-right:0; border-bottom:1px solid #e7ecf0; background:#fff; }

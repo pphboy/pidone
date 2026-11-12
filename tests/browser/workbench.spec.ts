@@ -6,6 +6,7 @@ type AlertFixtureOptions = {
   soundFails: boolean;
   deferPermission?: boolean;
   unsupported?: boolean;
+  audioState?: "running" | "suspended";
 };
 
 async function installAlertFixture(
@@ -23,8 +24,11 @@ async function installAlertFixture(
       permissionRequests: 0,
       notifications: [] as Note[],
       beeps: 0,
+      resumes: 0,
+      contexts: 0,
       allowPermission: () => {},
       allowSound: () => { settings.soundFails = false; },
+      setPermission: (value: NotificationPermission) => { FakeNotification.permission = value; },
     };
     class FakeNotification {
       static permission: NotificationPermission = settings.permission;
@@ -47,14 +51,20 @@ async function installAlertFixture(
       close() {}
     }
     class FakeAudioContext {
+      state: AudioContextState = settings.audioState ?? "suspended";
       currentTime = 0;
       destination = {};
+      constructor() {
+        fixture.contexts++;
+      }
       resume() {
-        return settings.soundFails
-          ? Promise.reject(new Error("Sound blocked"))
-          : Promise.resolve();
+        fixture.resumes++;
+        if (settings.soundFails) return Promise.reject(new Error("Sound blocked"));
+        this.state = "running";
+        return Promise.resolve();
       }
       close() {
+        this.state = "closed";
         return Promise.resolve();
       }
       createOscillator() {
@@ -99,6 +109,8 @@ async function readFixture(page: Page) {
         __alertFixture: {
           permissionRequests: number;
           beeps: number;
+          resumes: number;
+          contexts: number;
           notifications: Note[];
         };
       }
@@ -106,6 +118,8 @@ async function readFixture(page: Page) {
     return {
       permissionRequests: fixture.permissionRequests,
       beeps: fixture.beeps,
+      resumes: fixture.resumes,
+      contexts: fixture.contexts,
       notifications: fixture.notifications.map((note) => ({
         title: note.title,
         body: note.options?.body,
@@ -121,6 +135,18 @@ async function openReminders(page: Page) {
   }
   await page.getByRole("tab", { name: "通知", exact: true }).click();
 }
+
+const alertsSwitch = (page: Page) =>
+  page.getByRole("switch", { name: "任务提醒", exact: true });
+
+async function storePreference(page: Page, raw: string | null) {
+  await page.evaluate((value) => {
+    if (value === null) localStorage.removeItem("pidone-alerts");
+    else localStorage.setItem("pidone-alerts", value);
+  }, raw);
+}
+
+const enabledRecord = '{"state":{"enabled":true},"version":0}';
 
 test("alerts once for typed Main messages and returns to the source conversation", async ({
   page,
@@ -154,6 +180,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBe(enabledRecord);
   await expect(page.locator(".notification-channel-state.is-ready").last()).toBeVisible();
   expect((await readFixture(page)).beeps).toBe(1);
   await page.keyboard.press("Escape");
@@ -225,6 +252,8 @@ test("alerts once for typed Main messages and returns to the source conversation
   await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
+    .toBe('{"state":{"enabled":false},"version":0}');
   const quiet = await readFixture(page);
   await request.post(`/__test/messages/${a.id}`, {
     data: { type: "attention", content: "关闭后的提醒" },
@@ -398,24 +427,30 @@ test("notification recovery works despite a model read failure and fits desktop 
   expect((await readFixture(page)).beeps).toBe(1);
   expect((await readFixture(page)).permissionRequests).toBe(0);
   await page.reload(); await openReminders(page);
-  await expect(page.locator(".notification-summary")).toHaveText("关闭");
-  await expect(page.locator(".notification-channel-state")).toHaveCount(0);
+  await expect(page.locator(".notification-summary")).toHaveText("暂不可用");
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".notification-channel-state")).toHaveText(["未授权", "待启用"]);
   expect((await readFixture(page)).beeps).toBe(0);
+  expect((await readFixture(page)).permissionRequests).toBe(0);
   expect(writes).toEqual([]);
 });
 
-test("existing browser authorization does not enable reminders after refresh", async ({ page }) => {
-  await installAlertFixture(page, { permission: "granted", soundFails: false });
+test("existing browser authorization alone does not enable reminders", async ({ page }) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
   await page.goto("/"); await openReminders(page);
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   await expect(page.getByText("浏览器已允许通知，开启提醒后生效。", { exact: true })).toBeVisible();
   expect((await readFixture(page)).permissionRequests).toBe(0);
   expect((await readFixture(page)).beeps).toBe(0);
-  await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
+  await alertsSwitch(page).click();
   await expect(page.locator(".notification-summary")).toHaveText("已开启");
   await page.reload(); await openReminders(page);
-  await expect(page.locator(".notification-summary")).toHaveText("关闭");
-  expect((await readFixture(page)).beeps).toBe(0);
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  const restored = await readFixture(page);
+  expect(restored.permissionRequests).toBe(0);
+  expect(restored.beeps).toBe(0);
+  expect(restored.resumes).toBe(0);
 });
 
 test("unsupported reminder capabilities offer no futile retry", async ({ page }) => {
@@ -427,6 +462,273 @@ test("unsupported reminder capabilities offer no futile retry", async ({ page })
   await expect(page.getByRole("button", { name: "重新尝试", exact: true })).toHaveCount(0);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
+});
+
+test("reminder preference stays in this browser and origin", async ({ page, browser }) => {
+  const fixture = { permission: "granted" as const, soundFails: false, audioState: "running" as const };
+  await installAlertFixture(page, fixture);
+  await page.goto("/"); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  await alertsSwitch(page).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBe(enabledRecord);
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+
+  await page.reload(); await openReminders(page);
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  const restored = await readFixture(page);
+  expect(restored.permissionRequests).toBe(0);
+  expect(restored.beeps).toBe(0);
+  expect(restored.resumes).toBe(0);
+
+  const sameOrigin = await page.context().newPage();
+  await installAlertFixture(sameOrigin, fixture);
+  await sameOrigin.goto("/"); await openReminders(sameOrigin);
+  await expect(sameOrigin.locator(".notification-summary")).toHaveText("已开启");
+  expect((await readFixture(sameOrigin)).beeps).toBe(0);
+
+  const otherContext = await browser.newContext();
+  try {
+    const other = await otherContext.newPage();
+    await installAlertFixture(other, fixture);
+    await other.goto("/"); await openReminders(other);
+    await expect(other.locator(".notification-summary")).toHaveText("关闭");
+  } finally {
+    await otherContext.close();
+  }
+
+  const port = new URL(page.url()).port;
+  const otherOrigin = await page.context().newPage();
+  await installAlertFixture(otherOrigin, fixture);
+  await otherOrigin.goto(`http://localhost:${port}/`);
+  await openReminders(otherOrigin);
+  await expect(otherOrigin.locator(".notification-summary")).toHaveText("关闭");
+  expect(await otherOrigin.evaluate(() => localStorage.getItem("pidone-alerts"))).toBeNull();
+
+  await openReminders(page);
+  await alertsSwitch(page).click();
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
+    .toBe('{"state":{"enabled":false},"version":0}');
+  await page.reload(); await openReminders(page);
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "false");
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+
+  const disabledPage = await page.context().newPage();
+  await installAlertFixture(disabledPage, fixture);
+  await disabledPage.goto("/"); await openReminders(disabledPage);
+  await expect(disabledPage.locator(".notification-summary")).toHaveText("关闭");
+  await expect(alertsSwitch(disabledPage)).toHaveAttribute("aria-checked", "false");
+});
+
+test("a restored reminder alerts only for new Main messages", async ({ page, request }) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
+  await page.goto("/");
+  await storePreference(page, enabledRecord);
+  await page.reload(); await openReminders(page);
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  let runtime = await readFixture(page);
+  expect(runtime).toMatchObject({ permissionRequests: 0, beeps: 0, resumes: 0 });
+  await page.keyboard.press("Escape");
+
+  const session = ((await (
+    await request.get("/api/snapshot")
+  ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
+  const attention = (await (
+    await request.post(`/__test/messages/${session.id}`, {
+      data: { type: "attention", content: "恢复后的新提醒" },
+    })
+  ).json()) as Message;
+  await expect.poll(async () => (await readFixture(page)).notifications.length).toBe(1);
+  runtime = await readFixture(page);
+  expect(runtime.beeps).toBe(1);
+  await request.post("/__test/messages/replay", { data: { messageId: attention.id } });
+  await page.waitForTimeout(350);
+  expect((await readFixture(page)).notifications).toHaveLength(1);
+  expect((await readFixture(page)).beeps).toBe(1);
+
+  // A new load reads history without backfilling or replaying old alerts.
+  await page.reload(); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  runtime = await readFixture(page);
+  expect(runtime.notifications).toHaveLength(0);
+  expect(runtime.beeps).toBe(0);
+  expect(runtime.permissionRequests).toBe(0);
+  expect(runtime.resumes).toBe(0);
+  await page.keyboard.press("Escape");
+  await request.post(`/__test/messages/${session.id}`, {
+    data: { type: "completion", content: "恢复后的完成提醒" },
+  });
+  await expect.poll(async () => (await readFixture(page)).notifications.length).toBe(1);
+  expect((await readFixture(page)).beeps).toBe(1);
+
+  // Changed permission is shown as-is; only the user's retry requests again.
+  await page.addInitScript(() => {
+    (window as unknown as { __alertFixture?: { setPermission(value: NotificationPermission): void } })
+      .__alertFixture?.setPermission("default");
+  });
+  await page.reload(); await openReminders(page);
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".notification-summary")).toHaveText("仅提示音");
+  await expect(page.getByText("可重新尝试申请通知权限。", { exact: true })).toBeVisible();
+  expect((await readFixture(page)).permissionRequests).toBe(0);
+  await page.getByRole("button", { name: "重新尝试", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  expect((await readFixture(page)).permissionRequests).toBe(1);
+});
+
+test("restoring a saved reminder leaves gesture-bound sound pending", async ({ page, request }, info) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "suspended" });
+  await page.goto("/");
+  await storePreference(page, enabledRecord);
+  await page.reload(); await openReminders(page);
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".notification-summary")).toHaveText("仅系统通知");
+  await expect(page.locator(".notification-channel-state")).toHaveText(["可用", "待启用"]);
+  await expect(page.getByText("浏览器需要你的操作才能启用声音，可点击“重新尝试”。", { exact: true })).toBeVisible();
+  await expect(page.locator(".notification-pending")).toHaveCount(0);
+  await expect(page.locator(".notification-summary")).not.toHaveText("正在开启…");
+  let runtime = await readFixture(page);
+  expect(runtime.permissionRequests).toBe(0);
+  expect(runtime.resumes).toBe(0);
+  expect(runtime.beeps).toBe(0);
+  expect(runtime.contexts).toBe(1);
+
+  const session = ((await (
+    await request.get("/api/snapshot")
+  ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
+  await page.keyboard.press("Escape");
+  await request.post(`/__test/messages/${session.id}`, {
+    data: { type: "attention", content: "仅系统通知恢复" },
+  });
+  await expect.poll(async () => (await readFixture(page)).notifications.length).toBe(1);
+  expect((await readFixture(page)).beeps).toBe(0);
+
+  for (const width of [1280, 360]) {
+    await openReminders(page);
+    await page.setViewportSize({ width, height: 720 });
+    const retry = page.getByRole("button", { name: "重新尝试", exact: true });
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeInViewport();
+    await expect(alertsSwitch(page)).toBeInViewport();
+    await expect(page.getByText("选择保存在此浏览器和访问地址中，清除网站数据后恢复默认关闭；实际提醒仅在页面打开时生效。", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath(`restored-alerts-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole("button", { name: "重新尝试", exact: true }).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  runtime = await readFixture(page);
+  expect(runtime.permissionRequests).toBe(0);
+  expect(runtime.resumes).toBe(1);
+  expect(runtime.beeps).toBe(1);
+  expect(runtime.contexts).toBe(2);
+
+  await page.reload(); await openReminders(page);
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator(".notification-summary")).toHaveText("仅系统通知");
+  runtime = await readFixture(page);
+  expect(runtime.resumes).toBe(0);
+  expect(runtime.beeps).toBe(0);
+  expect(runtime.permissionRequests).toBe(0);
+});
+
+test("invalid or missing reminder records fall back to off", async ({ page }) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
+  await page.goto("/");
+  const invalid = [
+    "not json",
+    "{}",
+    "null",
+    '"true"',
+    '{"state":{"enabled":"yes"},"version":0}',
+    '{"state":{},"version":0}',
+    '{"state":{"enabled":true},"version":1}',
+    '{"state":{"enabled":true}}',
+  ];
+  for (const raw of invalid) {
+    await storePreference(page, raw);
+    await page.reload(); await openReminders(page);
+    await expect(page.locator(".notification-summary")).toHaveText("关闭");
+    await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "false");
+    await expect(page.locator(".notification-storage")).toHaveCount(0);
+    expect((await readFixture(page)).permissionRequests).toBe(0);
+    expect((await readFixture(page)).beeps).toBe(0);
+    await page.keyboard.press("Escape");
+  }
+  await storePreference(page, null);
+  await page.reload(); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  await expect(page.locator(".notification-storage")).toHaveCount(0);
+  await expect(page.getByText("浏览器已允许通知，开启提醒后生效。", { exact: true })).toBeVisible();
+});
+
+test("a blocked preference read keeps the page usable", async ({ page }) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
+  await page.addInitScript(() => {
+    const original = Storage.prototype.getItem;
+    (window as unknown as { __blockAlertsRead: boolean }).__blockAlertsRead = true;
+    Storage.prototype.getItem = function (key: string) {
+      if ((window as unknown as { __blockAlertsRead: boolean }).__blockAlertsRead && key === "pidone-alerts")
+        throw new DOMException("blocked", "SecurityError");
+      return original.call(this, key);
+    };
+  });
+  await page.goto("/"); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  const notice = page.getByRole("status").filter({ hasText: "无法读取保存的任务提醒选择，本次默认关闭。" });
+  await expect(notice).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { __blockAlertsRead: boolean }).__blockAlertsRead = false;
+  });
+  await alertsSwitch(page).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBe(enabledRecord);
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:chat");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByText("已收到。可以继续补充需求和参考材料。")).toBeVisible();
+});
+
+test("a failed reminder save stays on the current page", async ({ page }, info) => {
+  await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === "pidone-alerts") throw new DOMException("blocked", "SecurityError");
+      return original.call(this, key, value);
+    };
+  });
+  const writes: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST") writes.push(r.url()); });
+  await page.goto("/"); await openReminders(page);
+  await alertsSwitch(page).click();
+  await expect(page.locator(".notification-summary")).toHaveText("已开启");
+  const notice = page.getByRole("status").filter({ hasText: "此次选择未保存，刷新后可能恢复此前选择。" });
+  await expect(notice).toBeVisible();
+  expect(writes).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBeNull();
+  await expect(page.getByText("选择保存在此浏览器和访问地址中，清除网站数据后恢复默认关闭；实际提醒仅在页面打开时生效。", { exact: true })).toBeVisible();
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 720 });
+    await notice.scrollIntoViewIfNeeded();
+    await expect(notice).toBeInViewport();
+    await expect(alertsSwitch(page)).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath(`alert-storage-error-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:chat");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByText("已收到。可以继续补充需求和参考材料。")).toBeVisible();
+  await page.reload(); await openReminders(page);
+  await expect(page.locator(".notification-summary")).toHaveText("关闭");
+  await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "false");
 });
 
 test("workbench routes real commands, stops the right unit and shows origin-scoped delivery", async ({

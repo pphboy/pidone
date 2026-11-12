@@ -15,6 +15,7 @@ export function NotificationSettings() {
     : { value: "未授权", detail: "可重新尝试申请通知权限。", tone: "problem" };
   const sound = soundReady ? { value: "可用", detail: "", tone: "ready" }
     : alerts.sound === "unsupported" ? { value: "不支持", detail: "当前浏览器不支持提示音。", tone: "muted" }
+    : alerts.sound === "unknown" ? { value: "待启用", detail: "浏览器需要你的操作才能启用声音，可点击“重新尝试”。", tone: "problem" }
     : { value: "暂不可用", detail: "可重新尝试启用声音。", tone: "problem" };
   const notificationPreview = notificationReady ? "浏览器已允许通知，开启提醒后生效。"
     : alerts.notification === "denied" ? "浏览器已阻止通知，开启后会尝试使用提示音。"
@@ -47,6 +48,11 @@ export function NotificationSettings() {
       <Button variant="outline" size="small" type="button" disabled={alerts.preparing} onClick={() => void enableAlerts()}
         title="重新尝试当前浏览器授权，并试听提示音">{alerts.preparing ? "正在尝试…" : "重新尝试"}</Button>
     </div>}
-    <p className="notification-scope">仅对当前页面生效，刷新后需要重新开启。</p>
+    {alerts.storageError && <p className="notification-storage" role="status">
+      {alerts.storageError === "read"
+        ? "无法读取保存的任务提醒选择，本次默认关闭。"
+        : "此次选择未保存，刷新后可能恢复此前选择。"}
+    </p>}
+    <p className="notification-scope">选择保存在此浏览器和访问地址中，清除网站数据后恢复默认关闭；实际提醒仅在页面打开时生效。</p>
   </div>;
 }

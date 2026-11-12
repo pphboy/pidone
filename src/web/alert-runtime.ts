@@ -14,25 +14,69 @@ export type NotificationStatus =
   | "denied"
   | "unavailable";
 export type SoundStatus = "unknown" | "ready" | "unsupported" | "unavailable";
+type StorageStatus = "read" | "write" | null;
 
 interface AlertState {
   enabled: boolean;
   preparing: boolean;
   notification: NotificationStatus;
   sound: SoundStatus;
+  storageError: StorageStatus;
+}
+
+// Only the user's on/off choice is stored; permissions, capabilities, audio
+// objects, messages and credentials are deliberately kept out of this record.
+const ALERTS_KEY = "pidone-alerts";
+const ALERTS_VERSION = 0;
+
+interface StoredAlerts {
+  state: { enabled: boolean };
+  version: number;
+}
+
+function parseStoredAlerts(raw: string | null): boolean | null {
+  if (raw === null) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return null;
+    const record = value as { state?: unknown; version?: unknown };
+    if (record.version !== ALERTS_VERSION) return null;
+    if (typeof record.state !== "object" || record.state === null)
+      return null;
+    const enabled = (record.state as { enabled?: unknown }).enabled;
+    return typeof enabled === "boolean" ? enabled : null;
+  } catch {
+    return null;
+  }
+}
+
+function readAlertPreference(): { enabled: boolean; failed: boolean } {
+  if (typeof window === "undefined") return { enabled: false, failed: false };
+  try {
+    return {
+      enabled: parseStoredAlerts(window.localStorage.getItem(ALERTS_KEY)) ?? false,
+      failed: false,
+    };
+  } catch {
+    return { enabled: false, failed: true };
+  }
+}
+
+function writeAlertPreference(enabled: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const record: StoredAlerts = { state: { enabled }, version: ALERTS_VERSION };
+    window.localStorage.setItem(ALERTS_KEY, JSON.stringify(record));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function initialNotification(): NotificationStatus {
   if (typeof Notification === "undefined") return "unsupported";
   return Notification.permission;
 }
-
-export const useAlertState = create<AlertState>(() => ({
-  enabled: false,
-  preparing: false,
-  notification: initialNotification(),
-  sound: "unknown",
-}));
 
 let audio: AudioContext | null = null;
 const liveNotifications = new Set<Notification>();
@@ -58,6 +102,35 @@ function playTone(context: AudioContext) {
   oscillator.start(start);
   oscillator.stop(start + 0.32);
 }
+
+// Restore inspects a fresh context without playing anything. A context that is
+// already running can deliver later alerts; one that needs user activation is
+// closed and reported as pending instead of waiting on a suspended resume().
+function inspectAudio(): SoundStatus {
+  if (typeof window === "undefined" || typeof AudioContext === "undefined")
+    return "unsupported";
+  try {
+    const context = new AudioContext();
+    if (context.state === "running") {
+      audio = context;
+      return "ready";
+    }
+    void context.close().catch(() => {});
+    return "unknown";
+  } catch {
+    return "unavailable";
+  }
+}
+
+const restored = readAlertPreference();
+
+export const useAlertState = create<AlertState>(() => ({
+  enabled: restored.enabled,
+  preparing: false,
+  notification: initialNotification(),
+  sound: restored.enabled ? inspectAudio() : "unknown",
+  storageError: restored.failed ? "read" : null,
+}));
 
 function requestNotifications(): Promise<NotificationStatus> {
   if (typeof Notification === "undefined")
@@ -124,6 +197,9 @@ function deliverAlert(message: Message, sessionName: string) {
 export const messageAlerts = new MessageAlerts(({ message, sessionName }) =>
   deliverAlert(message, sessionName),
 );
+// Apply the restored choice to the runtime before SSE subscription starts so
+// the UI and actual delivery agree from the first event.
+messageAlerts.setEnabled(restored.enabled);
 
 export function setAlertCursor(seq: number) {
   messageAlerts.setInitialCursor(seq);
@@ -138,8 +214,17 @@ export function handleAlertEvent(event: TaskEvent, sessions: ChatSession[]) {
 
 export async function enableAlerts() {
   if (useAlertState.getState().preparing) return;
+  const wasEnabled = useAlertState.getState().enabled;
   messageAlerts.setEnabled(true);
-  useAlertState.setState({ enabled: true, preparing: true });
+  useAlertState.setState({
+    enabled: true,
+    preparing: true,
+    // Retrying capabilities does not repeat an unchanged choice; only an
+    // actual successful write clears a previous storage warning.
+    ...(wasEnabled
+      ? {}
+      : { storageError: writeAlertPreference(true) ? null : "write" }),
+  });
   // Start both capabilities inside the same user gesture before awaiting.
   const notification = requestNotifications();
   const sound = await prepareAudio();
@@ -147,8 +232,15 @@ export async function enableAlerts() {
 }
 
 export function disableAlerts() {
+  const wasEnabled = useAlertState.getState().enabled;
   messageAlerts.setEnabled(false);
-  useAlertState.setState({ enabled: false, sound: "unknown" });
+  useAlertState.setState({
+    enabled: false,
+    sound: "unknown",
+    ...(wasEnabled
+      ? { storageError: writeAlertPreference(false) ? null : "write" }
+      : {}),
+  });
   closeAudio();
 }
 
