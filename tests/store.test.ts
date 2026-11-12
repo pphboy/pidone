@@ -122,6 +122,121 @@ describe("execution monitor snapshots", () => {
   });
 });
 
+describe("questions and answers", () => {
+  it("publishes after commit, replaces pending questions and accepts exactly one answer", () => {
+    const store = new Store(":memory:"),
+      session = store.createSession("Question session"),
+      committed: { kind: string; pending: string | null; inTransaction: boolean }[] = [];
+    store.onEvent((event) => {
+      if (event.kind !== "message") return;
+      committed.push({
+        kind: (event.data.message as { question?: unknown; replyToQuestionId?: string })
+          .question
+          ? "question"
+          : "answer",
+        pending: store.session(session.id).pendingQuestionId,
+        inTransaction: store.raw.inTransaction,
+      });
+    });
+    const first = store.askQuestion(
+      session.id,
+      "这轮先做什么？",
+      {
+        kind: "single",
+        options: [
+          { id: "ask", label: "先打通提问" },
+          { id: "style", label: "先统一样式" },
+        ],
+      },
+      { type: "attention", taskId: null },
+      { role: "main" },
+    );
+    expect(store.session(session.id).pendingQuestionId).toBe(first.id);
+    expect(store.messages(session.id)[0]).toMatchObject({
+      id: first.id,
+      role: "assistant",
+      type: "attention",
+      question: { kind: "single" },
+      replyToQuestionId: null,
+    });
+    const second = store.askQuestion(
+      session.id,
+      "改成哪个范围？",
+      { kind: "text" },
+      { type: "attention", taskId: null },
+    );
+    expect(store.session(session.id).pendingQuestionId).toBe(second.id);
+    expect(() => store.answerQuestion(session.id, first.id, "旧问题")).toThrow(
+      "失效",
+    );
+    const answer = store.answerQuestion(session.id, second.id, "先做小范围");
+    expect(answer).toMatchObject({
+      role: "user",
+      content: "先做小范围",
+      replyToQuestionId: second.id,
+    });
+    expect(store.session(session.id).pendingQuestionId).toBeNull();
+    expect(() => store.answerQuestion(session.id, second.id, "重复")).toThrow(
+      "已经回答",
+    );
+    expect(
+      store.messages(session.id).filter((message) => message.role === "user"),
+    ).toHaveLength(1);
+    expect(committed).toEqual([
+      { kind: "question", pending: first.id, inTransaction: false },
+      { kind: "question", pending: second.id, inTransaction: false },
+      { kind: "answer", pending: null, inTransaction: false },
+    ]);
+    store.close();
+  });
+  it("upgrades old databases and keeps questions, answers, old messages, attachments and tasks readable", async () => {
+    const path = join(await tempDir(), "legacy-questions.sqlite"),
+      stamp = now(),
+      legacy = new Database(path);
+    legacy.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
+      CREATE TABLE attachments (id TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id), name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL);
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    `);
+    legacy.prepare("INSERT INTO sessions VALUES (?, ?, 'main', NULL, NULL, NULL, ?, ?)")
+      .run("S-legacy", "Legacy", stamp, stamp);
+    legacy.prepare("INSERT INTO messages VALUES (?, ?, 'assistant', 'normal', 'Old reply', NULL, NULL, NULL, ?)")
+      .run("msg-old", "S-legacy", stamp);
+    legacy.prepare("INSERT INTO attachments VALUES ('A-old', 'msg-old', 'old.txt', 'text/plain', 3)").run();
+    legacy.prepare("INSERT INTO tasks VALUES ('T-old', 'Old task', 'Old goal', '[]', 'S-legacy', NULL, 1, 'paused', '已暂停', NULL, NULL, 'old-change', NULL, NULL, NULL, NULL, NULL, '{}', NULL, ?, ?)")
+      .run(stamp, stamp);
+    legacy.close();
+
+    const store = new Store(path),
+      question = store.askQuestion(
+        "S-legacy",
+        "继续吗？",
+        { kind: "confirm", options: [{ id: "yes", label: "继续" }, { id: "no", label: "停止" }] },
+        { type: "attention", taskId: null },
+      );
+    store.answerQuestion("S-legacy", question.id, "继续");
+    expect(store.messages("S-legacy")[0]?.question).toBeNull();
+    expect(store.messages("S-legacy")[0]?.replyToQuestionId).toBeNull();
+    expect(store.sessionAttachments("S-legacy")[0]?.name).toBe("old.txt");
+    expect(store.task("T-old").title).toBe("Old task");
+    store.close();
+
+    const reopened = new Store(path),
+      history = reopened.messages("S-legacy");
+    expect(history.find((message) => message.id === question.id)?.question).toMatchObject({
+      kind: "confirm",
+    });
+    expect(reopened.answerForQuestion(question.id)?.content).toBe("继续");
+    expect(reopened.session("S-legacy").pendingQuestionId).toBeNull();
+    expect(history.find((message) => message.id === "msg-old")?.content).toBe("Old reply");
+    expect(history.find((message) => message.id === "msg-old")?.question).toBeNull();
+    expect(reopened.sessionAttachments("S-legacy")[0]?.name).toBe("old.txt");
+    expect(reopened.task("T-old")).toMatchObject({ title: "Old task", confirmedGoal: "Old goal" });
+    reopened.close();
+  });
+});
+
 describe("durable task facts", () => {
   it("persists tasks and marks missing executions interrupted after restart", async () => {
     const path = join(await tempDir(), "state.sqlite");

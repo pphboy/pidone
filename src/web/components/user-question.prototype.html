@@ -1,0 +1,410 @@
+<!doctype html>
+<!--
+  Disposable prototype. Confirmed by the user on 2026-11-12:
+  1. Confirming the inline question directly sends one user message to its Agent.
+  2. Questions and task creation share the same inline chat-card structure.
+  Production integration is a separate OpenSpec change; this file simulates it only.
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PiDone · Agent 提问交互原型</title>
+  <style>
+    :root {
+      --canvas: #f5f7f9;
+      --paper: #ffffff;
+      --ink: #293442;
+      --muted: #647284;
+      --line: #dee5ec;
+      --accent: #4d6f98;
+      --accent-soft: #eff4fa;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      font-size: 13px;
+      color: var(--ink);
+      background: var(--canvas);
+      font-synthesis: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, textarea { font: inherit; color: inherit; border: 0; background: none; }
+    button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; touch-action: manipulation; }
+    button:disabled { cursor: default; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    h1, h2, h3, p { margin: 0; }
+    svg { vertical-align: middle; flex-shrink: 0; }
+    textarea { display: block; width: 100%; resize: none; line-height: 1.75; }
+    textarea::placeholder { color: var(--muted); opacity: 1; }
+    fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+    legend { padding: 0; }
+    small { font-size: 11px; }
+    .muted { color: var(--muted); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+
+    /* Prototype controls sit outside the product, in one compact strip. */
+    .lab { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto auto; align-items: center; gap: 20px; min-height: 66px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: #edf1f5; position: relative; z-index: 10; }
+    .lab-identity { display: flex; align-items: center; gap: 9px; }
+    .lab h1 { font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .prototype-label { padding: 3px 6px; border: 1px solid #cbd5df; border-radius: 4px; font-size: 10px; color: #5c6b7c; white-space: nowrap; }
+    .segments { display: flex; align-items: center; gap: 2px; width: max-content; }
+    #roles { padding: 3px; border-radius: 6px; background: #dfe6ed; }
+    .segments button { padding: 6px 10px; min-height: 30px; border-radius: 4px; color: #5e6e80; font-size: 12px; white-space: nowrap; }
+    .segments button:hover { color: #314d6b; }
+    #roles button[aria-pressed=true] { background: #fff; color: #344e6a; box-shadow: 0 1px 2px #26394c0c; }
+    #scenarios { gap: 4px; }
+    #scenarios button[aria-selected=true] { background: #dfe8f3; color: #35577e; font-weight: 600; }
+    .lab-state { grid-column: 4; grid-row: 1; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 82px; color: #52677d; font-size: 11px; line-height: 1.4; }
+    .lab-state span:last-child { color: #738192; font-size: 10px; }
+    .reset { grid-column: 5; grid-row: 1; min-height: 32px; padding: 5px 8px; border-left: 1px solid #d3dce5; color: #5f7082; font-size: 11px; white-space: nowrap; }
+    .reset:hover { color: var(--ink); }
+
+    /* Existing workbench context stays quiet around the conversation. */
+    .header { height: 48px; padding: 0 24px; border-bottom: 1px solid #e4e9ee; background: var(--paper); display: flex; align-items: center; justify-content: space-between; }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo { width: 25px; height: 25px; border-radius: 7px; background: #343940; color: #fff; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+    .brand strong { font-size: 13px; }
+    .slash { margin: 0 3px; color: #bac4cf; font-size: 18px; }
+    .project { display: flex; align-items: center; gap: 6px; color: #6c7a8a; font-size: 12px; }
+    .local { display: flex; align-items: center; gap: 5px; color: #74857d; font-size: 10px; }
+    .local::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: #79a38f; }
+    .icon-button { padding: 6px; border-radius: 5px; color: #738294; }
+    .icon-button:hover { background: #edf2f7; color: #3e5876; }
+    .workspace { min-height: calc(100dvh - var(--top-height)); }
+    .board-toolbar { height: 59px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; }
+    .board-heading { display: flex; align-items: center; gap: 14px; }
+    .board-heading h2 { font-size: 14px; font-weight: 500; }
+    .demo-label { color: #778595; font-size: 10px; }
+    .board-tools { display: flex; align-items: center; gap: 16px; color: #748294; font-size: 11px; }
+    .search { display: flex; align-items: center; gap: 7px; width: 230px; height: 29px; padding: 0 8px; border: 1px solid #e0e6ed; border-radius: 5px; color: #7c8999; }
+    .board { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; padding: 0 24px; }
+    .column { align-self: start; min-height: 168px; padding: 12px 8px; border: 1px solid #e1e6ec; border-radius: 9px; background: #edf0f3; }
+    .column-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 4px 14px; color: #637181; font-size: 12px; }
+    .column-heading span { display: flex; align-items: center; gap: 7px; }
+    .dot { width: 8px; height: 8px; border: 1px solid #a0afbd; border-radius: 50%; }
+    .dot.green { border-color: #72a28b; background: #72a28b; }
+    .dot.blue { border-color: #7895b6; background: #7895b6; }
+    .empty { padding: 22px 5px; color: #7c8999; text-align: center; font-size: 11px; line-height: 1.8; }
+    .task { margin-top: 7px; padding: 12px; border: 1px solid #e0e5eb; border-radius: 7px; background: var(--paper); }
+    .task h3 { font-size: 13px; font-weight: 500; line-height: 1.6; }
+    .task-meta { display: flex; align-items: center; gap: 7px; margin-top: 6px; color: #798696; font-size: 10px; }
+    .badge { padding: 2px 4px; border-radius: 3px; background: #eaf3ed; color: #547b64; }
+    .badge.blue { background: #eaf0f7; color: #597695; }
+    .task-log { display: flex; gap: 6px; margin-top: 10px; color: #77879a; font-size: 11px; }
+    .task-log b { font-weight: 600; color: #60768f; }
+    .avatar-mini { width: 18px; height: 18px; border-radius: 4px; background: #eaf0f7; color: #6683a3; display: grid; place-items: center; }
+    .task-bottom { display: flex; align-items: center; justify-content: space-between; margin-top: 11px; }
+    .progress { display: flex; align-items: center; gap: 8px; color: #6f8196; font-size: 10px; }
+    .progress::before { content: ""; width: 75px; height: 3px; background: #85a99b; }
+
+    .chat { position: fixed; z-index: 5; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; flex-direction: column; width: min(660px,calc(100vw - 40px)); height: min(718px,calc(100dvh - var(--top-height) - 84px)); min-height: 320px; overflow: hidden; border: 1px solid #d3dce6; border-radius: 12px; background: var(--paper); box-shadow: 0 16px 50px #29415d14,0 2px 8px #29415d06; }
+    .chat-header { display: flex; align-items: center; justify-content: space-between; min-height: 57px; padding: 13px 18px; border-bottom: 1px solid #e9eef3; flex-shrink: 0; }
+    .chat-identity { display: flex; align-items: center; gap: 9px; }
+    .avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: #edf3fc; color: #5e82b3; border: 1px solid #dfe8f5; }
+    .avatar.lead { background: #f4f0fb; color: #8774ab; border-color: #e8e1f2; }
+    .chat-identity strong { font-size: 13px; font-weight: 600; }
+    .chat-identity > span { margin-left: 3px; color: #738194; font-size: 12px; }
+    .header-actions { display: flex; align-items: center; gap: 5px; }
+    .messages { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 24px 26px; scrollbar-width: thin; scrollbar-color: #ccd6e1 transparent; }
+    .message { margin-bottom: 24px; font-size: 13px; line-height: 1.85; }
+    .message:last-child { margin-bottom: 0; }
+    .message-by { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; color: #778697; font-size: 11px; }
+    .message-by b { color: #536b88; font-weight: 600; }
+    .message-by time { color: #8491a0; font-size: 10px; }
+    .message p { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .message.assistant > p { color: #536172; }
+    .user { margin-left: 48px; padding: 12px 16px; border-radius: 9px 9px 2px 9px; background: #f0f4f8; }
+    .user .message-by { margin-bottom: 6px; }
+    .reply-reference { margin-bottom: 8px; padding-left: 9px; border-left: 2px solid #c3d1e1; color: #64778d; font-size: 11px; line-height: 1.7; }
+    .system { margin: 18px 0; color: #637b6d; text-align: center; font-size: 11px; }
+
+    /* One response surface. Rows belong to the same question, without nested cards. */
+    .question-card { margin-top: 16px; overflow: hidden; border: 1px solid #cddae7; border-radius: 9px; background: var(--paper); }
+    .question-body { padding: 20px 20px 14px; }
+    .question-card legend, .question-title { margin-bottom: 7px; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.7; letter-spacing: .01em; }
+    .question-hint { margin-bottom: 15px; color: var(--muted); font-size: 12px; line-height: 1.75; }
+    .choices { display: flex; flex-direction: column; border-top: 1px solid #e7edf3; border-bottom: 1px solid #e7edf3; }
+    .choice { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 13px 12px; cursor: pointer; line-height: 1.65; font-size: 13px; }
+    .choice + .choice { border-top: 1px solid #e9eef3; }
+    .choice:hover { background: #f7f9fc; }
+    .choice:has(input:checked) { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+    .choice:has(input:focus-visible) { z-index: 1; outline: 2px solid var(--accent); outline-offset: -2px; }
+    .choice input { width: 16px; height: 16px; flex-shrink: 0; margin: 3px 0 0; accent-color: var(--accent); }
+    .choice input:focus-visible { outline: none; }
+    .choice-content { flex: 1; min-width: 0; }
+    .choice-title { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; font-weight: 500; }
+    .recommend { padding: 1px 5px; border-radius: 3px; background: #e6eef7; color: #4a6b90; font-size: 10px; font-weight: 400; line-height: 1.6; }
+    .choice-description { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+    .supplement { display: flex; align-items: flex-start; gap: 8px; margin-top: 14px; padding: 8px 10px; border: 1px solid transparent; border-radius: 5px; color: #73869b; }
+    .supplement > svg { margin-top: 5px; }
+    .supplement textarea { min-height: 23px; max-height: 112px; padding: 0; font-size: 12px; }
+    .supplement:focus-within { border-color: #bdccdd; background: #fbfcfe; }
+    .supplement textarea:focus-visible { outline: none; }
+    .answer-field { padding: 12px 14px; border: 1px solid #d7e1eb; border-radius: 6px; background: #fafbfd; }
+    .answer-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px #4d6f9810; }
+    .answer-field textarea { min-height: 88px; max-height: 160px; padding: 0; font-size: 13px; }
+    .answer-field textarea:focus-visible { outline: none; }
+    .question-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 62px; padding: 12px 20px; border-top: 1px solid #e5ecf3; }
+    .selection-hint { color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .primary { flex-shrink: 0; min-height: 34px; padding: 8px 15px; border: 1px solid var(--accent); border-radius: 5px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+    .primary:hover:not(:disabled) { border-color: #385a80; background: #385a80; }
+    .primary:disabled { opacity: 1; border-color: #e3e9f0; background: #e9eef4; color: #74859a; }
+    .secondary { min-height: 34px; padding: 8px 9px; border-radius: 5px; color: #63758b; font-size: 12px; white-space: nowrap; }
+    .secondary:hover { background: #f0f4f8; color: #344f70; }
+    .action-group { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .question-card.answered { border-color: #dee6e1; background: #fcfdfc; }
+    .answered .question-body { display: flex; align-items: flex-start; gap: 10px; padding: 13px 16px; }
+    .answered-icon { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; background: #eaf2ec; color: #63836d; flex-shrink: 0; }
+    .answered .question-title { margin: 0; font-size: 12px; font-weight: 500; letter-spacing: 0; }
+    .answered-summary { margin-top: 3px; color: #5f7566; font-size: 11px; line-height: 1.7; }
+    .task-summary { padding: 3px 0 15px; border-bottom: 1px solid #e7edf3; }
+    .task-summary h3 { color: #344d68; font-size: 14px; font-weight: 600; line-height: 1.7; }
+    .task-summary p { margin-top: 7px; color: #607185; font-size: 12px; line-height: 1.9; }
+    .criteria { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 4px; padding: 0; list-style: none; }
+    .criteria li { display: flex; align-items: flex-start; gap: 8px; color: #62758a; font-size: 12px; line-height: 1.8; }
+    .criteria svg { margin-top: 5px; color: #799781; }
+
+    .composer { flex-shrink: 0; margin: 0 15px 14px; padding: 11px 12px 8px; border: 1px solid #dfe6ee; border-radius: 8px; background: #fbfcfe; }
+    .composer:focus-within { border-color: #a9bfd5; background: #fff; }
+    .composer textarea { min-height: 27px; max-height: 140px; padding: 0 2px; font-size: 12px; }
+    .composer textarea:focus-visible { outline: none; }
+    .composer-tools { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+    .composer-left, .composer-right { display: flex; align-items: center; gap: 7px; }
+    .composer-identity { display: flex; align-items: center; gap: 6px; color: #64758a; font-size: 11px; }
+    .tool-static { display: flex; align-items: center; padding: 4px; color: #7b8b9e; }
+    .send { width: 28px; height: 28px; padding: 0; border-radius: 6px; background: var(--accent); color: #fff; }
+    .send:hover:not(:disabled) { background: #385a80; }
+    .send:disabled { background: #e7ecf2; color: #91a0b1; }
+    .composer-hint { margin-top: 5px; color: #798697; text-align: right; font-size: 10px; line-height: 1.4; }
+
+    .chat.docked { left: 0; bottom: 0; transform: none; width: 440px; height: calc(100dvh - var(--top-height)); min-height: 0; border-top: 0; border-left: 0; border-bottom: 0; border-radius: 0; box-shadow: none; }
+    .workspace.docked { margin-left: 440px; }
+    .chat.docked .messages { padding: 23px 18px; }
+    .chat.docked .question-body { padding: 17px 16px 12px; }
+    .chat.docked .question-footer { padding-inline: 16px; }
+    .chat.docked .user { margin-left: 24px; }
+    .workspace.docked .board { gap: 8px; padding: 0 15px; }
+    .workspace.docked .board-toolbar { padding: 0 15px; }
+    .workspace.docked .search { width: 150px; }
+    .workspace.docked .board-tools { gap: 8px; }
+    .workspace.docked .demo-label { display: none; }
+
+    @media (max-width: 1120px) {
+      .lab { gap: 12px; padding-inline: 18px; }
+      .segments button { padding-inline: 8px; font-size: 11px; }
+      .lab-identity { gap: 6px; }
+      .prototype-label { font-size: 9px; }
+      .search { display: none; }
+      .board { grid-template-columns: repeat(3,minmax(190px,1fr)); overflow: hidden; }
+      .workspace.docked { margin-left: 420px; }
+      .chat.docked { width: 420px; }
+    }
+    @media (max-width: 820px) {
+      .lab { grid-template-columns: minmax(0,1fr) auto auto; gap: 8px 12px; min-height: 0; padding: 10px 16px; }
+      .lab-identity { grid-column: 1; grid-row: 1; }
+      #roles { grid-column: 2; grid-row: 1; }
+      #scenarios { grid-column: 1 / 3; grid-row: 2; gap: 3px; }
+      .reset { grid-column: 3; grid-row: 1; min-height: 28px; }
+      .lab-state { grid-column: 3; grid-row: 2; min-width: 65px; font-size: 10px; gap: 2px; }
+      .lab-state span:last-child { font-size: 9px; }
+      .segments button { min-height: 28px; }
+      .workspace.docked .board-tools > span { display: none; }
+    }
+    @media (max-width: 640px) {
+      .lab { padding: 9px 12px; gap: 7px 8px; }
+      .lab h1 { font-size: 12px; }
+      .prototype-label { padding: 2px 4px; font-size: 9px; }
+      .segments button { padding: 5px 7px; font-size: 11px; }
+      #roles { padding: 2px; }
+      #roles button { font-size: 10px; }
+      .reset { min-height: 26px; padding-inline: 6px 0; font-size: 10px; }
+      .header { height: 44px; padding-inline: 14px; }
+      .brand { gap: 7px; }
+      .project { font-size: 11px; }
+      .project-name { max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .board-toolbar { padding-inline: 14px; }
+      .board { padding-inline: 14px; }
+      .chat, .chat.docked { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; height: calc(100dvh - var(--top-height) - 16px); min-height: 0; border: 1px solid #d3dce6; border-radius: 10px; box-shadow: 0 8px 32px #29415d0c; }
+      .workspace.docked { margin-left: 0; }
+      .chat-header { min-height: 51px; padding: 10px 13px; }
+      .chat-identity { gap: 7px; }
+      .chat-identity > span { font-size: 11px; }
+      .messages, .chat.docked .messages { padding: 17px 13px 20px; }
+      .message { font-size: 12px; }
+      .message-by { margin-bottom: 7px; }
+      .question-body, .chat.docked .question-body { padding: 16px 14px 10px; }
+      .question-card legend, .question-title { font-size: 15px; }
+      .question-hint { margin-bottom: 12px; font-size: 11px; }
+      .choice { padding: 11px 10px; gap: 10px; font-size: 12px; }
+      .choice-description { margin-top: 4px; font-size: 11px; }
+      .supplement { margin-top: 10px; padding: 7px 5px; }
+      .supplement textarea { font-size: 11px; }
+      .question-footer, .chat.docked .question-footer { min-height: 59px; gap: 6px; padding: 11px 14px; }
+      .selection-hint { font-size: 10px; }
+      .primary { min-height: 33px; padding: 8px 11px; font-size: 11px; }
+      .secondary { padding: 8px 6px; font-size: 11px; }
+      .action-group { gap: 3px; }
+      .question-footer.action-footer { flex-wrap: wrap; gap: 8px; }
+      .action-footer .action-group { margin-left: auto; }
+      .user, .chat.docked .user { margin-left: 23px; }
+      .answered .question-body { padding: 12px 13px; }
+      .answered .question-title { font-size: 12px; }
+      .composer { margin: 0 10px 10px; padding: 10px 10px 7px; }
+      .composer-hint { font-size: 9px; }
+      .task-summary p, .criteria li { font-size: 11px; }
+      .criteria { gap: 7px; }
+    }
+    @media (max-width: 370px) {
+      .lab { column-gap: 5px; }
+      .segments button { padding-inline: 6px; }
+      .lab-identity { gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <section class="lab" aria-label="原型演示控制">
+    <div class="lab-identity"><h1>提问交互</h1><span class="prototype-label" title="PROTOTYPE — NOT PRODUCTION">原型预览</span></div>
+    <div class="segments" id="roles" aria-label="演示 Agent"></div>
+    <div class="segments" id="scenarios" role="tablist" aria-label="交互场景"></div>
+    <button class="reset" id="reset" type="button" title="重置当前场景">重置</button>
+    <div class="lab-state" id="lab-state" role="status" aria-live="polite"></div>
+    <span class="sr-only">PROTOTYPE — NOT PRODUCTION。本页为内存演示，不连接真实 Agent。</span>
+  </section>
+  <header class="header">
+    <div class="brand"><div class="logo">P</div><strong>PiDone</strong><span class="slash">/</span><span class="project"><span id="folder-icon"></span><span class="project-name">pi-done</span></span><span class="local">本地</span></div>
+    <span class="muted" id="settings-icon" aria-hidden="true"></span>
+  </header>
+  <main class="workspace" id="workspace">
+    <div class="board-toolbar"><div class="board-heading"><h2>任务看板</h2><span class="demo-label">演示数据</span></div><div class="board-tools"><div class="search"><span id="search-icon"></span>搜索任务或 ID</div><span>任务演进</span></div></div>
+    <div class="board">
+      <section class="column"><div class="column-heading"><span><i class="dot"></i>待开始</span><small id="queued-count">0</small></div><div id="queued"><p class="empty">在 Main 中确认目标后，任务会出现在这里。</p></div></section>
+      <section class="column"><div class="column-heading"><span><i class="dot blue"></i>进行中</span><small>1</small></div><article class="task"><h3>整理 Agent 协作与任务交付流程</h3><div class="task-meta">T-a19b72 <span class="badge blue">执行中</span></div><div class="task-log"><b>TaskLead</b> 正在核对现有调用链路</div><div class="task-bottom"><span class="avatar-mini">⌘</span><span class="progress">3 / 5</span></div></article></section>
+      <section class="column"><div class="column-heading"><span><i class="dot green"></i>已完成</span><small>2</small></div><article class="task"><h3>统一模型配置与通知设置</h3><div class="task-meta">T-c82e31 <span class="badge">已完成</span></div><div class="task-log"><b>Runtime</b> 已验证并交付</div><div class="task-bottom"><span class="avatar-mini">⌘</span><span class="progress">8 / 8</span></div></article><article class="task"><h3>优化聊天输入区与会话切换</h3><div class="task-meta">T-e17a08 <span class="badge">已完成</span></div><div class="task-log"><b>Runtime</b> 已验证并交付</div><div class="task-bottom"><span class="avatar-mini">⌘</span><span class="progress">6 / 6</span></div></article></section>
+    </div>
+  </main>
+  <section class="chat" id="chat" aria-label="Agent 聊天预览">
+    <header class="chat-header"><div class="chat-identity"><div class="avatar" id="chat-avatar"></div><strong id="agent-name">Main</strong><span id="session-name">需求澄清</span></div><div class="header-actions"><button class="icon-button" id="dock" type="button" title="嵌入左侧" aria-label="嵌入左侧"></button><button class="icon-button" id="expand" type="button" title="放大对话" aria-label="放大对话"></button></div></header>
+    <div class="messages" id="messages" aria-label="聊天消息"></div>
+    <form class="composer" id="composer"><label class="sr-only" for="chat-draft">聊天输入框</label><textarea id="chat-draft" rows="1" placeholder="描述需求，或继续讨论…"></textarea><div class="composer-tools"><div class="composer-left"><span class="tool-static" id="grip-icon" aria-hidden="true"></span><span class="composer-identity"><span class="avatar-mini" id="composer-avatar"></span><span id="composer-target">Main</span></span></div><div class="composer-right"><span class="tool-static" id="attach-icon" aria-hidden="true"></span><span class="tool-static" id="thinking-icon" aria-hidden="true"></span><button class="send" id="send" type="submit" title="发送消息" aria-label="发送消息" disabled></button></div></div><p class="composer-hint">Enter 发送，Shift + Enter 换行</p></form>
+  </section>
+
+  <script>
+    // Disposable state experiment: one question, one explicit commit, one user message.
+    // Pure state logic; no network, persistence, task execution, or DOM access.
+    const definitions = {
+      text: {label:'文字',kind:'text',intro:'先把预期的交付物说清楚，我们再往下拆。',title:'你希望这个任务最终交付什么？',hint:'直接输入。短回答和多行描述使用同一个输入框。',placeholder:'例如：一个能筛选任务的看板，支持在浏览器里预览。'},
+      single: {label:'单选',kind:'single',intro:'先确定这一轮的重点。',title:'这轮先完善哪一块？',hint:'选择一项，确认后发送给我。',options:[['先打通提问与回复','让 Main 和 TaskLead 都能向用户提问。','推荐'],['先统一创建任务的样式','将已有的目标确认卡改成这个样式。'],['这一轮一起完成','提问与任务确认一起接入聊天。']]},
+      multi: {label:'多选',kind:'multi',intro:'我们先确认第一版的范围。',title:'第一版需要支持哪些交互？',hint:'可以多选，也可以补充你需要的交互。',options:[['文字输入'],['单选'],['多选'],['确认 / 拒绝'],['操作按钮']]},
+      confirm: {label:'确认',kind:'confirm',intro:'目标和验收条件已经整理好了。请确认是否创建任务。',title:'是否创建这个任务？',hint:'确认后创建 Task，交给 TaskLead 推进。',taskTitle:'为聊天加入结构化提问',goal:'让 Main 和 TaskLead 在自己的会话中向用户提问，回复在确认后直接发给原 Agent。',criteria:['支持文字、单选、多选、确认和操作按钮','确认后追加用户消息，问题保留已回答记录']},
+      action: {label:'操作',kind:'action',intro:'预览服务没有启动成功，需要你选择下一步。',title:'这次预览要怎么继续？',hint:'操作按钮本身就是提交，不再增加一层确认。',actions:['重试预览','继续讨论','取消本次预览']}
+    };
+    function initial(){return {choices:[],text:'',draft:'',answered:false,answer:'',messages:[],taskCreated:false};}
+    function valid(s,d){return d.kind==='text'?!!s.text.trim():!!s.choices.length||!!s.text.trim();}
+    function formatAnswer(s,d){return [...s.choices.map(i=>d.options[i][0]),...(s.text.trim()?[s.choices.length?'补充：'+s.text.trim():s.text.trim()]:[])].join('\n');}
+    function reduce(s,a,d){
+      if(a.type==='draft')return {...s,draft:a.value};
+      if(a.type==='chat'){if(!s.draft.trim())return s;return {...s,draft:'',messages:[...s.messages,{role:'user',content:s.draft.trim()},{role:'assistant',content:'收到你的补充。',simulated:true}]};}
+      if(s.answered)return s;
+      if(a.type==='text')return {...s,text:a.value};
+      if(a.type==='choose')return {...s,choices:d.kind==='single'?[a.index]:s.choices.includes(a.index)?s.choices.filter(i=>i!==a.index):[...s.choices,a.index].sort((a,b)=>a-b)};
+      if(a.type==='answer'){
+        if(!a.value&&!valid(s,d))return s;
+        const answer=a.value||formatAnswer(s,d);
+        return {...s,answered:true,answer,taskCreated:!!a.createTask,messages:[...s.messages,{role:'user',content:answer,question:d.title},{role:a.createTask?'system':'assistant',content:a.createTask?'模拟任务已创建，已交给 TaskLead。':'已收到，我会按你的回答继续。',simulated:true}]};
+      }
+      return s;
+    }
+  </script>
+  <script>
+    const paths={robot:'M8 7V4h8v3M12 4V2M5 10H3v7h2m14-7h2v7h-2M7 7h10a2 2 0 0 1 2 2v10H5V9a2 2 0 0 1 2-2ZM9 11v2m6-2v2m-6 3h6',check:'m5 12 4 4L19 6',arrow:'M12 19V5m-6 6 6-6 6 6',folder:'M3 7V5h6l2 2h10v12H3Z',search:'M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm6-2 5 5',settings:'m12 3 2 2 3-1 1 3 3 2-1 3 1 3-3 2-1 3-3-1-2 2-2-2-3 1-1-3-3-2 1-3-1-3 3-2 1-3 3 1 2-2Zm0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6',dock:'M3 4h18v16H3Zm5 0v16m7-10-3 2 3 2',float:'M3 4h18v16H3Zm0 5h18m-9 4h7v4h-7',expand:'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5',attach:'m8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9m-5 12 7-7',bars:'M5 20v-5m5 5V9m5 11V5m5 15V2',grip:'M7 7h.01M12 7h.01M17 7h.01M7 12h.01M12 12h.01M17 12h.01',plus:'M12 5v14M5 12h14',note:'M12 5v14M5 12h14'};
+    const icon=(name,size=15)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]||paths.robot}"/></svg>`;
+    const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const $=id=>document.getElementById(id);
+    const stores={};
+    const params=new URLSearchParams(location.search);
+    let role=params.get('agent')==='lead'?'lead':'main';
+    let scenario=Object.hasOwn(definitions,params.get('scenario'))?params.get('scenario'):'single';
+    let docked=params.get('placement')==='left',expanded=false;
+    const name=()=>role==='main'?'Main':'TaskLead';
+    const key=()=>role+':'+scenario;
+    const state=()=>stores[key()]??(stores[key()]=initial());
+    function definition(){
+      if(role==='lead'&&scenario==='confirm')return {...definitions.confirm,intro:'执行顺序已经整理好了，请你确认这个方案。',title:'是否按这个顺序推进？',hint:'只确认当前 Task 的执行安排。',taskTitle:'先打通提问，再统一任务确认',goal:'先补齐提问与回答，再接入聊天交互，最后统一创建任务的卡片样式。',criteria:['保持当前 Task 的目标和范围','确认后继续当前会话']};
+      return definitions[scenario];
+    }
+    function dispatch(action,render=true){stores[key()]=reduce(state(),action,definition());if(render)renderConversation();else updateStatus();}
+    function saveUrl(){const q=new URLSearchParams({scenario,agent:role,placement:docked?'left':'floating'});history.replaceState(null,'','?'+q);}
+    function updateStatus(){
+      const s=state(),d=definition(),count=s.messages.filter(m=>m.role==='user').length;
+      const progress=s.answered?'已回答':s.choices.length?'已选 '+s.choices.length+' 项':s.text.trim()?'已输入':'等待回答';
+      $('lab-state').innerHTML='<span>'+progress+'</span><span>已发送 '+count+' 条</span>';
+      $('lab-state').title=name()+'：'+progress+'；'+count+' 条用户消息';
+      const submit=$('answer-submit');if(submit)submit.disabled=!valid(s,d);
+      const hint=$('selection-hint');if(hint)hint.textContent=s.choices.length?'已选 '+s.choices.length+' 项，发送给 '+name():s.text.trim()?'文字回答已就绪':'发送给 '+name();
+      $('send').disabled=!s.draft.trim();
+    }
+    function renderControls(){
+      $('roles').innerHTML=['main','lead'].map(r=>`<button type="button" data-role="${r}" aria-pressed="${role===r}">${r==='main'?'Main':'TaskLead'}</button>`).join('');
+      $('scenarios').innerHTML=Object.entries(definitions).map(([id,d])=>`<button type="button" role="tab" id="tab-${id}" data-scenario="${id}" aria-controls="messages" aria-selected="${id===scenario}" tabindex="${id===scenario?'0':'-1'}">${id==='confirm'&&role==='main'?'创建任务':d.label}</button>`).join('');
+      $('agent-name').textContent=name();$('session-name').textContent=role==='main'?'需求澄清':'当前 Task';$('composer-target').textContent=name();
+      $('chat-avatar').classList.toggle('lead',role==='lead');$('chat-avatar').innerHTML=icon('robot',18);$('composer-avatar').innerHTML=icon('robot',14);
+      $('chat-draft').placeholder=role==='main'?'描述需求，或继续讨论…':'向 TaskLead 询问进展或补充材料…';
+      $('messages').setAttribute('aria-labelledby','tab-'+scenario);
+      updateLayout();
+    }
+    function questionHtml(s,d){
+      if(s.answered)return `<div class="question-card answered" aria-label="已回答的问题"><div class="question-body"><span class="answered-icon">${icon('check',13)}</span><div><div class="question-title">${esc(d.title)}</div><div class="answered-summary">已回答，回复已发送给 ${name()}</div></div></div></div>`;
+      let body='';
+      if(d.kind==='text')body=`<label class="sr-only" for="question-text">你的回答</label><div class="answer-field"><textarea id="question-text" rows="3" placeholder="${esc(d.placeholder)}">${esc(s.text)}</textarea></div>`;
+      if(d.options)body=`<div class="choices">${d.options.map((o,i)=>`<label class="choice"><input type="${d.kind==='single'?'radio':'checkbox'}" name="answer-choice" value="${i}" ${s.choices.includes(i)?'checked':''}><span class="choice-content"><span class="choice-title">${esc(o[0])}${o[2]?`<span class="recommend">${esc(o[2])}</span>`:''}</span>${o[1]?`<span class="choice-description">${esc(o[1])}</span>`:''}</span></label>`).join('')}</div><div class="supplement">${icon('note',13)}<label class="sr-only" for="question-text">补充说明或文字回答</label><textarea id="question-text" rows="1" placeholder="补充说明，或直接输入你的回答">${esc(s.text)}</textarea></div>`;
+      if(d.kind==='confirm')body=`<div class="task-summary"><h3>${esc(d.taskTitle)}</h3><p>${esc(d.goal)}</p></div><ul class="criteria">${d.criteria.map(c=>`<li>${icon('check',12)}${esc(c)}</li>`).join('')}</ul>`;
+      let footer=`<span class="selection-hint" id="selection-hint">发送给 ${name()}</span><button class="primary" id="answer-submit" type="button" ${valid(s,d)?'':'disabled'}>确认发送</button>`;
+      if(d.kind==='confirm')footer=`<span class="selection-hint">${role==='main'?'确认后自动执行':'回复给 TaskLead'}</span><div class="action-group"><button class="secondary" type="button" data-action="reject">${role==='main'?'暂不创建':'调整方案'}</button><button class="primary" type="button" data-action="confirm">${role==='main'?'确认并创建':'确认方案'}</button></div>`;
+      if(d.kind==='action')footer=`<span class="selection-hint">回复给 ${name()}</span><div class="action-group">${d.actions.map((a,i)=>`<button class="${i===0?'primary':'secondary'}" type="button" data-message="${esc(a)}">${esc(a)}</button>`).join('')}</div>`;
+      return `<div class="question-card"><div class="question-body"><fieldset><legend>${esc(d.title)}</legend><p class="question-hint">${esc(d.hint)}</p>${body}</fieldset></div><div class="question-footer${d.kind==='action'?' action-footer':''}">${footer}</div></div>`;
+    }
+    function messageHtml(m){
+      if(m.role==='system')return `<div class="system">${esc(m.content)}</div>`;
+      return `<article class="message ${m.role}"><div class="message-by"><b>${m.role==='user'?'你':name()}</b>${m.simulated?'<span>模拟回复</span>':''}<time>现在</time></div>${m.question?`<div class="reply-reference">回复：${esc(m.question)}</div>`:''}<p>${esc(m.content)}</p></article>`;
+    }
+    function renderConversation(scroll=false){
+      const s=state(),d=definition(),list=$('messages'),position=list.scrollTop;
+      list.innerHTML=`<article class="message assistant"><div class="message-by"><b>${name()}</b><time>现在</time></div><p>${esc(d.intro)}</p>${questionHtml(s,d)}</article>`+s.messages.map(messageHtml).join('');
+      $('chat-draft').value=s.draft;resize($('chat-draft'));wireQuestion();updateStatus();renderBoard();
+      list.scrollTop=scroll?list.scrollHeight:position;
+    }
+    function resize(element){if(!element)return;element.style.height='auto';element.style.height=Math.min(element.scrollHeight,element.id==='question-text'?160:140)+'px';}
+    function commit(action){dispatch(action);$('messages').scrollTop=$('messages').scrollHeight;$('chat-draft').focus({preventScroll:true});}
+    function wireQuestion(){
+      document.querySelectorAll('[name="answer-choice"]').forEach(el=>el.addEventListener('change',()=>{const at=$('messages').scrollTop;dispatch({type:'choose',index:Number(el.value)});$('messages').scrollTop=at;document.querySelector(`[name="answer-choice"][value="${el.value}"]`)?.focus({preventScroll:true});}));
+      const text=$('question-text');if(text){resize(text);text.addEventListener('input',()=>{dispatch({type:'text',value:text.value},false);resize(text);});text.addEventListener('keydown',e=>{if(e.isComposing)return;if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&valid(state(),definition())){e.preventDefault();commit({type:'answer'});}});}
+      $('answer-submit')?.addEventListener('click',()=>commit({type:'answer'}));
+      document.querySelectorAll('[data-message]').forEach(el=>el.addEventListener('click',()=>commit({type:'answer',value:el.dataset.message})));
+      document.querySelector('[data-action="confirm"]')?.addEventListener('click',()=>commit({type:'answer',value:role==='main'?'确认目标并执行：'+dTaskTitle():'确认方案：先打通提问，再统一任务确认。',createTask:role==='main'}));
+      document.querySelector('[data-action="reject"]')?.addEventListener('click',()=>commit({type:'answer',value:role==='main'?'暂不创建任务：'+dTaskTitle():'需要调整这个方案，先继续讨论。'}));
+    }
+    function dTaskTitle(){return definition().taskTitle;}
+    function renderBoard(){const created=Object.values(stores).some(s=>s.taskCreated);$('queued-count').textContent=created?'1':'0';$('queued').innerHTML=created?`<article class="task"><h3>为聊天加入结构化提问</h3><div class="task-meta">T-demo <span class="badge blue">模拟创建</span></div><div class="task-log">目标已确认，等待启动</div></article>`:'<p class="empty">在 Main 中确认目标后，任务会出现在这里。</p>';}
+    function updateLayout(){
+      const chat=$('chat');chat.classList.toggle('docked',docked);$('workspace').classList.toggle('docked',docked);$('dock').innerHTML=icon(docked?'float':'dock');$('dock').title=docked?'切回浮动':'嵌入左侧';$('dock').setAttribute('aria-label',$('dock').title);
+      chat.style.width=expanded&&!docked?'min(860px, calc(100vw - 24px))':'';chat.style.height=expanded&&!docked?'calc(100dvh - var(--top-height) - 24px)':'';
+      $('expand').innerHTML=icon('expand');$('expand').title=expanded?'恢复大小':'放大对话';$('expand').setAttribute('aria-label',$('expand').title);
+      document.documentElement.style.setProperty('--top-height',Math.ceil(document.querySelector('.header').getBoundingClientRect().bottom)+'px');
+    }
+    function selectScenario(id){scenario=id;saveUrl();renderControls();renderConversation();$('messages').scrollTop=0;}
+    $('roles').addEventListener('click',e=>{const button=e.target.closest('[data-role]');if(!button)return;role=button.dataset.role;saveUrl();renderControls();renderConversation();$('messages').scrollTop=0;});
+    $('scenarios').addEventListener('click',e=>{const button=e.target.closest('[data-scenario]');if(button)selectScenario(button.dataset.scenario);});
+    $('scenarios').addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const keys=Object.keys(definitions),index=keys.indexOf(scenario),next=e.key==='Home'?0:e.key==='End'?keys.length-1:(index+(e.key==='ArrowRight'?1:-1)+keys.length)%keys.length;selectScenario(keys[next]);$('tab-'+scenario).focus();});
+    $('reset').addEventListener('click',()=>{stores[key()]=initial();renderConversation();$('messages').scrollTop=0;});
+    $('dock').addEventListener('click',()=>{docked=!docked;expanded=false;saveUrl();updateLayout();});
+    $('expand').addEventListener('click',()=>{expanded=!expanded;docked=false;saveUrl();updateLayout();});
+    $('chat-draft').addEventListener('input',e=>{dispatch({type:'draft',value:e.target.value},false);resize(e.target);});
+    $('chat-draft').addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(state().draft.trim()){dispatch({type:'chat'});$('messages').scrollTop=$('messages').scrollHeight;}}});
+    $('composer').addEventListener('submit',e=>{e.preventDefault();dispatch({type:'chat'});$('messages').scrollTop=$('messages').scrollHeight;});
+    for(const [id,key] of [['folder-icon','folder'],['settings-icon','settings'],['search-icon','search'],['grip-icon','grip'],['attach-icon','attach'],['thinking-icon','bars'],['send','arrow']])$(id).innerHTML=icon(key,id==='send'?17:14);
+    window.addEventListener('resize',updateLayout);
+    renderControls();renderConversation();
+    new ResizeObserver(updateLayout).observe(document.querySelector('.lab'));
+  </script>
+</body>
+</html>

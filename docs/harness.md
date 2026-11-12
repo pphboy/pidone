@@ -86,12 +86,32 @@ export default function (pi: ExtensionAPI) {
 | `lead_request` | TaskLead 提交的 message，供 Main 对齐 |
 | `goal_update` | 已确认的新 goal、oldScope 和材料引用 |
 | `goal_update_failed` | 未生效的 proposal、当前 scope 和 error |
+| `question_answer` | 用户回答的问题标识、原问题正文和可读回答正文 |
 
 scope 含 task、attachments、results、checks；目标更新时还含 `control: { kind: "goal_update", goal, attachments }`。该控制工作使用同一个 Task 的工作区和停止信号，由 TaskLead 委派 Worker 整理工件，复核后提交 `complete_plan_update`。旧后台执行保持停止，校验与实际工件变化都成立后才更新版本和恢复。停止或失败不留下继续写入的控制 Workers。
 
 目标更新从准备到收尾完成期间，外部“继续执行”请求返回 `GOAL_UPDATE_IN_PROGRESS`，不会打断更新 Worker。成功后按新目标自动排队；操作失败或旧版本请求被拒绝后会释放该保护，未完成工件仍按现有规则保持暂停。多个目标变更排队时，前一个完成不会提前解除后一个的保护。
 
 Harness 根据这些事实选择沟通、委派和交付方法；工具参数、返回值、状态前提以及真正的目标版本、停止和证据校验仍由代码保证。
+
+## 结构化提问
+
+Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工具。它用于需要用户补充信息或作决定时发布一个内嵌聊天问题，不创建 Task、不修改目标，也不代表实施授权。
+
+| 参数 | 含义 |
+| --- | --- |
+| `question` | 问题正文，必填且非空 |
+| `kind` | `text`、`single`、`multi`、`confirm` 或 `action` |
+| `description` | 可选简短说明 |
+| `options` | 选择项或动作，`{ id, label, description?, recommended? }`；`single`/`multi` 至少一项，`confirm` 恰好两个命名操作，`action` 一至八项，`text` 不接受选项 |
+
+工具返回 `{ questionId, sessionId, kind, awaitingAnswer: true }`，问题本身保存为当前 Agent 会话中的 assistant 消息。默认 Main 问题使用 `attention`，TaskLead 问题留在 Task 会话并使用 `normal`。同一会话同时最多一个可提交问题；新问题替换旧问题的待提交指针，旧记录和已有回答仍可读。
+
+回答通过 `POST /api/sessions/:id/answers` 提交，正文为 `{ questionId, optionIds?, text? }`。服务端按问题类型校验选项归属和数量，并把可读答案保存为一条关联 `replyToQuestionId` 的 user 消息；同一问题最多一条回答，重复、跨会话、失效或空答案返回明确 4xx。问题、答案和关联关系随历史查询、实时事件和正常重启保持一致。Agent 随后收到上文表中的 `question_answer` 事实，其中包含问题标识、原问题正文和回答正文。
+
+普通公开沟通仍用 `send_message` 或普通聊天输入；创建 Task、目标变更和变更确认仍使用 `propose_task` / `propose_change` 与确认卡。即使用户回答问题时的文字恰好是“确认目标并执行”，也只保存和投递该回答，不触发任务确认。
+
+提问后提问 Agent 结束当前回合并等待回答：Main 的后台 Task 通知继续写入 Task/事件记录，但不自动启动等待中的 Main；运行中 TaskLead 的自动继续和 Worker 结果都不能越过待回答问题，已委派 Workers 仍正常完成。用户暂停或关闭服务会取消等待而不要求先回答；暂停后的回答只进入 Task 对话，不自动恢复交付。回答已被接收后模型调用失败，保留已保存的用户消息并按原会话报告真实失败，不自动重发。普通聊天消息不会因为文字相似而被猜作正式回答。
 
 ## 旧内联 prompt 迁移
 

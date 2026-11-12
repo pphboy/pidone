@@ -93,6 +93,8 @@ it("loads each default Harness before its first real SDK model request without r
       expect(system).toContain(marker);
       expect(system.match(/# PiDone \w+ Harness/g)).toHaveLength(1);
       expect(system).toContain("expert coding assistant");
+      if (role === "worker") expect(system).not.toContain("ask_user");
+      else expect(system).toContain("ask_user");
       expect(f.requests.at(-1)!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
     }
   } finally { await f.close(); }

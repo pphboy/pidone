@@ -164,6 +164,143 @@ it("rejects unsupported images and invalid files before recording a message or s
   }
 });
 
+it("accepts one validated question answer and never routes its text through goal confirmation", async () => {
+  const questionInput = {
+    question: "这轮先完善哪一块？",
+    kind: "single",
+    description: "选择一项，确认后发送。",
+    options: [
+      { id: "focus", label: "先打通提问与回复", recommended: true },
+      { id: "style", label: "先统一任务确认样式" },
+    ],
+  };
+  const f = await fixture(async (input, value, signal) => {
+    if (input.role === "main" && value === "ask") {
+      await invoke(input, "ask_user", questionInput, signal);
+      return "问题已发布";
+    }
+    return "已收到回答";
+  });
+  try {
+    const a = f.store.sessions()[0]!,
+      b = f.store.createSession("Other Main");
+    await f.request("POST", `/api/sessions/${a.id}/messages`, { content: "ask" });
+    await waitFor(() => !!f.store.session(a.id).pendingQuestionId);
+    const question = f.store
+      .messages(a.id)
+      .find((message) => message.question)!;
+    expect(question.type).toBe("attention");
+    expect(question.question).toMatchObject({ kind: "single" });
+    expect(
+      f.store
+        .eventList()
+        .find(
+          (event) =>
+            (event.data.message as { id?: string } | undefined)?.id ===
+            question.id,
+        )?.role,
+    ).toBe("main");
+    expect(
+      (
+        await f.request("POST", `/api/sessions/${b.id}/answers`, {
+          questionId: question.id,
+          optionIds: ["focus"],
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+          questionId: question.id,
+          optionIds: ["missing"],
+        })
+      ).json().code,
+    ).toBe("INVALID_OPTION");
+    expect(
+      (
+        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+          questionId: question.id,
+        })
+      ).json().code,
+    ).toBe("EMPTY_ANSWER");
+    expect(
+      (
+        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+          questionId: question.id,
+          optionIds: ["focus", "style"],
+        })
+      ).statusCode,
+    ).toBe(400);
+    const accepted = await f.request(
+      "POST",
+      `/api/sessions/${a.id}/answers`,
+      {
+        questionId: question.id,
+        optionIds: ["focus"],
+        text: "补充说明",
+      },
+    );
+    expect(accepted.statusCode).toBe(202);
+    expect(accepted.json().message).toMatchObject({
+      role: "user",
+      content: "先打通提问与回复\n补充：补充说明",
+      replyToQuestionId: question.id,
+    });
+    expect(f.store.session(a.id).pendingQuestionId).toBeNull();
+    await waitFor(() =>
+      f.controlled.runs.some((run) => run.text.includes("question_answer")),
+    );
+    const answeredRun = f.controlled.runs.find((run) =>
+      run.text.includes("question_answer"),
+    )!;
+    expect(answeredRun.text).toContain(question.content);
+    expect(answeredRun.text).toContain("补充说明");
+    expect(
+      (
+        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+          questionId: question.id,
+          optionIds: ["focus"],
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      f.store
+        .messages(a.id)
+        .filter((message) => message.replyToQuestionId === question.id),
+    ).toHaveLength(1);
+
+    f.runtime.proposal(a.id, {
+      title: "Structured questions",
+      goal: "Implement the question flow",
+      criteria: ["Works"],
+    });
+    const proposalId = f.store.session(a.id).pendingProposal!.id;
+    await f.request("POST", `/api/sessions/${a.id}/messages`, { content: "ask" });
+    await waitFor(
+      () =>
+        !!f.store.session(a.id).pendingQuestionId &&
+        f.store.session(a.id).pendingQuestionId !== question.id,
+    );
+    const second = f.store
+      .messages(a.id)
+      .find(
+        (message) =>
+          message.question && message.id === f.store.session(a.id).pendingQuestionId,
+      )!;
+    const before = f.store.listTasks().length;
+    const rejected = await f.request(
+      "POST",
+      `/api/sessions/${a.id}/answers`,
+      { questionId: second.id, text: "确认目标并执行" },
+    );
+    expect(rejected.statusCode).toBe(202);
+    expect(f.store.listTasks()).toHaveLength(before);
+    expect(f.store.session(a.id).pendingProposal?.id).toBe(proposalId);
+  } finally {
+    await f.close();
+  }
+});
+
 it("rejects material submission while the task is pausing without starting another lead", async () => {
   const f = await fixture();
   try {

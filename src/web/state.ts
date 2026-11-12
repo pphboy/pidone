@@ -4,11 +4,16 @@ export interface DraftFile {
   id: string;
   file: File;
 }
+export interface QuestionDraft {
+  optionIds: string[];
+  text: string;
+}
 interface UIState {
   chatPlacement: "floating" | "left";
   sidebarWidth: number;
   sessionId: string | null;
   drafts: Record<string, string>;
+  questionDrafts: Record<string, QuestionDraft>;
   files: Record<string, DraftFile[]>;
   chatErrors: Record<string, { message: string; code?: string }>;
   expanded: boolean;
@@ -20,6 +25,8 @@ interface UIState {
   streams: Record<string, string>;
   set(patch: Partial<UIState>): void;
   draft(id: string, value: string): void;
+  questionDraft(key: string, patch: Partial<QuestionDraft>): void;
+  clearQuestionDraft(key: string): void;
   addFiles(id: string, files: DraftFile[]): void;
   removeFile(id: string, fileId: string): void;
   sent(id: string, content: string, fileIds: string[]): void;
@@ -34,6 +41,7 @@ export const useUI = create<UIState>()(
       sidebarWidth: 380,
       sessionId: null,
       drafts: {},
+      questionDrafts: {},
       files: {},
       chatErrors: {},
       expanded: false,
@@ -46,6 +54,24 @@ export const useUI = create<UIState>()(
       set: (patch) => set(patch),
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),
+      questionDraft: (key, patch) =>
+        set((state) => ({
+          questionDrafts: {
+            ...state.questionDrafts,
+            [key]: {
+              optionIds: [],
+              text: "",
+              ...state.questionDrafts[key],
+              ...patch,
+            },
+          },
+        })),
+      clearQuestionDraft: (key) =>
+        set((state) => {
+          const questionDrafts = { ...state.questionDrafts };
+          delete questionDrafts[key];
+          return { questionDrafts };
+        }),
       addFiles: (id, files) =>
         set((state) => ({
           files: {

@@ -102,6 +102,646 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   store.close();
 });
 
+it("binds ask_user to the calling Main or TaskLead and keeps it away from Workers", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role === "main") {
+        await invoke(
+          input,
+          "ask_user",
+          {
+            question: "Main 问题",
+            kind: "single",
+            options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+          },
+          signal,
+        );
+        return "Main asked";
+      }
+      if (input.role === "taskLead") {
+        void invoke(
+          input,
+          "delegate_worker",
+          { name: "Reader", assignment: "Read", thinkingLevel: "low" },
+          signal,
+        ).catch(() => {});
+        await invoke(
+          input,
+          "ask_user",
+          {
+            question: "TaskLead 问题",
+            kind: "multi",
+            options: [
+              { id: "x", label: "X" },
+              { id: "y", label: "Y" },
+            ],
+          },
+          signal,
+        );
+        return "Lead asked";
+      }
+      return "Worker read";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory),
+    a = store.sessions()[0]!,
+    b = store.createSession("Main B");
+  try {
+    await runtime.send(a.id, "ask main");
+    await waitFor(() => !!store.session(a.id).pendingQuestionId);
+    const mainQuestion = store
+      .messages(a.id)
+      .find((message) => message.question)!;
+    expect(mainQuestion.type).toBe("attention");
+    expect(store.messages(b.id)).toEqual([]);
+    const mainInput = controlled.inputs.find((input) => input.role === "main")!;
+    expect(mainInput.tools.map((tool) => tool.name)).toContain("ask_user");
+    await expect(
+      invoke(mainInput, "ask_user", {
+        question: " ",
+        kind: "text",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      invoke(mainInput, "ask_user", {
+        question: "重复选项",
+        kind: "single",
+        options: [{ id: "same", label: "A" }, { id: "same", label: "B" }],
+      }),
+    ).rejects.toThrow("重复");
+    expect(store.session(a.id).pendingQuestionId).toBe(mainQuestion.id);
+    const task = store.insertTask(
+      taskFixture(store, { status: "running", worktree: root }),
+    );
+    const taskSession = store.createSession(task.title, task.id);
+    await runtime.send(taskSession.id, "ask lead");
+    await waitFor(() => !!store.session(taskSession.id).pendingQuestionId);
+    const leadQuestion = store
+      .messages(taskSession.id)
+      .find((message) => message.question)!;
+    expect(leadQuestion.type).toBe("normal");
+    expect(
+      store
+        .eventList()
+        .find(
+          (event) =>
+            (event.data.message as { id?: string } | undefined)?.id ===
+            leadQuestion.id,
+        )?.role,
+    ).toBe("taskLead");
+    await waitFor(() =>
+      controlled.inputs.some((input) => input.role === "worker"),
+    );
+    const worker = controlled.inputs.find((input) => input.role === "worker")!;
+    expect(worker.tools.map((tool) => tool.name)).not.toContain("ask_user");
+    expect(worker.tools.map((tool) => tool.name)).not.toContain("ask_main");
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("waits a running TaskLead for exactly one answer while Workers finish", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role === "main") return "Main";
+      if (input.role === "worker") return "Worker completed";
+      if (text.includes("task_start")) {
+        void invoke(
+          input,
+          "delegate_worker",
+          { name: "Waiting Worker", assignment: "Work", thinkingLevel: "low" },
+          signal,
+        ).catch(() => {});
+        await invoke(
+          input,
+          "ask_user",
+          {
+            question: "继续当前实现吗？",
+            kind: "confirm",
+            options: [
+              { id: "yes", label: "继续" },
+              { id: "no", label: "停止" },
+            ],
+          },
+          signal,
+        );
+        return "等待回答";
+      }
+      return "继续实现";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, {
+      worktree: root,
+      changeRoot: join(root, "change"),
+    }),
+  );
+  const main = store.sessions()[0]!;
+  runtime.proposal(main.id, {
+    title: "Question task",
+    goal: "Implement waiting",
+    criteria: ["Works"],
+  });
+  await runtime.confirm(main.id, store.session(main.id).pendingProposal!.id);
+  const task = store.listTasks()[0]!,
+    taskSession = store.createSession(task.title, task.id);
+  try {
+    await waitFor(() => !!store.session(taskSession.id).pendingQuestionId);
+    const question = store
+      .messages(taskSession.id)
+      .find((message) => message.question)!;
+    await waitFor(() =>
+      store
+        .executions(task.id)
+        .some((execution) => execution.role === "worker" && execution.status === "completed"),
+    );
+    expect(store.task(task.id).status).toBe("running");
+    expect(
+      controlled.runs.filter((run) => run.input.role === "taskLead"),
+    ).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(
+      controlled.runs.filter((run) => run.input.role === "taskLead"),
+    ).toHaveLength(1);
+    expect(
+      controlled.runs.some((run) => run.text.includes("task_continue")),
+    ).toBe(false);
+    expect(store.session(taskSession.id).pendingQuestionId).toBe(question.id);
+    const accepted = await runtime.answer(taskSession.id, {
+      questionId: question.id,
+      optionIds: ["yes"],
+      text: "",
+    });
+    expect(accepted.accepted).toBe(true);
+    await waitFor(() =>
+      controlled.runs.some((run) => run.text.includes("question_answer")),
+    );
+    const answered = controlled.runs.filter((run) =>
+      run.text.includes("question_answer"),
+    );
+    expect(answered).toHaveLength(1);
+    expect(answered[0]?.input.role).toBe("taskLead");
+    expect(answered[0]?.text).toContain(question.content);
+    expect(answered[0]?.text).not.toContain("task_continue");
+    expect(
+      controlled.inputs.filter((input) => input.role === "taskLead"),
+    ).toHaveLength(1);
+    expect(store.task(task.id).status).toBe("running");
+  } finally {
+    await runtime.pause(task.id);
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("pause ends a pending question wait and a later answer does not resume the Task", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role === "main") return "Main";
+      if (input.role === "worker") return "Worker";
+      if (text.includes("task_start")) {
+        await invoke(
+          input,
+          "ask_user",
+          { question: "暂停后还继续吗？", kind: "action", options: [{ id: "go", label: "继续" }] },
+          signal,
+        );
+        return "等待回答";
+      }
+      return "已回答";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, {
+      worktree: root,
+      changeRoot: join(root, "change"),
+    }),
+  );
+  const main = store.sessions()[0]!;
+  runtime.proposal(main.id, {
+    title: "Pause task",
+    goal: "Pause waiting",
+    criteria: ["Works"],
+  });
+  await runtime.confirm(main.id, store.session(main.id).pendingProposal!.id);
+  const task = store.listTasks()[0]!,
+    taskSession = store.createSession(task.title, task.id);
+  try {
+    await waitFor(() => !!store.session(taskSession.id).pendingQuestionId);
+    const question = store
+      .messages(taskSession.id)
+      .find((message) => message.question)!;
+    await runtime.pause(task.id, "User pause");
+    expect(store.task(task.id).status).toBe("paused");
+    const accepted = await runtime.answer(taskSession.id, {
+      questionId: question.id,
+      optionIds: ["go"],
+      text: "",
+    });
+    expect(accepted.accepted).toBe(true);
+    await waitFor(() =>
+      controlled.runs.some((run) => run.text.includes("question_answer")),
+    );
+    expect(store.task(task.id).status).toBe("paused");
+  } finally {
+    await runtime.pause(task.id).catch(() => {});
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("hands early and late answers to Main exactly once without closing ordinary chat", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let hold = true;
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role !== "main") return "Worker";
+      if (text === "ask") {
+        await invoke(
+          input,
+          "ask_user",
+          {
+            question: "先做哪一项？",
+            kind: "single",
+            options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+          },
+          signal,
+        );
+        if (hold) await gate;
+        return "问题已发布";
+      }
+      return "收到";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory),
+    a = store.sessions()[0]!,
+    b = store.createSession("Main B");
+  try {
+    void runtime.send(a.id, "ask");
+    await waitFor(() => !!store.session(a.id).pendingQuestionId);
+    const question = store.messages(a.id).find((message) => message.question)!;
+    await runtime.send(a.id, "普通聊天不会回答问题");
+    expect(store.session(a.id).pendingQuestionId).toBe(question.id);
+    await runtime.answer(a.id, {
+      questionId: question.id,
+      optionIds: ["a"],
+      text: "",
+    });
+    release();
+    await waitFor(() =>
+      controlled.runs.some((run) => run.text.includes("question_answer")),
+    );
+    expect(
+      controlled.runs.filter((run) => run.text.includes("question_answer")),
+    ).toHaveLength(1);
+    expect(
+      store.messages(a.id).filter((message) => message.role === "user"),
+    ).toHaveLength(3);
+    hold = false;
+    await runtime.send(a.id, "ask");
+    await waitFor(() => !!store.session(a.id).pendingQuestionId);
+    const lateQuestion = store
+      .messages(a.id)
+      .find(
+        (message) =>
+          message.question &&
+          message.id === store.session(a.id).pendingQuestionId,
+      )!;
+    await runtime.answer(a.id, {
+      questionId: lateQuestion.id,
+      optionIds: ["b"],
+      text: "",
+    });
+    await waitFor(
+      () =>
+        controlled.runs.filter((run) => run.text.includes("question_answer"))
+          .length === 2,
+    );
+    expect(
+      controlled.runs.filter((run) => run.text.includes("question_answer")),
+    ).toHaveLength(2);
+    await runtime.send(b.id, "hello B");
+    await waitFor(() =>
+      controlled.runs.some(
+        (run) => run.input.sessionId === b.id && run.text === "hello B",
+      ),
+    );
+    expect(store.session(a.id).pendingQuestionId).toBeNull();
+  } finally {
+    release();
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("keeps an accepted answer when the following model call fails and never resends it", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role !== "main") return "Worker";
+      if (text === "ask") {
+        await invoke(
+          input,
+          "ask_user",
+          { question: "这次会失败吗？", kind: "text" },
+          signal,
+        );
+        return "问题已发布";
+      }
+      throw new Error("Controlled model failure");
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory),
+    main = store.sessions()[0]!;
+  try {
+    await runtime.send(main.id, "ask");
+    await waitFor(() => !!store.session(main.id).pendingQuestionId);
+    const question = store.messages(main.id).find((message) => message.question)!;
+    const accepted = await runtime.answer(main.id, {
+      questionId: question.id,
+      optionIds: [],
+      text: "会失败",
+    });
+    expect(accepted.accepted).toBe(true);
+    await waitFor(() =>
+      store
+        .messages(main.id)
+        .some((message) => message.content.includes("操作未完成")),
+    );
+    expect(
+      store.messages(main.id).find((message) => message.id === accepted.message.id)
+        ?.content,
+    ).toBe("会失败");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(
+      controlled.runs.filter((run) => run.text.includes("question_answer")),
+    ).toHaveLength(1);
+    expect(
+      store.messages(main.id).filter((message) => message.replyToQuestionId === question.id),
+    ).toHaveLength(1);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("does not start a waiting Main for background Task notifications", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role !== "main") return "Worker";
+      if (text === "ask") {
+        await invoke(
+          input,
+          "ask_user",
+          { question: "继续吗？", kind: "text" },
+          signal,
+        );
+        return "问题已发布";
+      }
+      return "收到回答";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory),
+    main = store.sessions()[0]!;
+  try {
+    await runtime.send(main.id, "ask");
+    await waitFor(() => !!store.session(main.id).pendingQuestionId);
+    const task = store.insertTask(
+      taskFixture(store, { status: "running", originMainSessionId: main.id }),
+    );
+    await runtime.pause(task.id, "Background pause");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(
+      controlled.runs.some((run) => run.text.includes("task_paused")),
+    ).toBe(false);
+    const question = store.messages(main.id).find((message) => message.question)!;
+    await runtime.answer(main.id, {
+      questionId: question.id,
+      text: "继续",
+      optionIds: [],
+    });
+    await waitFor(() =>
+      controlled.runs.some((run) => run.text.includes("question_answer")),
+    );
+    expect(
+      controlled.runs.find((run) => run.text.includes("question_answer"))?.text,
+    ).toContain("继续");
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("records an explicit proposal rejection and rechecks the current proposal after model preflight", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Main reply"),
+    runtime = new Runtime(config, store, controlled.factory),
+    main = store.sessions()[0]!;
+  try {
+    runtime.proposal(main.id, {
+      title: "Rejected goal",
+      goal: "Do not run",
+      criteria: ["Never"],
+    });
+    const rejected = store.session(main.id).pendingProposal!;
+    const result = await runtime.confirm(main.id, rejected.id, "reject");
+    expect("rejected" in result && result.rejected).toBe(true);
+    expect(store.listTasks()).toEqual([]);
+    expect(store.session(main.id).pendingProposal).toBeNull();
+    const rejection = store.messages(main.id).find(
+      (message) =>
+        message.role === "user" &&
+        message.content === "暂不创建任务：Rejected goal",
+    );
+    expect(rejection).toBeDefined();
+    // A rejection must not carry the proposal id that apply_confirmed_change
+    // treats as execution approval.
+    expect(rejection?.proposal).toBeNull();
+    await waitFor(() =>
+      controlled.runs.some((run) => run.text.includes("proposal_rejected")),
+    );
+    await expect(
+      runtime.confirm(main.id, rejected.id, "reject"),
+    ).rejects.toThrow("摘要已变化");
+    runtime.proposal(main.id, {
+      title: "Race goal",
+      goal: "Only current proposal runs",
+      criteria: ["Current"],
+    });
+    const raced = store.session(main.id).pendingProposal!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const resolve = controlled.factory.resolveModel.bind(
+      controlled.factory,
+    );
+    vi.spyOn(controlled.factory, "resolveModel").mockImplementation(
+      async (...args) => {
+        await gate;
+        return resolve(...args);
+      },
+    );
+    const pending = runtime.confirm(main.id, raced.id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    store.patchSession(main.id, {
+      pendingProposal: { ...raced, id: "P-replaced" },
+    });
+    release();
+    await expect(pending).rejects.toThrow("摘要已变化");
+    expect(store.listTasks()).toEqual([]);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("waits for an answer inside goal-update control before completing validation", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let planRevision = 0;
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, text, signal) => {
+      if (input.role === "worker") {
+        await writeFile(
+          join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
+          `Updated confirmed goal ${++planRevision}`,
+        );
+        return "Worker updated";
+      }
+      if (input.name.includes("目标更新")) {
+        if (text.includes("question_answer")) {
+          await invoke(
+            input,
+            "complete_plan_update",
+            { summary: "Updated" },
+            signal,
+          );
+          return "Completed";
+        }
+        await invoke(
+          input,
+          "delegate_worker",
+          {
+            name: "Goal editor",
+            assignment: "Update the confirmed goal artifacts",
+            thinkingLevel: "low",
+          },
+          signal,
+        );
+        await invoke(
+          input,
+          "ask_user",
+          {
+            question: "按这个顺序继续吗？",
+            kind: "confirm",
+            options: [
+              { id: "yes", label: "继续" },
+              { id: "no", label: "停止" },
+            ],
+          },
+          signal,
+        );
+        return "等待回答";
+      }
+      return "Main";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory),
+    changeRoot = join(root, "openspec", "changes", "existing");
+  await mkdir(changeRoot, { recursive: true });
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      worktree: root,
+      changeName: "existing",
+      changeRoot,
+    }),
+  );
+  vi.spyOn(runtime.engineering, "cli").mockResolvedValue("{}");
+  vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () =>
+    store.task(task.id),
+  );
+  vi.spyOn(
+    runtime as unknown as { schedule(): void },
+    "schedule",
+  ).mockImplementation(() => {});
+  const taskSession = store.createSession(task.title, task.id);
+  const pending = runtime.changeGoal(task.originMainSessionId, task.id, 1, {
+    title: "Revised",
+    goal: "New confirmed behavior",
+    criteria: ["Revised works"],
+  });
+  try {
+    await waitFor(() => !!store.session(taskSession.id).pendingQuestionId);
+    const question = store
+      .messages(taskSession.id)
+      .find((message) => message.question)!;
+    expect(store.task(task.id).status).toBe("paused");
+    expect(store.task(task.id).goalRevision).toBe(1);
+    await runtime.answer(taskSession.id, {
+      questionId: question.id,
+      optionIds: ["yes"],
+      text: "",
+    });
+    const updated = await pending;
+    expect(updated.goalRevision).toBe(2);
+    expect(updated.confirmedGoal).toBe("New confirmed behavior");
+  } finally {
+    await pending.catch(() => {});
+    await runtime.close();
+    store.close();
+  }
+});
+
 it("sends typed Main messages from the bound session and rejects invalid input", async () => {
   const root = await tempDir(),
     store = new Store(":memory:"),

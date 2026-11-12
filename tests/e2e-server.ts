@@ -62,9 +62,63 @@ const fixture = controlledFactory(
         return "";
       }
       if (text.includes("只讨论B")) return "这是 B 的独立讨论。";
+      if (text.includes('"event":"question_answer"'))
+        return "已收到回答，继续按最新事实推进。";
+      if (text.includes('"event":"proposal_rejected"'))
+        return "已记录暂不执行，我们继续讨论。";
       if (text.includes('"event":"task_paused"'))
         return "Task 已暂停，原因是用户请求。可以在 Main 中讨论下一步处理。";
       if (text.includes('"event":"task_created"')) return "Task 已在后台开始。";
+      if (text.includes("fixture:question")) {
+        const kind = text.includes(":confirm")
+          ? "confirm"
+          : text.includes(":text")
+            ? "text"
+            : text.includes(":action")
+              ? "action"
+              : text.includes(":multi")
+                ? "multi"
+                : "single";
+        const question =
+          kind === "text"
+            ? {
+                question: "你希望最终交付什么？",
+                kind,
+                description: "短句和多行描述使用同一个输入框。",
+              }
+            : kind === "confirm"
+              ? {
+                  question: "是否创建这个任务？",
+                  kind,
+                  description: "确认后进入既有创建流程；拒绝只继续讨论。",
+                  options: [
+                    { id: "yes", label: "确认并创建" },
+                    { id: "no", label: "暂不创建" },
+                  ],
+                }
+              : kind === "action"
+                ? {
+                    question: "这次预览要怎么继续？",
+                    kind,
+                    description: "操作按钮本身就是提交。",
+                    options: [
+                      { id: "retry", label: "重试预览" },
+                      { id: "talk", label: "继续讨论" },
+                      { id: "cancel", label: "取消本次预览" },
+                    ],
+                  }
+                : {
+                    question: "这轮先完善哪一块？",
+                    kind,
+                    description: "选择一项，确认后发送给 Main。",
+                    options: [
+                      { id: "focus", label: "先打通提问与回复", recommended: true },
+                      { id: "style", label: "先统一任务确认样式" },
+                    ],
+                  };
+        await invoke(input, "ask_user", question, signal);
+        return "问题已发布，请回答。";
+      }
       if (text.includes("fixture:chat"))
         return (
           "已收到。可以继续补充需求和参考材料。\n\n```ts\nconst reference = '" +
@@ -92,6 +146,25 @@ const fixture = controlledFactory(
       return "请确认目标。";
     }
     if (input.role === "taskLead") {
+      if (text.includes('"event":"question_answer"'))
+        return "TaskLead 已收到回答，继续当前目标。";
+      if (text.includes("fixture:question")) {
+        await invoke(
+          input,
+          "ask_user",
+          {
+            question: "当前 Task 要按哪个方向继续？",
+            kind: "single",
+            description: "回答后继续当前目标。",
+            options: [
+              { id: "continue", label: "继续当前实现" },
+              { id: "review", label: "先补充验证" },
+            ],
+          },
+          signal,
+        );
+        return "TaskLead 已发布问题。";
+      }
       if (store.task(input.taskId!).status !== "running")
         return "This is the same task lead.";
       await invoke(

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  answerInput,
   confirmInput,
   createSessionInput,
   messageInput,
@@ -109,7 +110,13 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.post("/api/sessions/:id/confirm", async (request, reply) => {
     const { id } = idParams.parse(request.params),
       body = confirmInput.parse(request.body);
-    const result = await runtime.confirm(id, body.proposalId);
+    const result = await runtime.confirm(id, body.proposalId, body.action);
+    return reply.code(202).send(result);
+  });
+  app.post("/api/sessions/:id/answers", async (request, reply) => {
+    const { id } = idParams.parse(request.params),
+      body = answerInput.parse(request.body);
+    const result = await runtime.answer(id, body);
     return reply.code(202).send(result);
   });
   app.post("/api/sessions/:id/stop", async (request, reply) => {

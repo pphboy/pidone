@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
-import { asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -13,6 +13,7 @@ import type {
   Execution,
   Message,
   Proposal,
+  Question,
   Task,
   TaskEvent,
   TextDelta,
@@ -52,6 +53,7 @@ const sessions = sqliteTable("sessions", {
   taskId: text(),
   sdkSessionFile: text(),
   pendingProposal: text({ mode: "json" }).$type<Proposal>(),
+  pendingQuestionId: text(),
   createdAt: text().notNull(),
   updatedAt: text().notNull(),
 });
@@ -64,6 +66,8 @@ const messages = sqliteTable("messages", {
     .default("normal"),
   content: text().notNull(),
   proposal: text({ mode: "json" }).$type<Proposal>(),
+  question: text({ mode: "json" }).$type<Question>(),
+  replyToQuestionId: text(),
   delivery: text({ mode: "json" }).$type<Delivery>(),
   taskId: text(),
   createdAt: text().notNull(),
@@ -224,9 +228,9 @@ export class Store {
     this.raw.pragma("foreign_keys = ON");
     this.raw.exec(`
       CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
-      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, thinkingLevel TEXT, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
@@ -241,6 +245,18 @@ export class Store {
       this.raw.exec(
         "ALTER TABLE messages ADD COLUMN type TEXT NOT NULL DEFAULT 'normal'",
       );
+    if (!messageColumns.some((column) => column.name === "question"))
+      this.raw.exec("ALTER TABLE messages ADD COLUMN question TEXT");
+    if (!messageColumns.some((column) => column.name === "replyToQuestionId"))
+      this.raw.exec("ALTER TABLE messages ADD COLUMN replyToQuestionId TEXT");
+    const sessionColumns = this.raw.pragma("table_info(sessions)") as {
+      name: string;
+    }[];
+    if (!sessionColumns.some((column) => column.name === "pendingQuestionId"))
+      this.raw.exec("ALTER TABLE sessions ADD COLUMN pendingQuestionId TEXT");
+    this.raw.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS message_answer ON messages(replyToQuestionId) WHERE replyToQuestionId IS NOT NULL",
+    );
     this.raw.exec(
       "CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id), name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS attachment_message ON attachments(messageId)",
     );
@@ -410,6 +426,7 @@ export class Store {
       taskId: taskId ?? null,
       sdkSessionFile: null,
       pendingProposal: null,
+      pendingQuestionId: null,
       createdAt: stamp,
       updatedAt: stamp,
     };
@@ -424,7 +441,10 @@ export class Store {
   patchSession(
     id: string,
     patch: Partial<
-      Pick<ChatSession, "name" | "sdkSessionFile" | "pendingProposal">
+      Pick<
+        ChatSession,
+        "name" | "sdkSessionFile" | "pendingProposal" | "pendingQuestionId"
+      >
     >,
   ) {
     this.db
@@ -480,11 +500,49 @@ export class Store {
     if (!file) throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该附件");
     return file;
   }
+  // Shared by ordinary messages and questions so a short transaction writes
+  // the message, its attachment rows, the session stamp and one event together.
+  private writeMessage(
+    message: Message,
+    sessionName: string,
+    activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
+      hideFromLog?: boolean;
+    } = {},
+    sessionPatch: Partial<ChatSession> = {},
+  ) {
+    this.db.insert(messages).values(message).run();
+    for (const file of message.attachments)
+      this.db.insert(attachments).values(file).run();
+    this.db
+      .update(sessions)
+      .set({ ...sessionPatch, updatedAt: message.createdAt })
+      .where(eq(sessions.id, message.sessionId))
+      .run();
+    return this.insertEvent({
+      actorId: activity.actorId,
+      role: activity.role,
+      model: activity.model,
+      sessionId: message.sessionId,
+      taskId: message.taskId,
+      kind: "message",
+      summary: message.content.slice(0, 180),
+      data: {
+        message,
+        hideFromLog: activity.hideFromLog,
+        sessionName,
+      },
+    });
+  }
   message(
     sessionId: string,
     role: Message["role"],
     content: string,
-    extra: Partial<Pick<Message, "proposal" | "delivery" | "taskId" | "type">> & {
+    extra: Partial<
+      Pick<
+        Message,
+        "proposal" | "question" | "replyToQuestionId" | "delivery" | "taskId" | "type"
+      >
+    > & {
       attachments?: Omit<Attachment, "messageId" | "sessionId">[];
     } = {},
     activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
@@ -499,6 +557,8 @@ export class Store {
       type: "normal",
       content,
       proposal: null,
+      question: null,
+      replyToQuestionId: null,
       delivery: null,
       taskId: null,
       ...extra,
@@ -517,29 +577,102 @@ export class Store {
     );
     let event: TaskEvent;
     this.db.transaction(() => {
-      this.db.insert(messages).values(message).run();
-      for (const file of message.attachments)
-        this.db.insert(attachments).values(file).run();
-      this.db
-        .update(sessions)
-        .set({ updatedAt: message.createdAt })
-        .where(eq(sessions.id, sessionId))
-        .run();
-      event = this.insertEvent({
-        actorId: activity.actorId,
-        role: activity.role,
-        model: activity.model,
-        sessionId,
-        taskId: message.taskId,
-        kind: "message",
-        summary: content.slice(0, 180),
-        data: {
-          message,
-          hideFromLog: activity.hideFromLog,
-          sessionName: session.name,
-        },
+      event = this.writeMessage(message, session.name, activity);
+    });
+    this.publish(event!);
+    return message;
+  }
+  // Publishing a question makes it the only submittable question in the
+  // session; unanswered history stays readable but no longer accepts answers.
+  askQuestion(
+    sessionId: string,
+    content: string,
+    question: Question,
+    extra: Pick<Message, "type" | "taskId">,
+    activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> = {},
+  ): Message {
+    const session = this.session(sessionId);
+    const message: Message = {
+      id: newId("msg"),
+      sessionId,
+      role: "assistant",
+      type: extra.type,
+      content,
+      proposal: null,
+      question,
+      replyToQuestionId: null,
+      delivery: null,
+      taskId: extra.taskId,
+      attachments: [],
+      createdAt: now(),
+    };
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      event = this.writeMessage(message, session.name, activity, {
+        pendingQuestionId: message.id,
       });
     });
+    this.publish(event!);
+    return message;
+  }
+  answerForQuestion(questionId: string): Message | undefined {
+    const row = this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.replyToQuestionId, questionId))
+      .get();
+    return row && { ...row, attachments: [] };
+  }
+  // Rechecks ownership and the current pointer inside the insert transaction,
+  // so duplicate or expired submissions leave no partial user message.
+  answerQuestion(
+    sessionId: string,
+    questionId: string,
+    content: string,
+    activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> = {},
+  ): Message {
+    const session = this.session(sessionId);
+    const question = this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.id, questionId), eq(messages.sessionId, sessionId)))
+      .get();
+    if (!question?.question || question.role !== "assistant")
+      throw new AppError(404, "QUESTION_NOT_FOUND", "找不到这个会话中的问题");
+    if (session.pendingQuestionId !== questionId)
+      throw new AppError(
+        409,
+        "QUESTION_NOT_OPEN",
+        this.answerForQuestion(questionId)
+          ? "这个问题已经回答"
+          : "问题已更新或失效，请读取当前问题",
+      );
+    const message: Message = {
+      id: newId("msg"),
+      sessionId,
+      role: "user",
+      type: "normal",
+      content,
+      proposal: null,
+      question: null,
+      replyToQuestionId: questionId,
+      delivery: null,
+      taskId: session.taskId,
+      attachments: [],
+      createdAt: now(),
+    };
+    let event: TaskEvent;
+    try {
+      this.db.transaction(() => {
+        event = this.writeMessage(message, session.name, activity, {
+          pendingQuestionId: null,
+        });
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE")
+        throw new AppError(409, "QUESTION_ANSWERED", "这个问题已经回答");
+      throw error;
+    }
     this.publish(event!);
     return message;
   }
@@ -682,6 +815,8 @@ export class Store {
       content: `${task.title} 已通过验证并启动成果。`,
       attachments: [],
       proposal: null,
+      question: null,
+      replyToQuestionId: null,
       delivery: result,
       taskId: id,
       createdAt: now(),
