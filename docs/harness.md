@@ -1,6 +1,12 @@
 # Harness packages
 
-Agent 的默认认知和工作方法在 Pi package 内维护。Main 负责理解和确认需求、创建 Task；TaskLead 组织 AgentTeam、委派和复核；Workers 完成具体实现、工件编写、测试和修复。所有角色保留完整工具能力，职责约定不会注册工具拦截或切换只读模式。
+Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成用户明确要求的现有项目运行操作，并对需要实施和交付的项目变更理解、确认需求和创建 Task；TaskLead 组织 AgentTeam、委派和复核；Workers 完成具体实现、工件编写、测试和修复。所有角色保留完整工具能力，职责约定不会注册工具拦截或切换只读模式。
+
+## Main 的运行与实施边界
+
+启动、停止、重启指定项目服务，以及查询端口、日志和入口，都沿用当前 Main 对话直接执行；明确运行指令已经授权该次操作，无需再确认目标或创建 Task。Main 可按已有脚本、依赖声明和锁文件完成必要安装或构建，保持源码、依赖声明、锁文件、项目配置与规格工件不变。普通启动可以复用有效服务，明确重启则必须执行并核对重启结果，停止前确认目标进程的项目归属。
+
+运行失败如实反馈；若需要修改项目，另行明确修复目标并等待 Task 执行确认。临时运行不恢复旧 Task、不改写旧交付版本或验收依据，不调用正式交付发布；正式 Task 的启动、整合和行为验收仍由团队完成。这些方法只在 Main Harness 维护，不在 Runtime 添加另一套关键词分流或权限判断，也不增加运行模式开关。
 
 ## 默认包和配置
 
@@ -71,6 +77,8 @@ export default function (pi: ExtensionAPI) {
 可运行 `pnpm exec vitest run tests/harness.test.ts tests/agents.test.ts` 验证加载、请求中的实际指令、包替换/恢复和完整工具。修改包方法后的业务行为还应使用真实模型验证；受控模型只证明接线及生命周期。
 
 构建后可运行 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.test.ts` 验证三个构建包的真实 SDK 加载。`pnpm exec tsx scripts/verify-harness.ts` 使用现有 ccProfile 接口在独立临时项目执行真实模型协作、目标变更和恢复验收，证据保存在 `.pidone/harness-acceptance/`，结束后关闭该次验收的服务与预览。
+
+`pnpm exec tsx scripts/verify-main-runtime.ts` 聚焦默认 Main 的运行边界：真实模型接收自然的启动、重启、停止指令，自主选择工具，在隔离既有应用上执行并检查 HTTP/PID，不通过强制工具调用冒充行为验证。它同时检查无额外 Task/目标确认/worktree、正常回复后服务仍运行、旧 Task 与源码不变、重建 Main 后规则仍有效，以及新的代码变更仍等待确认。报告在 `.pidone/main-runtime-acceptance/<本次目录>/evidence.json`，只记录公开且脱敏的信息，验收结束清理该目录所属夹具进程；日常项目和用户级模型库不参与写入。夹具应用和历史任务由验收预先准备，不作为 Agent 自动交付的证据。
 
 ## Runtime 输入事实
 
