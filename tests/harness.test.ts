@@ -100,6 +100,8 @@ it("loads each default Harness before its first real SDK model request without r
       } else {
         expect(system).not.toContain("set_task_tags");
       }
+      if (role === "worker") expect(system).not.toContain("ask_user");
+      else expect(system).toContain("ask_user");
       expect(f.requests.at(-1)!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
     }
   } finally { await f.close(); }

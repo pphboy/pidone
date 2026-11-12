@@ -29,6 +29,7 @@ import {
 import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
 import { TaskTagList } from "./task-tags";
+import { UserQuestion } from "./user-question";
 import { useModelConfiguration } from "./model-settings";
 import {
   api,
@@ -608,6 +609,16 @@ export function Chat({ data }: { data: Snapshot }) {
     taskRunning = !!task && ["running", "pausing"].includes(task.status);
   const history = useMessages(session?.id ?? null),
     messages = history.data ?? [];
+  const answers = new Map(
+      messages
+        .filter((message) => message.replyToQuestionId)
+        .map((message) => [message.replyToQuestionId!, message]),
+    ),
+    questions = new Map(
+      messages
+        .filter((message) => message.question)
+        .map((message) => [message.id, message]),
+    );
   const assistantDeliveries = new Set(
     messages
       .filter((message) => message.role === "assistant" && message.delivery)
@@ -1115,6 +1126,13 @@ export function Chat({ data }: { data: Snapshot }) {
                 message={message}
                 senderName={targetName}
                 pending={session.pendingProposal?.id === message.proposal?.id}
+                questionPending={session.pendingQuestionId === message.id}
+                answer={answers.get(message.id)}
+                replyQuestion={
+                  message.replyToQuestionId
+                    ? questions.get(message.replyToQuestionId)
+                    : undefined
+                }
                 tasks={data.tasks}
                 showDelivery={
                   message.role === "assistant" ||
@@ -1331,6 +1349,9 @@ function ChatMessage({
   message,
   senderName,
   pending,
+  questionPending,
+  answer,
+  replyQuestion,
   tasks,
   showDelivery,
   onError,
@@ -1338,29 +1359,36 @@ function ChatMessage({
   message: Message;
   senderName: string;
   pending: boolean;
+  questionPending: boolean;
+  answer?: Message;
+  replyQuestion?: Message;
   tasks: Task[];
   showDelivery: boolean;
   onError(value: string, code?: string): void;
 }) {
   const query = useQueryClient(),
-    [confirming, setConfirming] = useState(false),
+    [confirming, setConfirming] = useState<"confirm" | "reject" | null>(null),
     proposal = message.role === "assistant" ? message.proposal : null,
     task = tasks.find((t) => t.id === message.taskId),
     delivery = showDelivery ? (task?.result ?? message.delivery) : null,
     typeLabel =
       message.role === "assistant" ? messageTypeLabel(message.type) : null;
-  const confirm = async () => {
-    setConfirming(true);
+  const confirm = async (action: "confirm" | "reject") => {
+    setConfirming(action);
     onError("");
     try {
       await api(`/api/sessions/${message.sessionId}/confirm`, {
         proposalId: proposal!.id,
+        action,
       });
-      await query.invalidateQueries({ queryKey: ["snapshot"] });
+      await Promise.all([
+        query.invalidateQueries({ queryKey: ["snapshot"] }),
+        query.invalidateQueries({ queryKey: ["messages", message.sessionId] }),
+      ]);
     } catch (error) {
       onError((error as Error).message, error instanceof ApiError ? error.code : undefined);
     } finally {
-      setConfirming(false);
+      setConfirming(null);
     }
   };
   return (
@@ -1390,44 +1418,87 @@ function ChatMessage({
           })}
         </time>
       </div>
-      <div className="markdown">
-        <ReactMarkdown
-          components={{
-            a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
-          }}
-        >
-          {message.content}
-        </ReactMarkdown>
-      </div>
+      {replyQuestion && (
+        <div className="reply-reference">回复：{replyQuestion.content}</div>
+      )}
+      {message.question ? (
+        <UserQuestion
+          message={message}
+          question={message.question}
+          answer={answer}
+          pending={questionPending && !answer}
+          senderName={senderName}
+          onError={onError}
+        />
+      ) : (
+        <div className="markdown">
+          <ReactMarkdown
+            components={{
+              a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
+        </div>
+      )}
       <Attachments files={message.attachments ?? []} />
       {proposal && (
-        <div className="goal-proposal">
-          <div className="goal-heading">
-            <span>{proposal.taskId ? "目标变更" : "交付目标"}</span>
-            <strong>{proposal.title}</strong>
+        <div
+          className="question-card goal-question"
+          data-proposal-id={proposal.id}
+        >
+          <div className="question-body">
+            <fieldset>
+              <legend className="question-title">{proposal.title}</legend>
+              <p className="question-hint">
+                {proposal.taskId ? "目标变更" : "交付目标"}
+              </p>
+              <TaskTagList tags={proposal.tags} className="goal-tags" />
+              <div className="task-summary">
+                <p>{proposal.goal}</p>
+              </div>
+              <ul className="criteria">
+                {proposal.criteria.map((criterion, index) => (
+                  <li key={index}>
+                    <Check size={12} aria-hidden="true" />
+                    {criterion}
+                  </li>
+                ))}
+              </ul>
+            </fieldset>
+            <Attachments files={proposal.attachments ?? []} compact />
           </div>
-          <TaskTagList tags={proposal.tags} className="goal-tags" />
-          <p>{proposal.goal}</p>
-          <ul>
-            {proposal.criteria.map((criterion, index) => (
-              <li key={index}>
-                <Check size={12} />
-                {criterion}
-              </li>
-            ))}
-          </ul>
-          <Attachments files={proposal.attachments ?? []} compact />
-          <div className="goal-confirm">
-            <span>{pending ? "确认后自动执行" : "摘要已处理"}</span>
-            <Button
-              variant="primary"
-              aria-label="确认目标并执行"
-              title="确认目标并执行"
-              onClick={() => void confirm()}
-              disabled={!pending || confirming}
-            >
-              <CheckCheck size={16} />
-            </Button>
+          <div className="question-footer action-footer">
+            <span className="selection-hint">
+              {pending ? "确认后自动执行" : "摘要已处理"}
+            </span>
+            <div className="action-group">
+              <Button
+                type="button"
+                size="default"
+                className="question-action"
+                variant="outline"
+                aria-label={proposal.taskId ? "暂不修改目标" : "暂不创建任务"}
+                title={proposal.taskId ? "暂不修改目标" : "暂不创建任务"}
+                onClick={() => void confirm("reject")}
+                disabled={!pending || confirming !== null}
+              >
+                {proposal.taskId ? "暂不修改" : "暂不创建"}
+              </Button>
+              <Button
+                type="button"
+                size="default"
+                className="question-action"
+                variant="primary"
+                aria-label="确认目标并执行"
+                title="确认目标并执行"
+                onClick={() => void confirm("confirm")}
+                disabled={!pending || confirming !== null}
+              >
+                <CheckCheck size={16} />
+                {proposal.taskId ? "确认修改" : "确认并创建"}
+              </Button>
+            </div>
           </div>
         </div>
       )}

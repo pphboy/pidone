@@ -104,6 +104,290 @@ async function selectSession(
   await page.locator(`button[data-session-id="${id}"]`).click();
 }
 
+async function sendQuestion(
+  page: Page,
+  request: APIRequestContext,
+  session: ChatSession,
+  prompt = "fixture:question:single",
+) {
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill(prompt);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.locator('.question-card[aria-label="待回答的问题"]'),
+  ).toBeVisible();
+  let pending: string | null = null;
+  await expect
+    .poll(async () => {
+      const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+      pending =
+        snapshot.sessions.find((row) => row.id === session.id)
+          ?.pendingQuestionId ?? null;
+      return pending;
+    })
+    .not.toBeNull();
+  await expect(
+    page.locator(`.question-card[data-question-id="${pending}"]`),
+  ).toBeVisible();
+  return pending!;
+}
+
+test("a single question selects without sending, submits once and stays answered after reload", async ({
+  page,
+  request,
+}) => {
+  const session = await openMain(page, request);
+  const answers: string[] = [];
+  page.on("request", (event) => {
+    if (event.method() === "POST" && event.url().includes("/answers"))
+      answers.push(event.url());
+  });
+  const questionId = await sendQuestion(page, request, session);
+  const card = page.locator(`.question-card[data-question-id="${questionId}"]`);
+  const radios = card.getByRole("radio");
+  await expect(radios).toHaveCount(2);
+  await expect(radios.nth(0)).not.toBeChecked();
+  await expect(card.getByText("推荐", { exact: true })).toBeVisible();
+  const before = await page.locator(".message.user").count();
+  await card.getByText("先统一任务确认样式", { exact: true }).click();
+  await expect(radios.nth(1)).toBeChecked();
+  await expect(page.locator(".message.user")).toHaveCount(before);
+  expect(answers).toHaveLength(0);
+  await card.getByRole("button", { name: "确认发送", exact: true }).click();
+  await expect(page.locator(".message.user").last()).toContainText(
+    "先统一任务确认样式",
+  );
+  await expect(card).toHaveClass(/answered/);
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await expect(card.locator(".choice")).toHaveCount(0);
+  expect(answers).toHaveLength(1);
+  await expect(
+    page.locator(".message.user .reply-reference").last(),
+  ).toContainText("这轮先完善哪一块");
+  await page.reload();
+  const restored = page.locator(
+    `.question-card[data-question-id="${questionId}"]`,
+  );
+  await expect(restored).toHaveClass(/answered/);
+  await expect(restored.locator(".choice")).toHaveCount(0);
+  await expect(
+    page.locator(".message.user", { hasText: "先统一任务确认样式" }),
+  ).toHaveCount(1);
+});
+
+test("question drafts survive session switching and an unclear result is never replayed", async ({
+  page,
+  request,
+}) => {
+  const session = await openMain(page, request);
+  const questionId = await sendQuestion(page, request, session, "fixture:question:text");
+  const card = page.locator(`.question-card[data-question-id="${questionId}"]`);
+  const answer = card.getByRole("textbox", { name: "你的回答" });
+  await answer.fill("第一行\n第二行");
+  await answer.press("Enter");
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
+  await selectSession(page, session.id, "main");
+  await expect(
+    page.locator(`.question-card[data-question-id="${questionId}"]`).getByRole(
+      "textbox",
+      { name: "你的回答" },
+    ),
+  ).toHaveValue("第一行\n第二行\n");
+  let attempts = 0;
+  await page.route(/\/answers$/, (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    attempts++;
+    return route.abort("failed");
+  });
+  await page
+    .locator(`.question-card[data-question-id="${questionId}"]`)
+    .getByRole("button", { name: "确认发送", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText("发送状态未确认");
+  await expect(
+    page.locator(`.question-card[data-question-id="${questionId}"]`).getByRole(
+      "textbox",
+      { name: "你的回答" },
+    ),
+  ).toHaveValue("第一行\n第二行\n");
+  expect(attempts).toBe(1);
+  await page.unroute(/\/answers$/);
+  await page
+    .locator(`.question-card[data-question-id="${questionId}"]`)
+    .getByRole("button", { name: "确认发送", exact: true })
+    .click();
+  await expect(
+    page.locator(`.question-card[data-question-id="${questionId}"]`),
+  ).toHaveClass(/answered/);
+  await expect(page.locator(".message.user").last()).toContainText("第一行");
+});
+
+test("question submission locks repeated clicks while one answer is in flight", async ({
+  page,
+  request,
+}) => {
+  const session = await openMain(page, request);
+  const questionId = await sendQuestion(page, request, session);
+  const card = page.locator(`.question-card[data-question-id="${questionId}"]`);
+  await card.getByRole("radio", { name: /先打通提问与回复/ }).check();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let attempts = 0;
+  await page.route(/\/answers$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    attempts++;
+    await gate;
+    return route.continue();
+  });
+  const button = card.getByRole("button", { name: "确认发送", exact: true });
+  await button.dblclick();
+  await expect(button).toBeDisabled();
+  release();
+  await expect(card).toHaveClass(/answered/);
+  expect(attempts).toBe(1);
+  await expect(
+    page.locator(".message.user", { hasText: "先打通提问与回复" }),
+  ).toHaveCount(1);
+});
+
+test("a multi question toggles checkboxes and submits selected labels with a supplement", async ({
+  page,
+  request,
+}) => {
+  const session = await openMain(page, request);
+  const questionId = await sendQuestion(page, request, session, "fixture:question:multi");
+  const card = page.locator(`.question-card[data-question-id="${questionId}"]`);
+  const boxes = card.getByRole("checkbox");
+  await expect(boxes).toHaveCount(2);
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await expect(boxes.nth(0)).toBeChecked();
+  await boxes.nth(1).uncheck();
+  await expect(card.locator(".selection-hint")).toContainText("已选 1 项");
+  await card
+    .getByRole("textbox", { name: "补充说明或文字回答" })
+    .fill("还要保留键盘操作");
+  await card.getByRole("button", { name: "确认发送", exact: true }).click();
+  const answer = page.locator(".message.user").last();
+  await expect(answer).toContainText("先打通提问与回复");
+  await expect(answer).toContainText("补充：还要保留键盘操作");
+  await expect(card).toHaveClass(/answered/);
+});
+
+test("a new question replaces the previous pending card and the old one cannot submit", async ({
+  page,
+  request,
+}) => {
+  const session = await openMain(page, request);
+  const first = await sendQuestion(page, request, session);
+  const second = await sendQuestion(page, request, session, "fixture:question:text");
+  expect(second).not.toBe(first);
+  const firstCard = page.locator(`.question-card[data-question-id="${first}"]`);
+  await expect(firstCard).toHaveClass(/inactive/);
+  await expect(firstCard).toContainText("问题已更新，不能再提交");
+  await expect(firstCard.locator("textarea")).toHaveCount(0);
+  const secondCard = page.locator(`.question-card[data-question-id="${second}"]`);
+  await expect(secondCard.getByRole("textbox", { name: "你的回答" })).toBeVisible();
+  const rejected = await request.post(`/api/sessions/${session.id}/answers`, {
+    data: { questionId: first, text: "回答旧问题" },
+  });
+  expect(rejected.status()).toBe(409);
+});
+
+test("confirm and action questions submit their named button directly without creating a Task", async ({
+  page,
+  request,
+}) => {
+  const session = await openMain(page, request);
+  const before = (await (await request.get("/api/snapshot")).json()).tasks.length;
+  const confirmId = await sendQuestion(page, request, session, "fixture:question:confirm");
+  const confirmCard = page.locator(
+    `.question-card[data-question-id="${confirmId}"]`,
+  );
+  await confirmCard.getByRole("button", { name: "确认并创建", exact: true }).click();
+  await expect(confirmCard).toHaveClass(/answered/);
+  await expect(page.locator(".message.user").last()).toContainText("确认并创建");
+  expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
+    before,
+  );
+  const actionId = await sendQuestion(page, request, session, "fixture:question:action");
+  const actionCard = page.locator(
+    `.question-card[data-question-id="${actionId}"]`,
+  );
+  await actionCard.getByRole("button", { name: "重试预览", exact: true }).click();
+  await expect(actionCard).toHaveClass(/answered/);
+  await expect(page.locator(".message.user").last()).toContainText("重试预览");
+  expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
+    before,
+  );
+});
+
+test("a rejected goal confirmation stays dialogue and invalidates the old card", async ({
+  page,
+  request,
+}) => {
+  await openMain(page, request);
+  const before = (await (await request.get("/api/snapshot")).json()).tasks.length;
+  await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const card = page.locator(".question-card.goal-question").last();
+  await expect(
+    card.getByRole("button", { name: "确认目标并执行", exact: true }),
+  ).toBeEnabled();
+  await card
+    .getByRole("button", { name: "暂不创建任务", exact: true })
+    .click();
+  await expect(page.locator(".message.user").last()).toContainText(
+    "暂不创建任务：工作台验收任务",
+  );
+  await expect(card.locator(".selection-hint")).toContainText("摘要已处理");
+  await expect(
+    card.getByRole("button", { name: "确认目标并执行", exact: true }),
+  ).toBeDisabled();
+  expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
+    before,
+  );
+});
+
+test("question controls keep keyboard names and avoid horizontal overflow in docked and 360px layouts", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  const session = await openMain(page, request);
+  const questionId = await sendQuestion(page, request, session);
+  const card = page.locator(`.question-card[data-question-id="${questionId}"]`);
+  await expect(
+    card.getByRole("radio", { name: /先打通提问与回复/ }),
+  ).toBeVisible();
+  await expect(card.getByRole("textbox", { name: "补充说明或文字回答" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "确认发送", exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await expect(card).toBeVisible();
+  expect(
+    await page.locator(".command-deck").evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true);
+  await card.getByRole("radio", { name: /先统一任务确认样式/ }).focus();
+  await page.keyboard.press("Space");
+  await expect(
+    card.getByRole("radio", { name: /先统一任务确认样式/ }),
+  ).toBeChecked();
+});
+
 test("bare confirmation remains dialogue instead of calling the execution confirmation endpoint", async ({ page, request }) => {
   const session = await openMain(page, request);
   const before = await (await request.get("/api/snapshot")).json();

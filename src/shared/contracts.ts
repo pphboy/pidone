@@ -60,6 +60,62 @@ export const taskStatusSchema = z.enum([
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 export const messageTypeSchema = z.enum(["normal", "completion", "attention"]);
 export type MessageType = z.infer<typeof messageTypeSchema>;
+export const questionKindSchema = z.enum([
+  "text",
+  "single",
+  "multi",
+  "confirm",
+  "action",
+]);
+export type QuestionKind = z.infer<typeof questionKindSchema>;
+export const questionOptionSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  label: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(500).optional(),
+  recommended: z.boolean().optional(),
+});
+export type QuestionOption = z.infer<typeof questionOptionSchema>;
+export interface Question {
+  kind: QuestionKind;
+  description?: string;
+  options?: QuestionOption[];
+}
+const questionProblem = (value: {
+  kind: QuestionKind;
+  options?: QuestionOption[];
+}) => {
+  const options = value.options ?? [];
+  if (new Set(options.map((option) => option.id)).size !== options.length)
+    return "选项标识不能重复";
+  if (value.kind === "text" && options.length)
+    return "文字问题不能包含选项";
+  if ((value.kind === "single" || value.kind === "multi") && !options.length)
+    return "选择问题至少需要一个选项";
+  if (value.kind === "confirm" && options.length !== 2)
+    return "确认问题需要两个命名操作";
+  if (value.kind === "action" && !options.length)
+    return "操作问题至少需要一个操作";
+  if (value.kind === "action" && options.length > 8)
+    return "操作问题最多支持八个操作";
+  return null;
+};
+export const questionInputSchema = z
+  .object({
+    question: z.string().trim().min(1).max(5000),
+    kind: questionKindSchema,
+    description: z.string().trim().max(2000).optional(),
+    options: z.array(questionOptionSchema).max(20).optional(),
+  })
+  .superRefine((value, context) => {
+    const problem = questionProblem(value);
+    if (problem)
+      context.addIssue({
+        code: "custom",
+        message: problem,
+        path: ["options"],
+      });
+  });
+export type QuestionInput = z.infer<typeof questionInputSchema>;
 export const goalSchema = z.object({
   title: z.string().min(1).max(120),
   goal: z.string().min(1).max(30_000),
@@ -119,6 +175,7 @@ export interface ChatSession {
   taskId: string | null;
   sdkSessionFile: string | null;
   pendingProposal: Proposal | null;
+  pendingQuestionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -130,6 +187,8 @@ export interface Message {
   content: string;
   attachments: Attachment[];
   proposal: Proposal | null;
+  question: Question | null;
+  replyToQuestionId: string | null;
   delivery: Delivery | null;
   taskId: string | null;
   createdAt: string;
@@ -328,7 +387,16 @@ export const createSessionInput = z.object({
   name: z.string().max(100).optional(),
   taskId: z.string().optional(),
 });
-export const confirmInput = z.object({ proposalId: z.string().min(1) });
+export const confirmInput = z.object({
+  proposalId: z.string().min(1),
+  action: z.enum(["confirm", "reject"]).default("confirm"),
+});
+export const answerInput = z.object({
+  questionId: z.string().min(1).max(100),
+  optionIds: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
+  text: z.string().trim().max(50_000).default(""),
+});
+export type AnswerInput = z.infer<typeof answerInput>;
 export const goalChangeInput = goalSchema.extend({
   baseRevision: z.number().int().positive(),
 });

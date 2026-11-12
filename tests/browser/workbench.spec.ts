@@ -1378,9 +1378,7 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   const tagged = await (
     await request.post("/__test/proposal", { data: { tags: [" 聊天 ", "UX"] } })
   ).json();
-  const taggedProposal = page
-    .locator(".goal-proposal")
-    .filter({ hasText: tagged.title });
+  const taggedProposal = page.locator(`[data-proposal-id="${tagged.id}"]`);
   await expect(taggedProposal.locator(".goal-tags .task-tag")).toHaveText([
     "聊天",
     "UX",
@@ -1388,9 +1386,7 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   const legacy = await (
     await request.post("/__test/proposal", { data: {} })
   ).json();
-  const legacyProposal = page
-    .locator(".goal-proposal")
-    .filter({ hasText: legacy.title });
+  const legacyProposal = page.locator(`[data-proposal-id="${legacy.id}"]`);
   await expect(legacyProposal).toBeVisible();
   await expect(legacyProposal.locator(".goal-tags")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("task-tags-1440.png") });

@@ -33,11 +33,15 @@ import {
   imageMimeTypes,
   normalizeTagList,
   tagListSchema,
+  questionInputSchema,
+  type AnswerInput,
   type AttachmentInput,
   thinkingLevelSchema,
   type BrowserStep,
   type Goal,
+  type Message,
   type Proposal,
+  type QuestionInput,
   type Snapshot,
   type Task,
   type TaskView,
@@ -75,6 +79,15 @@ interface ConversationCall {
   cancelled: boolean;
   actor?: Actor;
   done?: Promise<void>;
+}
+interface QuestionWaiter {
+  questionId: string;
+  sessionId: string;
+  taskId: string;
+  owner: "task-run" | "control";
+  control?: GoalControl;
+  promise: Promise<Message | null>;
+  resolve(value: Message | null): void;
 }
 export class MainLayer {
   readonly agents = new Map<string, ActorSlot>();
@@ -125,6 +138,8 @@ export class Runtime {
   private mutations = new Map<string, Promise<unknown>>();
   private conversations = new Map<string, Set<ConversationCall>>();
   private actorPreparations = new Map<string, Promise<void>>();
+  private questionWaiters = new Map<string, QuestionWaiter>();
+  private sessionQuestionWaiters = new Map<string, string>();
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -272,7 +287,11 @@ export class Runtime {
       },
     );
   }
-  async confirm(sessionId: string, proposalId: string) {
+  async confirm(
+    sessionId: string,
+    proposalId: string,
+    action: "confirm" | "reject" = "confirm",
+  ) {
     const session = this.store.session(sessionId),
       proposal = session.pendingProposal;
     if (session.target !== "main" || !proposal || proposal.id !== proposalId)
@@ -281,8 +300,38 @@ export class Runtime {
         "PROPOSAL_CHANGED",
         "当前目标摘要已变化，请刷新后确认",
       );
+    // A rejection only records the user's decision and hands the discussion
+    // back to Main; it creates no Task and leaves the confirmed goal intact.
+    if (action === "reject") {
+      // Do not attach the proposal reference: apply_confirmed_change treats a
+      // user message carrying the proposal id as execution approval.
+      this.store.message(
+        sessionId,
+        "user",
+        `暂不${proposal.taskId ? "修改目标" : "创建任务"}：${proposal.title}`,
+      );
+      this.store.patchSession(sessionId, { pendingProposal: null });
+      this.tellMain(
+        sessionId,
+        JSON.stringify({
+          event: "proposal_rejected",
+          proposal,
+          ...(proposal.taskId ? { scope: this.readScope(proposal.taskId) } : {}),
+        }),
+      );
+      return { rejected: true, accepted: true };
+    }
     this.goalMaterials(sessionId, proposal, proposal.taskId);
     await Promise.all([this.factory.resolveModel("taskLead"), this.factory.resolveModel("worker")]);
+    // The model precheck above is asynchronous; recheck the proposal identity
+    // before recording execution authorization.
+    const current = this.store.session(sessionId).pendingProposal;
+    if (!current || current.id !== proposalId)
+      throw new AppError(
+        409,
+        "PROPOSAL_CHANGED",
+        "当前目标摘要已变化，请刷新后确认",
+      );
     this.store.message(sessionId, "user", "确认目标并执行", { proposal });
     this.store.patchSession(sessionId, { pendingProposal: null });
     if (proposal.taskId && proposal.baseRevision) {
@@ -368,6 +417,12 @@ export class Runtime {
         "整理候选交付目标，等待用户确认；不会直接执行",
         goalSchema,
         (args) => this.proposal(sessionId, args),
+      ),
+      tool(
+        "ask_user",
+        "在当前 Main 会话发布一个结构化问题并结束本轮；用户回答后会收到 question_answer 事实",
+        questionInputSchema,
+        (args) => this.publishQuestion(sessionId, null, undefined, args),
       ),
       tool("list_tasks", "查询当前项目 Task 的公开摘要", z.object({}), () =>
         this.store.listTasks().map((t) => ({
@@ -689,6 +744,268 @@ export class Runtime {
         });
       });
   }
+  private publishQuestion(
+    sessionId: string,
+    taskId: string | null,
+    control: GoalControl | undefined,
+    input: QuestionInput,
+  ) {
+    const session = this.store.session(sessionId);
+    const message = this.store.askQuestion(
+      sessionId,
+      input.question,
+      {
+        kind: input.kind,
+        ...(input.description ? { description: input.description } : {}),
+        ...(input.options?.length ? { options: input.options } : {}),
+      },
+      {
+        type: session.target === "main" ? "attention" : "normal",
+        taskId: session.taskId,
+      },
+      { role: session.target === "main" ? "main" : "taskLead" },
+    );
+    const owner = control
+      ? "control"
+      : taskId && this.activeTask === taskId
+        ? "task-run"
+        : null;
+    if (owner && taskId)
+      this.registerQuestionWait(message.id, sessionId, taskId, owner, control);
+    return {
+      questionId: message.id,
+      sessionId,
+      kind: input.kind,
+      awaitingAnswer: true,
+    };
+  }
+  // The waiter only signals the owner that an answer exists. It never sends
+  // the answer itself, so a waiting run consumes it exactly once.
+  private registerQuestionWait(
+    questionId: string,
+    sessionId: string,
+    taskId: string,
+    owner: QuestionWaiter["owner"],
+    control?: GoalControl,
+  ) {
+    this.cancelQuestionWaitsForSession(sessionId);
+    let resolve!: (value: Message | null) => void;
+    const promise = new Promise<Message | null>((accept) => {
+      resolve = accept;
+    });
+    this.questionWaiters.set(questionId, {
+      questionId,
+      sessionId,
+      taskId,
+      owner,
+      control,
+      promise,
+      resolve,
+    });
+    this.sessionQuestionWaiters.set(sessionId, questionId);
+  }
+  private dropQuestionWait(questionId: string) {
+    const waiter = this.questionWaiters.get(questionId);
+    if (!waiter) return;
+    this.questionWaiters.delete(questionId);
+    if (this.sessionQuestionWaiters.get(waiter.sessionId) === questionId)
+      this.sessionQuestionWaiters.delete(waiter.sessionId);
+  }
+  private resolveQuestionWait(questionId: string, value: Message | null) {
+    const waiter = this.questionWaiters.get(questionId);
+    if (!waiter) return;
+    this.dropQuestionWait(questionId);
+    waiter.resolve(value);
+  }
+  private cancelQuestionWaitsForSession(sessionId: string) {
+    const questionId = this.sessionQuestionWaiters.get(sessionId);
+    if (questionId) this.resolveQuestionWait(questionId, null);
+  }
+  private cancelQuestionWaitsForTask(taskId: string) {
+    for (const waiter of [...this.questionWaiters.values()])
+      if (waiter.taskId === taskId)
+        this.resolveQuestionWait(waiter.questionId, null);
+  }
+  private questionOwnerActive(waiter: QuestionWaiter) {
+    if (waiter.owner === "control") {
+      const scope = this.taskLayer.scopes.get(waiter.taskId);
+      return (
+        !!waiter.control &&
+        scope?.control === waiter.control &&
+        !waiter.control.controller.signal.aborted
+      );
+    }
+    return (
+      this.activeTask === waiter.taskId &&
+      this.store.task(waiter.taskId).status === "running" &&
+      !this.taskLayer.scopes.get(waiter.taskId)?.stopping
+    );
+  }
+  private waitForQuestion(
+    questionId: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<Message | null> {
+    signal.throwIfAborted();
+    const answered = this.store.answerForQuestion(questionId);
+    if (answered) return Promise.resolve(answered);
+    if (this.store.session(sessionId).pendingQuestionId !== questionId)
+      return Promise.resolve(null);
+    const waiter = this.questionWaiters.get(questionId);
+    if (!waiter) return Promise.resolve(null);
+    return new Promise<Message | null>((resolve, reject) => {
+      const abort = () => {
+        this.dropQuestionWait(questionId);
+        signal.removeEventListener("abort", abort);
+        reject(new DOMException("Question wait aborted", "AbortError"));
+      };
+      const finish = (value: Message | null) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      waiter.promise.then(finish);
+    });
+  }
+  private async consumeQuestion(sessionId: string, signal: AbortSignal) {
+    while (true) {
+      const questionId = this.store.session(sessionId).pendingQuestionId;
+      if (!questionId) return null;
+      const answer = await this.waitForQuestion(questionId, sessionId, signal);
+      if (answer)
+        return {
+          answer,
+          question: this.store
+            .messages(sessionId)
+            .find((message) => message.id === questionId),
+        };
+      if (this.store.session(sessionId).pendingQuestionId === questionId)
+        return null;
+    }
+  }
+  private answerPrompt(answer: Message, question: Message | undefined) {
+    return JSON.stringify({
+      event: "question_answer",
+      question: question
+        ? {
+            id: question.id,
+            content: question.content,
+            kind: question.question?.kind,
+          }
+        : { id: answer.replyToQuestionId },
+      answer: { content: answer.content },
+    });
+  }
+  private answerText(question: Message, input: AnswerInput) {
+    const spec = question.question!,
+      options = spec.options ?? [];
+    if (new Set(input.optionIds).size !== input.optionIds.length)
+      throw new AppError(400, "INVALID_ANSWER", "选项不能重复");
+    const picked = input.optionIds.map((id) => {
+      const option = options.find((value) => value.id === id);
+      if (!option)
+        throw new AppError(400, "INVALID_OPTION", "回答包含不存在的选项");
+      return option;
+    });
+    const text = input.text.trim();
+    if (spec.kind === "text") {
+      if (!text) throw new AppError(400, "EMPTY_ANSWER", "请输入回答");
+      if (picked.length)
+        throw new AppError(400, "INVALID_ANSWER", "文字问题不接受选项");
+      return text;
+    }
+    if (spec.kind === "single" && picked.length > 1)
+      throw new AppError(400, "INVALID_ANSWER", "单选问题最多选择一项");
+    if (spec.kind === "confirm" || spec.kind === "action") {
+      if (picked.length !== 1)
+        throw new AppError(400, "INVALID_ANSWER", "请选择该问题的一个操作");
+      return picked[0]!.label;
+    }
+    if (!picked.length && !text)
+      throw new AppError(400, "EMPTY_ANSWER", "请选择选项或输入回答");
+    return [
+      ...picked.map((option) => option.label),
+      ...(text ? [picked.length ? `补充：${text}` : text] : []),
+    ].join("\n");
+  }
+  async answer(sessionId: string, input: AnswerInput) {
+    const session = this.store.session(sessionId);
+    if (this.closed)
+      throw new DOMException("Server is closing", "AbortError");
+    if (session.taskId) {
+      const task = this.store.task(session.taskId);
+      if (task.status === "pausing")
+        throw new AppError(
+          409,
+          "TASK_PAUSING",
+          "任务正在暂停，请稍后回答；草稿会保留",
+        );
+    }
+    const question = this.store
+      .messages(sessionId)
+      .find((message) => message.id === input.questionId);
+    if (!question?.question || question.role !== "assistant")
+      throw new AppError(404, "QUESTION_NOT_FOUND", "找不到这个会话中的问题");
+    if (this.store.answerForQuestion(input.questionId))
+      throw new AppError(409, "QUESTION_ANSWERED", "这个问题已经回答");
+    if (this.store.session(sessionId).pendingQuestionId !== input.questionId)
+      throw new AppError(
+        409,
+        "QUESTION_NOT_OPEN",
+        "问题已更新或失效，请读取当前问题",
+      );
+    const content = this.answerText(question, input);
+    await this.factory.resolveModel(
+      session.target === "main" ? "main" : "taskLead",
+    );
+    if (this.closed)
+      throw new DOMException("Server is closing", "AbortError");
+    const message = this.store.answerQuestion(
+      sessionId,
+      input.questionId,
+      content,
+    );
+    const waiter = this.questionWaiters.get(input.questionId),
+      owned = !!waiter && this.questionOwnerActive(waiter);
+    if (waiter) this.resolveQuestionWait(input.questionId, message);
+    // An active run/control consumes the stored answer after its current turn.
+    // Every other owner uses the existing conversation delivery path.
+    if (!owned) this.deliverAnswer(sessionId, message, question);
+    return { accepted: true, message };
+  }
+  private deliverAnswer(
+    sessionId: string,
+    answer: Message,
+    question: Message | undefined,
+  ) {
+    const text = this.answerPrompt(answer, question),
+      session = this.store.session(sessionId);
+    if (session.target === "main") {
+      this.tellMain(sessionId, text);
+      return;
+    }
+    const task = this.store.task(session.taskId!);
+    void this.acquireLead(task)
+      .then((lease) => {
+        this.startConversation(sessionId, task.id, async (call) => {
+          try {
+            const actor = await this.startLead(lease.slot, task);
+            call.actor = actor;
+            if (this.closed || this.store.task(task.id).status === "pausing")
+              return;
+            if (call.cancelled) {
+              await actor.abort();
+              return;
+            }
+            if (!actor.sdk.isIdle) await actor.sdk.steer(text);
+            else await actor.run(text);
+          } finally {
+            lease.release();
+          }
+        });
+      })
+      .catch((error) => this.chatError(sessionId, error, task.id));
+  }
   async setMainThinkingLevel(level: ThinkingLevel) {
     const settings = await this.factory.mainSettings();
     if (!settings.model || !settings.availableThinkingLevels.includes(level))
@@ -748,7 +1065,21 @@ export class Runtime {
     });
   }
   private notify(taskId: string, event: string, details: Record<string, unknown> = {}) {
-    const task = this.store.task(taskId);
+    const task = this.store.task(taskId),
+      origin = this.store.session(task.originMainSessionId);
+    // Background facts stay durable in Task records; they do not start a Main
+    // that is waiting for the user's answer in that conversation. lead_request
+    // has no other record, so persist it for later review.
+    if (origin.pendingQuestionId) {
+      if (event === "lead_request")
+        this.store.event({
+          taskId,
+          kind: "system",
+          summary: "TaskLead 请求已记录，等待 Main 回答当前问题后查阅",
+          data: { event, ...details },
+        });
+      return;
+    }
     this.tellMain(
       task.originMainSessionId,
       JSON.stringify({ event, scope: this.readScope(taskId), ...details }),
@@ -770,7 +1101,11 @@ export class Runtime {
       throw new AppError(409, "CONTROL_NOT_ACTIVE", "目标更新控制已结束");
     return { task: this.store.task(taskId), scope };
   }
-  private leadTools(taskId: string, control?: GoalControl) {
+  private leadTools(
+    sessionId: string,
+    taskId: string,
+    control?: GoalControl,
+  ) {
     const contextTools = [
       tool(
         "read_scope",
@@ -792,6 +1127,12 @@ export class Runtime {
           this.notify(taskId, "lead_request", { message: args.message });
           return { forwarded: true };
         },
+      ),
+      tool(
+        "ask_user",
+        "在当前 Task 会话发布一个结构化问题并结束本轮；用户回答后会收到 question_answer 事实",
+        questionInputSchema,
+        (args) => this.publishQuestion(sessionId, taskId, control, args),
       ),
     ];
     return [
@@ -943,7 +1284,8 @@ export class Runtime {
     scope.leadPrepared = slot.prepared;
     const promise = this.factory.createActor({
       role: "taskLead", taskId: task.id, sessionId: session.id, name: "TaskLead",
-      cwd: task.worktree ?? this.config.project, tools: this.leadTools(task.id),
+      cwd: task.worktree ?? this.config.project,
+      tools: this.leadTools(session.id, task.id),
       persistConversation: true, preparedModel: slot.prepared,
     }).then((actor) => { slot.actor = actor; scope.lead = actor; return actor; })
       .catch((error) => { slot.failed = true; throw error; })
@@ -992,14 +1334,21 @@ export class Runtime {
         this.store.task(taskId).status === "running"
       ) {
         const lease = await this.acquireLead(task);
+        let lead: Actor;
         try {
           scope.controller.signal.throwIfAborted();
-          const lead = await this.startLead(lease.slot, task);
+          lead = await this.startLead(lease.slot, task);
           scope.controller.signal.throwIfAborted();
           await lead.run(input);
         } finally { lease.release(); }
         if (this.store.task(taskId).status !== "running") break;
-        input = JSON.stringify({ event: "task_continue", scope: this.readScope(taskId) });
+        const answer = await this.consumeQuestion(
+          lead.record.sessionId,
+          scope.controller.signal,
+        );
+        input = answer
+          ? this.answerPrompt(answer.answer, answer.question)
+          : JSON.stringify({ event: "task_continue", scope: this.readScope(taskId) });
       }
     } catch (error) {
       if (
@@ -1017,6 +1366,10 @@ export class Runtime {
           "task_failed", { error: errorText(error) },
         );
       }
+    } finally {
+      // A run that ends unexpectedly must not leave an owner-only waiter
+      // behind; a later answer then falls back to the normal conversation path.
+      this.cancelQuestionWaitsForTask(taskId);
     }
   }
   private delegate(
@@ -1305,6 +1658,7 @@ export class Runtime {
       pauseReason: reason,
     });
     scope.controller.abort();
+    this.cancelQuestionWaitsForTask(taskId);
     if (scope.leadPromise) await scope.leadPromise.catch(() => {});
     await Promise.all([
       scope.lead?.abort(),
@@ -1418,7 +1772,7 @@ export class Runtime {
             cwd: task.worktree!,
             persistConversation: true,
             tools: [
-              ...this.leadTools(taskId, control),
+              ...this.leadTools(session.id, taskId, control),
               tool(
                 "complete_plan_update",
                 "确认已一致更新 proposal/specs/design/tasks 并通过实际校验",
@@ -1471,7 +1825,20 @@ export class Runtime {
             materials,
           );
           control.controller.signal.throwIfAborted();
-          await actor.run(prompt.text, undefined, prompt.images);
+          let next: { text: string; images: ImageContent[] } = prompt;
+          while (true) {
+            control.controller.signal.throwIfAborted();
+            await actor.run(next.text, undefined, next.images);
+            const answer = await this.consumeQuestion(
+              session.id,
+              control.controller.signal,
+            );
+            if (!answer) break;
+            next = {
+              text: this.answerPrompt(answer.answer, answer.question),
+              images: [],
+            };
+          }
           if (!completed)
             throw new AppError(
               409,
@@ -1558,6 +1925,8 @@ export class Runtime {
   }
   async close() {
     this.closed = true;
+    for (const questionId of [...this.questionWaiters.keys()])
+      this.resolveQuestionWait(questionId, null);
     for (const scope of this.taskLayer.scopes.values()) {
       scope.stopping = true;
       scope.controller.abort();
