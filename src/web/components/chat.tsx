@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
+import { TaskTagList } from "./task-tags";
 import { useModelConfiguration } from "./model-settings";
 import {
   api,
@@ -1405,6 +1406,7 @@ function ChatMessage({
             <span>{proposal.taskId ? "目标变更" : "交付目标"}</span>
             <strong>{proposal.title}</strong>
           </div>
+          <TaskTagList tags={proposal.tags} className="goal-tags" />
           <p>{proposal.goal}</p>
           <ul>
             {proposal.criteria.map((criterion, index) => (

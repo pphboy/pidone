@@ -38,6 +38,9 @@ import type {
 } from "../shared/contracts";
 import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
+import { TaskTagList, TaskTags } from "./components/task-tags";
+import { filterTasks } from "./tags";
+import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import { TaskMonitor } from "./components/task-monitor";
@@ -148,6 +151,7 @@ function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
 function App() {
   const snapshot = useSnapshot(),
     [search, setSearch] = useState(""),
+    [selectedTag, setSelectedTag] = useState<string | null>(null),
     ui = useUI();
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   useEffect(() => {
@@ -186,9 +190,12 @@ function App() {
         <small>请确认 PiDone Server 正在运行。</small>
       </div>
     );
-  const filtered = data.tasks.filter((t) =>
-    `${t.title} ${t.id}`.toLowerCase().includes(search.toLowerCase()),
-  );
+  const filtered = filterTasks(data.tasks, search, selectedTag);
+  const hasFilter = !!search.trim() || !!selectedTag;
+  const toggleTag = (tag: string) =>
+    setSelectedTag((current) =>
+      current && tagIdentity(current) === tagIdentity(tag) ? null : tag,
+    );
   return (
     <div className={cn("workbench", ui.chatPlacement === "left" && "chat-docked", ui.chatPlacement === "left" && !ui.expanded && "chat-collapsed")}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
@@ -197,7 +204,18 @@ function App() {
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} />
       <main className="task-area">
         <ModelSetupNotice />
-        <TaskToolbar tasks={data.tasks} search={search} onSearch={setSearch} />
+        <TaskToolbar
+          tasks={data.tasks}
+          visibleCount={filtered.length}
+          search={search}
+          onSearch={setSearch}
+          selectedTag={selectedTag}
+          onClearTag={() => setSelectedTag(null)}
+          onClearAll={() => {
+            setSearch("");
+            setSelectedTag(null);
+          }}
+        />
         <div className="workspace">
         <div className="board">
           {(["queued", "active", "completed"] as const).map((column, index) => {
@@ -223,15 +241,23 @@ function App() {
                 </div>
                 <div className="task-stack">
                   {tasks.map((t) => (
-                    <TaskCard key={t.id} task={t} />
+                    <TaskCard
+                      key={t.id}
+                      task={t}
+                      search={search}
+                      selectedTag={selectedTag}
+                      onSelectTag={toggleTag}
+                    />
                   ))}
                   {!tasks.length && (
                     <div className="column-empty">
-                      {index === 0
-                        ? "在 Main 中确认目标后，任务会出现在这里。"
-                        : index === 1
-                          ? "任务执行时，进展会显示在这里。"
-                          : "已验证的交付会保留在这里。"}
+                      {hasFilter
+                        ? "当前筛选下没有任务。"
+                        : index === 0
+                          ? "在 Main 中确认目标后，任务会出现在这里。"
+                          : index === 1
+                            ? "任务执行时，进展会显示在这里。"
+                            : "已验证的交付会保留在这里。"}
                     </div>
                   )}
                 </div>
@@ -247,7 +273,17 @@ function App() {
   );
 }
 
-function TaskCard({ task }: { task: Task }) {
+function TaskCard({
+  task,
+  search,
+  selectedTag,
+  onSelectTag,
+}: {
+  task: Task;
+  search: string;
+  selectedTag: string | null;
+  onSelectTag(tag: string): void;
+}) {
   const { data } = useTask(task.id),
     ui = useUI(),
     workers = data?.executions.filter((e) => e.role === "worker") ?? [],
@@ -285,6 +321,12 @@ function TaskCard({ task }: { task: Task }) {
           <Copy size={12} />
         </Button>
       </div>
+      <TaskTags
+        tags={task.tags}
+        search={search}
+        selectedTag={selectedTag}
+        onSelect={onSelectTag}
+      />
       <div className="card-meta">
         <code>{short(task.id)}</code>
         <span className={cn("badge", task.status)}>
@@ -500,6 +542,7 @@ function TaskDetails() {
                 <MessageSquare size={16} />
               </Button>
             </div>
+            <TaskTagList tags={task.tags} className="detail-tags" />
             <p>{task.phase}</p>
             {task.pauseReason && (
               <p className="pause-reason">{task.pauseReason}</p>

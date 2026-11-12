@@ -4,7 +4,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
-import type { Message } from "../src/shared/contracts.js";
+import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 import { gitProject, taskFixture, tempDir } from "./helpers.js";
 import {
@@ -175,6 +175,7 @@ it("shares worker results, preserves task identity and rejects stale goal update
     taskFixture(store, {
       status: "paused",
       goalRevision: 2,
+      tags: ["保留"],
       worktree: root,
       changeRoot: join(root, "change"),
     }),
@@ -204,6 +205,7 @@ it("shares worker results, preserves task identity and rejects stale goal update
     }),
   ).rejects.toThrow("版本 2");
   expect(store.task(task.id).confirmedGoal).toBe(task.confirmedGoal);
+  expect(store.task(task.id).tags).toEqual(["保留"]);
   const a = store.createSession("Task A", task.id),
     b = store.createSession("Task B", task.id);
   expect(a.id).toBe(b.id);
@@ -260,6 +262,7 @@ it("applies a goal change only after stopped work and successful artifact valida
   const task = store.insertTask(
     taskFixture(store, {
       status: "paused",
+      tags: ["旧标签"],
       worktree: root,
       changeName: "existing",
       changeRoot,
@@ -290,12 +293,14 @@ it("applies a goal change only after stopped work and successful artifact valida
       title: "Revised",
       goal: "New confirmed behavior",
       criteria: ["Revised works"],
+      tags: [" 聊天 ", "UX", "ux"],
     },
   );
   expect(updated.id).toBe(task.id);
   expect(updated.goalRevision).toBe(2);
   expect(updated.confirmedGoal).toBe("New confirmed behavior");
   expect(updated.attachmentIds).toEqual([materials[0]!.id]);
+  expect(updated.tags).toEqual(["聊天", "UX"]);
   const replaced = await runtime.changeGoal(
     task.originMainSessionId,
     task.id,
@@ -308,6 +313,7 @@ it("applies a goal change only after stopped work and successful artifact valida
     },
   );
   expect(replaced.attachmentIds).toEqual([materials[1]!.id]);
+  expect(replaced.tags).toEqual(["聊天", "UX"]);
   expect(
     controlled.runs.filter((run) => run.input.name.includes("目标更新")).at(-1)
       ?.text,
@@ -315,6 +321,7 @@ it("applies a goal change only after stopped work and successful artifact valida
   const broken = store.insertTask(
     taskFixture(store, {
       status: "paused",
+      tags: ["保留"],
       worktree: root,
       changeName: "existing",
       changeRoot,
@@ -330,11 +337,270 @@ it("applies a goal change only after stopped work and successful artifact valida
       goal: "New goal",
       criteria: ["New"],
       attachmentIds: [materials[1]!.id],
+      tags: ["不应生效"],
     }),
   ).rejects.toThrow();
   expect(store.task(broken.id).status).toBe("paused");
   expect(store.task(broken.id).goalRevision).toBe(1);
   expect(store.task(broken.id).attachmentIds).toEqual([materials[0]!.id]);
+  expect(store.task(broken.id).tags).toEqual(["保留"]);
+  await runtime.close();
+  store.close();
+});
+
+it("keeps proposed tags in the proposal until confirmation and persists them on the new task", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Response"),
+    runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, {
+      worktree: root,
+      changeRoot: join(root, "change"),
+    }),
+  );
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  const main = store.sessions()[0]!,
+    existing = store.insertTask(
+      taskFixture(store, { status: "paused", tags: ["保留"] }),
+    );
+  runtime.proposal(main.id, {
+    title: "Tagged goal",
+    goal: "Build a tagged page",
+    criteria: ["Works"],
+    tags: [" 聊天 ", "UX", "ux"],
+  });
+  expect(store.listTasks()).toHaveLength(1);
+  expect(store.task(existing.id).tags).toEqual(["保留"]);
+  expect(store.session(main.id).pendingProposal?.tags).toEqual(["聊天", "UX"]);
+  const created = await runtime.confirm(
+    main.id,
+    store.session(main.id).pendingProposal!.id,
+  );
+  expect(store.task((created as Task).id).tags).toEqual(["聊天", "UX"]);
+
+  runtime.proposal(
+    main.id,
+    {
+      title: "Changed goal",
+      goal: "Replace the tags",
+      criteria: ["Works"],
+      tags: ["新分类"],
+    },
+    { taskId: existing.id, baseRevision: 1 },
+  );
+  expect(store.task(existing.id).tags).toEqual(["保留"]);
+  expect(store.session(main.id).pendingProposal?.tags).toEqual(["新分类"]);
+  await runtime.close();
+  store.close();
+});
+
+it("does not apply replacement tags when a goal update is stopped", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => (entered = resolve));
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (!input.name.includes("目标更新")) return "Response";
+    entered();
+    await new Promise<void>((_resolve, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("Aborted", "AbortError")),
+        { once: true },
+      ),
+    );
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory),
+    changeRoot = join(root, "openspec", "changes", "existing");
+  await mkdir(changeRoot, { recursive: true });
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      tags: ["保留"],
+      worktree: root,
+      changeName: "existing",
+      changeRoot,
+    }),
+  );
+  vi.spyOn(runtime.engineering, "cli").mockResolvedValue("{}");
+  vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () =>
+    store.task(task.id),
+  );
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  const updating = runtime.changeGoal(task.originMainSessionId, task.id, 1, {
+    title: "Stopped goal",
+    goal: "Should not replace tags",
+    criteria: ["New"],
+    tags: ["新分类"],
+  });
+  await started;
+  await runtime.pause(task.id, "验收中停止目标更新");
+  await expect(updating).rejects.toThrow();
+  expect(store.task(task.id).tags).toEqual(["保留"]);
+  await runtime.close();
+  store.close();
+});
+
+it("exposes tag metadata maintenance only to Main and preserves task execution facts", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(
+    config,
+    store,
+    async (input, _text, signal) => {
+      if (input.role === "main") return "Response";
+      if (input.role === "taskLead") {
+        await invoke(
+          input,
+          "delegate_worker",
+          { name: "Coder", assignment: "Wait", thinkingLevel: "low" },
+          signal,
+        );
+        return "";
+      }
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true },
+        ),
+      );
+      return "";
+    },
+  );
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  const main = store.sessions()[0]!;
+  const completed = store.insertTask(
+    taskFixture(store, {
+      status: "completed",
+      phase: "已验证并交付",
+      worktree: root,
+      goalRevision: 4,
+      result: {
+        summary: "Delivered",
+        url: "http://127.0.0.1:9999",
+        commitSha: "abc",
+        mergeSha: "abc",
+        checks: ["check-1"],
+        deliveredAt: now(),
+        previewStatus: "running",
+      },
+    }),
+  );
+  store.putExecution({
+    id: "W-completed",
+    taskId: completed.id,
+    sessionId: completed.originMainSessionId,
+    role: "worker",
+    name: "Coder",
+    model: "fixture/model",
+    thinkingLevel: "high",
+    status: "completed",
+    assignment: "Build",
+    result: "Done",
+    createdAt: now(),
+    updatedAt: now(),
+  });
+  store.check({
+    id: "check-1",
+    taskId: completed.id,
+    name: "Tests",
+    kind: "test",
+    command: "pnpm test",
+    codeSha: "abc",
+    goalRevision: 4,
+    exitCode: 0,
+    output: "pass",
+    createdAt: now(),
+  });
+  const running = store.insertTask(
+    taskFixture(store, { status: "running", phase: "执行中", worktree: root }),
+  );
+  const taskSession = store.createSession("Task chat", running.id);
+  await runtime.send(main.id, "hello");
+  await runtime.send(taskSession.id, "inspect");
+  await waitFor(
+    () =>
+      controlled.inputs.some((input) => input.role === "main") &&
+      controlled.inputs.some((input) => input.role === "worker"),
+  );
+  const mainInput = controlled.inputs.find((input) => input.role === "main")!,
+    leadInput = controlled.inputs.find((input) => input.role === "taskLead")!,
+    workerInput = controlled.inputs.find((input) => input.role === "worker")!;
+  expect(mainInput.tools.map((item) => item.name)).toContain("set_task_tags");
+  expect(leadInput.tools.map((item) => item.name)).not.toContain("set_task_tags");
+  expect(workerInput.tools.map((item) => item.name)).not.toContain("set_task_tags");
+
+  const before = store.task(completed.id),
+    executions = store.executions(completed.id),
+    checks = store.checks(completed.id),
+    taskCount = store.listTasks().length;
+  const saved = await invoke(mainInput, "set_task_tags", {
+    taskId: completed.id,
+    tags: [" 聊天 ", "UX", "ux"],
+  });
+  expect(JSON.parse((saved as { content: { text: string }[] }).content[0]!.text)).toEqual({
+    taskId: completed.id,
+    tags: ["聊天", "UX"],
+  });
+  expect(store.task(completed.id)).toMatchObject({
+    ...before,
+    tags: ["聊天", "UX"],
+  });
+  expect(store.executions(completed.id)).toEqual(executions);
+  expect(store.checks(completed.id)).toEqual(checks);
+  expect(store.listTasks()).toHaveLength(taskCount);
+
+  for (const tags of [
+    ["   "],
+    ["bad\u0007name"],
+    ["x".repeat(41)],
+    ["only", 3],
+    Array.from({ length: 11 }, (_, index) => `t${index}`),
+  ]) {
+    await expect(
+      invoke(mainInput, "set_task_tags", { taskId: completed.id, tags }),
+    ).rejects.toThrow();
+    expect(store.task(completed.id).tags).toEqual(["聊天", "UX"]);
+  }
+  await expect(
+    invoke(mainInput, "set_task_tags", { taskId: "T-missing", tags: ["聊天"] }),
+  ).rejects.toThrow("找不到这个 Task");
+  expect(store.task(completed.id).tags).toEqual(["聊天", "UX"]);
+  await invoke(mainInput, "set_task_tags", { taskId: completed.id, tags: [] });
+  expect(store.task(completed.id).tags).toEqual([]);
+
+  const paused = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      phase: "已暂停",
+      pauseReason: "等待用户",
+      worktree: root,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }),
+  );
+  store.message(main.id, "user", "给这个任务加标签并继续");
+  await invoke(mainInput, "set_task_tags", {
+    taskId: paused.id,
+    tags: ["修复"],
+  });
+  expect(store.task(paused.id)).toMatchObject({
+    status: "paused",
+    phase: "已暂停",
+    pauseReason: "等待用户",
+    tags: ["修复"],
+  });
+  await invoke(mainInput, "resume_task", { taskId: paused.id });
+  expect(store.task(paused.id).status).toBe("queued");
   await runtime.close();
   store.close();
 });

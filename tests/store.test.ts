@@ -122,6 +122,82 @@ describe("execution monitor snapshots", () => {
   });
 });
 
+describe("task tags", () => {
+  it("adds the tags column once to an old database without classifying existing tasks", async () => {
+    const path = join(await tempDir(), "legacy-tags.sqlite"),
+      legacy = new Database(path);
+    legacy.exec(`
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    `);
+    legacy.prepare(`
+      INSERT INTO tasks (id, title, confirmedGoal, criteria, attachmentIds, originMainSessionId, relatedTaskId, goalRevision, status, phase, pauseReason, worktree, changeName, changeRoot, baseSha, baseBranch, commitSha, mergeSha, artifacts, result, createdAt, updatedAt)
+      VALUES ('T-legacy', 'Old task', 'Old goal', '["Old criterion"]', '[]', 'S-legacy', NULL, 3, 'paused', '已暂停', '等待用户', NULL, 'old-change', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    `).run();
+    legacy.close();
+
+    const upgraded = new Store(path),
+      columns = upgraded.raw
+        .prepare("PRAGMA table_info(tasks)")
+        .all() as { name: string }[],
+      original = upgraded.task("T-legacy");
+    expect(columns.filter((column) => column.name === "tags")).toHaveLength(1);
+    expect(original).toMatchObject({
+      title: "Old task",
+      goalRevision: 3,
+      status: "paused",
+      tags: [],
+    });
+    upgraded.close();
+
+    const reopened = new Store(path),
+      again = reopened.raw
+        .prepare("PRAGMA table_info(tasks)")
+        .all() as { name: string }[];
+    expect(again.filter((column) => column.name === "tags")).toHaveLength(1);
+    expect(reopened.task("T-legacy").tags).toEqual([]);
+    reopened.close();
+  });
+
+  it("persists tags across restart, skips unchanged writes and publishes hidden task facts after commit", async () => {
+    const path = join(await tempDir(), "tags.sqlite"),
+      store = new Store(path),
+      task = store.insertTask(taskFixture(store, { status: "running" }));
+    const published: { committed: boolean; hideFromLog: unknown; tags?: string[] }[] = [];
+    store.onEvent((event) => {
+      if (event.kind !== "task" || !event.data.task) return;
+      published.push({
+        committed: !store.raw.inTransaction,
+        hideFromLog: event.data.hideFromLog,
+        tags: (event.data.task as { tags?: string[] }).tags,
+      });
+    });
+    const updated = store.setTaskTags(task.id, ["聊天", "UX"]);
+    expect(updated).toMatchObject({
+      id: task.id,
+      status: "running",
+      updatedAt: task.updatedAt,
+      tags: ["聊天", "UX"],
+    });
+    expect(published).toEqual([
+      { committed: true, hideFromLog: true, tags: ["聊天", "UX"] },
+    ]);
+    expect(store.setTaskTags(task.id, ["聊天", "UX"])).toMatchObject({
+      updatedAt: task.updatedAt,
+      tags: ["聊天", "UX"],
+    });
+    expect(published).toHaveLength(1);
+    store.close();
+
+    const reopened = new Store(path);
+    expect(reopened.task(task.id)).toMatchObject({
+      status: "running",
+      updatedAt: task.updatedAt,
+      tags: ["聊天", "UX"],
+    });
+    reopened.close();
+  });
+});
+
 describe("durable task facts", () => {
   it("persists tasks and marks missing executions interrupted after restart", async () => {
     const path = join(await tempDir(), "state.sqlite");

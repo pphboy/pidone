@@ -14,6 +14,8 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成
 
 `roles.<profile>.harness` 选择该角色的主包，支持 Pi 已有的本地路径、npm 和 Git 来源。未配置时采用对应默认包，自定义 Worker profile 未指定时采用默认 Worker 包。`packages` 仍是补充资源，Thinking 和 `skillPaths` 保持原有作用。模型采用用户级默认和 Main/TaskLead/Worker 覆盖；启用全局配置后，自定义 Worker profile 只选择方法与资源，模型统一使用 Worker 角色设置。尚未启用全局模型配置时，受支持的旧模型配置继续有效，原文件不自动改写。
 
+任务标签的自动分类方法属于所选 Main Harness，应用只提供标签数据、`set_task_tags` 工具和校验。默认 Main 包会查询已有名称并优先复用，通常为新目标给出 2–3 个简短标签；自定义 Main 包可以替换分类习惯，不会被追加默认分类。用户可以在 Main 对话中直接要求增删标签，Main 通过 `set_task_tags` 提交完整列表并保存，不需要创建工程 Task。
+
 例如，在数据目录的 `config.json` 中指定：
 
 ```json

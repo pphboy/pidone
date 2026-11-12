@@ -59,10 +59,42 @@
 .card-progress .progress-track > span { background: #83a99a; }
 .card-progress .todo-count { color: #7b8796; font-size: 10px; }
 
+.task-tags, .task-tag-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.workbench .task-tags { margin-top: 6px; }
+.task-tag { display: inline-block; max-width: 100%; min-width: 0; padding: 1px 6px; border: 1px solid transparent; border-radius: 4px; font-size: 10px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.task-tag-filter { cursor: pointer; font: inherit; font-size: 10px; }
+.task-tag-filter:hover { filter: brightness(0.97); }
+.task-tag-filter:focus-visible, .task-tags-more:focus-visible { outline: 2px solid #5f82a0; outline-offset: 1px; }
+.task-tag-filter.selected { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; font-weight: 650; }
+.task-tags-more { flex-shrink: 0; padding: 1px 4px; border: 1px dashed #cfd6dd; border-radius: 4px; background: transparent; color: #7d8894; font: inherit; font-size: 10px; line-height: 1.5; cursor: pointer; }
+.task-tags-more:hover { color: #5d6b78; border-color: #aeb9c2; }
+.task-tag-list { margin-top: 7px; }
+.task-tag-list .task-tag { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.detail-tags { margin-top: 8px; }
+.goal-tags { margin: 6px 0 2px; }
+.tag-tone-0 { color: #4f697d; background: #eef3f6; border-color: #dbe5eb; }
+.tag-tone-1 { color: #6e607d; background: #f3f0f6; border-color: #e4dcea; }
+.tag-tone-2 { color: #4f7362; background: #edf5f0; border-color: #d7e8df; }
+.tag-tone-3 { color: #7d6a45; background: #f8f3e8; border-color: #eadfc8; }
+.tag-tone-4 { color: #7d5a5f; background: #f8eff0; border-color: #eadbdd; }
+.tag-tone-5 { color: #476f73; background: #ecf5f5; border-color: #d5e7e8; }
+.tag-tone-6 { color: #555f85; background: #eff0f7; border-color: #dadeeb; }
+.tag-tone-7 { color: #696f47; background: #f3f4ea; border-color: #e3e6d2; }
+
+.task-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 24px 0; color: #75808b; font-size: 10px; min-width: 0; }
+.task-filter-count b { color: #4d5b68; }
+.task-filter-count em { margin-left: 6px; color: #a06a6a; font-style: normal; }
+.task-filter-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; border: 1px solid #dbe1e6; border-radius: 4px; background: #f7f9fa; color: #5d6b78; font: inherit; }
+.task-filter-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-filter-chip:hover { border-color: #b8c3cc; }
+.task-filter-chip:focus-visible, .task-filter-clear:focus-visible { outline: 2px solid #5f82a0; outline-offset: 1px; }
+.task-filter-clear { color: #607d92; text-decoration: underline; text-underline-offset: 2px; }
+
 .workbench.chat-docked { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); grid-template-rows: 48px minmax(0, 1fr); height: 100dvh; min-height: 0; overflow: hidden; }
 .chat-docked .project-header { grid-column: 1 / -1; grid-row: 1; position: relative; }
 .chat-docked .task-area { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; min-height: 0; max-width: none; }
 .chat-docked .task-toolbar { flex-shrink: 0; padding-inline: 20px; }
+.chat-docked .task-filterbar { flex-shrink: 0; padding-inline: 20px; }
 .chat-docked .workspace { flex: 1; min-height: 0; overflow: auto; padding-inline: 20px; padding-bottom: 40px; }
 .chat-docked .docked-chat { grid-column: 1; grid-row: 2; position: relative; left: auto; bottom: auto; width: 100%; height: 100%; min-height: 0; max-height: none; transform: none; border: 0; border-right: 1px solid #dbe1e7; border-radius: 0; background: white; box-shadow: none; overflow: hidden; }
 .chat-collapsed .docked-chat { display: none; }
@@ -115,6 +147,7 @@ body:has(.command-deck.moving-window) { user-select: none; cursor: grabbing; }
 
 @container tasks (max-width: 700px) {
   .task-toolbar { gap: 10px; padding-inline: 12px; }
+  .task-filterbar { padding-inline: 12px; }
   .task-toolbar-heading { gap: 12px; }
   .task-counts { gap: 9px; }
   .task-counts > span:first-child { display: none; }
