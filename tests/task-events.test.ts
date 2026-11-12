@@ -16,6 +16,7 @@ import type {
   TaskView,
 } from "../src/shared/contracts.js";
 import { Store } from "../src/server/store.js";
+import { MessageAlerts } from "../src/web/alerts.js";
 import { taskFixture } from "./helpers.js";
 
 function view(store: Store): TaskView {
@@ -189,6 +190,119 @@ it("preserves SSE logs and newer membership against an older in-flight response 
   expect(bounded.events).toHaveLength(500);
   expect(bounded.events.at(-1)?.seq).toBe(603);
   expect(bounded.executions).toEqual([updated]);
+  store.close();
+});
+
+function taskEvent(task: TaskView, seq: number, patch: Record<string, unknown> = {}): TaskEvent {
+  return {
+    ...event(task.id, seq, { task: { ...task, ...patch } }),
+    kind: "task",
+    summary: "标签已更新",
+  };
+}
+
+it("keeps newer tags against older responses, legacy replays and other tasks", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    a = view(store),
+    b = view(store);
+  a.tags = [];
+  b.tags = [];
+  query.setQueryData(["task", a.id], a);
+  query.setQueryData(["task", b.id], b);
+  const tagged = { ...a, tags: ["聊天", "修复"] };
+  applyTaskEvent(query, taskEvent(tagged, 10));
+  let current = query.getQueryData<TaskView>(["task", a.id])!;
+  expect(current.tags).toEqual(["聊天", "修复"]);
+
+  // A request that read the old tags before this event must not erase them.
+  const stale = {
+    ...a,
+    tags: ["旧标签"],
+    events: [event(a.id, 1, { output: "older read" })],
+  };
+  const merged = mergeTaskView(current, stale);
+  expect(merged.tags).toEqual(["聊天", "修复"]);
+  expect(merged.events.map((row) => row.seq)).toEqual([1, 10]);
+  query.setQueryData(["task", a.id], merged);
+
+  // Legacy task events omit the field entirely; actual new fields still apply.
+  const { tags: _omitted, ...legacyTask } = { ...tagged, title: "Legacy update" };
+  applyTaskEvent(query, {
+    ...event(a.id, 11, { task: legacyTask }),
+    kind: "task",
+    summary: "历史任务事件",
+  });
+  current = query.getQueryData<TaskView>(["task", a.id])!;
+  expect(current.tags).toEqual(["聊天", "修复"]);
+  expect(current.title).toBe("Legacy update");
+
+  // A legacy query response without the field also keeps the last known tags.
+  const { tags: _missing, ...legacyResponse } = a;
+  expect(mergeTaskView(current, legacyResponse as TaskView).tags).toEqual([
+    "聊天",
+    "修复",
+  ]);
+
+  // Even without a tag event inside the bounded log window, a response whose
+  // last event is older than the cache cannot roll the known tags back.
+  const currentWithoutTagEvent = {
+    ...current,
+    events: [event(a.id, 500, { phase: "update", output: "newer" })],
+  };
+  const olderWithoutTagEvent = {
+    ...a,
+    tags: ["旧标签"],
+    events: [event(a.id, 499, { phase: "update", output: "older" })],
+  };
+  expect(
+    mergeTaskView(currentWithoutTagEvent, olderWithoutTagEvent).tags,
+  ).toEqual(["聊天", "修复"]);
+
+  // A tag event for another task cannot change this task's labels.
+  applyTaskEvent(query, taskEvent({ ...b, tags: ["其他"] }, 20));
+  expect(query.getQueryData<TaskView>(["task", a.id])?.tags).toEqual([
+    "聊天",
+    "修复",
+  ]);
+  expect(query.getQueryData<TaskView>(["task", b.id])?.tags).toEqual(["其他"]);
+  query.clear();
+  store.close();
+});
+
+it("keeps the latest execution action, phase and reminders unchanged when only tags change", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store),
+    worker = member(task.id);
+  task.tags = ["旧"];
+  task.executions = [worker];
+  task.events = [
+    logEvent(
+      task.id,
+      1,
+      "$ npm test",
+      { activityId: "cmd-1", phase: "start" },
+      worker.id,
+    ),
+  ];
+  const preview = taskLogPreview(task);
+  query.setQueryData(["task", task.id], task);
+  const tagEvent = {
+    ...taskEvent({ ...task, tags: ["新"] }, 2, { hideFromLog: true }),
+  };
+  applyTaskEvent(query, tagEvent);
+  const current = query.getQueryData<TaskView>(["task", task.id])!;
+  expect(current.tags).toEqual(["新"]);
+  expect(current.phase).toBe(task.phase);
+  expect(taskLogPreview(current)).toEqual(preview);
+  expect(applyMonitorEvent(query, tagEvent)).toBe("none");
+  const delivered: unknown[] = [];
+  const alerts = new MessageAlerts((target) => delivered.push(target), 0);
+  alerts.setEnabled(true);
+  alerts.handle(tagEvent, undefined);
+  expect(delivered).toEqual([]);
+  query.clear();
   store.close();
 });
 

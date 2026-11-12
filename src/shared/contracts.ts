@@ -1,7 +1,16 @@
 import { z } from "zod";
 
 import { attachmentLimits } from "./chat.js";
+import { tagListSchema } from "./tags.js";
 export { attachmentLimits, attachmentKind, imageMimeTypes } from "./chat.js";
+export {
+  normalizeTagList,
+  normalizeTagName,
+  tagIdentity,
+  tagLimits,
+  tagNameProblem,
+  tagListSchema,
+} from "./tags.js";
 export const attachmentInputSchema = z.object({
   name: z
     .string()
@@ -60,6 +69,7 @@ export const goalSchema = z.object({
     .array(z.string().regex(/^A-[a-f0-9]+$/))
     .max(50)
     .optional(),
+  tags: tagListSchema.optional(),
 });
 export type Goal = z.infer<typeof goalSchema>;
 export interface Proposal extends Goal {
@@ -83,6 +93,7 @@ export interface Task {
   confirmedGoal: string;
   criteria: string[];
   attachmentIds: string[];
+  tags: string[];
   originMainSessionId: string;
   relatedTaskId: string | null;
   goalRevision: number;

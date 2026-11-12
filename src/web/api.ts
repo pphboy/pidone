@@ -11,6 +11,7 @@ import type {
   Message,
   MainSettings,
   Snapshot,
+  Task,
   TaskEvent,
   TaskMonitorView,
   TaskView,
@@ -136,6 +137,19 @@ export function applyMonitorEvent(
 
 // Merge server query responses with newer SSE facts, including responses that
 // were already in flight when those facts arrived. This is one Query cache.
+// Task events are the newest task facts available without a tag-specific
+// version. Ignore foreign tasks and events that predate the response.
+function newerTags(events: TaskEvent[], taskId: string, afterSeq: number) {
+  let tags: string[] | undefined;
+  for (const event of events) {
+    if (event.seq <= afterSeq) continue;
+    const patch = event.data.task as Partial<Task> | undefined;
+    if (patch?.id !== taskId || !Array.isArray(patch.tags)) continue;
+    tags = patch.tags;
+  }
+  return tags;
+}
+
 export function mergeTaskView(
   previous: TaskView | undefined,
   incoming: TaskView,
@@ -159,7 +173,8 @@ export function mergeTaskView(
     if (!row || execution.updatedAt > row.updatedAt)
       executions.set(execution.id, execution);
   }
-  const incomingSeq = incoming.events.at(-1)?.seq ?? 0;
+  const incomingSeq = incoming.events.at(-1)?.seq ?? 0,
+    previousSeq = previous.events.at(-1)?.seq ?? 0;
   for (const event of events) {
     const execution = event.data.execution as Execution | undefined;
     if (execution?.taskId === incoming.id && event.seq > incomingSeq)
@@ -167,6 +182,15 @@ export function mergeTaskView(
   }
   return {
     ...incoming,
+    // A legacy event or an older in-flight response may omit tags or carry the
+    // value read before a newer tag event. Newer task events win; otherwise an
+    // older response must not roll back the cache's known tag fact.
+    tags:
+      newerTags(events, incoming.id, incomingSeq) ??
+      (incomingSeq < previousSeq
+        ? (previous.tags ?? incoming.tags)
+        : (incoming.tags ?? previous.tags)) ??
+      [],
     events,
     executions: [...executions.values()].sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt),

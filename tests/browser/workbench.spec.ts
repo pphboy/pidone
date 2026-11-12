@@ -1,5 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
-import type { Message, Snapshot, TaskView } from "../../src/shared/contracts.js";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import type { Message, Snapshot, Task, TaskView } from "../../src/shared/contracts.js";
 
 type AlertFixtureOptions = {
   permission: "default" | "granted" | "denied";
@@ -1293,4 +1293,260 @@ test("compact cards retain long titles, real members and live log previews", asy
   await page.setViewportSize({ width: 360, height: 720 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(await page.locator(".board").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+});
+
+type TagSetup = {
+  five: Task;
+  repair: Task;
+  plan: Task;
+  upper: Task;
+  lower: Task;
+  long: Task;
+  none: Task;
+  suffix: string;
+  total: number;
+};
+const setupTags = async (request: APIRequestContext): Promise<TagSetup> =>
+  (
+    await request.post("/__test/tags/setup", {
+      data: { suffix: String(Date.now()) },
+    })
+  ).json();
+const toneOf = (className: string | null) =>
+  className?.split(/\s+/).find((name) => name.startsWith("tag-tone-"));
+
+test("task tags keep stable colors, collapse and read-only surfaces", async ({ page, request }, info) => {
+  const setup: TagSetup = await setupTags(request),
+    name = (tag: string) => `${tag}${setup.suffix}`;
+  await page.goto("/");
+  const five = page.locator(`.task-card[data-task-id="${setup.five.id}"]`),
+    tags = five.locator(".task-tags");
+  await expect(tags.locator(".task-tag")).toHaveCount(2);
+  await expect(tags.locator(`.task-tag[data-tag="${name("回归验证")}"]`)).toHaveCount(0);
+  await tags.getByRole("button", { name: "展开其余 3 个标签" }).click();
+  await expect(tags.locator(".task-tag")).toHaveCount(5);
+  await expect(tags.locator(`.task-tag[data-tag="${name("回归验证")}"]`)).toBeVisible();
+  await tags.getByRole("button", { name: "收起其余标签" }).click();
+  await expect(tags.locator(".task-tag")).toHaveCount(2);
+
+  const upperTone = toneOf(
+      await page
+        .locator(`.task-card[data-task-id="${setup.upper.id}"] .task-tag[data-tag="${name("UX")}"]`)
+        .getAttribute("class"),
+    ),
+    lowerTone = toneOf(
+      await page
+        .locator(`.task-card[data-task-id="${setup.lower.id}"] .task-tag[data-tag="${name("ux")}"]`)
+        .getAttribute("class"),
+    );
+  expect(upperTone).toBeTruthy();
+  expect(upperTone).toBe(lowerTone);
+
+  await expect(
+    page.locator(`.task-card[data-task-id="${setup.none.id}"] .task-tags`),
+  ).toHaveCount(0);
+  const longTag = page.locator(
+    `.task-card[data-task-id="${setup.long.id}"] .task-tag`,
+  );
+  await expect(longTag).toHaveAttribute(
+    "title",
+    /这是一个非常长的标签名称用于验证/,
+  );
+  const longName = `这是一个非常长的标签名称用于验证卡片在窄屏下的截断和完整提示可读性${setup.suffix}`;
+  await page
+    .locator(`.task-card[data-task-id="${setup.long.id}"] .card-heading h2`)
+    .click();
+  const longDialog = page.getByRole("dialog", { name: "Task 详情" });
+  await expect(longDialog.locator(".detail-tags .task-tag")).toHaveText([
+    longName,
+  ]);
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+
+  await five.locator(".card-heading h2").click();
+  const dialog = page.getByRole("dialog", { name: "Task 详情" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".detail-tags .task-tag")).toHaveText([
+    name("UX"),
+    name("聊天"),
+    name("回归验证"),
+    name("修复计划"),
+    name("文档"),
+  ]);
+  await expect(dialog.locator(".detail-tags button")).toHaveCount(0);
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+
+  const tagged = await (
+    await request.post("/__test/proposal", { data: { tags: [" 聊天 ", "UX"] } })
+  ).json();
+  const taggedProposal = page
+    .locator(".goal-proposal")
+    .filter({ hasText: tagged.title });
+  await expect(taggedProposal.locator(".goal-tags .task-tag")).toHaveText([
+    "聊天",
+    "UX",
+  ]);
+  const legacy = await (
+    await request.post("/__test/proposal", { data: {} })
+  ).json();
+  const legacyProposal = page
+    .locator(".goal-proposal")
+    .filter({ hasText: legacy.title });
+  await expect(legacyProposal).toBeVisible();
+  await expect(legacyProposal.locator(".goal-tags")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("task-tags-1440.png") });
+});
+
+test("tag filtering composes with text search and clears independently", async ({ page, request }) => {
+  const setup: TagSetup = await setupTags(request),
+    name = (tag: string) => `${tag}${setup.suffix}`;
+  await page.goto("/");
+  const search = page.getByRole("searchbox", { name: "搜索任务" }),
+    card = (task: Task) =>
+      page.locator(`.task-card[data-task-id="${task.id}"]`);
+  await search.fill(name("ux"));
+  await expect(page.locator(".task-card")).toHaveCount(3);
+  await expect(page.locator(".task-filter-count")).toContainText(
+    `3 / ${setup.total} 个任务`,
+  );
+  await search.fill(name("回归验证"));
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await expect(
+    card(setup.five).locator(`.task-tag[data-tag="${name("回归验证")}"]`),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "清除搜索文字" }).click();
+  await expect(page.locator(".task-card")).toHaveCount(setup.total);
+  await expect(search).toBeFocused();
+
+  await search.fill("没有这个任务");
+  await expect(page.locator(".task-card")).toHaveCount(0);
+  await expect(page.locator(".task-filter-count")).toContainText(
+    "没有符合条件的任务",
+  );
+  await expect(page.getByText("当前筛选下没有任务。")).toHaveCount(3);
+  await page.getByRole("button", { name: "清除全部" }).click();
+  await expect(page.locator(".task-card")).toHaveCount(setup.total);
+  await expect(search).toBeFocused();
+
+  await card(setup.repair)
+    .getByRole("button", { name: `按标签筛选：${name("修复")}` })
+    .click();
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await expect(card(setup.plan)).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".task-filter-chip")).toContainText(
+    `标签 · ${name("修复")}`,
+  );
+
+  const selected = card(setup.repair).getByRole("button", {
+    name: `取消标签筛选：${name("修复")}`,
+  });
+  await selected.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".task-card")).toHaveCount(setup.total);
+  await card(setup.repair)
+    .getByRole("button", { name: `按标签筛选：${name("修复")}` })
+    .focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator(".task-filter-chip")).toContainText(
+    `标签 · ${name("修复")}`,
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await search.fill(name("聊天"));
+  await expect(page.locator(".task-card")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: `移除标签筛选：${name("修复")}` })
+    .click();
+  await expect(card(setup.five)).toBeVisible();
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await expect(search).toHaveValue(name("聊天"));
+  await expect(search).toBeFocused();
+
+  await card(setup.five)
+    .getByRole("button", { name: `按标签筛选：${name("聊天")}` })
+    .click();
+  await page.getByRole("button", { name: "清除搜索文字" }).click();
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await expect(page.locator(".task-filter-chip")).toContainText(
+    `标签 · ${name("聊天")}`,
+  );
+  await expect(page.locator(".task-counts b").first()).toHaveText(
+    String(setup.total),
+  );
+
+  await page.getByRole("button", { name: "清除全部" }).click();
+  await expect(page.locator(".task-card")).toHaveCount(setup.total);
+  await search.fill(name("ux"));
+  await expect(page.locator(".task-card")).toHaveCount(3);
+  await page.reload();
+  await expect(page.locator(".task-card")).toHaveCount(setup.total);
+  await expect(page.getByRole("searchbox", { name: "搜索任务" })).toHaveValue(
+    "",
+  );
+});
+
+test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", async ({ page, request }, info) => {
+  const setup: TagSetup = await setupTags(request),
+    name = (tag: string) => `${tag}${setup.suffix}`,
+    five = () =>
+      page.locator(`.task-card[data-task-id="${setup.five.id}"]`);
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 1280, height: 720 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(five().locator(".task-tags .task-tag")).toHaveCount(2);
+    await expect(five().getByTestId("card-log")).toBeVisible();
+    await expect(five().locator(".card-progress")).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(viewport.width);
+    await page.screenshot({
+      path: info.outputPath(`tag-card-${viewport.width}.png`),
+    });
+  }
+
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto("/");
+  const trigger = page.getByRole("button", {
+      name: "展开任务搜索",
+      exact: true,
+    }),
+    search = page.getByRole("searchbox", { name: "搜索任务" });
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.fill(name("回归验证"));
+  await expect(page.locator(".task-card")).toHaveCount(1);
+  await expect(
+    five().locator(`.task-tag[data-tag="${name("回归验证")}"]`),
+  ).toBeVisible();
+  await search.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(search).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await five()
+    .getByRole("button", { name: `按标签筛选：${name("聊天")}` })
+    .click();
+  await expect(page.locator(".task-filterbar")).toBeVisible();
+  await expect(page.locator(".task-filter-chip")).toContainText(
+    `标签 · ${name("聊天")}`,
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page
+    .getByRole("button", { name: `移除标签筛选：${name("聊天")}` })
+    .click();
+  await expect(trigger).toBeFocused();
+  await expect(five().locator(".avatar-stack")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("tag-card-360.png") });
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await expect(page.locator(".workbench.chat-docked")).toBeVisible();
+  await expect(five().locator(".task-tags .task-tag")).toHaveCount(2);
+  await five().getByRole("button", { name: "展开其余 3 个标签" }).click();
+  await expect(five().locator(".task-tags .task-tag")).toHaveCount(5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  await page.screenshot({ path: info.outputPath("tag-card-left-chat.png") });
 });

@@ -31,6 +31,8 @@ import {
 import {
   goalSchema,
   imageMimeTypes,
+  normalizeTagList,
+  tagListSchema,
   type AttachmentInput,
   thinkingLevelSchema,
   type BrowserStep,
@@ -233,6 +235,7 @@ export class Runtime {
     const proposal: Proposal = {
       ...goal,
       ...change,
+      ...(goal.tags === undefined ? {} : { tags: normalizeTagList(goal.tags) }),
       id: newId("P"),
       attachmentIds: materials.map((file) => file.id),
       attachments: materials,
@@ -304,6 +307,7 @@ export class Runtime {
       confirmedGoal: proposal.goal,
       criteria: proposal.criteria,
       attachmentIds: proposal.attachmentIds ?? [],
+      tags: proposal.tags ?? [],
       originMainSessionId: sessionId,
       relatedTaskId: proposal.relatedTaskId ?? null,
       goalRevision: 1,
@@ -373,6 +377,7 @@ export class Runtime {
           phase: t.phase,
           goalRevision: t.goalRevision,
           relatedTaskId: t.relatedTaskId,
+          tags: t.tags,
           result: t.result,
         })),
       ),
@@ -384,6 +389,18 @@ export class Runtime {
           ...this.readScope(args.taskId),
           todos: await this.engineering.todos(this.store.task(args.taskId)),
         }),
+      ),
+      tool(
+        "set_task_tags",
+        "按用户明确要求替换本项目 Task 的完整标签列表；空列表表示清空，只修改元数据",
+        z.object({ taskId: z.string().min(1), tags: tagListSchema }),
+        (args) => {
+          const task = this.store.setTaskTags(
+            args.taskId,
+            normalizeTagList(args.tags),
+          );
+          return { taskId: task.id, tags: task.tags };
+        },
       ),
       tool(
         "pause_task",
@@ -1475,6 +1492,9 @@ export class Runtime {
             confirmedGoal: goal.goal,
             criteria: goal.criteria,
             attachmentIds: materials.map((file) => file.id),
+            ...(goal.tags === undefined
+              ? {}
+              : { tags: normalizeTagList(goal.tags) }),
             goalRevision: task.goalRevision + 1,
             mergeSha: null,
             result: null,

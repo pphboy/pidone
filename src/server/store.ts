@@ -25,6 +25,7 @@ const tasks = sqliteTable("tasks", {
   confirmedGoal: text().notNull(),
   criteria: text({ mode: "json" }).$type<string[]>().notNull(),
   attachmentIds: text({ mode: "json" }).$type<string[]>().notNull().default([]),
+  tags: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   originMainSessionId: text().notNull(),
   relatedTaskId: text(),
   goalRevision: integer().notNull(),
@@ -223,7 +224,7 @@ export class Store {
     this.raw.pragma("journal_mode = WAL");
     this.raw.pragma("foreign_keys = ON");
     this.raw.exec(`
-      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
@@ -248,6 +249,10 @@ export class Store {
     if (!columns.some((column) => column.name === "attachmentIds"))
       this.raw.exec(
         "ALTER TABLE tasks ADD COLUMN attachmentIds TEXT NOT NULL DEFAULT '[]'",
+      );
+    if (!columns.some((column) => column.name === "tags"))
+      this.raw.exec(
+        "ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
       );
     const executionColumns = this.raw.pragma("table_info(executions)") as {
       name: string;
@@ -375,6 +380,25 @@ export class Store {
     });
     this.publish(event!);
     return task;
+  }
+  // Metadata-only write: preserve updatedAt and every execution-control field
+  // so tag edits cannot satisfy or invalidate the resume authorization check.
+  setTaskTags(id: string, tags: string[]) {
+    const previous = this.task(id);
+    if (JSON.stringify(previous.tags) === JSON.stringify(tags)) return previous;
+    const task: Task = { ...previous, tags: [...tags] };
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db.update(tasks).set({ tags: task.tags }).where(eq(tasks.id, id)).run();
+      event = this.insertEvent({
+        taskId: id,
+        kind: "task",
+        summary: "标签已更新",
+        data: { task, hideFromLog: true },
+      });
+    });
+    this.publish(event!);
+    return this.task(id);
   }
   sessions(): ChatSession[] {
     return this.db

@@ -9,7 +9,8 @@ import { loadSettings } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
-import type { Execution, MessageType } from "../src/shared/contracts.js";
+import type { Execution, MessageType, Proposal } from "../src/shared/contracts.js";
+import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
 import { evolutionFixture } from "./evolution-fixture.js";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -611,6 +612,62 @@ app.post("/__test/live/setup", async () => {
   );
   return { task, other };
 });
+app.post<{ Body: { suffix?: string } }>("/__test/tags/setup", async (request) => {
+  const stamp = Date.now(),
+    suffix = request.body.suffix ?? String(stamp);
+  const make = (title: string, tags: string[]) =>
+    store.insertTask(taskFixture(store, { title, tags, status: "paused" }));
+  const five = make(`五个标签 ${stamp}`, [
+      `UX${suffix}`,
+      `聊天${suffix}`,
+      `回归验证${suffix}`,
+      `修复计划${suffix}`,
+      `文档${suffix}`,
+    ]),
+    repair = make(`修复精确筛选 ${stamp}`, [`修复${suffix}`]),
+    plan = make(`修复计划长名称 ${stamp}`, [`修复计划${suffix}`]),
+    upper = make(`大写标签 ${stamp}`, [`UX${suffix}`]),
+    lower = make(`小写标签 ${stamp}`, [`ux${suffix}`]),
+    long = make(`长名称标签 ${stamp}`, [
+      `这是一个非常长的标签名称用于验证卡片在窄屏下的截断和完整提示可读性${suffix}`,
+    ]),
+    none = make(`无标签任务 ${stamp}`, []);
+  return { five, repair, plan, upper, lower, long, none, suffix, total: store.listTasks().length };
+});
+app.post<{ Body: { tags?: string[] } }>("/__test/proposal", async (request) => {
+  const session = store.sessions().find((row) => row.target === "main")!,
+    id = `P-${Date.now()}`,
+    proposal: Proposal = {
+      id,
+      title: `标签提案 ${id}`,
+      goal: "核对候选目标中的标签展示",
+      criteria: ["标签可见"],
+      ...(request.body.tags
+        ? {
+            tags: normalizeTagList(
+              tagListSchema.parse(request.body.tags),
+            ),
+          }
+        : {}),
+    };
+  store.patchSession(session.id, { pendingProposal: proposal });
+  store.message(
+    session.id,
+    "assistant",
+    "请确认这个交付目标。",
+    { proposal, type: "attention" },
+    { role: "main" },
+  );
+  return proposal;
+});
+app.post<{ Params: { id: string }; Body: { tags: string[] } }>(
+  "/__test/live/:id/tags",
+  async (request) =>
+    store.setTaskTags(
+      request.params.id,
+      normalizeTagList(tagListSchema.parse(request.body.tags)),
+    ),
+);
 app.post<{ Params: { id: string }; Body: { count: number; update?: boolean } }>(
   "/__test/live/:id/members",
   async (request) => {

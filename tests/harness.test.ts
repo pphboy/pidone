@@ -93,6 +93,13 @@ it("loads each default Harness before its first real SDK model request without r
       expect(system).toContain(marker);
       expect(system.match(/# PiDone \w+ Harness/g)).toHaveLength(1);
       expect(system).toContain("expert coding assistant");
+      if (role === "main") {
+        expect(system).toContain("## 任务标签");
+        expect(system).toContain("通常 2–3 个");
+        expect(system).toContain("set_task_tags");
+      } else {
+        expect(system).not.toContain("set_task_tags");
+      }
       expect(f.requests.at(-1)!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
     }
   } finally { await f.close(); }
@@ -110,6 +117,7 @@ it("selects a custom Harness relative to settings and uses updated package conte
       await actor.run(input);
       expect(f.system().match(/CUSTOM_HARNESS_ALPHA/g)).toHaveLength(1);
       expect(f.system()).not.toContain("# PiDone Main Harness");
+      expect(f.system()).not.toContain("通常 2–3 个");
     }
     const sessionId = actor.record.sessionId;
     expect(f.store.session(sessionId).sdkSessionFile).toBeTruthy();
