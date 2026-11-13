@@ -228,6 +228,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.beeps).toBe(3);
   await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
   await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBe(enabledRecord);
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -263,6 +264,9 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications).toHaveLength(quiet.notifications.length);
   expect(fixture.beeps).toBe(quiet.beeps);
   await page.reload();
+  await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
+    .toBe('{"state":{"enabled":false},"version":0}');
   await openReminders(page);
   await expect(
     page.getByRole("switch", { name: "任务提醒", exact: true }),
@@ -683,7 +687,10 @@ test("a blocked preference read keeps the page usable", async ({ page }) => {
       return original.call(this, key);
     };
   });
-  await page.goto("/"); await openReminders(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.getByRole("button", { name: "新建 Main 会话", exact: true }).click();
+  await openReminders(page);
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   const notice = page.getByRole("status").filter({ hasText: "无法读取保存的任务提醒选择，本次默认关闭。" });
   await expect(notice).toBeVisible();
@@ -709,9 +716,12 @@ test("a failed reminder save stays on the current page", async ({ page }, info) 
       return original.call(this, key, value);
     };
   });
+  await page.goto("/");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.getByRole("button", { name: "新建 Main 会话", exact: true }).click();
   const writes: string[] = [];
   page.on("request", (r) => { if (r.method() === "POST") writes.push(r.url()); });
-  await page.goto("/"); await openReminders(page);
+  await openReminders(page);
   await alertsSwitch(page).click();
   await expect(page.locator(".notification-summary")).toHaveText("已开启");
   const notice = page.getByRole("status").filter({ hasText: "此次选择未保存，刷新后可能恢复此前选择。" });

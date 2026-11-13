@@ -859,7 +859,11 @@ Chat SHALL 在现有会话入口打开分类列表，提供“Main 讨论”和�
 
 ### Requirement: Chat supports left-embedded placement without replacing its conversation
 
-Chat SHALL 在既有浮动模式之外支持左侧嵌入模式，用户通过 Chat 内的明确图标动作切换，首次进入沿用浮动模式。左侧嵌入 SHALL 占据项目顶栏下方的左侧布局，任务工具与看板向右让出空间，而非被浮层覆盖；对话历史与任务内容 SHALL 独立滚动，输入与会话头部保持可用。进入左侧及切回浮动 SHALL 展示当前完整对话，保留当前会话、草稿、待发送附件、历史、流式内容、错误及真实停止/暂停语义；切换、调宽或收起 MUST NOT 发送消息、保存思考设置、停止任务或重建会话。左侧宽度 SHALL 支持鼠标/触屏拖动及键盘调整，并受到可用视口和任务区域的约束。用户 SHALL 能将左侧对话收起为仅含图标的窄栏，并从窄栏重新展开或切回浮动；展开/关闭时焦点 SHALL 跟随可用入口。左侧会话列表 SHALL 在同一侧栏内临时展开，选择后返回对应对话，不再占据一列挤压消息。
+Chat SHALL 在既有浮动模式之外支持左侧嵌入模式，用户通过 Chat 内的明确图标动作切换；没有已保存摆放选择时默认使用浮动模式。左侧嵌入 SHALL 占据项目顶栏下方的左侧布局，任务工具与看板向右让出空间，而非被浮层覆盖；对话历史与任务内容 SHALL 独立滚动，输入与会话头部保持可用。进入左侧及切回浮动 SHALL 展示当前完整对话，保留当前会话、草稿、待发送附件、历史、流式内容、错误及真实停止/暂停语义；切换、调宽或收起 MUST NOT 发送消息、保存思考设置、停止任务或重建会话。左侧宽度 SHALL 支持鼠标/触屏拖动及键盘调整，并受到可用视口和任务区域的约束。用户 SHALL 能将左侧对话收起为仅含图标的窄栏，并从窄栏重新展开或切回浮动；展开/关闭时焦点 SHALL 跟随可用入口。左侧会话列表 SHALL 在同一侧栏内临时展开，选择后返回对应对话，不再占据一列挤压消息。
+
+在浏览器本地存储可用时，Chat 的摆放选择及用户调整的侧栏宽度 SHALL 自动保存，刷新或关闭后重新打开同源工作台 SHALL 恢复最后保存的选择。保存范围 SHALL 为同一浏览器配置和同一源（协议、主机名、端口），各会话共用该布局偏好。没有保存记录或旧记录缺少相应布局字段时，摆放 SHALL 默认浮动、侧栏宽度 SHALL 默认 380px，已有会话、文字草稿、展开状态及浮动位置和高度 SHALL 继续按原有规则恢复。清除网站数据后 SHALL 使用默认布局。实际展示的侧栏宽度 SHALL 继续受到当前视口约束，单纯视口变化 MUST NOT 覆盖用户已保存的宽度偏好。
+
+展开／收起及浮动位置和高度 SHALL 沿用既有行为；恢复收起态 MUST NOT 阻止待确认目标或既有会话入口按原规则展开当前摆放模式下的 Chat。布局保存与恢复 SHALL 独立于任务提醒偏好，摆放或调宽 MUST NOT 改变提醒开关，提醒开关变化 MUST NOT 重置布局。
 
 #### Scenario: Dock a conversation with a draft and attachments
 - **WHEN** 用户在浮动 Chat 中有多行草稿及待发送附件，点击嵌入左侧
@@ -895,6 +899,40 @@ Chat SHALL 在既有浮动模式之外支持左侧嵌入模式，用户通过 Ch
 - **WHEN** 用户在侧栏内打开会话列表，选择另一 Main 或 Task 会话，再返回原会话
 - **THEN** 列表选择后返回消息与输入，每个会话的草稿和附件仍各自保留，身份与路由遵循既有规则
 - **AND** 列表独立滚动，不新增页面或通过另一个常驻列挤压消息
+
+#### Scenario: Restore the docked mode and its width after reload or reopen
+- **WHEN** 用户在空间足够的桌面将 Chat 嵌入左侧、调宽到 440px，随后刷新或关闭后重新打开同源工作台
+- **THEN** Chat 仍处于左侧嵌入模式，空间足够时侧栏仍为 440px，而不是回到浮动或默认宽度
+- **AND** 文字草稿与消息历史按既有规则恢复，未发送附件仍仅保留在原页面
+
+#### Scenario: Remember an explicit return to floating
+- **WHEN** 用户已保存左侧 440px 布局，随后切回浮动并刷新
+- **THEN** Chat 使用浮动模式，位置、尺寸和展开状态沿用既有恢复及视口约束规则
+- **AND** 再次嵌入左侧时仍采用已保存的 440px 宽度偏好，并按当前视口约束展示
+
+#### Scenario: Restore a collapsed left pane
+- **WHEN** 用户收起左侧 Chat 后刷新，且当前没有触发既有自动展开行为
+- **THEN** Chat 仍位于左侧窄栏，用户可重新展开同一会话
+
+#### Scenario: Keep an existing pending goal visible after restoration
+- **WHEN** 已保存的左侧 Chat 为收起态，重新打开工作台时当前会话仍有待确认目标
+- **THEN** Chat 按既有目标确认规则在左侧展开，用户能够处理该目标
+- **AND** 不因恢复布局而切回浮动，也不自动确认目标或启动任务
+
+#### Scenario: Retain the preferred width while the viewport limits the rendered pane
+- **WHEN** 已保存的侧栏宽度大于当前视口允许的宽度，用户刷新页面后再扩大视口，期间没有主动调宽
+- **THEN** 受限时按现有响应式规则展示，关键操作保持可达
+- **AND** 空间重新足够时恢复用户保存的宽度，而不是把临时受限宽度作为新偏好
+
+#### Scenario: Read browser state created before layout persistence
+- **WHEN** 工作台读取包含原有会话、文字草稿、展开状态和浮动几何，但缺少摆放与侧栏宽度字段的旧记录
+- **THEN** Chat 默认浮动，首次嵌入左侧时采用 380px 默认宽度并受当前视口约束
+- **AND** 原有字段仍按既有规则恢复，无需用户清除网站数据
+
+#### Scenario: Keep layout and reminder choices independent
+- **WHEN** 用户已有任务提醒开关选择，切换 Chat 摆放或调整侧栏宽度后刷新，再操作任务提醒开关
+- **THEN** 布局操作及其恢复不改变原提醒选择，提醒操作也不重置 Chat 摆放与宽度
+- **AND** 通知点击仍可在当前摆放模式下打开对应会话
 
 ### Requirement: Floating Chat exposes separate move and resize surfaces
 
