@@ -228,6 +228,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.beeps).toBe(3);
   await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
   await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBe(enabledRecord);
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -263,6 +264,9 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications).toHaveLength(quiet.notifications.length);
   expect(fixture.beeps).toBe(quiet.beeps);
   await page.reload();
+  await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
+    .toBe('{"state":{"enabled":false},"version":0}');
   await openReminders(page);
   await expect(
     page.getByRole("switch", { name: "任务提醒", exact: true }),

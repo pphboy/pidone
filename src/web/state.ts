@@ -128,6 +128,8 @@ export const useUI = create<UIState>()(
         expanded: state.expanded,
         height: state.height,
         offset: state.offset,
+        chatPlacement: state.chatPlacement,
+        sidebarWidth: state.sidebarWidth,
       }),
     },
   ),

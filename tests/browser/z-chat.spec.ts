@@ -1710,21 +1710,36 @@ test("placement changes preserve the conversation, pending files and existing st
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state);
   expect(stored.sessionId).toBe(session.id);
   expect(stored.drafts[session.id]).toBe("模式切换草稿\n第二行");
-  expect(stored).not.toHaveProperty("chatPlacement");
-  expect(stored).not.toHaveProperty("sidebarWidth");
+  expect(stored.chatPlacement).toBe("floating");
+  expect(stored.sidebarWidth).toBe(380);
   await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await divider.focus();
+  for (let i = 0; i < 3; i++) await divider.press("ArrowRight");
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
   await page.reload();
-  await expect(page.getByRole("button", { name: "嵌入左侧", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "切回浮动", exact: true })).toBeVisible();
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
   await expect(input).toHaveValue("模式切换草稿\n第二行");
   await expect(page.locator(".draft-file")).toHaveCount(0);
   await expect(page.locator(".message.assistant pre")).toBeVisible();
+  const reopened = await page.context().newPage();
+  try {
+    await reopened.goto("/");
+    await expect(reopened.getByRole("button", { name: "切回浮动", exact: true })).toBeVisible();
+    await expect(reopened.getByRole("separator", { name: "调整左侧 Chat 宽度" })).toHaveAttribute("aria-valuenow", "440");
+    await expect(reopened.getByRole("textbox", { name: "输入消息" })).toHaveValue("模式切换草稿\n第二行");
+  } finally {
+    await reopened.close();
+  }
 });
 
 test("left Chat resizes, switches sessions and returns to the board on a narrow screen", async ({ page, request }, info) => {
-  const a = await openMain(page, request, "左侧会话 A");
+  const a = await openMain(page, request, "左侧会话 A", true);
   const b = (await (await request.post("/api/sessions", { data: { name: "左侧会话 B" } })).json()) as ChatSession;
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("A 的草稿"); await choose(page, [file("a-layout.md")]);
+  await expect(page.locator(".command-deck.docked-chat")).toHaveCount(0);
   await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
   const deck = page.getByRole("region", { name: "聊天指挥台" });
   const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
@@ -1776,6 +1791,24 @@ test("left Chat resizes, switches sessions and returns to the board on a narrow 
   await page.getByRole("button", { name: "展开左侧对话", exact: true }).click();
   await expect(input).toHaveValue("长草稿\n".repeat(30));
   await expect(page.locator(".draft-file")).toHaveCount(5);
+  await page.reload();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state.sidebarWidth)).toBe(440);
+  await expect(page.getByRole("button", { name: "切回浮动", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
+  expect((await page.locator(".task-area").boundingBox())!.x).toBe(440);
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  await page.reload();
+  await expect(page.locator(".chat-rail")).toBeVisible();
+  await expect(page.locator(".task-area")).toBeVisible();
+  await page.getByRole("button", { name: "展开左侧对话", exact: true }).click();
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
+  await page.getByRole("button", { name: "切回浮动", exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "嵌入左侧", exact: true })).toBeVisible();
+  await expect(divider).toHaveCount(0);
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await expect(divider).toHaveAttribute("aria-valuenow", "440");
 });
 
 test("placement and D1 toolbar operations do not stop an in-flight Main response", async ({ page, request }) => {
@@ -1809,11 +1842,17 @@ test("placement and D1 toolbar operations do not stop an in-flight Main response
 });
 
 test("left Task details and target cards keep existing conversation entry paths", async ({ page, request }) => {
-  await openMain(page, request, "侧栏入口");
+  await openMain(page, request, "侧栏入口", true);
   await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).fill("侧栏中的待确认目标");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("button", { name: "确认目标并执行", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  const before = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  await page.reload();
+  await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认目标并执行", exact: true })).toBeVisible();
+  expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.length).toBe(before.tasks.length);
   await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
   const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
