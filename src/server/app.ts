@@ -84,7 +84,7 @@ export async function buildServer(
     async () =>
       options.snapshot?.() ?? {
         project: basename(config.project),
-        sessions: store.sessions(),
+        sessions: store.visibleSessions(),
         tasks: store.listTasks(),
         busySessionIds: store
           .executions()

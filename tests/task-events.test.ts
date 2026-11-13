@@ -2,6 +2,8 @@ import { it, expect } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import {
   applyMonitorEvent,
+  applyPurgeEvent,
+  applyRecycleEvent,
   applyTaskEvent,
   mergeTaskView,
 } from "../src/web/api.js";
@@ -434,5 +436,88 @@ it("resolves log identities from actual executions and keeps runtime or unknown 
       }),
     ),
   ).toEqual({ kind: "user", name: "用户" });
+  store.close();
+});
+
+it("keeps recycle membership against legacy events and older responses", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store);
+  task.deletedAt = null;
+  query.setQueryData(["task", task.id], task);
+  const deletedAt = "2026-11-13T00:00:00.000Z",
+    deleted = { ...task, deletedAt };
+  applyTaskEvent(query, taskEvent(deleted, 10));
+  expect(query.getQueryData<TaskView>(["task", task.id])?.deletedAt).toBe(deletedAt);
+
+  // A legacy task event omits the field; it must not clear a newer delete fact.
+  const { deletedAt: _omitted, ...legacy } = { ...deleted, title: "Legacy update" };
+  applyTaskEvent(query, {
+    ...event(task.id, 11, { task: legacy }),
+    kind: "task",
+    summary: "历史任务事件",
+  });
+  expect(query.getQueryData<TaskView>(["task", task.id])?.deletedAt).toBe(deletedAt);
+  expect(query.getQueryData<TaskView>(["task", task.id])?.title).toBe("Legacy update");
+
+  // An in-flight response without the field cannot roll the fact back.
+  const { deletedAt: _missing, ...taskWithoutField } = task,
+    stale = {
+      ...taskWithoutField,
+      events: [event(task.id, 12, { output: "late read" })],
+    } as unknown as TaskView;
+  expect(
+    mergeTaskView(query.getQueryData<TaskView>(["task", task.id]), stale).deletedAt,
+  ).toBe(deletedAt);
+
+  // An explicit restore fact wins and moves the task back to normal collections.
+  applyTaskEvent(query, taskEvent({ ...task, deletedAt: null }, 13));
+  expect(query.getQueryData<TaskView>(["task", task.id])?.deletedAt).toBeNull();
+  query.clear();
+  store.close();
+});
+
+it("removes recycled and purged tasks from cached collections without reviving detail caches", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store),
+    main = store.sessions()[0]!,
+    taskSession = store.createSession("Task chat", task.id);
+  query.setQueryData(["snapshot"], {
+    project: "fixture",
+    sessions: [main, taskSession],
+    tasks: [task],
+    busySessionIds: [],
+    lastSeq: 1,
+  });
+  query.setQueryData(["task", task.id], task);
+  query.setQueryData(["task-monitor", task.id], { taskId: task.id });
+  const invalidated: unknown[] = [];
+  const original = query.invalidateQueries.bind(query);
+  query.invalidateQueries = ((filters?: unknown) => {
+    invalidated.push(filters);
+    return original(filters as never);
+  }) as typeof query.invalidateQueries;
+
+  applyRecycleEvent(query, taskEvent({ ...task, deletedAt: "2026-11-13T00:00:00.000Z" }, 20));
+  const hidden = query.getQueryData<{
+    tasks: TaskView[];
+    sessions: { id: string; taskId: string | null }[];
+  }>(["snapshot"])!;
+  expect(hidden.tasks).toEqual([]);
+  expect(hidden.sessions.some((session) => session.taskId === task.id)).toBe(false);
+  expect(hidden.sessions.some((session) => session.id === main.id)).toBe(true);
+  expect(invalidated).toContainEqual({ queryKey: ["trash"] });
+
+  applyPurgeEvent(query, {
+    ...event(task.id, 21, { purged: true, taskId: task.id }),
+    kind: "task",
+  });
+  expect(query.getQueryData(["task", task.id])).toBeUndefined();
+  expect(query.getQueryData(["task-monitor", task.id])).toBeUndefined();
+  const purged = query.getQueryData<{ tasks: TaskView[] }>(["snapshot"])!;
+  expect(purged.tasks).toEqual([]);
+  expect(invalidated).toContainEqual({ queryKey: ["trash"] });
+  query.clear();
   store.close();
 });

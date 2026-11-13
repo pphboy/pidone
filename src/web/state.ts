@@ -23,7 +23,10 @@ interface UIState {
   selectedTask: string | null;
   tree: boolean;
   streams: Record<string, string>;
+  /** Transient board feedback; never persisted with the UI state. */
+  notice: { id: number; text: string } | null;
   set(patch: Partial<UIState>): void;
+  notify(text: string): void;
   draft(id: string, value: string): void;
   questionDraft(key: string, patch: Partial<QuestionDraft>): void;
   clearQuestionDraft(key: string): void;
@@ -51,7 +54,9 @@ export const useUI = create<UIState>()(
       selectedTask: null,
       tree: false,
       streams: {},
+      notice: null,
       set: (patch) => set(patch),
+      notify: (text) => set({ notice: { id: Date.now(), text } }),
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),
       questionDraft: (key, patch) =>

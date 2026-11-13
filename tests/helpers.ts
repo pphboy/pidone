@@ -43,6 +43,7 @@ export function taskFixture(store: Store, patch: Partial<Task> = {}): Task {
     result: null,
     createdAt: stamp,
     updatedAt: stamp,
+    deletedAt: null,
     ...patch,
   };
 }

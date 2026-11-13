@@ -315,6 +315,11 @@ export class Previews {
       clearTimeout(kill);
     }
   }
+  // Drop a permanently deleted task's stopped entry; the process is already
+  // stopped and the id is never reused.
+  forget(taskId: string) {
+    this.entries.delete(taskId);
+  }
   async close() {
     await Promise.all([...this.entries.keys()].map((id) => this.stop(id)));
     await Promise.all([...this.browsers].map((browser) => browser.close()));

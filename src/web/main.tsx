@@ -13,6 +13,8 @@ import {
   MessageSquare,
   Pause,
   Plus,
+  RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import { Avatar, Button, Sheet, cn } from "./components/ui";
@@ -33,6 +35,7 @@ import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
 import { filterTasks } from "./tags";
+import { statusText } from "./task-status";
 import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
@@ -47,14 +50,6 @@ const client = new QueryClient({
 const short = (id: string) => id.slice(0, 10);
 const thinkingLabel = (level: ThinkingLevel | null | undefined) =>
   `Thinking: ${level ?? "未记录"}`;
-const statusText: Record<Task["status"], string> = {
-  queued: "待开始",
-  running: "执行中",
-  pausing: "正在暂停",
-  paused: "已暂停",
-  failed: "需处理",
-  completed: "已完成",
-};
 function copy(value: string) {
   void navigator.clipboard?.writeText(value);
 }
@@ -99,6 +94,30 @@ function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
         <span className="card-log-text">{entry.text}</span>
       </span>
       <time dateTime={entry.createdAt}>{clock(entry.createdAt)}</time>
+    </div>
+  );
+}
+
+function TaskNotice() {
+  const ui = useUI();
+  useEffect(() => {
+    if (!ui.notice) return;
+    const timer = setTimeout(() => useUI.getState().set({ notice: null }), 6000);
+    return () => clearTimeout(timer);
+  }, [ui.notice?.id]);
+  if (!ui.notice) return null;
+  return (
+    <div className="task-notice" role="status">
+      <Check size={14} />
+      <span>{ui.notice.text}</span>
+      <button
+        type="button"
+        aria-label="关闭提示"
+        title="关闭提示"
+        onClick={() => ui.set({ notice: null })}
+      >
+        <X size={13} />
+      </button>
     </div>
   );
 }
@@ -224,6 +243,7 @@ function App() {
       </main>
       <TaskDetails />
       <Evolution data={data} />
+      <TaskNotice />
     </div>
   );
 }
@@ -315,8 +335,102 @@ function TaskDetails() {
   const ui = useUI(),
     { data: task, error } = useTask(ui.selectedTask),
     query = useQueryClient(),
-    [filter, setFilter] = useState("all");
-  useEffect(() => setFilter("all"), [ui.selectedTask]);
+    [filter, setFilter] = useState("all"),
+    [pending, setPending] = useState<"delete" | "restore" | "purge" | null>(null),
+    [confirmPurge, setConfirmPurge] = useState(false),
+    [actionError, setActionError] = useState("");
+  useEffect(() => {
+    setFilter("all");
+    setPending(null);
+    setConfirmPurge(false);
+    setActionError("");
+  }, [ui.selectedTask]);
+  const removeTask = async () => {
+    if (!task || pending) return;
+    setPending("delete");
+    setActionError("");
+    const chat = query
+      .getQueryData<Snapshot>(["snapshot"])
+      ?.sessions.find((session) => session.id === useUI.getState().sessionId);
+    const leavesDeletedChat = chat?.taskId === task.id;
+    try {
+      const deleted = await api<Task>(`/api/tasks/${task.id}/delete`, {});
+      query.setQueryData<Snapshot>(["snapshot"], (current) =>
+        current
+          ? {
+              ...current,
+              tasks: current.tasks.filter((row) => row.id !== deleted.id),
+              sessions: current.sessions.filter((row) => row.taskId !== deleted.id),
+            }
+          : current,
+      );
+      query.removeQueries({ queryKey: ["task", deleted.id] });
+      query.removeQueries({ queryKey: ["task-monitor", deleted.id] });
+      void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({ queryKey: ["trash"] });
+      void query.invalidateQueries({ queryKey: ["evolution"] });
+      if (leavesDeletedChat && useUI.getState().sessionId === chat?.id)
+        ui.set({ sessionId: deleted.originMainSessionId });
+      if (useUI.getState().selectedTask === deleted.id)
+        ui.set({ selectedTask: null });
+      ui.notify("已移入回收站，可在设置中恢复");
+    } catch (error) {
+      setActionError((error as Error).message);
+      // The outcome is unknown; read current facts instead of replaying.
+      void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({ queryKey: ["trash"] });
+      void query.invalidateQueries({ queryKey: ["task", task.id] });
+    } finally {
+      setPending(null);
+    }
+  };
+  const restoreTask = async () => {
+    if (!task || pending) return;
+    setPending("restore");
+    setActionError("");
+    try {
+      const restored = await api<Task>(`/api/tasks/${task.id}/restore`, {});
+      void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({ queryKey: ["trash"] });
+      void query.invalidateQueries({ queryKey: ["evolution"] });
+      void query.invalidateQueries({ queryKey: ["task", restored.id] });
+      if (useUI.getState().selectedTask === restored.id)
+        ui.set({ selectedTask: null });
+      ui.notify("任务已恢复，仍保持原执行状态");
+    } catch (error) {
+      setActionError((error as Error).message);
+    } finally {
+      setPending(null);
+    }
+  };
+  const purgeTask = async () => {
+    if (!task || pending) return;
+    setPending("purge");
+    setActionError("");
+    const id = task.id,
+      origin = task.originMainSessionId,
+      chat = query
+        .getQueryData<Snapshot>(["snapshot"])
+        ?.sessions.find((session) => session.id === useUI.getState().sessionId),
+      leavesChat = chat?.taskId === id;
+    try {
+      await api(`/api/tasks/${id}/purge`, { confirmed: true });
+      void query.cancelQueries({ queryKey: ["task", id] });
+      query.removeQueries({ queryKey: ["task", id] });
+      query.removeQueries({ queryKey: ["task-monitor", id] });
+      void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({ queryKey: ["trash"] });
+      void query.invalidateQueries({ queryKey: ["evolution"] });
+      if (leavesChat && useUI.getState().sessionId === chat?.id)
+        ui.set({ sessionId: origin });
+      if (useUI.getState().selectedTask === id) ui.set({ selectedTask: null });
+      ui.notify("任务管理记录已永久删除；对话、附件与工程文件保留");
+    } catch (error) {
+      setActionError((error as Error).message);
+    } finally {
+      setPending(null);
+    }
+  };
   const openChat = async () => {
     if (!task) return;
     const session = await api<ChatSession>("/api/sessions", {
@@ -344,7 +458,20 @@ function TaskDetails() {
         <>
           <div className="drawer-heading">
             <div className="eyebrow">TASK DETAILS</div>
-            <h2>{task.title}</h2>
+            <div className="drawer-title-row">
+              <h2>{task.title}</h2>
+              {!task.deletedAt && (
+                <Button
+                  className="task-delete-trigger"
+                  aria-label="删除任务，移入回收站"
+                  title="移入回收站，可在设置中恢复"
+                  disabled={!!pending}
+                  onClick={() => void removeTask()}
+                >
+                  <Trash2 size={15} />
+                </Button>
+              )}
+            </div>
             <div className="drawer-meta">
               <button onClick={() => copy(task.id)} title="复制 Task ID">
                 {short(task.id)} <Copy size={11} />
@@ -352,9 +479,11 @@ function TaskDetails() {
               <span className={cn("badge", task.status)}>
                 {statusText[task.status]}
               </span>
+              {task.deletedAt && <span className="badge trashed">回收站</span>}
               <Button
                 aria-label="与 TaskLead 对话"
                 title="与 TaskLead 对话"
+                disabled={!!task.deletedAt}
                 onClick={() => void openChat()}
               >
                 <MessageSquare size={16} />
@@ -365,6 +494,82 @@ function TaskDetails() {
             {task.pauseReason && (
               <p className="pause-reason">{task.pauseReason}</p>
             )}
+            {task.deletedAt && (
+              <p className="trash-meta">
+                已于{" "}
+                {new Date(task.deletedAt).toLocaleString("zh-CN", {
+                  month: "numeric",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                })}{" "}
+                移入回收站
+              </p>
+            )}
+            {pending && (
+              <p className="detail-action-state" role="status">
+                {pending === "delete"
+                  ? "正在停止任务并移入回收站…"
+                  : pending === "restore"
+                    ? "正在恢复任务…"
+                    : "正在永久删除任务管理记录…"}
+              </p>
+            )}
+            {actionError && (
+              <p className="detail-action-error" role="alert">
+                {actionError}
+              </p>
+            )}
+            {task.deletedAt &&
+              (confirmPurge ? (
+                <div
+                  className="trash-confirm"
+                  role="group"
+                  aria-label="永久删除确认"
+                >
+                  <p>
+                    <strong>{task.title}</strong>{" "}
+                    的任务管理记录将永久删除，无法恢复；对话、附件与工程文件保留，也不会释放磁盘空间。
+                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      disabled={!!pending}
+                      onClick={() => setConfirmPurge(false)}
+                    >
+                      取消
+                    </button>
+                    <Button
+                      variant="primary"
+                      size="small"
+                      disabled={!!pending}
+                      onClick={() => void purgeTask()}
+                    >
+                      永久删除任务
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="detail-actions">
+                  <Button
+                    variant="outline"
+                    size="small"
+                    disabled={!!pending}
+                    onClick={() => void restoreTask()}
+                  >
+                    <RotateCcw size={13} /> 恢复
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="small"
+                    disabled={!!pending}
+                    onClick={() => setConfirmPurge(true)}
+                  >
+                    <Trash2 size={13} /> 彻底删除
+                  </Button>
+                </div>
+              ))}
           </div>
           <div className="task-details-panels">
             <details className="detail-section todos-section" open>
