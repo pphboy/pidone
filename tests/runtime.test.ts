@@ -5,12 +5,341 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
-import { controlledFactory, invoke, waitFor } from "./fakes.js";
-import { gitProject, taskFixture, tempDir } from "./helpers.js";
+import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
+import { gitProject, taskFixture, tempDir, testConfig } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,
 } from "../src/server/attachments.js";
+
+async function completionFixture(behavior: Behavior = async () => "没有后续工作") {
+  const root = await tempDir(), store = new Store(":memory:"),
+    config = testConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async (input, text, signal, images) => {
+    if (input.role !== "main") return behavior(input, text, signal, images);
+    const event = JSON.parse(text);
+    if (event.event === "task_delivered")
+      await invoke(input, "publish_delivery", { taskId: event.scope.task.id });
+    return "已汇报实际结果";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  const task = store.insertTask(taskFixture(store, {
+    status: "paused", worktree: root, changeRoot: join(root, "change"),
+    commitSha: "current", mergeSha: "current",
+  }));
+  const git = vi.spyOn(runtime.engineering, "git").mockImplementation(
+    async (_id, _cwd, args) => args[0] === "rev-parse" ? "current" : "",
+  );
+  const todos = vi.spyOn(runtime.engineering, "todos").mockResolvedValue([
+    { id: "1", text: "The page works", done: true },
+  ]);
+  const preview = {
+    ready: true, codeSha: "current", goalRevision: 1, url: "http://127.0.0.1:9999",
+  };
+  const previewGet = vi.spyOn(runtime.previews, "get").mockReturnValue(preview as never);
+  for (const kind of ["test", "browser"] as const)
+    store.check({
+      id: newId("check"), taskId: task.id, name: kind, kind,
+      command: "fixture", codeSha: "current", goalRevision: 1,
+      exitCode: 0, output: "pass", createdAt: now(),
+    });
+  return {
+    runtime, store, controlled, config, task, git, todos, preview, previewGet,
+    close: async () => { await runtime.close(); store.close(); },
+  };
+}
+
+it.each(["empty plan", "unfinished plan", "old checks", "old preview", "dirty workspace", "changed code"] as const)(
+  "does not complete a goal with %s",
+  async (missing) => {
+    const f = await completionFixture();
+    f.store.patchTask(f.task.id, { status: "running" });
+    if (missing === "empty plan") f.todos.mockResolvedValue([]);
+    if (missing === "unfinished plan") f.todos.mockResolvedValue([{ id: "1", text: "Not done", done: false }]);
+    if (missing === "old checks") {
+      f.store.patchTask(f.task.id, { goalRevision: 2 });
+      f.preview.goalRevision = 2;
+    }
+    if (missing === "old preview") f.preview.goalRevision = 0;
+    if (missing === "dirty workspace")
+      f.git.mockImplementation(async (_id, _cwd, args) => args[0] === "rev-parse" ? "current" : " M README.md");
+    if (missing === "changed code")
+      f.git.mockImplementation(async (_id, _cwd, args) => args[0] === "rev-parse" ? "changed" : "");
+    try {
+      await expect(f.runtime.finish(f.task.id, "Nothing left")).rejects.toMatchObject({ code: "DELIVERY_NOT_READY" });
+      expect(f.store.task(f.task.id)).toMatchObject({ status: "running", result: null });
+      expect(f.store.eventList(f.task.id).some(event => event.kind === "delivery")).toBe(false);
+    } finally { await f.close(); }
+  },
+);
+
+it.each(["test", "browser"] as const)(
+  "uses the latest current %s result for both completion paths and can finish after a successful recheck",
+  async (kind) => {
+    let calls = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const f = await completionFixture(async () => {
+      if (++calls === 2) await gate;
+      return "没有后续工作";
+    });
+    const previous = f.store.checks(f.task.id).find(check => check.kind === kind)!;
+    const timestamp = Date.parse(previous.createdAt);
+    const failed = f.store.check({
+      ...previous, id: newId("check"), exitCode: 1, output: "Latest verification failed",
+      createdAt: new Date(timestamp + 1000).toISOString(),
+    });
+    try {
+      await f.runtime.resume(f.task.id);
+      await waitFor(() => calls === 2 || f.store.task(f.task.id).status === "completed");
+      expect(f.store.task(f.task.id)).toMatchObject({ status: "running", result: null });
+      expect(f.store.eventList(f.task.id).some(event => event.kind === "delivery")).toBe(false);
+      await expect(f.runtime.finish(f.task.id, "Too early")).rejects.toMatchObject({ code: "DELIVERY_NOT_READY" });
+
+      const rechecked = f.store.check({
+        ...failed, id: newId("check"), exitCode: 0, output: "Verified again",
+        createdAt: new Date(timestamp + 2000).toISOString(),
+      });
+      // Newer failures outside the current scope must not override this result.
+      f.store.check({ ...failed, id: newId("check"), goalRevision: 2, createdAt: new Date(timestamp + 3000).toISOString() });
+      f.store.check({ ...failed, id: newId("check"), codeSha: "other-version", createdAt: new Date(timestamp + 4000).toISOString() });
+      release();
+      await waitFor(() => f.store.task(f.task.id).status === "completed");
+      await f.runtime.scope(f.task.id).job;
+      const result = f.store.task(f.task.id).result!;
+      expect(result.checks).toHaveLength(2);
+      expect(result.checks).toContain(rechecked.id);
+      expect(result.checks).not.toContain(previous.id);
+      expect(result.checks).not.toContain(failed.id);
+      expect(f.store.checks(f.task.id)).toEqual(expect.arrayContaining([previous, failed, rechecked]));
+      expect(calls).toBe(2);
+    } finally { release(); await f.close(); }
+  },
+);
+
+it("does not complete when a newer check fails during evidence reads", async () => {
+  const f = await completionFixture();
+  f.store.patchTask(f.task.id, { status: "running" });
+  f.todos.mockImplementation(async () => {
+    await f.runtime.runCheck(f.task.id, "test", 'node -e "process.exit(1)"');
+    return [{ id: "1", text: "Works", done: true }];
+  });
+  try {
+    await expect(f.runtime.finish(f.task.id, "Verified earlier")).rejects.toMatchObject({ code: "DELIVERY_NOT_READY" });
+    expect(f.store.checks(f.task.id).at(-1)?.exitCode).toBe(1);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "running", result: null });
+  } finally { await f.close(); }
+});
+
+it("does not commit completion when the user pauses during evidence reads", async () => {
+  const f = await completionFixture();
+  f.store.patchTask(f.task.id, { status: "running" });
+  let reading = false, release!: () => void;
+  f.todos.mockImplementation(async () => {
+    reading = true;
+    await new Promise<void>(resolve => { release = resolve; });
+    return [{ id: "1", text: "Works", done: true }];
+  });
+  const completion = f.runtime.finish(f.task.id, "Verified").catch(error => error);
+  try {
+    await waitFor(() => reading);
+    await f.runtime.pause(f.task.id);
+    release();
+    await expect(completion).resolves.toMatchObject({ code: "TASK_NOT_RUNNING" });
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "paused", result: null });
+  } finally { release?.(); await completion; await f.close(); }
+});
+
+it.each(["explicit", "automatic"] as const)(
+  "closes a verified goal through %s completion, keeps its preview and starts the next task",
+  async (mode) => {
+    let nextId = "";
+    const f = await completionFixture(async (input, _text, signal) => {
+      if (input.taskId === nextId) {
+        await new Promise<void>((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+      } else if (mode === "explicit") {
+        await invoke(input, "finish_task", { summary: "Verified by the team" }, signal);
+      }
+      return "没有后续工作";
+    });
+    try {
+      f.previewGet.mockRestore();
+      const preview = await f.runtime.previews.start(
+        f.task,
+        "node -e 'require(\"node:http\").createServer((_q,r)=>r.end(\"ready\")).listen(Number(process.env.PORT),process.env.HOST)'",
+        "current",
+        new AbortController().signal,
+      );
+      const stop = vi.spyOn(f.runtime.previews, "stop");
+      const next = taskFixture(f.store, {
+        worktree: f.config.project, changeRoot: join(f.config.project, "next-change"),
+      });
+      nextId = next.id;
+      const start = f.runtime.resume(f.task.id);
+      f.store.insertTask(next);
+      await start;
+      await waitFor(() => f.store.task(f.task.id).status === "completed");
+      await f.runtime.scope(f.task.id).job;
+      await waitFor(() => f.store.task(next.id).status === "running" &&
+        f.store.messages(f.task.originMainSessionId).some(message => message.type === "completion"));
+      const calls = f.controlled.runs.filter(run => run.input.role === "taskLead" && run.input.taskId === f.task.id);
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(calls[0]!.text).event).toBe("task_start");
+      expect(f.store.task(f.task.id).result).toMatchObject({
+        url: preview.url, commitSha: "current", mergeSha: "current", previewStatus: "running",
+        checks: f.store.checks(f.task.id).map(check => check.id),
+      });
+      if (mode === "automatic") expect(f.store.task(f.task.id).result?.summary).not.toBe("没有后续工作");
+      expect(f.store.eventList(f.task.id).filter(event => event.kind === "delivery")).toHaveLength(1);
+      expect(f.store.messages(f.task.originMainSessionId).filter(message => message.type === "completion")).toHaveLength(1);
+      await expect(f.runtime.finish(f.task.id, "Late completion")).rejects.toMatchObject({ code: "TASK_NOT_RUNNING" });
+      expect(stop).not.toHaveBeenCalled();
+      expect(await (await fetch(preview.url)).text()).toBe("ready");
+      expect(f.runtime.previews.get(f.task.id)?.ready).toBe(true);
+      expect(f.store.task(f.task.id).status).toBe("completed");
+    } finally { await f.close(); }
+  },
+);
+
+it.each(["empty plan", "unfinished plan", "old checks"] as const)(
+  "continues real work instead of automatically completing a goal with %s",
+  async (missing) => {
+    let calls = 0;
+    const f = await completionFixture(async (_input, _text, signal) => {
+      if (++calls > 1)
+        await new Promise<void>((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+      return "没有后续工作";
+    });
+    if (missing === "empty plan") f.todos.mockResolvedValue([]);
+    if (missing === "unfinished plan") f.todos.mockResolvedValue([{ id: "1", text: "Not done", done: false }]);
+    if (missing === "old checks") {
+      f.store.patchTask(f.task.id, { goalRevision: 2 });
+      f.preview.goalRevision = 2;
+    }
+    try {
+      await f.runtime.resume(f.task.id);
+      await waitFor(() => calls === 2);
+      expect(JSON.parse(f.controlled.runs.filter(run => run.input.role === "taskLead")[1]!.text).event).toBe("task_continue");
+      expect(f.store.task(f.task.id)).toMatchObject({ status: "running", result: null });
+    } finally { await f.close(); }
+  },
+);
+
+it("does not finish a verified goal while a Worker is still initializing", async () => {
+  let initializing = false, calls = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = await completionFixture(async (input, _text, signal) => {
+    if (input.role === "worker") return "Worker finished";
+    if (++calls === 1) {
+      void invoke(input, "delegate_worker", {
+        name: "Initializing Worker", assignment: "Read the current result", thinkingLevel: "low",
+      }, signal).catch(() => {});
+      await waitFor(() => initializing);
+    } else {
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+    }
+    return "Reviewing";
+  });
+  const create = f.controlled.factory.createActor.bind(f.controlled.factory);
+  f.controlled.factory.createActor = async input => {
+    if (input.role === "worker") { initializing = true; await gate; }
+    return create(input);
+  };
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => calls === 2);
+    expect(f.runtime.scope(f.task.id).workers.size).toBe(0);
+    expect(f.runtime.scope(f.task.id).workerJobs.size).toBe(1);
+    await expect(f.runtime.finish(f.task.id, "Too early")).rejects.toMatchObject({ code: "WORKERS_ACTIVE" });
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "running", result: null });
+  } finally { release(); await f.close(); }
+});
+
+it.each(["early", "late"] as const)("delivers a %s answer before automatically completing an otherwise verified goal", async (timing) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event === "task_start") {
+      await invoke(input, "ask_user", { question: "补充交付说明？", kind: "text" }, signal);
+      await gate;
+    }
+    return "Reviewed";
+  });
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.controlled.inputs.some(input => input.role === "taskLead"));
+    const lead = f.controlled.inputs.find(input => input.role === "taskLead")!;
+    await waitFor(() => !!f.store.session(lead.sessionId).pendingQuestionId);
+    if (timing === "late") {
+      release();
+      await waitFor(() => f.store.executions(f.task.id).some(execution => execution.role === "taskLead" && execution.status === "completed"));
+    }
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "running", result: null });
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+    const answer = { questionId: f.store.session(lead.sessionId).pendingQuestionId!, optionIds: [], text: "沿用已验证成果即可" };
+    await f.runtime.answer(lead.sessionId, answer);
+    expect(f.store.session(lead.sessionId).pendingQuestionId).toBeNull();
+    await expect(f.runtime.answer(lead.sessionId, answer)).rejects.toMatchObject({ code: "QUESTION_ANSWERED" });
+    release();
+    await waitFor(() => f.store.task(f.task.id).status === "completed");
+    await f.runtime.scope(f.task.id).job;
+    const calls = f.controlled.runs.filter(run => run.input.role === "taskLead");
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[1]!.text)).toMatchObject({ event: "question_answer", answer: { content: "沿用已验证成果即可" } });
+  } finally { release(); await f.close(); }
+});
+
+it("retains an accepted answer when another question is published before the turn ends", async () => {
+  let releaseFirst!: () => void, releaseSecond!: () => void;
+  const first = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const second = new Promise<void>(resolve => { releaseSecond = resolve; });
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event === "task_start") {
+      await invoke(input, "ask_user", { question: "第一项说明？", kind: "text" }, signal);
+      await first;
+      await invoke(input, "ask_user", { question: "第二项说明？", kind: "text" }, signal);
+      await second;
+    }
+    return "Reviewed";
+  });
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.controlled.inputs.some(input => input.role === "taskLead"));
+    const lead = f.controlled.inputs.find(input => input.role === "taskLead")!;
+    await waitFor(() => !!f.store.session(lead.sessionId).pendingQuestionId);
+    const firstId = f.store.session(lead.sessionId).pendingQuestionId!;
+    await f.runtime.answer(lead.sessionId, { questionId: firstId, optionIds: [], text: "说明一" });
+    releaseFirst();
+    await waitFor(() => !!f.store.session(lead.sessionId).pendingQuestionId);
+    const secondId = f.store.session(lead.sessionId).pendingQuestionId!;
+    await f.runtime.answer(lead.sessionId, { questionId: secondId, optionIds: [], text: "说明二" });
+    await expect(f.runtime.finish(f.task.id, "Too early")).rejects.toMatchObject({ code: "DELIVERY_NOT_READY" });
+    releaseSecond();
+    await waitFor(() => f.store.task(f.task.id).status === "completed");
+    await f.runtime.scope(f.task.id).job;
+    const calls = f.controlled.runs.filter(run => run.input.role === "taskLead");
+    expect(calls.map(run => JSON.parse(run.text).event)).toEqual(["task_start", "question_answer", "question_answer"]);
+    expect(calls.slice(1).map(run => JSON.parse(run.text))).toMatchObject([
+      { question: { id: firstId }, answer: { content: "说明一" } },
+      { question: { id: secondId }, answer: { content: "说明二" } },
+    ]);
+  } finally { releaseFirst(); releaseSecond(); await f.close(); }
+});
+
+it("reports a real evidence read error without automatically retrying the TaskLead", async () => {
+  const f = await completionFixture();
+  f.git.mockRejectedValue(new Error("Cannot read repository"));
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.store.task(f.task.id).status === "failed");
+    await f.runtime.scope(f.task.id).job;
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+    expect(f.store.task(f.task.id).pauseReason).toBe("Cannot read repository");
+  } finally { await f.close(); }
+});
 
 it("confirms once, delegates actual scope work and pauses all workers without coupling Main stop", async () => {
   const root = await tempDir(),
@@ -640,7 +969,9 @@ it("records an explicit proposal rejection and rechecks the current proposal aft
   }
 });
 
-it("waits for an answer inside goal-update control before completing validation", async () => {
+it.each(["early", "late"] as const)("waits for a %s answer inside goal-update control before completing validation", async (timing) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
   const root = await tempDir(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
@@ -690,6 +1021,7 @@ it("waits for an answer inside goal-update control before completing validation"
           },
           signal,
         );
+        await gate;
         return "等待回答";
       }
       return "Main";
@@ -727,15 +1059,22 @@ it("waits for an answer inside goal-update control before completing validation"
       .find((message) => message.question)!;
     expect(store.task(task.id).status).toBe("paused");
     expect(store.task(task.id).goalRevision).toBe(1);
+    if (timing === "late") {
+      release();
+      await waitFor(() => store.executions(task.id).some(execution => execution.name.includes("目标更新") && execution.status === "completed"));
+    }
     await runtime.answer(taskSession.id, {
       questionId: question.id,
       optionIds: ["yes"],
       text: "",
     });
+    release();
     const updated = await pending;
     expect(updated.goalRevision).toBe(2);
     expect(updated.confirmedGoal).toBe("New confirmed behavior");
+    expect(controlled.runs.filter(run => run.input.name.includes("目标更新") && run.text.includes("question_answer"))).toHaveLength(1);
   } finally {
+    release();
     await pending.catch(() => {});
     await runtime.close();
     store.close();

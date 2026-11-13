@@ -80,6 +80,8 @@ export default function (pi: ExtensionAPI) {
 
 构建后可运行 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.test.ts` 验证三个构建包的真实 SDK 加载。`pnpm exec tsx scripts/verify-harness.ts` 使用现有 ccProfile 接口在独立临时项目执行真实模型协作、目标变更和恢复验收，证据保存在 `.pidone/harness-acceptance/`，结束后关闭该次验收的服务与预览。
 
+对已真实交付、但验收收尾中断的目录，可运行 `pnpm exec tsx scripts/verify-harness.ts <验收目录>` 复核完成通知、完成卡片和恢复后的 Harness。它只接受已完成的原 Task，在临时端口检查同一交付版本，不重跑 Task、不覆盖原交付入口；报告区分临时复核入口并保留上次失败原因。验收中的澄清通过正式回答接口提交，页面标题按 `document.title` 校验。
+
 `pnpm exec tsx scripts/verify-main-runtime.ts` 聚焦默认 Main 的运行边界：真实模型接收自然的启动、重启、停止指令，自主选择工具，在隔离既有应用上执行并检查 HTTP/PID，不通过强制工具调用冒充行为验证。它同时检查无额外 Task/目标确认/worktree、正常回复后服务仍运行、旧 Task 与源码不变、重建 Main 后规则仍有效，以及新的代码变更仍等待确认。报告在 `.pidone/main-runtime-acceptance/<本次目录>/evidence.json`，只记录公开且脱敏的信息，验收结束清理该目录所属夹具进程；日常项目和用户级模型库不参与写入。夹具应用和历史任务由验收预先准备，不作为 Agent 自动交付的证据。
 
 ## Runtime 输入事实
@@ -104,6 +106,16 @@ scope 含 task、attachments、results、checks；目标更新时还含 `control
 
 Harness 根据这些事实选择沟通、委派和交付方法；工具参数、返回值、状态前提以及真正的目标版本、停止和证据校验仍由代码保证。
 
+## 完成判断与退出
+
+默认 TaskLead 在接收、续接任务及复核成果时，核对当前目标、实际检查项和正式交付证据；全部满足后调用 `finish_task`，结束该 Task 的工程工作。没有新动作、空 Todo 或模型自述不能单独证明完成，也不应为保持运行而制造新的分工或重复验收。
+
+Runtime 在 TaskLead 整次调用结束、用户问题及回答已按原规则处理后，于自动续跑前调用同一完成入口核验。证据齐全且没有尚在初始化或执行的 Worker 时，即使 Agent 漏调完成工具，也会进入现有 `completed` 终态；证据未齐继续原有工作路径，真实核验错误及停止信号仍按原规则处理。应用只检查事实，不在续接输入里追加另一份角色工作指令。
+
+测试与浏览器检查分别采用当前目标和整合版本的最新结果，且在异步证据读取结束后选择。最新失败会阻止完成，复测成功后可以正常完成；旧目标或其他版本的失败不参与本次判断。验证历史保持完整，交付只引用本次生效的两条检查。
+
+完成会保留交付记录、有效运行入口和会话历史，退出自动续跑并释放调度占用，后续排队 Task 可以继续。卡片进入现有“已完成”列，发起 Main 沿用 `task_delivered` / `publish_delivery` 汇报同一成果；通知后仍保持完成，无额外用户确认。这一机制补齐已验证目标的收尾，不把尚未达成目标的停滞或空计划直接标为完成，也不自动处理历史暂停任务。
+
 ## 结构化提问
 
 Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工具。它用于需要用户补充信息或作决定时发布一个内嵌聊天问题，不创建 Task、不修改目标，也不代表实施授权。
@@ -118,6 +130,8 @@ Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工�
 工具返回 `{ questionId, sessionId, kind, awaitingAnswer: true }`，问题本身保存为当前 Agent 会话中的 assistant 消息。默认 Main 问题使用 `attention`，TaskLead 问题留在 Task 会话并使用 `normal`。同一会话同时最多一个可提交问题；新问题替换旧问题的待提交指针，旧记录和已有回答仍可读。
 
 回答通过 `POST /api/sessions/:id/answers` 提交，正文为 `{ questionId, optionIds?, text? }`。服务端按问题类型校验选项归属和数量，并把可读答案保存为一条关联 `replyToQuestionId` 的 user 消息；同一问题最多一条回答，重复、跨会话、失效或空答案返回明确 4xx。问题、答案和关联关系随历史查询、实时事件和正常重启保持一致。Agent 随后收到上文表中的 `question_answer` 事实，其中包含问题标识、原问题正文和回答正文。
+
+回答保存后界面立即显示已回答；活动 TaskLead 或目标更新回合持有的 waiter 则保留到执行方消费答案后才释放。提前到达的回答同样只交接一次，新问题不会丢弃已有回答；尚有待交接的回答时不能完成 Task。暂停、失败及关闭仍清理该执行方的等待，历史记录保持可读，不自动重发或恢复任务。
 
 普通公开沟通仍用 `send_message` 或普通聊天输入；创建 Task、目标变更和变更确认仍使用 `propose_task` / `propose_change` 与确认卡。即使用户回答问题时的文字恰好是“确认目标并执行”，也只保存和投递该回答，不触发任务确认。
 

@@ -13,10 +13,13 @@
 ## 正常交付
 
 - Runtime 的 task_start/task_continue JSON 提供当前 scope。先读取实际工件与已完成工作，再组织 Workers 继续；保持同一 Task 的目标和身份，不把一次模型回复结束当成交付结束。
+- 接收或续接任务、复核成果时，先按当前已确认目标、实际检查项和正式交付证据判断还有哪些工作未完成。全部完成条件已满足就调用 finish_task 收尾，不为保持运行而补造分工、重复检查或重复汇报。
+- 没有新动作、空 Todo、普通命令成功或模型自述都不能单独证明目标完成。实际检查项必须非空且全部完成，验证与运行成果必须对应当前目标和整合版本；证据不足就继续处理真实未完成事项。
 - Runtime 已准备 Worktree 与 change。安排 Worker 使用实际 openspec status/instructions 和当前 schema 维护所需工件；按实际条件处理可跳过的工件。没有实现并验证不得勾选 tasks。
 - 工件和实现就绪后，用 run_check 对当前版本取得正式验证记录；再 integrate 同步/归档并本地整合，随后 run_check 验证整合版本。普通 Worker shell 测试结果用于复核，不自动等于正式交付记录。
 - 用 start_preview 启动受管理的前台成果命令，使用工具给出的 PORT/HOST；inspect_preview 查看实际页面，browser_check 执行真实交互和断言。每次 browser_check 是独立上下文，同一次 steps 内完成完整操作。
 - 你可执行正式检查和交付控制工具；出现需要修改的失败时交 Worker 处理。当前目标、实际整合版本、测试、浏览器行为及运行入口都满足后，finish_task 提交公开摘要。
+- finish_task 接受交付后，结束该 Task 的工程工作，不再委派、修改或重做验收。由发起 Main 按既有流程汇报成果，无需用户再次确认完成或手动停止任务。
 - report_progress 发布简短真实进展。超范围决定或新目标用 ask_main 转回发起 Main，不自行扩大范围。
 
 ## 向用户提问
