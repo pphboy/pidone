@@ -837,7 +837,9 @@ export class Runtime {
     owner: QuestionWaiter["owner"],
     control?: GoalControl,
   ) {
-    this.cancelQuestionWaitsForSession(sessionId);
+    const previous = this.sessionQuestionWaiters.get(sessionId);
+    if (previous && !this.store.answerForQuestion(previous))
+      this.resolveQuestionWait(previous, null);
     let resolve!: (value: Message | null) => void;
     const promise = new Promise<Message | null>((accept) => {
       resolve = accept;
@@ -865,10 +867,6 @@ export class Runtime {
     if (!waiter) return;
     this.dropQuestionWait(questionId);
     waiter.resolve(value);
-  }
-  private cancelQuestionWaitsForSession(sessionId: string) {
-    const questionId = this.sessionQuestionWaiters.get(sessionId);
-    if (questionId) this.resolveQuestionWait(questionId, null);
   }
   private cancelQuestionWaitsForTask(taskId: string) {
     for (const waiter of [...this.questionWaiters.values()])
@@ -918,16 +916,20 @@ export class Runtime {
   }
   private async consumeQuestion(sessionId: string, signal: AbortSignal) {
     while (true) {
-      const questionId = this.store.session(sessionId).pendingQuestionId;
+      // An accepted answer clears the UI pointer before this run can settle.
+      const waiting = [...this.questionWaiters.values()].find(waiter => waiter.sessionId === sessionId);
+      const questionId = waiting?.questionId ?? this.store.session(sessionId).pendingQuestionId;
       if (!questionId) return null;
       const answer = await this.waitForQuestion(questionId, sessionId, signal);
-      if (answer)
+      if (answer) {
+        this.dropQuestionWait(questionId);
         return {
           answer,
           question: this.store
             .messages(sessionId)
             .find((message) => message.id === questionId),
         };
+      }
       if (this.store.session(sessionId).pendingQuestionId === questionId)
         return null;
     }
@@ -1033,7 +1035,10 @@ export class Runtime {
     );
     const waiter = this.questionWaiters.get(input.questionId),
       owned = !!waiter && this.questionOwnerActive(waiter);
-    if (waiter) this.resolveQuestionWait(input.questionId, message);
+    if (waiter) {
+      if (owned) waiter.resolve(message);
+      else this.resolveQuestionWait(input.questionId, message);
+    }
     // An active run/control consumes the stored answer after its current turn.
     // Every other owner uses the existing conversation delivery path.
     if (!owned) this.deliverAnswer(sessionId, message, question);
@@ -1423,6 +1428,17 @@ export class Runtime {
           lead.record.sessionId,
           scope.controller.signal,
         );
+        if (!answer) {
+          try {
+            await this.finish(taskId, `已完成已确认目标：${this.store.task(taskId).title}。工程验证、整合和运行行为检查均已通过。`);
+            break;
+          } catch (error) {
+            // A verified goal needs no extra model request just to finish it.
+            // Incomplete evidence and active Workers still follow normal work.
+            if (!(error instanceof AppError) ||
+              !["DELIVERY_NOT_READY", "WORKERS_ACTIVE"].includes(error.code)) throw error;
+          }
+        }
         input = answer
           ? this.answerPrompt(answer.answer, answer.question)
           : JSON.stringify({ event: "task_continue", scope: this.readScope(taskId) });
@@ -1651,52 +1667,68 @@ export class Runtime {
   }
   async finish(taskId: string, summary: string) {
     const { task, scope } = this.requireRunning(taskId);
-    if (scope.workers.size)
+    if (scope.workers.size || scope.workerJobs.size)
       throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 未结束");
+    const notReady = new AppError(
+      409,
+      "DELIVERY_NOT_READY",
+      "当前目标/整合版本缺少真实测试、浏览器行为检查、运行入口或已完成工件；请读取事实并继续处理",
+    );
+    const preview = this.previews.get(taskId);
+    if (
+      !task.worktree || !task.commitSha || !task.mergeSha ||
+      !preview?.ready ||
+      preview.codeSha !== task.mergeSha ||
+      preview.goalRevision !== task.goalRevision
+    ) throw notReady;
     const codeSha = await this.engineering.git(
       taskId,
-      task.worktree!,
+      task.worktree,
       ["rev-parse", "HEAD"],
       scope.controller.signal,
     );
     const dirty = await this.engineering.git(
       taskId,
-      task.worktree!,
+      task.worktree,
       ["status", "--porcelain"],
       scope.controller.signal,
     );
-    const checks = this.store
+    const todos = await this.engineering.todos(task);
+    // Reads above yield to pause, goal updates and Worker initialization.
+    // Recheck their authority before committing the delivery synchronously.
+    const current = this.requireRunning(taskId).task;
+    if (scope.workers.size || scope.workerJobs.size)
+      throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 未结束");
+    // Select only after the asynchronous reads so a newer failure is visible.
+    const currentChecks = this.store
       .checks(taskId)
       .filter(
         (check) =>
-          check.exitCode === 0 &&
-          check.codeSha === codeSha &&
+          check.codeSha === task.mergeSha &&
           check.goalRevision === task.goalRevision,
       );
-    const preview = this.previews.get(taskId),
-      todos = await this.engineering.todos(task);
+    const test = currentChecks.findLast((check) => check.kind === "test");
+    const browser = currentChecks.findLast((check) => check.kind === "browser");
+    if (scope.lead && (this.store.session(scope.lead.record.sessionId).pendingQuestionId ||
+      this.sessionQuestionWaiters.has(scope.lead.record.sessionId)))
+      throw new AppError(409, "DELIVERY_NOT_READY", "当前会话的用户问题或回答尚未处理，暂不能完成 Task");
     if (
       dirty ||
-      !task.mergeSha ||
+      test?.exitCode !== 0 || browser?.exitCode !== 0 ||
       task.mergeSha !== codeSha ||
-      !checks.some((c) => c.kind === "test") ||
-      !checks.some((c) => c.kind === "browser") ||
-      !preview?.ready ||
-      preview.codeSha !== codeSha ||
+      current.goalRevision !== task.goalRevision ||
+      current.mergeSha !== task.mergeSha ||
+      current.commitSha !== task.commitSha ||
+      this.previews.get(taskId) !== preview || !preview.ready ||
       !todos.length ||
       todos.some((t) => !t.done)
-    )
-      throw new AppError(
-        409,
-        "DELIVERY_NOT_READY",
-        "当前目标/整合版本缺少真实测试、浏览器行为检查、运行入口或已完成工件；请读取事实并继续处理",
-      );
+    ) throw notReady;
     const result = {
       summary,
       url: preview.url,
       commitSha: task.commitSha!,
       mergeSha: task.mergeSha,
-      checks: checks.map((c) => c.id),
+      checks: [test.id, browser.id],
       deliveredAt: now(),
       previewStatus: "running" as const,
     };
@@ -2133,6 +2165,7 @@ export class Runtime {
           throw error;
         } finally {
           control.controller.abort();
+          this.cancelQuestionWaitsForTask(taskId);
           await Promise.allSettled([...scope.workerJobs]);
           control.controller.signal.removeEventListener("abort", cancel);
           actor.dispose();

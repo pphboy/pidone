@@ -102,6 +102,13 @@ it("loads each default Harness before its first real SDK model request without r
       }
       if (role === "worker") expect(system).not.toContain("ask_user");
       else expect(system).toContain("ask_user");
+      if (role === "taskLead") {
+        const path = process.env.PIDONE_TEST_HARNESS_ROOT
+          ? join(process.env.PIDONE_TEST_HARNESS_ROOT, "task-lead/instructions.md")
+          : new URL("../src/harness/task-lead/instructions.md", import.meta.url);
+        const instructions = (await readFile(path, "utf8")).trim();
+        expect(system).toContain(JSON.stringify(instructions).slice(1, -1));
+      }
       expect(f.requests.at(-1)!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
     }
   } finally { await f.close(); }

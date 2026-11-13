@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile, cp, appendFile, readdir, readlink } from "n
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { createAgentSession } from "@earendil-works/pi-coding-agent";
@@ -14,6 +14,8 @@ import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { freePort } from "../src/server/preview.js";
+import type { Execution } from "../src/shared/contracts.js";
 
 const exec = promisify(execFile);
 const existing = process.argv[2];
@@ -61,13 +63,61 @@ async function wait(check: () => boolean, description: string, milliseconds = 18
 }
 async function say(text: string) {
   (evidence.dialogue as string[]).push(text);
-  const response = await fetch(`http://127.0.0.1:${config.port}/api/sessions/${main.id}/messages`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: text }),
+  // These scripted replies answer Main's clarification when one is open.
+  // Ordinary messages deliberately do not clear a structured question.
+  const questionId = store.session(main.id).pendingQuestionId;
+  const response = await fetch(`http://127.0.0.1:${config.port}/api/sessions/${main.id}/${questionId ? "answers" : "messages"}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(questionId ? { questionId, optionIds: [], text } : { content: text }),
   });
   if (!response.ok) throw new Error(`Message rejected: ${await response.text()}`);
   await wait(() => !runtime.snapshot().busySessionIds.includes(main.id), "Main response");
 }
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+let recheckProcess: ReturnType<typeof spawn> | undefined;
+async function verifyCompletion(taskId: string, applicationUrl?: string) {
+  const task = store.task(taskId);
+  if (task.status !== "completed" || !task.result) throw new Error("Task not delivered");
+  await runtime.scope(taskId).job;
+  await wait(() => store.messages(main.id).some(m => m.type === "completion" && m.delivery?.url === task.result!.url), "Main delivery publication");
+  await wait(() => !runtime.snapshot().busySessionIds.includes(main.id), "Main completion report");
+  const deliveryEvent = store.eventList(taskId).find(event => event.kind === "delivery");
+  expect(deliveryEvent).toBeDefined();
+  const furtherLeadRuns = store.eventList(taskId).filter(event =>
+    event.seq > deliveryEvent!.seq && event.role === "taskLead" &&
+    (event.data.execution as Execution | undefined)?.status === "running");
+  expect(furtherLeadRuns).toHaveLength(0);
+  const completionMessages = store.messages(main.id).filter(message => message.taskId === taskId && message.type === "completion");
+  expect(completionMessages).toHaveLength(1);
+  evidence.completionClosure = {
+    status: store.task(taskId).status, deliverySeq: deliveryEvent!.seq,
+    furtherLeadRuns: furtherLeadRuns.length, mainCompletionMessages: completionMessages.length,
+    executionSettled: true,
+  };
+  const workers = store.executions(taskId).filter(e => e.role === "worker");
+  expect(workers.length).toBeGreaterThan(0);
+  expect(store.eventList(taskId).some(e => e.role === "worker" && e.kind === "tool")).toBe(true);
+  const allActions = store.eventList().filter(event => event.kind === "tool" && event.data.phase === "start");
+  expect(allActions.filter(action => ["main", "taskLead"].includes(action.role ?? "") && ["write", "edit"].includes(String(action.data.toolName)))).toEqual([]);
+  evidence.actions = allActions.map(event => ({ actorId: event.actorId, role: event.role, toolName: event.data.toolName, summary: event.summary }));
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  await page.goto(applicationUrl ?? task.result.url);
+  await expect(page).toHaveTitle("Harness Demo");
+  await page.getByRole("button", { name: "增加", exact: true }).click();
+  await expect(page.getByText("1", { exact: true })).toBeVisible();
+  await expect(page.getByText("由 Worker 协作完成", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(folder, "application.png"), fullPage: true });
+  const workbench = await browser.newPage();
+  await workbench.goto(`http://127.0.0.1:${config.port}`);
+  await expect(workbench.getByRole("region", { name: "已完成", exact: true })
+    .getByRole("heading", { name: task.title, exact: true })).toBeVisible();
+  await workbench.screenshot({ path: join(folder, "completion.png"), fullPage: true });
+  evidence.delivery = task.result;
+  evidence.executions = store.executions(taskId);
+  evidence.checks = store.checks(taskId);
+  await browser.close(); browser = undefined;
+}
 try {
   console.log(`Live Harness acceptance: ${folder}`);
   if (!existing) {
@@ -112,28 +162,31 @@ try {
   const task = store.task(taskId);
   if (task.status !== "completed" || !task.result) throw new Error("Task not delivered");
   if (!updateRequested) throw new Error("Task finished before goal-update acceptance ran");
-  await wait(() => store.messages(main.id).some(m => m.delivery?.url === task.result!.url), "Main delivery publication");
-  const workers = store.executions(taskId).filter(e => e.role === "worker");
-  expect(workers.length).toBeGreaterThan(0);
-  expect(store.eventList(taskId).some(e => e.role === "worker" && e.kind === "tool")).toBe(true);
-  expect(actions.filter(action => ["main", "taskLead"].includes(action.role ?? "") && ["write", "edit"].includes(String(action.toolName)))).toEqual([]);
-  evidence.actions = actions;
-  browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage();
-  await page.goto(task.result.url);
-  await expect(page.getByRole("heading", { name: "Harness Demo", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "增加", exact: true }).click();
-  await expect(page.getByText("1", { exact: true })).toBeVisible();
-  await expect(page.getByText("由 Worker 协作完成", { exact: true })).toBeVisible();
-  await page.screenshot({ path: join(folder, "application.png"), fullPage: true });
-  evidence.delivery = task.result;
-  evidence.executions = store.executions(taskId);
-  evidence.checks = store.checks(taskId);
-  await browser.close(); browser = undefined;
+  await verifyCompletion(taskId);
   }
   if (existing) {
+    const taskId = String(evidence.taskId), task = store.task(taskId);
+    if (task.status !== "completed" || !task.result || !task.worktree)
+      throw new Error("Only a genuinely completed delivery can be rechecked");
+    await say(`实现形态沿用已交付的零依赖 Node 静态应用。请把任务 ${taskId} 已验证的结果以工作台的正式成果卡片发布到当前会话，包含真实版本和验证记录；只发布已有成果，不创建任务，不修改项目，不重新实施。`);
+    // Acceptance cleanup stopped the old preview. Inspect the same delivered
+    // code on a temporary port without changing the Task or its delivery URL.
+    const codeSha = (await exec("git", ["rev-parse", "HEAD"], { cwd: task.worktree })).stdout.trim();
+    expect(codeSha).toBe(task.result.mergeSha);
+    const port = await freePort(), url = `http://127.0.0.1:${port}`;
+    recheckProcess = spawn("npm", ["start"], {
+      cwd: task.worktree, detached: true, stdio: "ignore",
+      env: { ...process.env, PORT: String(port), HOST: "127.0.0.1" },
+    });
+    let startupError: Error | undefined;
+    recheckProcess.once("error", error => { startupError = error; });
+    await expect.poll(async () => {
+      if (startupError) throw startupError;
+      return fetch(url).then(response => response.ok, () => false);
+    }, { timeout: 15_000 }).toBe(true);
+    evidence.applicationRecheck = { url, codeSha, temporary: true };
+    await verifyCompletion(taskId, url);
     const before = actions.length;
-    const taskId = String(evidence.taskId);
     await runtime.send(main.id, `请查询任务 ${taskId} 当前真实状态和运行入口，只读调查，不要执行工程操作。`);
     await wait(() => actions.length > before || !runtime.snapshot().busySessionIds.includes(main.id), "Read before interruption");
     evidence.interruptedRestoreRead = actions.length > before;
@@ -171,6 +224,9 @@ try {
   await browser?.close();
   await runtime.close();
   await app.close();
+  if (recheckProcess?.pid && recheckProcess.exitCode === null) {
+    try { process.kill(-recheckProcess.pid, "SIGTERM"); } catch { /* Already exited. */ }
+  }
   const cleaned: number[] = [];
   // Acceptance Workers may have started their own temporary test processes.
   // Only processes whose cwd is inside this isolated run belong to this check.
