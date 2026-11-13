@@ -1718,7 +1718,18 @@ textarea {
   scrollbar-width: thin;
   overflow-anchor: none;
 }
+/* The virtualized list owns the scroll area: the content carries the full
+   estimated height and each mounted row is positioned from the measured
+   offsets. */
+.log-content {
+  position: relative;
+  width: 100%;
+}
 .log-entry {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
   border-bottom: 1px solid #f0f2f5;
   padding: 12px 2px;
 }

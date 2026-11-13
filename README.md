@@ -147,6 +147,28 @@ Main 运行边界的真实模型验收可运行 `pnpm exec tsx scripts/verify-ma
 
 Task 详情中的日志列表默认展开，每条日志首行展示 `头像 → Agent Name → MSG TYPE → 时间`，下一层直接显示简短动作和最新公开输出预览。完整命令、长输出、模型和执行 ID 收在默认折叠的本条“执行详情”中；新输出不会自动展开详情，用户主动展开的条目也不会因其他日志更新而重置。工具和命令执行中有输出就自动更新，无需刷新；打开、重新展开及新内容到达时，日志自动滚到最新记录。无新增内容时可查看历史，新内容到达后仍自动跟随最新。Todos / Team 的长内容独立滚动，不把日志挤出可视区域。私有推理不进入日志。
 
+### 大日志详情打开基准
+
+`tests/browser/workbench.spec.ts` 中的 `large cached task details` 场景使用受控的 500 条公开事件、约 60 万字符输出和三个执行者，连续五次打开详情，记录每次耗时、当前挂载的日志行数与详情节点数，并以 `large-cached-task-details.json` 附件保存。受控 fixture、同一台机器、同一 Chromium 版本和生产构建是结果可比的前提。
+
+```sh
+pnpm install
+pnpm exec playwright install chromium
+pnpm build   # e2e 服务直接托管 dist/web，改前端后必须重建
+pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task details"
+```
+
+测量边界：1440×1000 视口，分别记录正常 CPU 与 4 倍 CPU 降速的五次样本。起点是浏览器收到卡片激活事件；终点是任务头、可操作的关闭入口和最新日志共同进入视口后的两次 `requestAnimationFrame`。运行前先等待卡片自身的 TaskView 请求完成，因此这是暖缓存指标，不包含尚未取得数据时的网络等待；中位数只用于约定 fixture、机器与 Chromium 版本下的对照，不代表其他环境。
+
+本变更前后的实测（WSL2、Node.js 24、Playwright 1.65.0 的 Chromium、生产构建、同一 fixture）：
+
+| 条件 | 正常 CPU 五次样本 (ms) | 中位数 | 4 倍降速五次样本 (ms) | 中位数 | 首开挂载行 / 详情节点 |
+| --- | --- | --- | --- | --- | --- |
+| 变更前 | 619.9 / 514.1 / 539.1 / 446.6 / 444.3 | 514.1 | 621.3 / 634.9 / 729.9 / 632.8 / 670.1 | 634.9 | 500 / 8,598 |
+| 变更后 | 52.7 / 111.8 / 78.3 / 95.4 / 77.7 | 78.3 | 214.0 / 202.3 / 211.8 / 209.1 / 201.8 | 209.1 | 13 / 281 |
+
+变更后另重复两次运行，正常 CPU 中位数分别为 78.4ms 与 78.0ms，4 倍降速中位数 205.5ms 与 197.3ms；4 倍降速的个别样本会低至 70–90ms，报告采用同次运行的中位数。首开只挂载 13 条日志、281 个详情节点，折叠记录不包含 `.log-full-output` 等完整正文节点；原先对 500 条日志整表执行同步 `scrollHeight` 测高与滚动的路径已移除，因此未再单独录制 profile。`pnpm typecheck`、`pnpm test`、`pnpm build` 与本场景均通过。
+
 `pnpm test:e2e` 覆盖首页成员自动同步及两种桌面尺寸下的运行中日志、布局和滚动。真实 Agent 日志验收使用新的独立实例，避免影响原来的任务：
 
 ```sh
