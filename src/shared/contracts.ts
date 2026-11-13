@@ -167,6 +167,8 @@ export interface Task {
   result: Delivery | null;
   createdAt: string;
   updatedAt: string;
+  /** Non-null while the task is in the project recycle bin. */
+  deletedAt: string | null;
 }
 export interface ChatSession {
   id: string;

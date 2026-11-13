@@ -65,6 +65,24 @@ it("keeps known history when one reference is missing and rejects a foreign work
   } finally { await runner.close(); store.close(); }
 });
 
+it("hides recycled task cards without withdrawing integrated project outcomes", async () => {
+  const project = await gitProject(), store = new Store(":memory:"), runner = new CommandRunner(store);
+  try {
+    const fixture = await evolutionFixture(project, store);
+    const before = await readEvolution(serverConfig(project, project, 4310), store, runner);
+    store.setTaskDeleted(fixture.b.id, new Date().toISOString());
+    const after = await readEvolution(serverConfig(project, project, 4310), store, runner);
+    expect(after.tasks.some(row => row.taskId === fixture.b.id)).toBe(false);
+    expect(after.tasks.some(row => row.taskId === fixture.a.id)).toBe(true);
+    expect(after.projectTipId).toBe(before.projectTipId);
+    const projectIds = (view: typeof after) =>
+      view.updates.filter(node => node.project).map(node => node.id).sort();
+    expect(projectIds(after)).toEqual(projectIds(before));
+    expect(after.updates.some(node => node.id === fixture.mergedA)).toBe(true);
+    expect(after.updates.some(node => node.id === fixture.mergedB)).toBe(true);
+  } finally { await runner.close(); store.close(); }
+});
+
 it("serves empty and partial graphs with local access and no arbitrary revision parameters", async () => {
   const project = await gitProject(), store = new Store(":memory:"), config = serverConfig(project, project, 4310);
   const runtime = new Runtime(config, store), app = await buildServer(config, store, { logger: false });

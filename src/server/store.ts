@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -46,6 +46,7 @@ const tasks = sqliteTable("tasks", {
   result: text({ mode: "json" }).$type<Delivery>(),
   createdAt: text().notNull(),
   updatedAt: text().notNull(),
+  deletedAt: text(),
 });
 const sessions = sqliteTable("sessions", {
   id: text().primaryKey(),
@@ -228,7 +229,7 @@ export class Store {
     this.raw.pragma("journal_mode = WAL");
     this.raw.pragma("foreign_keys = ON");
     this.raw.exec(`
-      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
@@ -270,6 +271,8 @@ export class Store {
       this.raw.exec(
         "ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
       );
+    if (!columns.some((column) => column.name === "deletedAt"))
+      this.raw.exec("ALTER TABLE tasks ADD COLUMN deletedAt TEXT");
     const executionColumns = this.raw.pragma("table_info(executions)") as {
       name: string;
     }[];
@@ -344,8 +347,31 @@ export class Store {
         .get()?.seq ?? 0
     );
   }
+  // Normal collections, scheduling and statistics read only tasks outside the
+  // recycle bin. `task(id)` stays the access path for details and Main.
   listTasks(): Task[] {
-    return this.db.select().from(tasks).orderBy(desc(tasks.createdAt)).all();
+    return this.db
+      .select()
+      .from(tasks)
+      .where(isNull(tasks.deletedAt))
+      .orderBy(desc(tasks.createdAt))
+      .all();
+  }
+  listTrash(): Task[] {
+    return this.db
+      .select()
+      .from(tasks)
+      .where(isNotNull(tasks.deletedAt))
+      .orderBy(desc(tasks.deletedAt))
+      .all();
+  }
+  // Session selection follows task visibility: Main sessions always remain,
+  // task sessions remain only while their task still exists outside the bin.
+  visibleSessions(): ChatSession[] {
+    const active = new Set(this.listTasks().map((task) => task.id));
+    return this.sessions().filter(
+      (session) => session.target === "main" || (!!session.taskId && active.has(session.taskId)),
+    );
   }
   // Task snapshots retain earlier integration references after mergeSha changes.
   // Read that metadata directly, rather than relying on the bounded UI log window.
@@ -415,6 +441,52 @@ export class Store {
     });
     this.publish(event!);
     return this.task(id);
+  }
+  // Recycle membership is metadata: it keeps updatedAt, status and every
+  // execution-control field so a restored task keeps its resume authorization.
+  setTaskDeleted(id: string, deletedAt: string | null) {
+    const previous = this.task(id);
+    if (previous.deletedAt === deletedAt) return previous;
+    const task: Task = { ...previous, deletedAt };
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db
+        .update(tasks)
+        .set({ deletedAt })
+        .where(eq(tasks.id, id))
+        .run();
+      event = this.insertEvent({
+        taskId: id,
+        kind: "task",
+        summary: deletedAt ? "Task 已移入回收站" : "Task 已恢复",
+        data: { task, hideFromLog: true },
+      });
+    });
+    this.publish(event!);
+    return this.task(id);
+  }
+  // Permanent deletion removes only the task management records. Sessions,
+  // messages, attachments and project files stay readable and untouched.
+  purgeTaskRecords(id: string): Task {
+    const previous = this.task(id);
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db.delete(events).where(eq(events.taskId, id)).run();
+      this.db.delete(checks).where(eq(checks.taskId, id)).run();
+      this.db.delete(executions).where(eq(executions.taskId, id)).run();
+      this.raw
+        .prepare("DELETE FROM execution_monitor_snapshots WHERE taskId = ?")
+        .run(id);
+      this.db.delete(tasks).where(eq(tasks.id, id)).run();
+      event = this.insertEvent({
+        taskId: id,
+        kind: "task",
+        summary: "Task 已永久删除",
+        data: { purged: true, taskId: id },
+      });
+    });
+    this.publish(event!);
+    return previous;
   }
   sessions(): ChatSession[] {
     return this.db

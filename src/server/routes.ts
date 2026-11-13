@@ -127,6 +127,10 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
       .catch((error) => store.message(id, "system", errorText(error)));
     return reply.code(202).send({ accepted: true });
   });
+  app.get("/api/tasks/trash", (request) => {
+    z.object({}).strict().parse(request.query);
+    return runtime.trash();
+  });
   app.get("/api/tasks/:id", async (request) =>
     runtime.view(idParams.parse(request.params).id),
   );
@@ -157,6 +161,20 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.post("/api/tasks/:id/resume", async (request) =>
     runtime.resume(idParams.parse(request.params).id),
   );
+  app.post("/api/tasks/:id/delete", async (request) =>
+    runtime.deleteTask(idParams.parse(request.params).id),
+  );
+  app.post("/api/tasks/:id/restore", async (request) =>
+    runtime.restoreTask(idParams.parse(request.params).id),
+  );
+  app.post("/api/tasks/:id/purge", async (request) => {
+    const { id } = idParams.parse(request.params);
+    const { confirmed } = z
+      .object({ confirmed: z.literal(true) })
+      .strict()
+      .parse(request.body);
+    return runtime.purgeTask(id, confirmed);
+  });
   app.get("/api/tasks/:id/reports/:checkId", async (request, reply) => {
     const { id, checkId } = z
       .object({

@@ -441,6 +441,10 @@ textarea {
   background: #fbefef;
   color: #b07b7b;
 }
+.badge.trashed {
+  background: #f3f0e9;
+  color: #8a7a55;
+}
 .card-activity {
   margin: 14px 0;
   display: flex;
@@ -2064,6 +2068,103 @@ textarea {
   flex-direction: column;
   overflow: hidden;
   padding: 24px 27px 16px;
+  /* Stays above the settings dialog when opened from the recycle bin. */
+  z-index: 80;
+}
+.drawer-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.drawer-title-row h2 {
+  flex: 1;
+  min-width: 0;
+}
+.task-delete-trigger {
+  flex-shrink: 0;
+  width: 27px;
+  height: 27px;
+  margin-top: 3px;
+  color: #8a95a0;
+  border: 1px solid #dfe5ea;
+  border-radius: 5px;
+  background: #fff;
+}
+.task-delete-trigger:hover:not(:disabled),
+.task-delete-trigger:focus-visible {
+  color: #a3544a;
+  border-color: #d9b0a9;
+  background: #fff7f5;
+}
+.trash-meta {
+  color: #8a6737 !important;
+}
+.detail-action-state {
+  color: #52718a !important;
+}
+.detail-action-error {
+  color: #9b4840 !important;
+}
+.detail-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.detail-actions .btn {
+  min-height: 30px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.trash-confirm {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid #c89474;
+  background: #fff6f3;
+  color: #7c5b45;
+}
+.trash-confirm p {
+  margin: 0 0 8px !important;
+  color: #7c5b45 !important;
+}
+.trash-confirm > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.trash-confirm button:not(.btn) {
+  color: #6b7884;
+  font-size: 12px;
+}
+.task-notice {
+  position: fixed;
+  z-index: 90;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 9px 12px;
+  color: #33566b;
+  background: #f0f6fa;
+  border: 1px solid #d4e2ec;
+  border-radius: 7px;
+  box-shadow: 0 6px 22px #2630471f;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.task-notice > svg {
+  flex-shrink: 0;
+  color: #4d7d69;
+}
+.task-notice > span {
+  flex: 1;
+}
+.task-notice > button {
+  flex-shrink: 0;
+  padding: 2px;
+  color: #6b8598;
 }
 .task-details-sheet .drawer-heading {
   flex: 0 0 auto;

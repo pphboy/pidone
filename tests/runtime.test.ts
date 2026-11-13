@@ -1545,3 +1545,435 @@ it("ignores former execution allowances and still stops all work on user pause",
   await runtime.close();
   store.close();
 });
+
+it("moves a running task to the recycle bin only after its worker and task conversation stop", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let workerStarted!: () => void;
+  const started = new Promise<void>((resolve) => (workerStarted = resolve));
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (input.role === "main") return "Main reply";
+    if (input.role === "taskLead") {
+      await invoke(
+        input,
+        "delegate_worker",
+        { name: "Coder", assignment: "Wait", thinkingLevel: "low" },
+        signal,
+      );
+      return "";
+    }
+    workerStarted();
+    await new Promise<void>((_resolve, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("Aborted", "AbortError")),
+        { once: true },
+      ),
+    );
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory),
+    main = store.sessions()[0]!,
+    other = store.createSession("Other Main");
+  const task = store.insertTask(taskFixture(store, { status: "running", worktree: root })),
+    taskSession = store.createSession("Task chat", task.id);
+  try {
+    const sending = runtime.send(taskSession.id, "work").catch(() => null);
+    await started;
+    const deleted = await runtime.deleteTask(task.id);
+    expect(deleted).toMatchObject({ id: task.id, status: "paused" });
+    expect(deleted.deletedAt).not.toBeNull();
+    await sending;
+    expect(store.listTasks()).toEqual([]);
+    expect(store.listTrash().map((row) => row.id)).toEqual([task.id]);
+    await waitFor(() =>
+      store.executions(task.id).every((execution) => execution.status !== "running"),
+    );
+    const writes = store.messages(taskSession.id).length;
+    expect(store.messages(taskSession.id).some((message) => message.role === "user")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(store.messages(taskSession.id)).toHaveLength(writes);
+    await expect(runtime.send(taskSession.id, "again")).rejects.toThrow("回收站");
+    await runtime.send(other.id, "still works");
+    await waitFor(() => store.messages(other.id).some((message) => message.content === "Main reply"));
+    expect(store.task(task.id).deletedAt).not.toBeNull();
+    expect(store.messages(main.id)).toEqual([]);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("stops a paused task's new conversation when it is deleted", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let leadStarted!: () => void;
+  const started = new Promise<void>((resolve) => (leadStarted = resolve));
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (input.role !== "taskLead") return "Main reply";
+    leadStarted();
+    await new Promise<void>((_resolve, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("Aborted", "AbortError")),
+        { once: true },
+      ),
+    );
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  const task = store.insertTask(
+      taskFixture(store, { status: "paused", worktree: root, pauseReason: "等待用户" }),
+    ),
+    taskSession = store.createSession("Task chat", task.id);
+  try {
+    const sending = runtime.send(taskSession.id, "new question").catch(() => null);
+    await started;
+    const deleted = await runtime.deleteTask(task.id);
+    await sending;
+    expect(deleted.deletedAt).not.toBeNull();
+    expect(store.task(task.id).status).toBe("paused");
+    expect(store.messages(taskSession.id).some((message) => message.role === "assistant")).toBe(false);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("keeps a completed delivery completed, stops its preview and never re-executes on restore", async () => {
+  const store = new Store(":memory:"),
+    config = serverConfig(await tempDir(), await tempDir(), 4310);
+  await loadSettings(config);
+  const runtime = new Runtime(config, store),
+    stop = vi.spyOn(runtime.previews, "stop").mockResolvedValue();
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "completed",
+      phase: "已验证并交付",
+      result: {
+        summary: "Delivered",
+        url: "http://127.0.0.1:9999",
+        commitSha: "abc",
+        mergeSha: "abc",
+        checks: [],
+        deliveredAt: now(),
+        previewStatus: "running",
+      },
+    }),
+  );
+  try {
+    const deleted = await runtime.deleteTask(task.id);
+    expect(stop).toHaveBeenCalledWith(task.id);
+    expect(deleted).toMatchObject({ status: "completed", deletedAt: expect.any(String) });
+    expect(deleted.result?.previewStatus).toBe("stopped");
+    const restored = await runtime.restoreTask(task.id);
+    expect(restored).toMatchObject({ id: task.id, status: "completed", deletedAt: null });
+    expect(restored.result?.previewStatus).toBe("stopped");
+    expect(store.executions(task.id)).toEqual([]);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("does not enter the recycle bin when owned activity cannot be confirmed stopped", async () => {
+  const store = new Store(":memory:"),
+    config = serverConfig(await tempDir(), await tempDir(), 4310);
+  await loadSettings(config);
+  const runtime = new Runtime(config, store);
+  vi.spyOn(runtime.previews, "stop").mockRejectedValue(new Error("preview refused to stop"));
+  const task = store.insertTask(taskFixture(store, { status: "paused" }));
+  try {
+    await expect(runtime.deleteTask(task.id)).rejects.toThrow("preview refused");
+    expect(store.task(task.id).deletedAt).toBeNull();
+    expect(store.listTrash()).toEqual([]);
+    expect(store.listTasks().map((row) => row.id)).toEqual([task.id]);
+  } finally {
+    vi.restoreAllMocks();
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("settles an in-flight goal update and unanswered question before deleting without requeueing", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  let updateStarted!: () => void;
+  const started = new Promise<void>((resolve) => (updateStarted = resolve));
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (!input.name.includes("目标更新")) return "Response";
+    updateStarted();
+    await invoke(
+      input,
+      "ask_user",
+      {
+        question: "工件怎么整理？",
+        kind: "single",
+        options: [
+          { id: "a", label: "A" },
+          { id: "b", label: "B" },
+        ],
+      },
+      signal,
+    );
+    await new Promise<void>((_resolve, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new DOMException("Aborted", "AbortError")),
+        { once: true },
+      ),
+    );
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory),
+    changeRoot = join(root, "openspec", "changes", "existing");
+  await mkdir(changeRoot, { recursive: true });
+  const task = store.insertTask(
+      taskFixture(store, {
+        status: "paused",
+        worktree: root,
+        changeName: "existing",
+        changeRoot,
+      }),
+    ),
+    goalSession = store.createSession("Goal chat", task.id);
+  vi.spyOn(runtime.engineering, "cli").mockResolvedValue("{}");
+  vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () => store.task(task.id));
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  try {
+    const updating = runtime.changeGoal(task.originMainSessionId, task.id, 1, {
+      title: "Changed goal",
+      goal: "Change while deleting",
+      criteria: ["New"],
+    }).catch((error) => error);
+    await started;
+    await waitFor(() => !!store.session(goalSession.id).pendingQuestionId);
+    const deleted = await runtime.deleteTask(task.id);
+    const failure = await updating;
+    expect(failure).toBeInstanceOf(Error);
+    expect(deleted.deletedAt).not.toBeNull();
+    expect(store.task(task.id)).toMatchObject({
+      status: "paused",
+      goalRevision: 1,
+      confirmedGoal: "Build a useful page",
+    });
+    expect(store.task(task.id).pauseReason).not.toBe("目标工件更新未完成：");
+    expect(store.listTasks()).toEqual([]);
+    expect(runtime.snapshot().sessions.some((session) => session.taskId === task.id)).toBe(false);
+    expect(store.sessions().some((session) => session.taskId === task.id)).toBe(true);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("restores without executing, requires explicit confirmation to purge and keeps chat history", async () => {
+  const store = new Store(":memory:"),
+    config = serverConfig(await tempDir(), await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Response"),
+    runtime = new Runtime(config, store, controlled.factory),
+    task = store.insertTask(taskFixture(store, { status: "paused" })),
+    taskSession = store.createSession("Task chat", task.id);
+  store.message(taskSession.id, "user", "保留的对话");
+  try {
+    await runtime.deleteTask(task.id);
+    const runs = controlled.runs.length;
+    await expect(runtime.purgeTask(task.id, false)).rejects.toThrow("明确确认");
+    expect(store.task(task.id).deletedAt).not.toBeNull();
+    const restored = await runtime.restoreTask(task.id);
+    expect(restored).toMatchObject({ id: task.id, status: "paused", deletedAt: null });
+    expect(controlled.runs).toHaveLength(runs);
+    await runtime.deleteTask(task.id);
+    expect(await runtime.purgeTask(task.id, true)).toEqual({ taskId: task.id, purged: true });
+    expect(() => store.task(task.id)).toThrow("找不到这个 Task");
+    expect(store.listTrash()).toEqual([]);
+    expect(store.messages(taskSession.id).map((message) => message.content)).toEqual([
+      "保留的对话",
+    ]);
+    await expect(runtime.purgeTask(task.id, true)).rejects.toThrow("找不到这个 Task");
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("lets Main inspect and manage recycled tasks and permits one explicit restore-and-continue", async () => {
+  const store = new Store(":memory:"),
+    config = serverConfig(await tempDir(), await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Main reply"),
+    runtime = new Runtime(config, store, controlled.factory),
+    main = store.sessions()[0]!;
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  const task = store.insertTask(
+      taskFixture(store, { status: "paused", pauseReason: "等待用户", updatedAt: now() }),
+    ),
+    taskSession = store.createSession("Task chat", task.id);
+  store.message(taskSession.id, "user", "历史");
+  try {
+    await runtime.deleteTask(task.id);
+    await runtime.send(main.id, "管理回收站");
+    await waitFor(() => controlled.inputs.some((input) => input.role === "main"));
+    const mainInput = controlled.inputs.find((input) => input.role === "main")!;
+    const listed = await invoke(mainInput, "list_tasks", { deleted: true });
+    expect(JSON.parse((listed as { content: { text: string }[] }).content[0]!.text)).toMatchObject([
+      { id: task.id, deletedAt: expect.any(String) },
+    ]);
+    const read = await invoke(mainInput, "get_task", { taskId: task.id });
+    expect(JSON.parse((read as { content: { text: string }[] }).content[0]!.text)).toMatchObject({
+      task: { id: task.id, deletedAt: expect.any(String) },
+    });
+    await invoke(mainInput, "set_task_tags", { taskId: task.id, tags: ["回收"] });
+    expect(store.task(task.id)).toMatchObject({ tags: ["回收"], deletedAt: expect.any(String) });
+    await expect(invoke(mainInput, "purge_task", { taskId: task.id })).rejects.toThrow();
+    expect(() => store.task(task.id)).not.toThrow();
+    await invoke(mainInput, "delete_task", { taskId: task.id });
+    expect(() => store.task(task.id)).not.toThrow();
+    store.message(main.id, "user", "恢复并继续");
+    await invoke(mainInput, "resume_task", { taskId: task.id });
+    expect(store.task(task.id).deletedAt).toBeNull();
+    expect(["queued", "running"]).toContain(store.task(task.id).status);
+    await runtime.pause(task.id, "验收后暂停");
+    store.setTaskDeleted(task.id, now());
+    store.patchTask(task.id, { pauseReason: "目标工件更新未完成：旧计划" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    store.message(main.id, "user", "把回收站里这个任务继续");
+    await expect(invoke(mainInput, "resume_task", { taskId: task.id })).rejects.toThrow("工件");
+    expect(store.task(task.id).deletedAt).not.toBeNull();
+    await runtime.restoreTask(task.id);
+    await invoke(mainInput, "restore_task", { taskId: task.id });
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("does not start a goal-update control that is still preparing when deletion begins", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async () => "Response");
+  const resolveModel = controlled.factory.resolveModel.bind(controlled.factory);
+  let preparing!: () => void;
+  const started = new Promise<void>((resolve) => (preparing = resolve));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let gated = false;
+  controlled.factory.resolveModel = async (name) => {
+    if (name === "taskLead" && !gated) {
+      gated = true;
+      preparing();
+      await gate;
+    }
+    return resolveModel(name);
+  };
+  const runtime = new Runtime(config, store, controlled.factory),
+    changeRoot = join(root, "openspec", "changes", "preparing");
+  await mkdir(changeRoot, { recursive: true });
+  const task = store.insertTask(
+    taskFixture(store, {
+      status: "paused",
+      worktree: root,
+      changeName: "preparing",
+      changeRoot,
+    }),
+  );
+  vi.spyOn(runtime.engineering, "cli").mockResolvedValue("{}");
+  vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () => store.task(task.id));
+  vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  try {
+    const updating = runtime.changeGoal(task.originMainSessionId, task.id, 1, {
+      title: "Preparing goal",
+      goal: "Start while deleting",
+      criteria: ["New"],
+    }).catch((error) => error);
+    await started;
+    const deleting = runtime.deleteTask(task.id);
+    let settled = false;
+    void deleting.finally(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(settled).toBe(false);
+    release();
+    expect(await updating).toBeInstanceOf(Error);
+    const deleted = await deleting;
+    expect(deleted.deletedAt).not.toBeNull();
+    expect(store.task(task.id).goalRevision).toBe(1);
+    expect(store.task(task.id).pauseReason).not.toContain("工件更新未完成");
+    expect(controlled.inputs.some((input) => input.name.includes("目标更新"))).toBe(false);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});
+
+it("cancels a task conversation whose TaskLead is still initializing before deleting", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const controlled = controlledFactory(config, store, async (input) => {
+    if (input.role === "taskLead") return "Unexpected lead run";
+    return "Main reply";
+  });
+  const createActor = controlled.factory.createActor.bind(controlled.factory);
+  let initializing!: () => void;
+  const started = new Promise<void>((resolve) => (initializing = resolve));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let gated = false;
+  controlled.factory.createActor = async (input) => {
+    if (input.role === "taskLead" && !gated) {
+      gated = true;
+      initializing();
+      await gate;
+    }
+    return createActor(input);
+  };
+  const runtime = new Runtime(config, store, controlled.factory),
+    otherMain = store.createSession("Other Main"),
+    task = store.insertTask(
+      taskFixture(store, {
+        status: "paused",
+        worktree: root,
+        pauseReason: "等待用户",
+      }),
+    ),
+    taskSession = store.createSession("Task chat", task.id);
+  try {
+    const sending = runtime.send(taskSession.id, "new task question").catch(() => null);
+    await started;
+    const deleting = runtime.deleteTask(task.id);
+    let settled = false;
+    void deleting.finally(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(settled).toBe(false);
+    release();
+    const deleted = await deleting;
+    await sending;
+    expect(deleted.deletedAt).not.toBeNull();
+    expect(store.task(task.id)).toMatchObject({
+      status: "paused",
+      deletedAt: expect.any(String),
+    });
+    expect(store.messages(taskSession.id).filter((message) => message.role === "assistant")).toEqual([]);
+    expect(controlled.runs.filter((run) => run.input.role === "taskLead")).toEqual([]);
+    expect(
+      store.executions(task.id).some((execution) => execution.role === "taskLead" && execution.result),
+    ).toBe(false);
+    await runtime.send(otherMain.id, "still works");
+    await waitFor(() => store.messages(otherMain.id).some((message) => message.content === "Main reply"));
+    expect(store.listTasks()).toEqual([]);
+    expect(store.listTrash().map((row) => row.id)).toEqual([task.id]);
+  } finally {
+    await runtime.close();
+    store.close();
+  }
+});

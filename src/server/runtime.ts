@@ -140,6 +140,9 @@ export class Runtime {
   private actorPreparations = new Map<string, Promise<void>>();
   private questionWaiters = new Map<string, QuestionWaiter>();
   private sessionQuestionWaiters = new Map<string, string>();
+  // One in-memory guard per task covers the delete/purge stop boundary. It is
+  // not a durable operation queue: a normal restart leaves no pending removal.
+  private removals = new Map<string, { kind: "delete" | "purge"; job: Promise<unknown> }>();
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -154,7 +157,7 @@ export class Runtime {
   snapshot(): Snapshot {
     return {
       project: basename(this.config.project),
-      sessions: this.store.sessions(),
+      sessions: this.store.visibleSessions(),
       tasks: this.store.listTasks(),
       busySessionIds: [
         ...new Set([
@@ -192,6 +195,9 @@ export class Runtime {
       events: this.store.eventList(taskId),
       checks: this.store.checks(taskId),
     };
+  }
+  trash(): Task[] {
+    return this.store.listTrash();
   }
   // Read-only projection: no model request, task/session mutation or git write.
   async monitor(taskId: string) {
@@ -374,6 +380,7 @@ export class Runtime {
       result: null,
       createdAt: stamp,
       updatedAt: stamp,
+      deletedAt: null,
     };
     this.store.insertTask(task);
     this.store.createSession(task.title, task.id);
@@ -424,21 +431,28 @@ export class Runtime {
         questionInputSchema,
         (args) => this.publishQuestion(sessionId, null, undefined, args),
       ),
-      tool("list_tasks", "查询当前项目 Task 的公开摘要", z.object({}), () =>
-        this.store.listTasks().map((t) => ({
-          id: t.id,
-          title: t.title,
-          status: t.status,
-          phase: t.phase,
-          goalRevision: t.goalRevision,
-          relatedTaskId: t.relatedTaskId,
-          tags: t.tags,
-          result: t.result,
-        })),
+      tool(
+        "list_tasks",
+        "查询当前项目 Task 的公开摘要；deleted 为 true 时查询回收站",
+        z.object({ deleted: z.boolean().optional() }),
+        (args) =>
+          (args.deleted ? this.store.listTrash() : this.store.listTasks()).map(
+            (t) => ({
+              id: t.id,
+              title: t.title,
+              status: t.status,
+              phase: t.phase,
+              goalRevision: t.goalRevision,
+              relatedTaskId: t.relatedTaskId,
+              tags: t.tags,
+              result: t.result,
+              deletedAt: t.deletedAt,
+            }),
+          ),
       ),
       tool(
         "get_task",
-        "按需读取 Task 目标、计划、公开结果和证据",
+        "按需读取 Task 目标、计划、公开结果和证据；回收站任务可按原 ID 读取",
         taskRef,
         async (args) => ({
           ...this.readScope(args.taskId),
@@ -456,6 +470,24 @@ export class Runtime {
           );
           return { taskId: task.id, tags: task.tags };
         },
+      ),
+      tool(
+        "delete_task",
+        "把 Task 移入回收站；先停止其全部活动，之后可恢复，不清理工程文件或聊天历史",
+        taskRef,
+        (args) => this.deleteTask(args.taskId),
+      ),
+      tool(
+        "restore_task",
+        "把回收站中的 Task 恢复为删除前状态并回到正常集合；不会自动继续执行",
+        taskRef,
+        (args) => this.restoreTask(args.taskId),
+      ),
+      tool(
+        "purge_task",
+        "彻底删除回收站中的指定 Task 管理记录；须已取得用户对该任务不可恢复后果的明确确认",
+        taskRef.extend({ confirmed: z.literal(true) }),
+        (args) => this.purgeTask(args.taskId, args.confirmed),
       ),
       tool(
         "pause_task",
@@ -624,12 +656,22 @@ export class Runtime {
     inputs: AttachmentInput[] = [],
   ) {
     const session = this.store.session(sessionId);
-    if (session.taskId && this.store.task(session.taskId).status === "pausing")
-      throw new AppError(
-        409,
-        "TASK_PAUSING",
-        "任务正在暂停，请稍后发送；草稿会保留",
-      );
+    if (session.taskId) {
+      const task = this.store.task(session.taskId);
+      this.ensureNotRemoving(task.id);
+      if (task.deletedAt)
+        throw new AppError(
+          409,
+          "TASK_DELETED",
+          "Task 已在回收站，恢复后才能发送消息",
+        );
+      if (task.status === "pausing")
+        throw new AppError(
+          409,
+          "TASK_PAUSING",
+          "任务正在暂停，请稍后发送；草稿会保留",
+        );
+    }
     if (
       session.target === "main" &&
       !inputs.length &&
@@ -694,8 +736,15 @@ export class Runtime {
         try {
           const actor = await this.startLead(lease.slot, task);
           call.actor = actor;
-          if (this.closed || this.store.task(task.id).status === "pausing") return;
-          if (call.cancelled) { await actor.abort(); return; }
+          const current = this.store.task(task.id),
+            stopping =
+              call.cancelled ||
+              this.removals.has(task.id) ||
+              !!current.deletedAt;
+          if (this.closed || stopping || current.status === "pausing") {
+            if (stopping) await actor.abort();
+            return;
+          }
           if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
           else await actor.run(text, undefined, images);
         } finally { lease.release(); }
@@ -934,6 +983,13 @@ export class Runtime {
       throw new DOMException("Server is closing", "AbortError");
     if (session.taskId) {
       const task = this.store.task(session.taskId);
+      this.ensureNotRemoving(task.id);
+      if (task.deletedAt)
+        throw new AppError(
+          409,
+          "TASK_DELETED",
+          "Task 已在回收站，恢复后才能回答",
+        );
       if (task.status === "pausing")
         throw new AppError(
           409,
@@ -960,6 +1016,16 @@ export class Runtime {
     );
     if (this.closed)
       throw new DOMException("Server is closing", "AbortError");
+    if (session.taskId) {
+      const task = this.store.task(session.taskId);
+      this.ensureNotRemoving(task.id);
+      if (task.deletedAt)
+        throw new AppError(
+          409,
+          "TASK_DELETED",
+          "Task 已在回收站，恢复后才能回答",
+        );
+    }
     const message = this.store.answerQuestion(
       sessionId,
       input.questionId,
@@ -985,16 +1051,20 @@ export class Runtime {
       return;
     }
     const task = this.store.task(session.taskId!);
+    if (task.deletedAt || this.removals.has(task.id)) return;
     void this.acquireLead(task)
       .then((lease) => {
         this.startConversation(sessionId, task.id, async (call) => {
           try {
             const actor = await this.startLead(lease.slot, task);
             call.actor = actor;
-            if (this.closed || this.store.task(task.id).status === "pausing")
-              return;
-            if (call.cancelled) {
-              await actor.abort();
+            const current = this.store.task(task.id),
+              stopping =
+                call.cancelled ||
+                this.removals.has(task.id) ||
+                !!current.deletedAt;
+            if (this.closed || stopping || current.status === "pausing") {
+              if (stopping) await actor.abort();
               return;
             }
             if (!actor.sdk.isIdle) await actor.sdk.steer(text);
@@ -1088,6 +1158,9 @@ export class Runtime {
   private requireRunning(taskId: string) {
     const task = this.store.task(taskId),
       scope = this.scope(taskId);
+    this.ensureNotRemoving(taskId);
+    if (task.deletedAt)
+      throw new AppError(409, "TASK_DELETED", "Task 已在回收站，不能执行工作");
     if (task.status !== "running" || scope.stopping)
       throw new AppError(409, "TASK_NOT_RUNNING", "Task 当前不允许执行工作");
     scope.controller.signal.throwIfAborted();
@@ -1096,6 +1169,9 @@ export class Runtime {
   private requireWork(taskId: string, control?: GoalControl) {
     if (!control) return this.requireRunning(taskId);
     const scope = this.scope(taskId);
+    this.ensureNotRemoving(taskId);
+    if (this.store.task(taskId).deletedAt)
+      throw new AppError(409, "TASK_DELETED", "Task 已在回收站，不能执行工作");
     control.controller.signal.throwIfAborted();
     if (scope.control !== control || this.closed)
       throw new AppError(409, "CONTROL_NOT_ACTIVE", "目标更新控制已结束");
@@ -1298,7 +1374,7 @@ export class Runtime {
     const next = this.store
       .listTasks()
       .reverse()
-      .find((task) => task.status === "queued");
+      .find((task) => task.status === "queued" && !this.removals.has(task.id));
     if (!next) return;
     this.activeTask = next.id;
     const scope = this.scope(next.id);
@@ -1312,6 +1388,7 @@ export class Runtime {
   private async runTask(taskId: string) {
     const scope = this.scope(taskId);
     try {
+      this.ensureNotRemoving(taskId);
       this.store.patchTask(taskId, {
         status: "running",
         phase: "正在准备工程工作区",
@@ -1497,6 +1574,9 @@ export class Runtime {
         "CHECK_INPUT_CHANGED",
         "验证期间代码或目标发生变化；命令结果已记录，请针对当前版本重新验证",
       );
+    this.ensureNotRemoving(taskId);
+    if (this.store.task(taskId).deletedAt)
+      throw new AppError(409, "TASK_DELETED", "Task 已移入回收站，结果未记录");
     return this.store.check({
       id: newId("check"),
       taskId,
@@ -1553,6 +1633,9 @@ export class Runtime {
       exitCode = 1;
       output = errorText(error);
     }
+    this.ensureNotRemoving(taskId);
+    if (this.store.task(taskId).deletedAt)
+      throw new AppError(409, "TASK_DELETED", "Task 已移入回收站，结果未记录");
     return this.store.check({
       id,
       taskId,
@@ -1617,6 +1700,9 @@ export class Runtime {
       deliveredAt: now(),
       previewStatus: "running" as const,
     };
+    this.ensureNotRemoving(taskId);
+    if (this.store.task(taskId).deletedAt)
+      throw new AppError(409, "TASK_DELETED", "Task 已移入回收站，交付未记录");
     this.store.completeTask(taskId, result);
     this.store.event({
       taskId,
@@ -1631,9 +1717,70 @@ export class Runtime {
     );
     return result;
   }
+  // Shared by pause and deletion: stop every activity owned by the task and
+  // confirm the old work cannot keep writing. Completed tasks keep their
+  // status; their preview is stopped as a real execution fact.
+  private async stopTaskActivity(taskId: string, reason: string) {
+    const task = this.store.task(taskId),
+      scope = this.scope(taskId),
+      pauseStatus = task.status !== "completed";
+    scope.control?.controller.abort();
+    scope.stopping = true;
+    scope.controller.abort();
+    if (pauseStatus)
+      this.store.patchTask(taskId, {
+        status: "pausing",
+        phase: "正在停止 Task 与 Workers",
+        pauseReason: reason,
+      });
+    this.cancelQuestionWaitsForTask(taskId);
+    const calls = this.cancelConversationsForTask(taskId);
+    if (scope.leadPromise) await scope.leadPromise.catch(() => {});
+    await Promise.all([
+      scope.lead?.abort(),
+      ...[...scope.workers.values()].map((actor) => actor.abort()),
+      this.runner.abort(taskId),
+      this.previews.stop(taskId),
+    ]);
+    await scope.job;
+    await Promise.allSettled([...scope.workerJobs]);
+    await Promise.allSettled(calls.map((call) => call.done));
+    scope.lead?.dispose();
+    scope.lead = undefined;
+    scope.leadSlot = undefined;
+    if (pauseStatus)
+      this.store.patchTask(taskId, {
+        status: "paused",
+        phase: "已暂停",
+        pauseReason: reason,
+      });
+    else {
+      const current = this.store.task(taskId);
+      if (current.result?.previewStatus === "running")
+        this.store.patchTask(taskId, {
+          result: { ...current.result, previewStatus: "stopped" },
+        });
+    }
+  }
+  // Includes calls still resolving their actor: marking them cancelled before
+  // the await keeps initialization from starting old work afterwards.
+  private cancelConversationsForTask(taskId: string) {
+    const calls: ConversationCall[] = [];
+    for (const session of this.store.sessions()) {
+      if (session.taskId !== taskId) continue;
+      for (const call of this.conversations.get(session.id) ?? []) {
+        call.cancelled = true;
+        calls.push(call);
+        if (call.actor) void call.actor.abort();
+      }
+    }
+    return calls;
+  }
   async pause(taskId: string, reason = "用户暂停任务") {
     const task = this.store.task(taskId),
       scope = this.scope(taskId);
+    if (task.deletedAt)
+      throw new AppError(409, "TASK_DELETED", "Task 已在回收站，恢复后才能继续操作");
     if (task.status === "completed")
       throw new AppError(
         409,
@@ -1651,46 +1798,135 @@ export class Runtime {
       await scope.job;
       return this.store.task(taskId);
     }
-    scope.stopping = true;
-    this.store.patchTask(taskId, {
-      status: "pausing",
-      phase: "正在停止 Task 与 Workers",
-      pauseReason: reason,
-    });
-    scope.controller.abort();
-    this.cancelQuestionWaitsForTask(taskId);
-    if (scope.leadPromise) await scope.leadPromise.catch(() => {});
-    await Promise.all([
-      scope.lead?.abort(),
-      ...[...scope.workers.values()].map((actor) => actor.abort()),
-      this.runner.abort(taskId),
-      this.previews.stop(taskId),
-    ]);
-    await scope.job;
-    await Promise.allSettled([...scope.workerJobs]);
-    scope.lead?.dispose();
-    scope.lead = undefined;
-    scope.leadSlot = undefined;
-    this.store.patchTask(taskId, {
-      status: "paused",
-      phase: "已暂停",
-      pauseReason: reason,
-    });
+    await this.stopTaskActivity(taskId, reason);
     this.notify(
       taskId,
       "task_paused", { reason },
     );
     return this.store.task(taskId);
   }
+  private ensureNotRemoving(taskId: string) {
+    if (this.removals.has(taskId))
+      throw new AppError(
+        409,
+        "TASK_REMOVING",
+        "Task 正在移入回收站或彻底删除，当前操作已中止",
+      );
+  }
+  private async guardedRemoval<T>(
+    taskId: string,
+    kind: "delete" | "purge",
+    action: () => Promise<T>,
+  ): Promise<T> {
+    const current = this.removals.get(taskId);
+    if (current) {
+      if (kind === "delete" && current.kind === "delete")
+        return current.job as Promise<T>;
+      throw new AppError(
+        409,
+        "TASK_REMOVING",
+        "该 Task 正在处理其他删除操作，请稍后重试",
+      );
+    }
+    const entry: { kind: "delete" | "purge"; job: Promise<unknown> } = {
+      kind,
+      job: Promise.resolve(),
+    };
+    this.removals.set(taskId, entry);
+    const job = action();
+    entry.job = job;
+    // A concurrent delete request may await this same job; keep its rejection
+    // handled even when that second caller is no longer listening.
+    job.catch(() => {});
+    try {
+      return await job;
+    } finally {
+      if (this.removals.get(taskId) === entry) this.removals.delete(taskId);
+    }
+  }
+  async deleteTask(taskId: string): Promise<Task> {
+    const removal = this.removals.get(taskId);
+    if (removal && removal.kind === "purge")
+      throw new AppError(
+        409,
+        "TASK_REMOVING",
+        "该 Task 正在彻底删除，不能再次删除",
+      );
+    const task = this.store.task(taskId);
+    if (task.deletedAt) return task;
+    return this.guardedRemoval(taskId, "delete", () => this.removeTask(taskId));
+  }
+  private async removeTask(taskId: string): Promise<Task> {
+    const initial = this.store.task(taskId);
+    if (initial.deletedAt) return initial;
+    await this.stopTaskActivity(taskId, "用户删除任务");
+    await this.settleGoalUpdates(taskId);
+    const current = this.store.task(taskId);
+    if (["queued", "running", "pausing"].includes(current.status))
+      this.store.patchTask(taskId, {
+        status: "paused",
+        phase: "已停止，正在移入回收站",
+        pauseReason: current.pauseReason ?? "任务已停止并移入回收站",
+      });
+    const deleted = this.store.setTaskDeleted(taskId, now());
+    const scope = this.taskLayer.scopes.get(taskId);
+    if (scope) {
+      scope.stopping = true;
+      scope.control = undefined;
+    }
+    return deleted;
+  }
+  async restoreTask(taskId: string): Promise<Task> {
+    this.ensureNotRemoving(taskId);
+    const task = this.store.task(taskId);
+    if (!task.deletedAt) return task;
+    return this.store.setTaskDeleted(taskId, null);
+  }
+  async purgeTask(taskId: string, confirmed: boolean) {
+    if (!confirmed)
+      throw new AppError(
+        400,
+        "CONFIRMATION_REQUIRED",
+        "彻底删除需要用户明确确认不可恢复的后果",
+      );
+    const task = this.store.task(taskId);
+    if (!task.deletedAt)
+      throw new AppError(
+        409,
+        "TASK_NOT_IN_TRASH",
+        "只有回收站中的 Task 可以彻底删除",
+      );
+    return this.guardedRemoval(taskId, "purge", async () => {
+      await this.stopTaskActivity(taskId, "彻底删除任务");
+      await this.settleGoalUpdates(taskId);
+      this.store.purgeTaskRecords(taskId);
+      this.cancelQuestionWaitsForTask(taskId);
+      this.taskLayer.scopes.delete(taskId);
+      if (this.activeTask === taskId) this.activeTask = null;
+      this.mutations.delete(taskId);
+      this.previews.forget(taskId);
+      return { taskId, purged: true as const };
+    });
+  }
+  // Goal updates can still be in their preparation or wrapping tail when the
+  // deletion starts; aborting control and awaiting the recorded mutation keeps
+  // them from requeueing the task after its delete flag is written.
+  private async settleGoalUpdates(taskId: string) {
+    this.scope(taskId).control?.controller.abort();
+    const mutation = this.mutations.get(taskId);
+    if (mutation) await mutation.catch(() => {});
+  }
   async resume(taskId: string) {
     if (this.mutations.has(taskId))
       throw new AppError(
         409, "GOAL_UPDATE_IN_PROGRESS", "目标工件正在更新，完成后将按新目标继续执行",
       );
+    const task = this.store.task(taskId);
+    this.assertResumable(task);
+    if (task.deletedAt) this.store.setTaskDeleted(taskId, null);
     return this.queueTask(taskId);
   }
-  private queueTask(taskId: string) {
-    const task = this.store.task(taskId);
+  private assertResumable(task: Task) {
     if (!["paused", "failed"].includes(task.status))
       throw new AppError(
         409,
@@ -1703,6 +1939,17 @@ export class Runtime {
         "PLAN_UPDATE_INCOMPLETE",
         "请先通过 Main 完成工件整理，不能按混合要求恢复",
       );
+  }
+  private queueTask(taskId: string) {
+    const task = this.store.task(taskId);
+    this.ensureNotRemoving(taskId);
+    if (task.deletedAt)
+      throw new AppError(
+        409,
+        "TASK_DELETED",
+        "Task 在回收站中，恢复后才能继续执行",
+      );
+    this.assertResumable(task);
     this.store.patchTask(taskId, {
       status: "queued",
       phase: "等待继续执行",
@@ -1724,6 +1971,7 @@ export class Runtime {
       .then(async () => {
         if (this.closed)
           throw new DOMException("Server is closing", "AbortError");
+        this.ensureNotRemoving(taskId);
         if (this.store.session(sessionId).target !== "main")
           throw new AppError(403, "MAIN_REQUIRED", "目标变更需要 Main");
         let task = this.store.task(taskId);
@@ -1740,7 +1988,12 @@ export class Runtime {
             `目标已更新到版本 ${task.goalRevision}，请读取后判断兼容性`,
           );
         const materials = this.goalMaterials(sessionId, goal, taskId);
+        this.ensureNotRemoving(taskId);
+        // A user-approved goal change restores the task before execution
+        // starts; it still follows the original authorization and artifacts.
+        if (task.deletedAt) this.store.setTaskDeleted(taskId, null);
         await this.pause(taskId, "Main 已明确目标变更，正在整理工件");
+        this.ensureNotRemoving(taskId);
         task = this.store.task(taskId);
         updating = true;
         if (!task.worktree || !task.changeRoot)
@@ -1755,6 +2008,7 @@ export class Runtime {
         let completed = false;
         const scope = this.scope(taskId);
         const preparedModel = await this.factory.resolveModel("taskLead");
+        this.ensureNotRemoving(taskId);
         const control: GoalControl = {
           controller: new AbortController(), goal,
           attachments: materialReferences(this.config.dataDir, materials),
@@ -1854,6 +2108,7 @@ export class Runtime {
           control.controller.signal.throwIfAborted();
           await this.engineering.refresh(taskId, control.controller.signal);
           control.controller.signal.throwIfAborted();
+          this.ensureNotRemoving(taskId);
           this.store.patchTask(taskId, {
             title: goal.title,
             confirmedGoal: goal.goal,
@@ -1869,11 +2124,12 @@ export class Runtime {
             pauseReason: null,
           });
         } catch (error) {
-          this.store.patchTask(taskId, {
-            status: "paused",
-            phase: "工件更新未完成",
-            pauseReason: `目标工件更新未完成：${errorText(error)}`,
-          });
+          if (!this.removals.has(taskId))
+            this.store.patchTask(taskId, {
+              status: "paused",
+              phase: "工件更新未完成",
+              pauseReason: `目标工件更新未完成：${errorText(error)}`,
+            });
           throw error;
         } finally {
           control.controller.abort();
@@ -1884,11 +2140,12 @@ export class Runtime {
           scope.leadSlot = undefined;
           scope.control = undefined;
         }
+        this.ensureNotRemoving(taskId);
         this.queueTask(taskId);
         return this.store.task(taskId);
       });
     const guarded = operation.catch((error) => {
-      if (updating)
+      if (updating && !this.removals.has(taskId))
         this.store.patchTask(taskId, {
           status: "paused",
           phase: "工件更新未完成",

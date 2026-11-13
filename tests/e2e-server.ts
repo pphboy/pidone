@@ -633,6 +633,49 @@ app.post("/__test/monitor/execute", async () => {
     .finally(() => actor.dispose());
   return { task, executionId: actor.record.id };
 });
+// Recycle-bin fixtures. The hold lets the browser observe pending deletion
+// feedback and confirm the card stays until the server reports success.
+let trashHold: { taskId: string; release: () => void } | null = null;
+const deleteTaskWithoutHold = runtime.deleteTask.bind(runtime);
+runtime.deleteTask = async (taskId: string) => {
+  const hold = trashHold?.taskId === taskId ? trashHold : null;
+  if (hold) await new Promise<void>((resolve) => { hold.release = resolve; });
+  return deleteTaskWithoutHold(taskId);
+};
+app.post<{ Body: { taskId: string } }>("/__test/trash/hold", async (request) => {
+  trashHold = { taskId: request.body.taskId, release: () => {} };
+  return { held: true };
+});
+app.post("/__test/trash/release", async () => {
+  trashHold?.release();
+  trashHold = null;
+  return { released: true };
+});
+const trashTaskIds = new Set<string>();
+app.post("/__test/trash/setup", async () => {
+  const stamp = Date.now();
+  const make = (title: string) => {
+    const task = store.insertTask(taskFixture(store, { title, status: "paused", worktree: root }));
+    trashTaskIds.add(task.id);
+    return task;
+  };
+  const first = make(`回收站目标 ${stamp}`),
+    other = make(`保留任务 ${stamp}`),
+    session = store.createSession(first.title, first.id);
+  store.message(session.id, "user", "这条历史对话应保留");
+  return { first, other, session };
+});
+app.post("/__test/trash/cleanup", async () => {
+  for (const id of trashTaskIds) {
+    try {
+      store.purgeTaskRecords(id);
+    } catch {
+      /* Already permanently removed by the test. */
+    }
+  }
+  trashTaskIds.clear();
+  return { removed: true };
+});
 // Test-only event controls. Never registered by the application server.
 app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {
   const task = store.insertTask(taskFixture(store, {

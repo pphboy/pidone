@@ -198,6 +198,142 @@ describe("task tags", () => {
   });
 });
 
+describe("recycle bin", () => {
+  it("upgrades an old task database to undeleted, persists either state across restart and publishes after commit", async () => {
+    const path = join(await tempDir(), "legacy-trash.sqlite"),
+      legacy = new Database(path);
+    legacy.exec(`
+      CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    `);
+    legacy.prepare(`
+      INSERT INTO tasks (id, title, confirmedGoal, criteria, attachmentIds, originMainSessionId, relatedTaskId, goalRevision, status, phase, pauseReason, worktree, changeName, changeRoot, baseSha, baseBranch, commitSha, mergeSha, artifacts, result, createdAt, updatedAt)
+      VALUES ('T-legacy', 'Old task', 'Old goal', '["Old criterion"]', '[]', 'S-legacy', NULL, 1, 'paused', '已暂停', NULL, NULL, 'old-change', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    `).run();
+    legacy.close();
+
+    const store = new Store(path),
+      original = store.task("T-legacy");
+    expect(original.deletedAt).toBeNull();
+    const published: { committed: boolean; deletedAt?: string | null; summary: string }[] = [];
+    store.onEvent((event) => {
+      if (event.kind !== "task" || !event.data.task) return;
+      published.push({
+        committed: !store.raw.inTransaction,
+        deletedAt: (event.data.task as { deletedAt?: string | null }).deletedAt,
+        summary: event.summary,
+      });
+    });
+    const deleted = store.setTaskDeleted("T-legacy", "2026-02-01T00:00:00.000Z");
+    expect(deleted).toMatchObject({
+      id: "T-legacy",
+      status: "paused",
+      updatedAt: original.updatedAt,
+      deletedAt: "2026-02-01T00:00:00.000Z",
+    });
+    expect(store.listTasks()).toEqual([]);
+    expect(store.listTrash().map((task) => task.id)).toEqual(["T-legacy"]);
+    expect(published).toEqual([
+      { committed: true, deletedAt: "2026-02-01T00:00:00.000Z", summary: "Task 已移入回收站" },
+    ]);
+    expect(
+      (store.eventList("T-legacy").at(-1)?.data.task as { deletedAt?: string | null }).deletedAt,
+    ).toBe("2026-02-01T00:00:00.000Z");
+    store.close();
+
+    const reopened = new Store(path),
+      columns = reopened.raw
+        .prepare("PRAGMA table_info(tasks)")
+        .all() as { name: string }[];
+    expect(columns.filter((column) => column.name === "deletedAt")).toHaveLength(1);
+    expect(reopened.task("T-legacy").deletedAt).toBe("2026-02-01T00:00:00.000Z");
+    expect(reopened.setTaskDeleted("T-legacy", null)).toMatchObject({
+      deletedAt: null,
+      updatedAt: original.updatedAt,
+    });
+    expect(reopened.listTasks().map((task) => task.id)).toEqual(["T-legacy"]);
+    expect(reopened.listTrash()).toEqual([]);
+    reopened.close();
+  });
+
+  it("hides recycled task sessions from selection while keeping their conversations readable", () => {
+    const store = new Store(":memory:"),
+      main = store.createSession("Main"),
+      task = store.insertTask(taskFixture(store, { status: "paused" })),
+      taskSession = store.createSession(task.title, task.id);
+    store.message(taskSession.id, "user", "保留的历史对话");
+    store.setTaskDeleted(task.id, now());
+    expect(store.visibleSessions().map((session) => session.id)).toEqual([main.id]);
+    expect(store.messages(taskSession.id).map((message) => message.content)).toEqual([
+      "保留的历史对话",
+    ]);
+    store.setTaskDeleted(task.id, null);
+    expect(store.visibleSessions().map((session) => session.id)).toContain(taskSession.id);
+    store.purgeTaskRecords(task.id);
+    expect(store.visibleSessions().map((session) => session.id)).toEqual([main.id]);
+    expect(store.messages(taskSession.id)).toHaveLength(1);
+    store.close();
+  });
+
+  it("permanently removes only the confirmed task management records and keeps shared history", () => {
+    const store = new Store(":memory:"),
+      surviving = store.insertTask(taskFixture(store, { title: "Surviving task" })),
+      purged = store.insertTask(taskFixture(store, { title: "Purged task", status: "paused" })),
+      shared = store.createSession(purged.title, purged.id),
+      other = store.createSession(surviving.title, surviving.id),
+      message = store.message(shared.id, "user", "Keep this chat", {
+        attachments: [{ id: "A-keep", name: "material.txt", mimeType: "text/plain", size: 3 }],
+      });
+    store.putExecution({
+      id: "W-purged",
+      taskId: purged.id,
+      sessionId: shared.id,
+      role: "worker",
+      name: "Coder",
+      model: "test/model",
+      thinkingLevel: "low",
+      status: "completed",
+      assignment: "Work",
+      result: "done",
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    store.saveMonitorSnapshot(monitorFixture(purged.id, "W-purged"));
+    store.check({
+      id: "check-purged",
+      taskId: purged.id,
+      name: "tests",
+      kind: "test",
+      command: "pnpm test",
+      codeSha: "sha",
+      goalRevision: 1,
+      exitCode: 0,
+      output: "ok",
+      createdAt: now(),
+    });
+    store.setTaskDeleted(purged.id, now());
+    const published: { committed: boolean; data: Record<string, unknown> }[] = [];
+    store.onEvent((event) => {
+      if (event.data.purged) published.push({ committed: !store.raw.inTransaction, data: event.data });
+    });
+    store.purgeTaskRecords(purged.id);
+    expect(() => store.task(purged.id)).toThrow("找不到这个 Task");
+    expect(store.executions(purged.id)).toEqual([]);
+    expect(store.monitorSnapshot("W-purged")).toBeUndefined();
+    expect(store.checks(purged.id)).toEqual([]);
+    expect(store.eventList(purged.id)).toMatchObject([
+      { kind: "task", summary: "Task 已永久删除", data: { purged: true, taskId: purged.id } },
+    ]);
+    expect(published).toEqual([{ committed: true, data: { purged: true, taskId: purged.id } }]);
+    expect(store.listTasks().map((task) => task.id)).toEqual([surviving.id]);
+    expect(store.task(surviving.id)).toMatchObject({ title: "Surviving task" });
+    expect(store.messages(shared.id).map((row) => row.id)).toEqual([message.id]);
+    expect(store.messages(shared.id)[0]?.attachments[0]?.id).toBe("A-keep");
+    expect(store.attachment("A-keep").name).toBe("material.txt");
+    expect(store.messages(other.id)).toEqual([]);
+    store.close();
+  });
+});
+
 describe("questions and answers", () => {
   it("publishes after commit, replaces pending questions and accepts exactly one answer", () => {
     const store = new Store(":memory:"),

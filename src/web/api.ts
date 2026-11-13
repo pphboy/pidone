@@ -63,7 +63,11 @@ export const evolutionQueryOptions = (enabled: boolean) => queryOptions({
 });
 export const useEvolution = (enabled: boolean) => useQuery(evolutionQueryOptions(enabled));
 export function refreshEvolution(query: QueryClient, event: TaskEvent) {
-  if (event.taskId && ((event.kind === "task" && event.data.task) || event.kind === "delivery"))
+  if (
+    event.taskId &&
+    ((event.kind === "task" && (event.data.task || event.data.purged)) ||
+      event.kind === "delivery")
+  )
     void query.invalidateQueries({ queryKey: ["evolution"] });
 }
 export const useMessages = (id: string | null) =>
@@ -86,10 +90,20 @@ export const useModelSettings = () => useQuery({
 export const useTask = (id: string | null) =>
   useQuery({
     queryKey: ["task", id],
-    queryFn: () => api<TaskView>(`/api/tasks/${id}`),
+    queryFn: ({ signal }) =>
+      api<TaskView>(`/api/tasks/${id}`, undefined, { signal }),
     enabled: !!id,
     structuralSharing: (previous, incoming) =>
       mergeTaskView(previous as TaskView | undefined, incoming as TaskView),
+  });
+// Only queried while the settings recycle bin is open.
+export const useTrash = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["trash"],
+    queryFn: ({ signal }) => api<Task[]>("/api/tasks/trash", undefined, { signal }),
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 // Enabled only while the monitor dialog is open; closing cancels the request.
 export const useTaskMonitor = (id: string | null, enabled: boolean) =>
@@ -149,6 +163,22 @@ function newerTags(events: TaskEvent[], taskId: string, afterSeq: number) {
   }
   return tags;
 }
+// Legacy task events omit deletedAt entirely; an explicit null is a restore
+// fact and must win over earlier deletion state.
+function newerDeletedAt(
+  events: TaskEvent[],
+  taskId: string,
+  afterSeq: number,
+): string | null | undefined {
+  let deletedAt: string | null | undefined;
+  for (const event of events) {
+    if (event.seq <= afterSeq) continue;
+    const patch = event.data.task as Partial<Task> | undefined;
+    if (patch?.id !== taskId || !("deletedAt" in patch)) continue;
+    deletedAt = patch.deletedAt ?? null;
+  }
+  return deletedAt;
+}
 
 export function mergeTaskView(
   previous: TaskView | undefined,
@@ -180,6 +210,15 @@ export function mergeTaskView(
     if (execution?.taskId === incoming.id && event.seq > incomingSeq)
       executions.set(execution.id, execution);
   }
+  const deletedAtFact = newerDeletedAt(events, incoming.id, incomingSeq),
+    deletedAt =
+      deletedAtFact !== undefined
+        ? deletedAtFact
+        : incomingSeq < previousSeq
+          ? previous.deletedAt
+          : incoming.deletedAt !== undefined
+            ? incoming.deletedAt
+            : previous.deletedAt;
   return {
     ...incoming,
     // A legacy event or an older in-flight response may omit tags or carry the
@@ -191,6 +230,7 @@ export function mergeTaskView(
         ? (previous.tags ?? incoming.tags)
         : (incoming.tags ?? previous.tags)) ??
       [],
+    deletedAt,
     events,
     executions: [...executions.values()].sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt),
@@ -222,6 +262,46 @@ export function applyTaskEvent(query: QueryClient, event: TaskEvent) {
     return mergeTaskView(current, incoming);
   });
 }
+// Recycle membership changes the normal snapshot, trash list and evolution.
+// Hidden task sessions leave selection without deleting their chat history.
+export function applyRecycleEvent(query: QueryClient, event: TaskEvent) {
+  if (!event.taskId) return;
+  const patch = event.data.task as Partial<Task> | undefined;
+  if (!patch || !Object.prototype.hasOwnProperty.call(patch, "deletedAt")) return;
+  void query.invalidateQueries({ queryKey: ["trash"] });
+  if (patch.deletedAt)
+    query.setQueryData<Snapshot>(["snapshot"], (current) =>
+      current
+        ? {
+            ...current,
+            tasks: current.tasks.filter((task) => task.id !== event.taskId),
+            sessions: current.sessions.filter(
+              (session) => session.taskId !== event.taskId,
+            ),
+          }
+        : current,
+    );
+}
+// The final purge fact must not let a cached or in-flight detail resurrect the
+// task. Its session records stay server-side but leave the snapshot selection.
+export function applyPurgeEvent(query: QueryClient, event: TaskEvent) {
+  if (!event.data.purged || !event.taskId) return;
+  const id = event.taskId;
+  void query.cancelQueries({ queryKey: ["task", id] });
+  void query.cancelQueries({ queryKey: ["task-monitor", id] });
+  query.removeQueries({ queryKey: ["task", id] });
+  query.removeQueries({ queryKey: ["task-monitor", id] });
+  query.setQueryData<Snapshot>(["snapshot"], (current) =>
+    current
+      ? {
+          ...current,
+          tasks: current.tasks.filter((task) => task.id !== id),
+          sessions: current.sessions.filter((session) => session.taskId !== id),
+        }
+      : current,
+  );
+  void query.invalidateQueries({ queryKey: ["trash"] });
+}
 export function cacheSession(query: QueryClient, session: ChatSession) {
   query.setQueryData<Snapshot>(["snapshot"], (current) =>
     current
@@ -243,6 +323,8 @@ export function useEvents(after: number | undefined) {
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
       if (applyMonitorEvent(query, event) === "monitor-only") return;
+      applyPurgeEvent(query, event);
+      applyRecycleEvent(query, event);
       applyTaskEvent(query, event);
       refreshEvolution(query, event);
       if (event.data.mainSettings)

@@ -31,5 +31,6 @@
 - 通过 delegate_worker 安排 Worker 修改该 change 内受影响的 proposal/specs/design/tasks。若 change 已归档后重开，按当前 main specs 核对 delta。Worker 必须留下实际工件变化和校验结果。
 - Worker 完成后核对一致性，调用 complete_plan_update。此控制阶段只处理目标工件，不提前恢复旧交付、不使用正常交付工具完成原目标。Runtime 校验通过后推进目标版本并恢复。控制被取消时结束当前工作。
 - 普通暂停/失败状态中的用户讨论不自动恢复执行；继续或改变目标的意图交 Main 处理。完成后的新工程需求也由 ask_main 交 Main 确认关联任务，保留原交付记录。
+- 用户提出删除、恢复或彻底删除 Task 时，用 `ask_main` 转交发起 Main；Task 管理职责和用户确认由 Main 处理。
 
 所有结果必须真实，私有推理与模型凭据不进入公开输出。角色职责不改变基础工具权限。

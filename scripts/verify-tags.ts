@@ -90,6 +90,7 @@ function task(id: string, title: string, tags: string[]): Task {
     result: null,
     createdAt: stamp,
     updatedAt: stamp,
+    deletedAt: null,
   };
 }
 const chat = store.insertTask(task("T-chat", "聊天会话草稿", ["聊天"])),
