@@ -677,6 +677,9 @@ app.post("/__test/live/setup", async () => {
   const other = store.insertTask(
     taskFixture(store, { title: `隔离日志 ${Date.now()}`, status: "paused" }),
   );
+  // Keep one delivered task with a genuinely empty public log so the empty
+  // state is exercised without inventing UI-only rows.
+  store.raw.prepare("DELETE FROM events WHERE taskId = ?").run(other.id);
   store.message(
     store.createSession(task.title, task.id).id,
     "assistant",
@@ -684,6 +687,98 @@ app.post("/__test/live/setup", async () => {
     { taskId: task.id },
   );
   return { task, other };
+});
+// A bounded live window whose public events are dominated by one large task.
+// The window keeps the newest 500 events, so the 500 log events inserted after
+// membership setup are exactly what the task query returns. Collapsed details
+// still carry the full public output, the same shape as a real long task.
+const largeLogTasks = new Set<string>();
+const LARGE_LOG_COUNT = 500;
+app.post("/__test/live/large", async () => {
+  const workspace = await tempDir(),
+    task = store.insertTask(
+      taskFixture(store, {
+        title: `大日志详情 ${Date.now()}`,
+        status: "running",
+        worktree: workspace,
+        phase: "受控大日志验证",
+      }),
+    );
+  largeLogTasks.add(task.id);
+  const session = store.createSession(task.title, task.id);
+  const workers = ["Large Coder One", "Large Coder Two", "Large Coder Three"].map(
+    (name, index) => {
+      const execution: Execution = {
+        id: `${task.id}-W-${index}`,
+        taskId: task.id,
+        sessionId: session.id,
+        role: "worker",
+        name,
+        model: "fixture/large",
+        thinkingLevel: "medium",
+        status: "running",
+        assignment: "Controlled large log fixture",
+        result: null,
+        createdAt: new Date(Date.now() - 60_000 + index * 1000).toISOString(),
+        updatedAt: now(),
+      };
+      store.putExecution(execution);
+      return execution;
+    },
+  );
+  // 1,200 visible characters per record keeps the window near 600,000
+  // characters while each record still resolves to a real worker.
+  const filler = "大日志输出".repeat(240);
+  const markers: Record<number, string> = {
+    0: "LARGE-LOG-EARLY",
+    250: "LARGE-LOG-MIDDLE",
+    499: "LARGE-LOG-LATEST",
+  };
+  let totalOutputChars = 0;
+  const seqs: number[] = [];
+  for (let index = 0; index < LARGE_LOG_COUNT; index++) {
+    const worker = workers[index % workers.length]!;
+    const marker = markers[index];
+    const output = `${filler}\n${marker ? `${marker} 记录` : `tail-${index}`}`;
+    totalOutputChars += output.length;
+    const event = store.event({
+      taskId: task.id,
+      actorId: worker.id,
+      role: worker.role,
+      model: worker.model,
+      kind: index % 2 ? "message" : "tool",
+      summary: `${marker ?? `large-log-${index}`} · 公开输出`,
+      data: { phase: "update", logOnly: true, output },
+    });
+    seqs.push(event.seq);
+  }
+  return {
+    task,
+    workers,
+    expected: {
+      logCount: LARGE_LOG_COUNT,
+      totalOutputChars,
+      earliestSeq: seqs[0],
+      middleSeq: seqs[250],
+      latestSeq: seqs.at(-1),
+      markers: {
+        earliest: "LARGE-LOG-EARLY",
+        middle: "LARGE-LOG-MIDDLE",
+        latest: "LARGE-LOG-LATEST",
+      },
+    },
+  };
+});
+app.post("/__test/live/large/cleanup", async () => {
+  for (const id of largeLogTasks) {
+    store.raw.prepare("DELETE FROM events WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM executions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM messages WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  }
+  largeLogTasks.clear();
+  return { removed: true };
 });
 app.post<{ Body: { suffix?: string } }>("/__test/tags/setup", async (request) => {
   const stamp = Date.now(),

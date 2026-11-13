@@ -1,0 +1,399 @@
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { Terminal } from "lucide-react";
+import { Avatar, cn } from "./ui";
+import {
+  outputPreview,
+  resolveLogIdentity,
+  summaryPreview,
+  type LogIdentity,
+} from "../logs";
+import type { Message, TaskEvent, TaskView } from "../../shared/contracts";
+
+const short = (id: string) => id.slice(0, 10);
+const tags: Record<TaskEvent["kind"], string> = {
+  message: "MSG",
+  task: "SYS",
+  agent: "TEAM",
+  tool: "CMD",
+  test: "TEST",
+  system: "SYS",
+  delivery: "DONE",
+  error: "ERR",
+};
+
+export function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
+  if (identity.kind === "agent")
+    return <Avatar seed={identity.seed} small />;
+  if (identity.kind === "runtime")
+    return (
+      <span
+        className="log-avatar log-avatar-runtime"
+        role="img"
+        aria-label="Runtime 系统图标"
+      >
+        <Terminal size={12} />
+      </span>
+    );
+  if (identity.kind === "user")
+    return (
+      <span className="log-avatar log-avatar-user" role="img" aria-label="用户">
+        你
+      </span>
+    );
+  return (
+    <span
+      className="log-avatar log-avatar-unknown"
+      role="img"
+      aria-label="未知执行者"
+    >
+      ?
+    </span>
+  );
+}
+
+// Rows wrap, expand and reflow, so the estimate only seeds the first range.
+// Real heights come from measuring the mounted rows.
+const ESTIMATED_ROW_HEIGHT = 120;
+const OVERSCAN_ROWS = 8;
+// Bound the tail correction so a measurement pass cannot keep scheduling
+// frames when the estimated and measured offsets disagree.
+const MAX_TAIL_CORRECTIONS = 2;
+
+export function TaskLog({
+  task,
+  filter,
+  setFilter,
+}: {
+  task: TaskView;
+  filter: string;
+  setFilter(value: string): void;
+}) {
+  const [open, setOpen] = useState(true);
+  // Only the current TaskLog view keeps this set: it is dropped with the
+  // component on close/task switch and pruned when the data window evicts a
+  // record, so virtual unmounting never silently forgets a user's choice.
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  const [activeSeq, setActiveSeq] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const stream = useRef<HTMLDivElement>(null);
+  const followedKey = useRef<string | null>(null);
+  const announcedSeq = useRef<number | null>(null);
+  // Whether the newest record was at the bottom before a container resize.
+  // The observer fires after the size changed, so this cannot be derived then.
+  const atBottom = useRef(true);
+  const trackBottom = (element: HTMLDivElement) => {
+    atBottom.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight <= 2;
+  };
+
+  const events = task.events.filter(
+    (event) =>
+      !event.data.hideFromLog && (filter === "all" || event.actorId === filter),
+  );
+  const latestSeq = events.at(-1)?.seq ?? null;
+  // Identity changes whenever the bounded window changes, without running on
+  // every render caused by unrelated parent state.
+  const seqWindow = events.length
+    ? `${events[0]!.seq}:${events.at(-1)!.seq}:${events.length}`
+    : "";
+
+  const activeIndex =
+    activeSeq === null
+      ? -1
+      : events.findIndex((event) => event.seq === activeSeq);
+
+  const virtualizer = useVirtualizer({
+    count: events.length,
+    getScrollElement: () => stream.current,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    overscan: OVERSCAN_ROWS,
+    getItemKey: (index) => events[index]?.seq ?? index,
+    // Seed the first range at the estimated tail instead of mounting rows from
+    // the top and jumping down after layout.
+    initialOffset: () => events.length * ESTIMATED_ROW_HEIGHT,
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range);
+      // A focused control must survive scrolling and appended events.
+      if (activeIndex >= 0 && !indexes.includes(activeIndex)) {
+        indexes.push(activeIndex);
+        indexes.sort((left, right) => left - right);
+      }
+      return indexes;
+    },
+  });
+
+  // Drop expansion choices for records that left the data window.
+  useEffect(() => {
+    setExpanded((current) => {
+      if (!current.size) return current;
+      const seqs = new Set(events.map((event) => event.seq));
+      let changed = false;
+      const next = new Set<number>();
+      for (const seq of current) {
+        if (seqs.has(seq)) next.add(seq);
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [seqWindow]);
+
+  // If the focused record is evicted, return focus to the log container rather
+  // than letting it fall to the page. Focus already moved elsewhere stays put.
+  useEffect(() => {
+    if (activeSeq === null) return;
+    if (events.some((event) => event.seq === activeSeq)) return;
+    setActiveSeq(null);
+    const focused = document.activeElement;
+    if (
+      !focused ||
+      focused === document.body ||
+      stream.current?.contains(focused)
+    )
+      stream.current?.focus();
+  }, [seqWindow, activeSeq]);
+
+  // Announce actual new public events. Re-mounted rows from scrolling are not
+  // new content and never reach this live region.
+  const taskLatestSeq = task.events.at(-1)?.seq ?? null;
+  useEffect(() => {
+    if (taskLatestSeq === null) return;
+    if (announcedSeq.current === null) {
+      announcedSeq.current = taskLatestSeq;
+      return;
+    }
+    if (taskLatestSeq <= announcedSeq.current) return;
+    announcedSeq.current = taskLatestSeq;
+    const newest = events.at(-1);
+    if (!newest || newest.seq !== taskLatestSeq) return;
+    setAnnouncement(
+      `${resolveLogIdentity(task, newest).name}：${summaryPreview(newest.summary)}`,
+    );
+  }, [taskLatestSeq, events, task]);
+
+  // Opening, re-expanding the section, switching members or receiving a newer
+  // matching event aligns the tail. Plain scrolling and unrelated renders do
+  // not re-trigger it.
+  useLayoutEffect(() => {
+    if (!open) {
+      followedKey.current = null;
+      return;
+    }
+    const key = `${task.id}|${filter}|${latestSeq ?? 0}`;
+    if (followedKey.current === key) return;
+    followedKey.current = key;
+    if (!events.length) return;
+    virtualizer.scrollToIndex(events.length - 1, { align: "end" });
+    atBottom.current = true;
+    let frames = 0;
+    let frame = 0;
+    const alignTail = () => {
+      const element = stream.current;
+      if (!element) return;
+      const distance =
+        element.scrollHeight - element.scrollTop - element.clientHeight;
+      if (distance <= 1 || frames >= MAX_TAIL_CORRECTIONS) return;
+      frames++;
+      element.scrollTop = element.scrollHeight;
+      frame = requestAnimationFrame(alignTail);
+    };
+    frame = requestAnimationFrame(alignTail);
+    return () => cancelAnimationFrame(frame);
+  }, [open, task.id, filter, latestSeq, events.length, virtualizer]);
+
+  // Container size changes (viewport, Team expansion, narrow layout) keep a
+  // reader who was at the newest record there; otherwise the scroll anchor is
+  // left untouched.
+  useEffect(() => {
+    if (!open) return;
+    const element = stream.current;
+    if (!element) return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      // A reader at the newest record stays there after Team, viewport or
+      // narrow-layout size changes; anyone reading older records keeps their
+      // scroll anchor.
+      if (!atBottom.current) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const node = stream.current;
+        if (!node) return;
+        node.scrollTop = node.scrollHeight;
+        trackBottom(node);
+      });
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [open]);
+
+  const setExpandedFor = (seq: number, nextOpen: boolean) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (nextOpen) next.add(seq);
+      else next.delete(seq);
+      return next;
+    });
+    // Expanding a record changes its measured height. A reader already at the
+    // newest record stays there while the affected row settles; a reader who
+    // scrolled away keeps their anchor.
+    if (!atBottom.current) return;
+    let frames = 0;
+    const settle = () => {
+      const node = stream.current;
+      if (!node || !atBottom.current) return;
+      node.scrollTop = node.scrollHeight;
+      trackBottom(node);
+      if (++frames < 4) requestAnimationFrame(settle);
+    };
+    requestAnimationFrame(settle);
+  };
+
+  const focusEntry = (target: EventTarget | null) => {
+    const entry = (target as HTMLElement | null)?.closest<HTMLElement>(
+      "[data-seq]",
+    );
+    const seq = entry ? Number(entry.dataset.seq) : Number.NaN;
+    setActiveSeq(Number.isFinite(seq) ? seq : null);
+  };
+
+  return (
+    <section className="detail-section logs-section" data-open={open}>
+      <button
+        className="section-toggle"
+        aria-expanded={open}
+        aria-controls={`logs-${task.id}`}
+        onClick={() => setOpen(!open)}
+      >
+        执行日志 <span>{events.length}</span>
+      </button>
+      {open && (
+        <>
+          <select
+            aria-label="筛选执行成员"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          >
+            <option value="all">全部执行者</option>
+            {task.executions.map((execution) => (
+              <option key={execution.id} value={execution.id}>
+                {execution.name} · {short(execution.id)}
+              </option>
+            ))}
+          </select>
+          <div
+            ref={stream}
+            id={`logs-${task.id}`}
+            className="log-stream"
+            role="log"
+            tabIndex={0}
+            aria-label="Task 执行日志"
+            aria-live="off"
+            onScroll={(event) => trackBottom(event.currentTarget)}
+            onFocus={(event) => focusEntry(event.target)}
+            onBlur={(event) => {
+              const next = event.relatedTarget as Node | null;
+              if (next && event.currentTarget.contains(next)) return;
+              setActiveSeq(null);
+            }}
+          >
+            {!events.length && (
+              <div className="detail-empty">暂无执行记录</div>
+            )}
+            <div
+              className="log-content"
+              style={{ height: `${virtualizer.getTotalSize()}px` }}
+            >
+              {virtualizer.getVirtualItems().map((row) => {
+                const event = events[row.index]!;
+                const identity = resolveLogIdentity(task, event);
+                const isExpanded = expanded.has(event.seq);
+                const actor = event.actorId
+                  ? task.executions.find(
+                      (execution) => execution.id === event.actorId,
+                    )
+                  : undefined;
+                const chat = event.data.message as Message | undefined;
+                const output = event.data.output;
+                const visibleOutput =
+                  output &&
+                  !(event.data.phase === "end" && event.data.streamed);
+                return (
+                  <article
+                    className={cn(
+                      "log-entry",
+                      event.kind === "error" && "log-error",
+                    )}
+                    key={event.seq}
+                    data-index={row.index}
+                    ref={virtualizer.measureElement}
+                    data-seq={event.seq}
+                    data-actor-id={event.actorId ?? ""}
+                    style={{ transform: `translate3d(0, ${row.start}px, 0)` }}
+                  >
+                    <div className="log-meta">
+                      <LogIdentityAvatar identity={identity} />
+                      <strong className="log-actor">{identity.name}</strong>
+                      <span className="log-tag">{tags[event.kind]}</span>
+                      <time dateTime={event.createdAt}>
+                        {new Date(event.createdAt).toLocaleTimeString("zh-CN", {
+                          hour12: false,
+                        })}
+                      </time>
+                    </div>
+                    <div className="log-text">
+                      {summaryPreview(event.summary)}
+                    </div>
+                    {visibleOutput && (
+                      <div className="log-output" title={output}>
+                        {outputPreview(output)}
+                      </div>
+                    )}
+                    <details
+                      className="log-details"
+                      open={isExpanded}
+                      onToggle={(toggle) =>
+                        setExpandedFor(event.seq, toggle.currentTarget.open)
+                      }
+                    >
+                      <summary>执行详情</summary>
+                      {/* The full public body mounts only while expanded, so a
+                          collapsed record carries no command/message/output
+                          nodes. */}
+                      {isExpanded && (
+                        <>
+                          <small>
+                            {event.role ?? "Runtime"} ·{" "}
+                            {event.model ?? actor?.model ?? ""}{" "}
+                            {event.actorId ?? ""}
+                          </small>
+                          <div className="log-command">{event.summary}</div>
+                          {chat?.content && (
+                            <pre className="log-message">{chat.content}</pre>
+                          )}
+                          {output && (
+                            <pre className="log-full-output">{output}</pre>
+                          )}
+                        </>
+                      )}
+                    </details>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+          <div className="sr-only" role="status" aria-live="polite">
+            {announcement}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

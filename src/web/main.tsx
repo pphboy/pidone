@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -13,26 +13,19 @@ import {
   MessageSquare,
   Pause,
   Plus,
-  Terminal,
   X,
 } from "lucide-react";
 import { Avatar, Button, Sheet, cn } from "./components/ui";
 import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
 import { useUI } from "./state";
 import {
-  outputPreview,
-  resolveLogIdentity,
-  summaryPreview,
   taskLogPreview,
-  type LogIdentity,
   type LogPreviewEntry,
 } from "./logs";
 import type {
   ChatSession,
-  Message,
   Snapshot,
   Task,
-  TaskEvent,
   TaskView,
   ThinkingLevel,
 } from "../shared/contracts";
@@ -44,6 +37,7 @@ import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import { TaskMonitor } from "./components/task-monitor";
+import { LogIdentityAvatar, TaskLog } from "./components/task-log";
 import "./styles.css";
 import "./workspace.css";
 
@@ -61,16 +55,6 @@ const statusText: Record<Task["status"], string> = {
   failed: "需处理",
   completed: "已完成",
 };
-const tags: Record<TaskEvent["kind"], string> = {
-  message: "MSG",
-  task: "SYS",
-  agent: "TEAM",
-  tool: "CMD",
-  test: "TEST",
-  system: "SYS",
-  delivery: "DONE",
-  error: "ERR",
-};
 function copy(value: string) {
   void navigator.clipboard?.writeText(value);
 }
@@ -80,35 +64,6 @@ const clock = (value: string) =>
     minute: "2-digit",
     hour12: false,
   });
-function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
-  if (identity.kind === "agent")
-    return <Avatar seed={identity.seed} small />;
-  if (identity.kind === "runtime")
-    return (
-      <span
-        className="log-avatar log-avatar-runtime"
-        role="img"
-        aria-label="Runtime 系统图标"
-      >
-        <Terminal size={12} />
-      </span>
-    );
-  if (identity.kind === "user")
-    return (
-      <span className="log-avatar log-avatar-user" role="img" aria-label="用户">
-        你
-      </span>
-    );
-  return (
-    <span
-      className="log-avatar log-avatar-unknown"
-      role="img"
-      aria-label="未知执行者"
-    >
-      ?
-    </span>
-  );
-}
 function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
   const previous = useRef<string | undefined>(entry?.key),
     [entering, setEntering] = useState(false);
@@ -353,143 +308,6 @@ function TaskCard({
         </div>
       </div>
     </article>
-  );
-}
-
-function TaskLog({
-  task,
-  filter,
-  setFilter,
-}: {
-  task: TaskView;
-  filter: string;
-  setFilter(value: string): void;
-}) {
-  const [open, setOpen] = useState(true);
-  const stream = useRef<HTMLDivElement>(null),
-    content = useRef<HTMLDivElement>(null);
-  const events = task.events.filter(
-    (event) =>
-      !event.data.hideFromLog && (filter === "all" || event.actorId === filter),
-  );
-  const latest = events.at(-1)?.seq;
-  useLayoutEffect(() => {
-    if (!open || !stream.current || !content.current) return;
-    const follow = () => {
-      const output =
-        content.current?.lastElementChild?.querySelector<HTMLElement>(
-          ".log-output",
-        );
-      if (output) output.scrollTop = output.scrollHeight;
-      if (stream.current)
-        stream.current.scrollTop = stream.current.scrollHeight;
-    };
-    follow();
-    const observer = new ResizeObserver(follow);
-    observer.observe(content.current);
-    observer.observe(stream.current);
-    return () => observer.disconnect();
-  }, [task.id, latest, filter, open]);
-  return (
-    <section className="detail-section logs-section" data-open={open}>
-      <button
-        className="section-toggle"
-        aria-expanded={open}
-        aria-controls={`logs-${task.id}`}
-        onClick={() => setOpen(!open)}
-      >
-        执行日志 <span>{events.length}</span>
-      </button>
-      {open && (
-        <>
-          <select
-            aria-label="筛选执行成员"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          >
-            <option value="all">全部执行者</option>
-            {task.executions.map((execution) => (
-              <option key={execution.id} value={execution.id}>
-                {execution.name} · {short(execution.id)}
-              </option>
-            ))}
-          </select>
-          <div
-            ref={stream}
-            id={`logs-${task.id}`}
-            className="log-stream"
-            role="log"
-            tabIndex={0}
-            aria-label="Task 执行日志"
-            aria-live="polite"
-          >
-            <div ref={content} className="log-content">
-              {!events.length && (
-                <div className="detail-empty">暂无执行记录</div>
-              )}
-              {events.map((event) => {
-                const identity = resolveLogIdentity(task, event);
-                const actor = event.actorId
-                  ? task.executions.find(
-                      (execution) => execution.id === event.actorId,
-                    )
-                  : undefined;
-                const chat = event.data.message as Message | undefined;
-                const output = event.data.output;
-                const visibleOutput =
-                  output &&
-                  !(event.data.phase === "end" && event.data.streamed);
-                return (
-                  <article
-                    className={cn(
-                      "log-entry",
-                      event.kind === "error" && "log-error",
-                    )}
-                    key={event.seq}
-                    data-seq={event.seq}
-                    data-actor-id={event.actorId ?? ""}
-                  >
-                    <div className="log-meta">
-                      <LogIdentityAvatar identity={identity} />
-                      <strong className="log-actor">{identity.name}</strong>
-                      <span className="log-tag">{tags[event.kind]}</span>
-                      <time dateTime={event.createdAt}>
-                        {new Date(event.createdAt).toLocaleTimeString("zh-CN", {
-                          hour12: false,
-                        })}
-                      </time>
-                    </div>
-                    <div className="log-text">
-                      {summaryPreview(event.summary)}
-                    </div>
-                    {visibleOutput && (
-                      <div className="log-output" title={output}>
-                        {outputPreview(output)}
-                      </div>
-                    )}
-                    <details className="log-details">
-                      <summary>执行详情</summary>
-                      <small>
-                        {event.role ?? "Runtime"} ·{" "}
-                        {event.model ?? actor?.model ?? ""}{" "}
-                        {event.actorId ?? ""}
-                      </small>
-                      <div className="log-command">{event.summary}</div>
-                      {chat?.content && (
-                        <pre className="log-message">{chat.content}</pre>
-                      )}
-                      {output && (
-                        <pre className="log-full-output">{output}</pre>
-                      )}
-                    </details>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
-    </section>
   );
 }
 

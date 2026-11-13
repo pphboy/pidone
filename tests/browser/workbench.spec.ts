@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { Message, Snapshot, Task, TaskView } from "../../src/shared/contracts.js";
 
 type AlertFixtureOptions = {
@@ -938,17 +938,13 @@ for (const viewport of [
     await card.click();
     const logs = page.getByRole("log", { name: "Task 执行日志" });
     await expect(logs).toBeVisible();
+    // Identity rules are checked on records that now sit above the initial
+    // virtual range, so scroll to the oldest end of the current window first.
+    await logs.evaluate((el) => {
+      el.scrollTop = 0;
+    });
     await expect(logs.locator(".log-actor").filter({ hasText: /^未知执行者$/ })).toHaveCount(1);
     await expect(logs.locator(".log-actor").filter({ hasText: /^Runtime$/ })).toHaveCount(1);
-    const workerEntry = logs
-      .locator(".log-entry")
-      .filter({ hasText: "initial-log-44" })
-      .last();
-    await expect(workerEntry.locator(".log-actor")).toHaveText(
-      "Updated Developer",
-    );
-    await expect(workerEntry.locator(".pixel-avatar")).toHaveCount(1);
-    await expect(workerEntry.locator(".log-text")).toHaveText("initial-log-44");
     await expect(
       logs
         .locator(".log-entry")
@@ -963,7 +959,24 @@ for (const viewport of [
         .last()
         .locator(".log-avatar-runtime"),
     ).toHaveCount(1);
+    // Return to the newest records for the live-follow checks below.
+    await logs.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    const workerEntry = logs
+      .locator(".log-entry")
+      .filter({ hasText: "initial-log-44" })
+      .last();
+    await expect(workerEntry.locator(".log-actor")).toHaveText(
+      "Updated Developer",
+    );
+    await expect(workerEntry.locator(".pixel-avatar")).toHaveCount(1);
+    await expect(workerEntry.locator(".log-text")).toHaveText("initial-log-44");
     await expect(logs.locator("details.log-details[open]")).toHaveCount(0);
+    // Collapsed virtual rows never mount the full public body.
+    await expect(logs.locator(".log-full-output")).toHaveCount(0);
+    await expect(logs.locator(".log-message")).toHaveCount(0);
+    await expect(logs.locator(".log-command")).toHaveCount(0);
     const assertBottom = async () => {
       await expect
         .poll(() =>
@@ -1121,9 +1134,20 @@ for (const viewport of [
     await request.post(`/__test/live/${task.id}/logs`, {
       data: { count: 3, label: "open-details" },
     });
+    // Updating other records must not reset an expansion choice. Each record
+    // is brought back into the virtual range before asserting on it.
+    const afterOpenDetails = (await (
+      await request.get(`/api/tasks/${task.id}`)
+    ).json()) as TaskView;
+    // Bring a record from the bounded window into the virtual range before
+    // asserting on it.
+    await scrollLogToSeq(logs, afterOpenDetails, commandStart.seq);
     await expect(commandDetails).toHaveJSProperty("open", true);
+    await scrollLogToSeq(logs, afterOpenDetails, leadEvent.seq);
     await expect(leadDetails).toHaveJSProperty("open", true);
-    await expect(logs.locator("details.log-details[open]")).toHaveCount(2);
+    await logs.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
     await assertBottom();
 
     await request.post(`/__test/live/${task.id}/release`);
@@ -1198,10 +1222,526 @@ for (const viewport of [
     await expect(page.getByRole("log").getByText("latest-log-2")).toHaveCount(
       0,
     );
+    // A task without records still renders its real empty state.
+    await expect(
+      page.getByRole("log").getByText("暂无执行记录"),
+    ).toBeVisible();
+    // A different task never inherits the previous view's expansion choices.
+    await expect(
+      page.getByRole("log").locator("details.log-details[open]"),
+    ).toHaveCount(0);
     expect(navigations).toBe(1);
     expect(errors).toEqual([]);
   });
 }
+
+type LargeOpenSample = { elapsedMs: number; rows: number; nodes: number };
+
+// Bring a record from the bounded window into the virtual range before
+// asserting on it; row heights are close enough for a proportional seek.
+async function scrollLogToSeq(logs: Locator, view: TaskView, seq: number) {
+  const visible = view.events.filter((event) => !event.data.hideFromLog);
+  const index = visible.findIndex((event) => event.seq === seq);
+  expect(index).toBeGreaterThanOrEqual(0);
+  await logs.evaluate(
+    (element, { index, count }) => {
+      const max = element.scrollHeight - element.clientHeight;
+      element.scrollTop = count <= 1 ? 0 : (max * index) / (count - 1);
+    },
+    { index, count: visible.length },
+  );
+  await expect(logs.locator(`[data-seq="${seq}"]`)).toBeAttached();
+}
+
+// Measure from the browser receiving the card activation to two paint
+// opportunities after the task header, the close control and the newest log
+// record are all inside the viewport. Playwright element waiting is excluded.
+async function measureLargeDetailsOpen(
+  page: Page,
+  taskId: string,
+  latestSeq: number,
+): Promise<LargeOpenSample> {
+  await page.evaluate(
+    ({ taskId, latestSeq }) => {
+      const scope = window as unknown as {
+        __pidoneLargeSample?: Promise<number>;
+        __pidoneLargeRows?: number;
+        __pidoneLargeNodes?: number;
+      };
+      scope.__pidoneLargeSample = new Promise<number>((resolve) => {
+        const card = document.querySelector<HTMLElement>(
+          `[data-task-id="${taskId}"]`,
+        );
+        if (!card) throw new Error("Large log card is missing");
+        card.addEventListener(
+          "click",
+          () => {
+            const start = performance.now();
+            const inViewport = (element: Element | null) => {
+              if (!element) return false;
+              const rect = element.getBoundingClientRect();
+              return (
+                rect.width > 0 &&
+                rect.height > 0 &&
+                rect.bottom > 0 &&
+                rect.top < window.innerHeight
+              );
+            };
+            const check = () => {
+              const dialog = document.querySelector('[role="dialog"]');
+              const header =
+                dialog?.querySelector(".drawer-heading h2") ?? null;
+              const close = dialog?.querySelector(".sheet-close") ?? null;
+              const latest =
+                dialog?.querySelector(`.log-entry[data-seq="${latestSeq}"]`) ??
+                null;
+              const logsOpen =
+                dialog
+                  ?.querySelector(".logs-section")
+                  ?.getAttribute("data-open") === "true";
+              if (
+                header &&
+                close &&
+                latest &&
+                logsOpen &&
+                inViewport(header) &&
+                inViewport(close) &&
+                inViewport(latest)
+              ) {
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    scope.__pidoneLargeRows = document.querySelectorAll(
+                      '[role="dialog"] .log-entry',
+                    ).length;
+                    scope.__pidoneLargeNodes = document.querySelectorAll(
+                      '[role="dialog"] *',
+                    ).length;
+                    resolve(performance.now() - start);
+                  }),
+                );
+              } else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          },
+          { capture: true, once: true },
+        );
+      });
+    },
+    { taskId, latestSeq },
+  );
+  await page.locator(`[data-task-id="${taskId}"]`).click();
+  return page.evaluate(() => {
+    const scope = window as unknown as {
+      __pidoneLargeSample: Promise<number>;
+      __pidoneLargeRows: number;
+      __pidoneLargeNodes: number;
+    };
+    return scope.__pidoneLargeSample.then((elapsedMs) => ({
+      elapsedMs,
+      rows: scope.__pidoneLargeRows,
+      nodes: scope.__pidoneLargeNodes,
+    }));
+  });
+}
+
+const medianOf = (samples: LargeOpenSample[]) =>
+  [...samples]
+    .map((sample) => sample.elapsedMs)
+    .sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+
+test("large cached task details open within the agreed budget", async ({
+  page,
+  request,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const setup = (await (await request.post("/__test/live/large")).json()) as {
+    task: Task;
+    workers: { id: string; name: string }[];
+    expected: {
+      logCount: number;
+      totalOutputChars: number;
+      earliestSeq: number;
+      middleSeq: number;
+      latestSeq: number;
+      markers: { earliest: string; middle: string; latest: string };
+    };
+  };
+  try {
+    // Fixture facts come back through the formal task query, not test-only
+    // counters: the bounded window, its total output and actor ownership.
+    const view = (await (
+      await request.get(`/api/tasks/${setup.task.id}`)
+    ).json()) as TaskView;
+    expect(view.events).toHaveLength(setup.expected.logCount);
+    expect(
+      view.events.reduce(
+        (sum, event) =>
+          sum +
+          (typeof event.data.output === "string"
+            ? event.data.output.length
+            : 0),
+        0,
+      ),
+    ).toBe(setup.expected.totalOutputChars);
+    expect(new Set(view.events.map((event) => event.actorId)).size).toBe(3);
+    for (const event of view.events) {
+      expect(event.taskId).toBe(setup.task.id);
+      expect(
+        setup.workers.some((worker) => worker.id === event.actorId),
+      ).toBe(true);
+    }
+    expect(view.events[0]!.summary).toContain(setup.expected.markers.earliest);
+    expect(view.events[250]!.summary).toContain(setup.expected.markers.middle);
+    expect(view.events.at(-1)!.summary).toContain(setup.expected.markers.latest);
+
+    await page.goto("/");
+    const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
+    await expect(card).toBeVisible();
+    // Warm-cache boundary: the card's own TaskView request has completed, so
+    // the measured open never waits for this task's network response.
+    await expect(card.getByTestId("card-log")).toHaveAttribute(
+      "data-preview-key",
+      `seq-${setup.expected.latestSeq}`,
+    );
+
+    const openAndClose = async (samples: LargeOpenSample[]) => {
+      samples.push(
+        await measureLargeDetailsOpen(
+          page,
+          setup.task.id,
+          setup.expected.latestSeq,
+        ),
+      );
+      await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+      await expect(
+        page.getByRole("dialog", { name: "Task 详情" }),
+      ).toHaveCount(0);
+    };
+    const normal: LargeOpenSample[] = [];
+    for (let index = 0; index < 5; index++) await openAndClose(normal);
+
+    // The latest record is real public content, and the close control stays
+    // operable at the point where the sample stops.
+    await measureLargeDetailsOpen(
+      page,
+      setup.task.id,
+      setup.expected.latestSeq,
+    );
+    const logs = page.getByRole("log", { name: "Task 执行日志" });
+    const latestEntry = logs.locator(
+      `[data-seq="${setup.expected.latestSeq}"]`,
+    );
+    await expect(latestEntry).toBeVisible();
+    await expect(latestEntry.locator(".log-text")).toContainText(
+      setup.expected.markers.latest,
+    );
+    // Deferred rendering must not reduce the reported total: the toggle keeps
+    // the full filtered count and first open keeps the mounted rows bounded.
+    const logCount = page.locator(".logs-section .section-toggle span");
+    await expect(logCount).toHaveText(String(setup.expected.logCount));
+    expect(Math.max(...normal.map((sample) => sample.rows))).toBeLessThanOrEqual(
+      40,
+    );
+    // Earlier and middle records stay reachable in the same window by
+    // scrolling; the newest record is not the only readable one.
+    const scrollTo = (fraction: number) =>
+      logs.evaluate(
+        (element, value) => {
+          element.scrollTop = (element.scrollHeight - element.clientHeight) * value;
+        },
+        fraction,
+      );
+    await scrollTo(0);
+    await expect(
+      logs.locator(`[data-seq="${setup.expected.earliestSeq}"] .log-text`),
+    ).toContainText(setup.expected.markers.earliest);
+    await scrollTo(0.5);
+    await expect(
+      logs.locator(`[data-seq="${setup.expected.middleSeq}"] .log-text`),
+    ).toContainText(setup.expected.markers.middle);
+    // Member filtering counts the entire current window, not mounted rows.
+    const filteredCount = view.events.filter(
+      (event) => event.actorId === setup.workers[0]!.id,
+    ).length;
+    await page.getByLabel("筛选执行成员").selectOption(setup.workers[0]!.id);
+    await expect(logCount).toHaveText(String(filteredCount));
+    await expect(logs.locator(".log-entry").first()).toHaveAttribute(
+      "data-actor-id",
+      setup.workers[0]!.id,
+    );
+    await page.getByLabel("筛选执行成员").selectOption("all");
+    await expect(logCount).toHaveText(String(setup.expected.logCount));
+    await expect(
+      logs.locator(`[data-seq="${setup.expected.latestSeq}"]`),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Task 详情" })).toHaveCount(0);
+
+    const cdp = await page.context().newCDPSession(page);
+    let throttled: LargeOpenSample[];
+    try {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+      throttled = [];
+      for (let index = 0; index < 5; index++) await openAndClose(throttled);
+    } finally {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});
+      await cdp.detach().catch(() => {});
+    }
+
+    const report = {
+      fixture: {
+        logCount: setup.expected.logCount,
+        totalOutputChars: setup.expected.totalOutputChars,
+        viewport: "1440x1000",
+        productionBuild: true,
+        warmCache: true,
+      },
+      normalCpu: { samples: normal, medianMs: medianOf(normal) },
+      throttled4x: { samples: throttled, medianMs: medianOf(throttled) },
+    };
+    await testInfo.attach("large-cached-task-details.json", {
+      body: JSON.stringify(report, null, 2),
+      contentType: "application/json",
+    });
+    console.log(`large cached task details ${JSON.stringify(report)}`);
+
+    // Normal CPU budget from the proposal. Structure stays in regression; the
+    // absolute budget is tied to the agreed fixture, machine and Chromium.
+    expect(report.normalCpu.medianMs).toBeLessThanOrEqual(100);
+  } finally {
+    await request.post("/__test/live/large/cleanup");
+  }
+});
+
+test("virtualized log keeps keyboard focus and announcements across range changes", async ({
+  page,
+  request,
+}) => {
+  const setup = (await (await request.post("/__test/live/large")).json()) as {
+    task: Task;
+    workers: { id: string; name: string }[];
+    expected: {
+      logCount: number;
+      latestSeq: number;
+      earliestSeq: number;
+      markers: { earliest: string; middle: string; latest: string };
+    };
+  };
+  try {
+    await page.goto("/");
+    const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
+    await expect(card).toBeVisible();
+    await expect(card.getByTestId("card-log")).toHaveAttribute(
+      "data-preview-key",
+      `seq-${setup.expected.latestSeq}`,
+    );
+    await card.click();
+    const logs = page.getByRole("log", { name: "Task 执行日志" });
+    await expect(logs).toBeVisible();
+
+    // The log container keeps its native keyboard scrolling.
+    await logs.focus();
+    await expect(logs).toBeFocused();
+    const bottom = await logs.evaluate((element) => element.scrollTop);
+    await page.keyboard.press("PageUp");
+    await expect
+      .poll(() => logs.evaluate((element) => element.scrollTop))
+      .toBeLessThan(bottom);
+    // Manual scrolling with no new content is never pulled back to the tail.
+    // The first frames may settle measured row heights; then the position is
+    // stable and still away from the end.
+    await page.waitForTimeout(400);
+    const manualTop = await logs.evaluate((element) => element.scrollTop);
+    const manualDistance = await logs.evaluate(
+      (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+    );
+    expect(manualDistance).toBeGreaterThan(50);
+    await page.waitForTimeout(400);
+    expect(await logs.evaluate((element) => element.scrollTop)).toBe(manualTop);
+
+    // Collapsed records carry no command/message/output nodes.
+    await expect(logs.locator(".log-full-output")).toHaveCount(0);
+    await expect(logs.locator(".log-message")).toHaveCount(0);
+    await expect(logs.locator(".log-command")).toHaveCount(0);
+
+    const view = (await (
+      await request.get(`/api/tasks/${setup.task.id}`)
+    ).json()) as TaskView;
+    const earliestEvent = view.events.find(
+      (event) => event.seq === setup.expected.earliestSeq,
+    )!;
+    const output = earliestEvent.data.output as string;
+    await scrollLogToSeq(logs, view, setup.expected.earliestSeq);
+    const earliest = logs.locator(
+      `[data-seq="${setup.expected.earliestSeq}"]`,
+    );
+    const earliestSummary = earliest.locator(
+      "details.log-details summary",
+    );
+    await earliestSummary.focus();
+    await expect(earliestSummary).toBeFocused();
+    // Native summary semantics expand and collapse from the keyboard.
+    await earliestSummary.press("Enter");
+    await expect(earliest.locator("details.log-details")).toHaveJSProperty(
+      "open",
+      true,
+    );
+    const fullOutput = earliest.locator(".log-full-output");
+    await expect(fullOutput).toContainText(setup.expected.markers.earliest);
+    expect(
+      await fullOutput.evaluate((element) => element.textContent?.length),
+    ).toBe(output.length);
+    await earliestSummary.press("Enter");
+    await expect(earliest.locator("details.log-details")).toHaveJSProperty(
+      "open",
+      false,
+    );
+    await earliestSummary.press("Enter");
+
+    // Moving the range to the tail keeps the focused row mounted and the
+    // expansion choice; both survive leaving and returning to the viewport.
+    await logs.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(earliest).toBeAttached();
+    expect(
+      await page.evaluate(() =>
+        document.activeElement?.closest("[data-seq]")?.getAttribute("data-seq"),
+      ),
+    ).toBe(String(setup.expected.earliestSeq));
+    await scrollLogToSeq(logs, view, setup.expected.earliestSeq);
+    await expect(earliest.locator("details.log-details")).toHaveJSProperty(
+      "open",
+      true,
+    );
+
+    // Only real new public events reach the live region; scrolling a record
+    // out and back in does not re-announce it.
+    const announcer = page.locator(".logs-section [role=status]");
+    await expect(announcer).toHaveText("");
+    await request.post(`/__test/live/${setup.task.id}/logs`, {
+      data: { count: 1, label: "announce-log" },
+    });
+    await expect(announcer).toContainText("announce-log-0");
+    const announced = await announcer.innerText();
+    await logs.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await logs.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(announcer).toHaveText(announced);
+
+    // When the focused record leaves the 500-event window, focus returns to
+    // the log container instead of falling to the page.
+    const beforeEviction = (await (
+      await request.get(`/api/tasks/${setup.task.id}`)
+    ).json()) as TaskView;
+    const focusedSeq = String(beforeEviction.events[0]!.seq);
+    await logs.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    const firstSummary = logs.locator(
+      `[data-seq="${focusedSeq}"] details.log-details summary`,
+    );
+    await expect(firstSummary).toBeAttached();
+    await firstSummary.focus();
+    await expect(firstSummary).toBeFocused();
+    await request.post(`/__test/live/${setup.task.id}/logs`, {
+      data: { count: 1, label: "evict-log" },
+    });
+    await expect(logs.locator(`[data-seq="${focusedSeq}"]`)).toHaveCount(0);
+    await expect(logs).toBeFocused();
+
+    // Reopening the task starts collapsed; Escape still closes the shared
+    // detail. Entry-focus restoration from the evolution/monitor entries is
+    // covered by their existing browser suites.
+    await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Task 详情" })).toHaveCount(0);
+    await card.click();
+    await expect(logs).toBeVisible();
+    await expect(logs.locator("details.log-details[open]")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Task 详情" })).toHaveCount(0);
+  } finally {
+    await request.post("/__test/live/large/cleanup");
+  }
+});
+
+test("cached details stay responsive while refreshes are slow and missing reads keep real feedback", async ({
+  page,
+  request,
+}) => {
+  const cached = await (
+    await request.post("/__test/chat/task", { data: { status: "paused" } })
+  ).json();
+  const delayed = await (
+    await request.post("/__test/chat/task", { data: { status: "paused" } })
+  ).json();
+  const failed = await (
+    await request.post("/__test/chat/task", { data: { status: "paused" } })
+  ).json();
+  let releaseDelayed!: () => void;
+  const delayedGate = new Promise<void>((resolve) => {
+    releaseDelayed = resolve;
+  });
+  let slowRequests = 0;
+  await page.route(`**/api/tasks/${delayed.task.id}`, async (route) => {
+    await delayedGate;
+    await route.continue();
+  });
+  await page.route(`**/api/tasks/${failed.task.id}`, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "读取失败" }),
+    }),
+  );
+  const card = (task: Task) =>
+    page.locator(`.task-card[data-task-id="${task.id}"]`);
+  const detail = page.getByRole("dialog", { name: "Task 详情" });
+  const close = page.getByRole("button", { name: "关闭详情", exact: true });
+
+  // A task without cached data keeps the real loading feedback and is filled
+  // with the requested task once its own read completes.
+  await page.goto("/");
+  await expect(card(delayed.task)).toBeVisible();
+  await card(delayed.task).click();
+  await expect(detail.getByText("正在读取 Task…")).toBeVisible();
+  releaseDelayed();
+  await expect(detail.locator(".drawer-heading h2")).toHaveText(
+    delayed.task.title,
+  );
+  await close.click();
+  await expect(detail).toHaveCount(0);
+
+  // A failed read keeps the real error instead of fabricating content.
+  await card(failed.task).click();
+  await expect(detail.locator(".drawer-loading")).toHaveText("读取失败");
+  await close.click();
+  await expect(detail).toHaveCount(0);
+
+  // Warm the cached TaskView, then make the next background refresh slow.
+  // Opening still shows the cached task header and never waits for it.
+  const warm = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/tasks/${cached.task.id}`),
+  );
+  await page.goto("/");
+  await warm;
+  await page.route(`**/api/tasks/${cached.task.id}`, async (route) => {
+    slowRequests++;
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.continue();
+  });
+  await card(cached.task).click();
+  await expect(detail.locator(".drawer-heading h2")).toHaveText(
+    cached.task.title,
+    { timeout: 1_500 },
+  );
+  expect(slowRequests).toBeGreaterThan(0);
+  await expect(detail.getByText("正在读取 Task…")).toHaveCount(0);
+  await close.click();
+});
 
 test("compact header keeps search contextual and reminder details passive", async ({ page, request }, info) => {
   await installAlertFixture(page);
@@ -1291,6 +1831,35 @@ test("compact cards retain long titles, real members and live log previews", asy
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await page.screenshot({ path: info.outputPath("compact-card-1440.png") });
   await page.setViewportSize({ width: 360, height: 720 });
+  // The same virtualized log keeps readable space, wrapping and row spacing
+  // at 360px without widening the page.
+  await card.focus();
+  await page.keyboard.press("Enter");
+  const narrowDetails = page.getByRole("dialog", { name: "Task 详情" });
+  await expect(narrowDetails).toBeVisible();
+  const narrowLogs = narrowDetails.getByRole("log", {
+    name: "Task 执行日志",
+  });
+  await expect(narrowLogs).toBeVisible();
+  const narrowLogBox = await narrowLogs.boundingBox();
+  expect(narrowLogBox!.height).toBeGreaterThan(40);
+  expect(
+    await narrowLogs.evaluate((element) => element.scrollWidth <= element.clientWidth),
+  ).toBe(true);
+  const rowsDoNotOverlap = await narrowDetails
+    .locator(".log-entry")
+    .evaluateAll((nodes) =>
+      nodes.every((node, index) => {
+        if (!index) return true;
+        const previous = nodes[index - 1]!.getBoundingClientRect();
+        return previous.bottom <= node.getBoundingClientRect().top + 1;
+      }),
+    );
+  expect(rowsDoNotOverlap).toBe(true);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(await page.locator(".board").evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
 });

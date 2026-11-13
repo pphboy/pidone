@@ -80,6 +80,10 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
     )
       monitorPageRequests++;
   });
+  // Give the shared log enough records for a real reading position.
+  await request.post(`/__test/live/${task.id}/logs`, {
+    data: { count: 40, label: "monitor-reading" },
+  });
   await page.goto("/");
   const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
   await expect(card).toBeVisible();
@@ -95,6 +99,39 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   ).toBe(true);
   await page.locator("summary").filter({ hasText: "Worker Team" }).click();
   await expect(detail.locator(".worker-list")).toContainText("Fixture Coder");
+
+  // Reading position and the expanded record must survive the monitor round
+  // trip. Move away from the tail before opening the monitor.
+  const logs = detail.getByRole("log", { name: "Task 执行日志" });
+  await expect(logs).toBeVisible();
+  await logs.evaluate((element) => {
+    element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.5;
+  });
+  await page.waitForTimeout(300);
+  // Pick a record fully inside the log viewport so the click itself cannot
+  // move the reading position.
+  const readingSeq = await logs.evaluate((element) => {
+    const viewport = element.getBoundingClientRect();
+    const row = [...element.querySelectorAll<HTMLElement>(".log-entry")].find(
+      (node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+      },
+    );
+    return row?.dataset.seq ?? null;
+  });
+  expect(readingSeq).not.toBeNull();
+  const readingEntry = logs.locator(`[data-seq="${readingSeq}"]`);
+  await readingEntry.locator("details.log-details summary").click();
+  await expect(readingEntry.locator("details.log-details")).toHaveJSProperty(
+    "open",
+    true,
+  );
+  await page.waitForTimeout(200);
+  const readingTop = await logs.evaluate((element) =>
+    Math.round(element.scrollTop),
+  );
+  expect(readingTop).toBeGreaterThan(0);
 
   const monitor = await openMonitor(page);
   const taskSummary = monitor.locator(".task-monitor-task");
@@ -147,6 +184,16 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   await expect(
     entry.getByRole("button", { name: "Token 与运行数据" }),
   ).toBeFocused();
+
+  // Closing the monitor restores the same log reading position and expansion.
+  await expect
+    .poll(() => logs.evaluate((element) => Math.round(element.scrollTop)))
+    .toBe(readingTop);
+  const restoredReading = logs.locator(`[data-seq="${readingSeq}"]`);
+  await expect(restoredReading).toBeAttached();
+  await expect(
+    restoredReading.locator("details.log-details"),
+  ).toHaveJSProperty("open", true);
 
   const reopened = await openMonitor(page);
   const secondary = reopened.locator(".task-monitor-secondary");
