@@ -9,7 +9,7 @@ import { Store } from "../src/server/store.js";
 import { tempDir, testConfig } from "./helpers.js";
 
 const main = { protocol: "anthropic" as const, baseUrl: "https://main.example.test", apiKey: "model-main-test-key", modelId: "shared-id" };
-it("uses global inheritance for all roles and Worker profiles without changing their methods", async () => {
+it("uses global inheritance for all roles and legacy custom role configuration without changing their methods", async () => {
   const root = await tempDir(), config = testConfig(root, root, 4310), store = new Store(":memory:");
   const settings = await loadSettings(config);
   settings.roles.reviewer = { packages: [], skillPaths: [], provider: "old", model: "old-model" };

@@ -5,6 +5,7 @@ import {
   ModelRuntime,
   SessionManager,
   SettingsManager,
+  loadSkills,
   type AgentSession,
   type AgentSessionEvent,
   type ToolDefinition,
@@ -28,9 +29,11 @@ import { ActivityOutput, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
 import type { Execution, Role, MainSettings, ThinkingLevel } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
+import { AgentResources, type RoleResources } from "./agent-resources.js";
 
 export interface Actor {
   preparedModel?: ModelResolution;
+  resources?: RoleResources;
   record: Execution;
   sdk: AgentSession;
   run(
@@ -49,9 +52,10 @@ export interface ActorInput {
   name: string;
   cwd: string;
   tools: ToolDefinition[];
-  profile?: string;
   thinkingLevel?: ThinkingLevel;
   persistConversation?: boolean;
+  /** Resources accepted for this call; omitted callers snapshot the role now. */
+  resources?: RoleResources;
 }
 export interface ModelResolution {
   profile: RoleConfig;
@@ -97,6 +101,7 @@ export class AgentFactory {
   private modelRuntime?: Promise<ModelRuntime>;
   private managedRuntime?: { revision: number; value: Promise<ModelRuntime> };
   readonly modelSettingsStore: ModelSettingsStore;
+  readonly resources: AgentResources;
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -106,7 +111,10 @@ export class AgentFactory {
       provider: string;
       model: string;
     },
-  ) { this.modelSettingsStore = new ModelSettingsStore(config.globalModelSettingsFile); }
+  ) {
+    this.modelSettingsStore = new ModelSettingsStore(config.globalModelSettingsFile);
+    this.resources = new AgentResources(config);
+  }
   models() {
     return (this.modelRuntime ??= this.override
       ? Promise.resolve(this.override.models)
@@ -215,7 +223,8 @@ export class AgentFactory {
     }
   }
   async createActor(input: ActorInput): Promise<Actor> {
-    const prepared = input.preparedModel ?? await this.resolveModel(input.profile ?? input.role, input.role);
+    const prepared = input.preparedModel ?? await this.resolveModel(input.role, input.role);
+    const roleResources = input.resources ?? await this.resources.snapshot(input.role);
     const profile = prepared.profile;
     const localPath = (source: string) =>
       source.startsWith(".")
@@ -252,7 +261,7 @@ export class AgentFactory {
     } catch (error) {
       throw new AppError(
         400, "HARNESS_LOAD_FAILED",
-        `${input.profile ?? input.role} Harness ${harness}: ${(error as Error).message}`,
+        `${input.role} Harness ${harness}: ${(error as Error).message}`,
       );
     }
     // The selected Harness and explicit supplements join normal SDK discovery.
@@ -260,24 +269,47 @@ export class AgentFactory {
       items
         .filter((item) => item.enabled && item.metadata.origin === "package")
         .map((item) => item.path);
+    const selectedSkills = () =>
+      roleResources.skillDirs.length
+        ? loadSkills({
+            cwd: input.cwd,
+            agentDir: this.config.piDir,
+            skillPaths: roleResources.skillDirs,
+            includeDefaults: false,
+          })
+        : { skills: [], diagnostics: [] };
     const loader = new DefaultResourceLoader({
       cwd: input.cwd,
       agentDir: this.config.piDir,
       settingsManager,
       additionalExtensionPaths: supplemental(resources.extensions),
-      additionalSkillPaths: [
-        ...supplemental(resources.skills),
-        ...profile.skillPaths.map(localPath),
-      ],
       additionalPromptTemplatePaths: supplemental(resources.prompts),
       additionalThemePaths: supplemental(resources.themes),
+      // Only the role's explicit project selection is discoverable. Normal
+      // user, project and package skills no longer bypass that selection.
+      skillsOverride: () => selectedSkills(),
+      agentsFilesOverride: (base) => {
+        if (!roleResources.instruction.trim()) return base;
+        const path = join(
+          this.resources.root,
+          "instructions",
+          input.role,
+          "AGENTS.md",
+        );
+        return {
+          agentsFiles: [
+            ...base.agentsFiles.filter((file) => file.path !== path),
+            { path, content: roleResources.instruction },
+          ],
+        };
+      },
     });
     await loader.reload();
     if (loader.getExtensions().errors.length)
       throw new AppError(
         400,
         "PACKAGE_LOAD_FAILED",
-        `${input.profile ?? input.role} Harness ${harness}: ` + loader
+        `${input.role} Harness ${harness}: ` + loader
           .getExtensions()
           .errors.map((e) => e.error)
           .join("\n"),
@@ -472,6 +504,7 @@ export class AgentFactory {
     let abortRevision = 0;
     const actor: Actor = {
       preparedModel: prepared,
+      resources: roleResources,
       record,
       sdk: session,
       run: async (text, behavior = "followUp", images) => {

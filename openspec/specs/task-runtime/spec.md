@@ -8,7 +8,7 @@
 
 ### Requirement: Fixed layers and role execution
 
-系统 MUST 具有固定的 Main Layer 和 Task Layer。Main、TaskLead、Worker 及自定义 profile SHALL 使用同一种完整功能的 Agent，保留正常读取、搜索、命令执行、编辑与创建能力；应用 MUST NOT 根据角色、Review 分工、委派模式或 Task 状态裁剪基础工具。各角色 SHALL 加载对应 Harness package，以职责和方法组织协作。默认 Main 理解和确认需求后创建 Task；每个 Task Scope 由 TaskLead 组织 AgentTeam，通过 Workers 完成实际工程工作。协作工具 SHALL 在完整基础能力上追加。
+系统 MUST 具有固定的 Main Layer 和 Task Layer。Main、TaskLead 和 Worker SHALL 使用同一种完整功能的 Agent，保留正常读取、搜索、命令执行、编辑与创建能力；应用 MUST NOT 根据角色、Review 分工、委派模式或 Task 状态裁剪基础工具。各角色 SHALL 加载对应 Harness package，以职责和方法组织协作；同一项目的所有 Worker 共用 Worker 配置，并以任务说明区分实际分工。默认 Main 理解和确认需求后创建 Task；每个 Task Scope 由 TaskLead 组织 AgentTeam，通过 Workers 完成实际工程工作。协作工具 SHALL 在完整基础能力上追加。
 
 #### Scenario: Create a scope without creating another layer
 - **WHEN** 一个新 Task 获准创建
@@ -20,7 +20,7 @@
 - **THEN** 指令均路由到该 Task 的同一个 TaskLead，而不是按聊天入口再创建交付负责人
 
 #### Scenario: Every role performs ordinary project work
-- **WHEN** 系统创建 Main、TaskLead、Worker 或自定义 profile 的 Agent
+- **WHEN** 系统创建 Main、TaskLead 或 Worker 的 Agent
 - **THEN** 各角色均具有实际读写文件和运行命令的能力，默认工作分工由各自 Harness 指导
 - **AND** Main 和 TaskLead 不因具备工具而在默认工作流中接替 Worker 完成项目实施
 
@@ -145,28 +145,36 @@ Main SHALL 根据用户要求区分启动与重启：普通启动可以复用已
 - **THEN** 系统明确拒绝恢复请求，保持本次更新和旧目标停止状态，不中止更新 Worker 或启动旧目标执行
 - **AND** 更新成功后按新目标自动继续，更新失败或旧版本请求被拒绝后不遗留永久恢复锁定
 
-### Requirement: Current role configuration remains simple
+### Requirement: Three fixed roles share current resource configuration
 
-系统 SHALL 为角色保留当前有效模型、主 Harness package、补充 packages、skill 路径及适用的 Thinking 配置。模型 SHALL 按用户级默认模型和三个角色的可选覆盖解析；尚未启用全局模型配置时保留受支持的既有解析，启用后全局选择优先于旧角色及自定义 Worker profile 的模型字段，所有 Worker 共用 Worker 的模型选择。Harness、补充资源及 Thinking 配置 SHALL 继续遵循原有归属，Worker 的实际 Thinking 档位仍由 TaskLead 按当次委派选择并按模型能力采用。主 Harness 采用已有 Pi package 来源能力，角色内联行为 prompt SHALL 迁入 package；旧非空内联内容必须明确提示迁移并保留原内容。新建、重新装载以及从空闲开始的新模型调用 SHALL 使用各自适用的当前配置，不为每个 Task 建立配置快照或安装隔离，进行中调用及其已排队续接不热切换模型。所有角色 SHALL 保留正常 SDK 基础提示、项目指令及用户配置和正常资源发现提供的 skills、extensions、提示模板；Harness 与补充资源通过正常加载机制组合，不屏蔽完整基础能力。不承诺隔离不可信代码。
+系统 SHALL 维护 Main、TaskLead、Worker 三套角色配置，所有 Worker 使用同一 Worker 配置。模型 SHALL 按既有用户级默认模型及角色覆盖解析，尚未启用全局模型设置时保留受支持的既有解析。主 Harness 和补充 packages 的配置归属 SHALL 保留；所选项目 Skills 及补充 AGENTS.md SHALL 按对应角色加载，未选中的 Skills 不通过旧 skillPaths、用户／项目扫描或包来源混入。旧配置文本 SHALL 保留，旧非空内联 prompt 仍须明确迁移，不自动改写用户内容。
+
+新建、恢复及空闲后新调用 SHALL 使用当前适用的角色资源；进行中调用、初始化和已排队续接 SHALL 保留其已接受的配置，结束或停止后再采用更新，MUST NOT 虚报热切换。更新 MUST NOT 改变 Task、Scope、会话身份或清空上下文。系统 SHALL 保留完整 SDK 基础能力、项目指令、正常 extensions 和提示模板；不提供不可信代码隔离或每 Task 的安装／配置快照。
+
+Worker 的 ThinkingLevel SHALL 继续由 TaskLead 按当次委派选择并按模型能力采用。委派 SHALL 使用名称、assignment 和 ThinkingLevel 表达工作，MUST NOT 提供 Worker profile 选择或返回可选预设清单。
 
 #### Scenario: A paused task resumes with updated configuration
-- **WHEN** 用户覆盖角色配置，再恢复已暂停的 Task
-- **THEN** 重建或重新装载的 Agent 使用该角色的当前配置，同时保持 Task 和 Scope 不变
+- **WHEN** 用户保存角色 Skills 或补充 AGENTS.md，再恢复已暂停的 Task
+- **THEN** 后续调用使用当前角色配置并保持 Task、Scope 和会话历史
 - **AND** 当前调用尚未结束或中止时，不虚报配置已切换生效
 
-#### Scenario: Normal resources remain usable across roles
-- **WHEN** 用户正常配置的公共 skill 和 extension 可用，且某角色另有补充资源
-- **THEN** Main、TaskLead 和 Worker 均保留公共资源能力，相应角色还能使用其补充资源
-- **AND** 角色工具的追加不阻止正常扩展注册或激活其他工具
+#### Scenario: Preserve extensions while limiting Skill discovery
+- **WHEN** 正常用户 extension 与提示模板可用，而某角色只选择一个项目 Skill
+- **THEN** 该角色保留基础工具、扩展注册及提示模板，其可用 Skill 清单仅包含已选项目资源
+- **AND** 限定 Skills 不降低普通读写、搜索与命令能力
 
 #### Scenario: Role instructions preserve the normal agent foundation
 - **WHEN** 系统创建或恢复任一角色的 Agent
-- **THEN** 正常 Agent 基础提示、工具说明及项目指令仍可用，角色认知来自所选 Harness package
-- **AND** 内建代码 Prompt 不再作为另一份角色说明追加
+- **THEN** 基础系统提示、工具说明、项目指令、对应 Harness 和该角色补充文件按规则组合
+- **AND** 应用不追加另一份默认角色认知
 
-#### Scenario: Custom Worker profiles share model selection and retain methods
-- **WHEN** 全局配置已启用，TaskLead 为两个 Worker 选择不同 profile 及不同的当次 ThinkingLevel
-- **THEN** 两者使用 Worker 角色的有效模型，各自保留 profile 的 Harness、补充资源及当次实际采用的 ThinkingLevel
+#### Scenario: Different Worker assignments use one shared configuration
+- **WHEN** TaskLead 安排编写、测试或审查 Workers，并为各分工选择不同 ThinkingLevel
+- **THEN** Workers 使用同一 Worker 模型、Harness、所选 Skills 与角色补充指令，各自保留本次分工和实际 ThinkingLevel
+
+#### Scenario: Resource changes wait for an idle call boundary
+- **WHEN** Main 正在回复且有续接，用户修改其 Skills 选择或补充指令
+- **THEN** 原调用及续接采用此前已接受的配置，下一次空闲新调用采用更新，不要求新建会话或重启 Server
 
 ### Requirement: Task history survives execution and delivery boundaries
 
@@ -284,7 +292,7 @@ Main SHALL 能为候选目标选择相关的已发送附件引用，并在确认
 - **THEN** 实际请求包含各协议对应的 Thinking 参数，参数随档位变化，成功响应仍返回所属会话
 - **AND** 凭据和私有推理不进入公开验证输出
 
-### Requirement: Worker assignments select their own thinking level
+### Requirement: Each Worker assignment selects its own thinking level
 
 TaskLead SHALL 在每次委派 Worker 时，根据该次任务的复杂度和判断需求自动选择并明确提供一个 ThinkingLevel，无需用户逐次配置或批准。同一 Task 内不同 Worker 的档位 SHALL 可以独立选择。委派接受的档位 SHALL 为 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`；缺失或非法的档位 MUST 在创建该次 Worker 前被拒绝。每次委派 SHALL 完成一次选档。
 
@@ -293,9 +301,9 @@ TaskLead SHALL 在每次委派 Worker 时，根据该次任务的复杂度和判
 - **THEN** 两次 Worker 委派分别携带各自的档位并用于相应执行，不被统一替换为固定 `low`
 - **AND** 用户无需另行设置或确认这两次选档
 
-#### Scenario: Reusing a worker profile does not reuse another assignment's level
-- **WHEN** 两次委派使用同一 Worker profile 和模型，但 TaskLead 为其选择不同档位
-- **THEN** 两次委派分别把本次任务选定的档位交给相应执行，并按各自模型能力采用可用值，不修改该 profile 或其他执行的档位
+#### Scenario: Reusing Worker configuration does not reuse another assignment's level
+- **WHEN** 两次委派使用同一 Worker 角色配置和模型，但 TaskLead 为其选择不同档位
+- **THEN** 两次委派分别把本次任务选定的档位交给相应执行，并按各自模型能力采用可用值，不修改共享角色配置或其他执行的档位
 
 #### Scenario: A delegation does not specify a valid level
 - **WHEN** 一次 Worker 委派没有提供档位，或提供接受范围之外的值

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { exec, tempDir, gitProject, taskFixture, testConfig as serverConfig } from "./helpers.js";
-import { writeFile } from "node:fs/promises";
+import { writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { controlledFactory, invoke } from "./fakes.js";
@@ -315,6 +315,10 @@ app.post<{ Body: { unconfigured?: boolean; mode?: "success" | "auth" | "slow" } 
     .run(JSON.stringify({ models: [], defaultModelId: null, roles: { main: null, taskLead: null, worker: null } })); }
   finally { db.close(); }
   modelUnconfigured = request.body.unconfigured ?? false; modelMode = request.body.mode ?? "success";
+  return { ok: true };
+});
+app.post("/__test/agent-resources/reset", async () => {
+  await rm(join(config.dataDir, "agent-resources"), { recursive: true, force: true });
   return { ok: true };
 });
 app.post<{ Body: { mode: "success" | "auth" | "slow" } }>("/__test/models/mode", async (request) => { modelMode = request.body.mode; return { ok: true }; });

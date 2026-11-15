@@ -46,8 +46,8 @@ async function fixture() {
   });
   const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "harness-test", model: "fixture" });
   const actors: Actor[] = [];
-  const create = async (role: Role, profile?: string, sessionId = store.createSession("Harness test").id) => {
-    const actor = await factory.createActor({ role, profile, taskId: null, sessionId, name: role, cwd: config.project, tools: [], persistConversation: true });
+  const create = async (role: Role, sessionId = store.createSession("Harness test").id) => {
+    const actor = await factory.createActor({ role, taskId: null, sessionId, name: role, cwd: config.project, tools: [], persistConversation: true });
     actors.push(actor);
     return actor;
   };
@@ -79,15 +79,12 @@ async function packageAt(path: string, text: string) {
 it("loads each default Harness before its first real SDK model request without reducing tools", async () => {
   const f = await fixture();
   try {
-    f.settings.roles.reviewer = { ...f.settings.roles.worker };
-    await f.save();
-    for (const [role, profile, marker] of [
-      ["main", undefined, "# PiDone Main Harness"],
-      ["taskLead", undefined, "# PiDone TaskLead Harness"],
-      ["worker", undefined, "# PiDone Worker Harness"],
-      ["worker", "reviewer", "# PiDone Worker Harness"],
+    for (const [role, marker] of [
+      ["main", "# PiDone Main Harness"],
+      ["taskLead", "# PiDone TaskLead Harness"],
+      ["worker", "# PiDone Worker Harness"],
     ] as const) {
-      const actor = await f.create(role, profile);
+      const actor = await f.create(role);
       await actor.run("Read the current request.");
       const system = f.system();
       expect(system).toContain(marker);
@@ -132,7 +129,7 @@ it("selects a custom Harness relative to settings and uses updated package conte
     expect(f.store.session(sessionId).sdkSessionFile).toBeTruthy();
     actor.dispose();
     await writeFile(join(path, "instructions.md"), "CUSTOM_HARNESS_BETA");
-    const restored = await f.create("main", undefined, sessionId);
+    const restored = await f.create("main", sessionId);
     await restored.run("Request after package update");
     expect(f.system()).toContain("CUSTOM_HARNESS_BETA");
     expect(f.system()).not.toContain("CUSTOM_HARNESS_ALPHA");

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
 import { AgentFactory, tool } from "./agents.js";
+import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
 import {
   CommandRunner,
   Engineering,
@@ -65,9 +66,11 @@ interface Scope {
   leadPromise?: Promise<Actor>;
   leadSlot?: ActorSlot;
   leadPrepared?: ModelResolution;
+  leadResources?: RoleResources;
 }
 interface ActorSlot {
   prepared: ModelResolution;
+  resources: RoleResources;
   users: number;
   actor?: Actor;
   promise?: Promise<Actor>;
@@ -621,20 +624,26 @@ export class Runtime {
   }
   private lease(slot: ActorSlot, forget: () => void): ActorLease {
     slot.users++;
+    const releaseUse = this.factory.resources.use(slot.resources.skillIds);
     let released = false;
     return { slot, release: () => {
       if (released) return;
       released = true; slot.users--;
+      releaseUse();
       if (!slot.users && (!slot.promise || slot.failed)) forget();
     } };
   }
   private acquireMain(sessionId: string, validate?: (model: ModelResolution["model"]) => void) {
     return this.prepareActor(`main:${sessionId}`, async () => {
       let slot = this.mainLayer.agents.get(sessionId);
+      const fresh = await this.factory.resources.snapshot("main");
       const prepared = slot && this.pinned(slot) ? slot.prepared : await this.factory.resolveModel("main");
       validate?.(prepared.model);
-      if (!slot || slot.failed || (!this.pinned(slot) && prepared.key !== slot.prepared.key)) {
-        slot?.actor?.dispose(); slot = { prepared, users: 0 };
+      const resources = slot && this.pinned(slot) ? slot.resources : fresh;
+      if (!slot || slot.failed || (!this.pinned(slot) && (
+        prepared.key !== slot.prepared.key || fresh.key !== slot.resources.key
+      ))) {
+        slot?.actor?.dispose(); slot = { prepared, resources, users: 0 };
         this.mainLayer.agents.set(sessionId, slot);
       }
       const selected = slot;
@@ -647,6 +656,7 @@ export class Runtime {
     return slot.promise ??= this.factory.createActor({
       role: "main", taskId: null, sessionId, name: "Main", cwd: this.config.project,
       tools: this.mainTools(sessionId), persistConversation: true, preparedModel: slot.prepared,
+      resources: slot.resources,
     }).then((actor) => { slot.actor = actor; return actor; })
       .catch((error) => { slot.failed = true; throw error; });
   }
@@ -1195,9 +1205,6 @@ export class Runtime {
         async () => ({
           ...this.readScope(taskId),
           todos: await this.engineering.todos(this.store.task(taskId)),
-          workerProfiles: Object.keys(
-            (await loadSettings(this.config)).roles,
-          ).filter((name) => !["main", "taskLead"].includes(name)),
         }),
       ),
       tool(
@@ -1230,15 +1237,14 @@ export class Runtime {
       ),
       tool(
         "delegate_worker",
-        "委派完整功能的独立 Worker，按本次分工选择 thinkingLevel，可选择配置中的 profile",
+        "委派完整功能的独立 Worker，按本次分工选择 thinkingLevel；所有 Worker 共用 Worker 配置",
         z.object({
           name: z.string().min(1).max(80),
           assignment: z.string().min(1).max(30_000),
           thinkingLevel: thinkingLevelSchema.describe(
             "根据本次分工的复杂度和判断需求选择思考档位，模型能力适配后采用可用值",
           ),
-          profile: z.string().optional(),
-        }),
+        }).strict(),
         (args, signal) =>
           this.delegate(
             taskId,
@@ -1246,7 +1252,6 @@ export class Runtime {
             args.assignment,
             args.thinkingLevel,
             signal,
-            args.profile,
             control,
           ),
       ),
@@ -1338,20 +1343,30 @@ export class Runtime {
     return this.prepareActor(`lead:${task.id}`, async () => {
       const scope = this.scope(task.id);
       let slot = scope.leadSlot;
+      const fresh = await this.factory.resources.snapshot("taskLead");
       if (scope.lead && slot?.actor !== scope.lead) {
-        slot = { prepared: scope.lead.preparedModel ?? await this.factory.resolveModel("taskLead"),
-          users: 0, actor: scope.lead, promise: Promise.resolve(scope.lead), control: scope.control };
+        slot = {
+          prepared: scope.lead.preparedModel ?? await this.factory.resolveModel("taskLead"),
+          resources: scope.lead.resources ?? scope.leadResources ?? fresh,
+          users: 0, actor: scope.lead, promise: Promise.resolve(scope.lead), control: scope.control,
+        };
       } else if (!slot && scope.leadPromise) {
-        slot = { prepared: scope.leadPrepared ?? await this.factory.resolveModel("taskLead"),
-          users: 0, promise: scope.leadPromise, control: scope.control };
+        slot = {
+          prepared: scope.leadPrepared ?? await this.factory.resolveModel("taskLead"),
+          resources: scope.leadResources ?? fresh, users: 0, promise: scope.leadPromise, control: scope.control,
+        };
         const pending = slot;
         void scope.leadPromise.then((actor) => { pending.actor = actor; }, () => { pending.failed = true; });
       }
       const prepared = slot && (scope.control || this.pinned(slot)) ? slot.prepared : await this.factory.resolveModel("taskLead");
       validate?.(prepared.model);
-      if (!slot || slot.failed || (!this.pinned(slot) && !scope.control && (prepared.key !== slot.prepared.key || !!slot.control))) {
+      if (!slot || slot.failed || (!this.pinned(slot) && !scope.control && (
+        prepared.key !== slot.prepared.key ||
+        !!slot.control ||
+        fresh.key !== slot.resources.key
+      ))) {
         slot?.actor?.dispose(); scope.lead = undefined;
-        slot = { prepared, users: 0 };
+        slot = { prepared, resources: fresh, users: 0 };
       }
       scope.leadSlot = slot;
       const selected = slot;
@@ -1363,11 +1378,13 @@ export class Runtime {
     const scope = this.scope(task.id);
     const session = this.store.createSession(task.title, task.id);
     scope.leadPrepared = slot.prepared;
+    scope.leadResources = slot.resources;
     const promise = this.factory.createActor({
       role: "taskLead", taskId: task.id, sessionId: session.id, name: "TaskLead",
       cwd: task.worktree ?? this.config.project,
       tools: this.leadTools(session.id, task.id),
       persistConversation: true, preparedModel: slot.prepared,
+      resources: slot.resources,
     }).then((actor) => { slot.actor = actor; scope.lead = actor; return actor; })
       .catch((error) => { slot.failed = true; throw error; })
       .finally(() => { if (scope.leadPromise === promise) scope.leadPromise = undefined; });
@@ -1410,6 +1427,7 @@ export class Runtime {
         scope.lead = undefined;
       }
       scope.leadSlot = undefined;
+      scope.leadResources = undefined;
       let input = JSON.stringify({ event: "task_start", scope: this.readScope(taskId) });
       while (
         !scope.controller.signal.aborted &&
@@ -1471,11 +1489,10 @@ export class Runtime {
     assignment: string,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
-    profile?: string,
     control?: GoalControl,
   ) {
     const scope = this.scope(taskId);
-    const job = this.runWorker(taskId, name, assignment, thinkingLevel, signal, profile, control);
+    const job = this.runWorker(taskId, name, assignment, thinkingLevel, signal, control);
     scope.workerJobs.add(job);
     void job.then(
       () => scope.workerJobs.delete(job),
@@ -1489,24 +1506,26 @@ export class Runtime {
     assignment: string,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
-    profile?: string,
     control?: GoalControl,
   ) {
     const { task, scope } = this.requireWork(taskId, control);
     if (!task.worktree) throw new Error("Missing workspace");
     let actor: Actor | undefined;
+    let resources: RoleResourcesLease | undefined;
     const combined = AbortSignal.any([
       (control?.controller ?? scope.controller).signal,
       ...(signal ? [signal] : []),
     ]);
     try {
       combined.throwIfAborted();
-      const preparedModel = await this.factory.resolveModel(profile ?? "worker", "worker");
+      resources = await this.factory.resources.acquire("worker");
+      combined.throwIfAborted();
+      const preparedModel = await this.factory.resolveModel("worker", "worker");
       combined.throwIfAborted();
       actor = await this.factory.createActor({
         preparedModel,
+        resources,
         role: "worker",
-        profile,
         thinkingLevel,
         taskId,
         sessionId: this.store.createSession(task.title, taskId).id,
@@ -1554,6 +1573,7 @@ export class Runtime {
         scope.workers.delete(actor.record.id);
         actor.dispose();
       }
+      resources?.release();
     }
   }
   async runCheck(
@@ -1998,6 +2018,7 @@ export class Runtime {
   ): Promise<Task> {
     const previous = this.mutations.get(taskId) ?? Promise.resolve();
     let updating = false;
+    let goalResources: RoleResourcesLease | undefined;
     const operation = previous
       .catch(() => {})
       .then(async () => {
@@ -2039,6 +2060,7 @@ export class Runtime {
         const session = this.store.createSession(task.title, taskId);
         let completed = false;
         const scope = this.scope(taskId);
+        goalResources = await this.factory.resources.acquire("taskLead");
         const preparedModel = await this.factory.resolveModel("taskLead");
         this.ensureNotRemoving(taskId);
         const control: GoalControl = {
@@ -2048,9 +2070,11 @@ export class Runtime {
         scope.control = control;
         scope.leadSlot = undefined;
         scope.leadPrepared = preparedModel;
+        scope.leadResources = goalResources;
         scope.leadPromise = this.factory
           .createActor({
             preparedModel,
+            resources: goalResources,
             role: "taskLead",
             taskId,
             sessionId: session.id,
@@ -2171,7 +2195,9 @@ export class Runtime {
           actor.dispose();
           scope.lead = undefined;
           scope.leadSlot = undefined;
+          scope.leadResources = undefined;
           scope.control = undefined;
+          goalResources?.release();
         }
         this.ensureNotRemoving(taskId);
         this.queueTask(taskId);
@@ -2185,6 +2211,8 @@ export class Runtime {
           pauseReason: `目标工件更新未完成：${errorText(error)}`,
         });
       throw error;
+    }).finally(() => {
+      goalResources?.release();
     });
     this.mutations.set(taskId, guarded);
     const release = () => {

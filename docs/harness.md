@@ -12,9 +12,7 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成
 
 三个默认包分别位于 `src/harness/main/`、`src/harness/task-lead/`、`src/harness/worker/`。每个包包含独立 `package.json`、extension `index.ts` 和认知正文 `instructions.md`。维护角色行为时修改包内正文；工作方法需要独立复用时可以加入原生 package skills。
 
-`roles.<profile>.harness` 选择该角色的主包，支持 Pi 已有的本地路径、npm 和 Git 来源。未配置时采用对应默认包，自定义 Worker profile 未指定时采用默认 Worker 包。`packages` 仍是补充资源，Thinking 和 `skillPaths` 保持原有作用。模型采用用户级默认和 Main/TaskLead/Worker 覆盖；启用全局配置后，自定义 Worker profile 只选择方法与资源，模型统一使用 Worker 角色设置。尚未启用全局模型配置时，受支持的旧模型配置继续有效，原文件不自动改写。
-
-任务标签的自动分类方法属于所选 Main Harness，应用只提供标签数据、`set_task_tags` 工具和校验。默认 Main 包会查询已有名称并优先复用，通常为新目标给出 2–3 个简短标签；自定义 Main 包可以替换分类习惯，不会被追加默认分类。用户可以在 Main 对话中直接要求增删标签，Main 通过 `set_task_tags` 提交完整列表并保存，不需要创建工程 Task。
+`roles.<role>.harness` 选择该角色的主包，支持 Pi 已有的本地路径、npm 和 Git 来源。未配置时采用对应默认包；只有 Main、TaskLead、Worker 三套配置，所有 Worker 共用 Worker 配置。`packages` 仍是补充资源来源，可为角色提供 extensions、提示模板和其他 package 资源；包内声明的 Skills 不再绕过项目选择自动进入可用清单。旧 `skillPaths` 和包内 skill 声明保留原配置文本，但只有角色在项目 Skill 库中明确选择的目录才会被 Agent 发现。模型采用用户级默认和 Main/TaskLead/Worker 覆盖。尚未启用全局模型配置时，受支持的旧模型配置继续有效，原文件不自动改写。
 
 例如，在数据目录的 `config.json` 中指定：
 
@@ -23,13 +21,44 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成
   "roles": {
     "main": { "harness": "./harnesses/main", "packages": [], "thinkingLevel": "low" },
     "taskLead": { "packages": [] },
-    "worker": { "packages": [] },
-    "reviewer": { "harness": "npm:@example/review-harness@1.0.0", "packages": [] }
+    "worker": { "packages": [] }
   }
 }
 ```
 
-`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。TaskLead 可以在委派时选择 `reviewer` profile。显式选择主包会替换默认主包；正常用户及项目配置发现的资源继续加载。
+`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。TaskLead 委派 Worker 时只提供名称、assignment 和 ThinkingLevel，不再选择 profile；旧调用携带 profile 会被明确拒绝。
+
+## 项目 Skill 资源
+
+项目 Skill 是当前项目拥有的原生目录资源，集中保存在项目数据目录：
+
+```text
+<dataDir>/agent-resources/
+  skills/S-<id>/
+    resource.json
+    content/<native-skill-name>/
+      SKILL.md
+      references/...
+  instructions/main/AGENTS.md
+  instructions/taskLead/AGENTS.md
+  instructions/worker/AGENTS.md
+  .staging/
+  .removed/
+```
+
+`resource.json` 只记录稳定 ID、原生名称、导入目录名、三套角色选择和该元数据的修改版本；名称和描述以主说明解析为准。应用元数据位于内容目录之外，导入内容保持原样，SDK 读取的目录 basename 与原生名称相符，内部相对路径不变。不要把文件另存到 SQLite 或为每个 Task 复制目录，SDK 必须读取这份原生目录。
+
+新建 Skill 生成最小有效 `SKILL.md`；目录导入按浏览器提供的完整文件集合写入 `.staging`，校验路径、根 `SKILL.md` 和原生解析结果后再以目录 rename 发布。缺少主说明、重名、编码无效或超过有限请求体时整体拒绝，不覆盖既有资源。导入、编辑和删除只修改项目副本，不修改所选来源目录，也不执行其中的脚本、安装依赖或加载扩展。所有文件按原字节保存；文本可逐文件编辑，二进制保留并标明类型。
+
+文件操作只接受资源 ID 和 Skill 内相对路径，拒绝绝对路径、越界、目录/文件冲突和符号链接逃逸。保存和删除带已读取版本，较旧写入返回冲突并保留新值。根 `SKILL.md` 不能单独删除，保存不能隐式更改 Skill 名称。
+
+删除整个 Skill 时，校验版本和使用状态后把外层管理目录原子移入 `.removed`，这一步同时移除内容和全部角色引用，随后清理文件；删除参考文件或子目录采用同样的移出方式，角色引用保留。移出前失败则原条目仍有效；移出后清理失败时接口明确报告“删除已生效，清理失败”，以当前目录查询为准。`.staging` 和 `.removed` 不作为可用库，也不通过资源 API 访问；本次不提供回收站、版本历史或后台恢复器。
+
+三个角色各自选择项目 Skill 并保存补充 `AGENTS.md`。选择只引用整个目录，创建或导入不会自动分配。角色选择或指令保存后，下一次空闲调用读取当前值并比较资源 key（所选目录、主说明内容、角色指令）；正在初始化、执行、处理工具或已排队续接的调用保留已接受配置。若某 Skill 正被活动调用引用，修改或删除其目录内容返回明确的忙碌错误；仅修改选择或指令不触发该保护。该保护属于资源管理 API，不是对完整文件工具的安全沙箱。
+
+只有角色所选目录会进入原生 Skill 索引；用户、项目或包内未选择的 Skills 不自动加入。系统提示只含名称、描述和路径，正文与 references 由 Agent 按需读取同一项目副本。角色 `AGENTS.md` 在正常项目/用户共同上下文之后追加，仅当前角色生效，不逐轮累加；空内容表示无额外补充，旧内联 `prompt` 不会恢复为另一份默认认知。
+
+任务标签的自动分类方法属于所选 Main Harness，应用只提供标签数据、`set_task_tags` 工具和校验。默认 Main 包会查询已有名称并优先复用，通常为新目标给出 2–3 个简短标签；自定义 Main 包可以替换分类习惯，不会被追加默认分类。用户可以在 Main 对话中直接要求增删标签，Main 通过 `set_task_tags` 提交完整列表并保存，不需要创建工程 Task。
 
 ## 编写一个主 Harness
 
@@ -139,4 +168,4 @@ Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工�
 
 ## 旧内联 prompt 迁移
 
-旧配置缺少 `harness` 时继续采用默认包；空 `roles.<profile>.prompt` 可读取为无内容。非空旧字段会阻止对应角色调用，并指出配置位置，原文件不会被重写。将原内容迁入自己包的认知正文或补充 package extension，配置主包来源，再清空旧字段；其他角色设置无需删除。验证加载成功后再清理自己的配置备份。
+旧配置缺少 `harness` 时继续采用默认包；空 `roles.<role>.prompt` 可读取为无内容。非空旧字段会阻止对应角色调用，并指出配置位置，原文件不会被重写。将原内容迁入自己包的认知正文或补充 package extension，配置主包来源，再清空旧字段；其他角色设置无需删除。验证加载成功后再清理自己的配置备份。

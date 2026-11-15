@@ -63,7 +63,7 @@ export function controlledFactory(
   });
   factory.createActor = async (input) => {
     inputs.push(input);
-    const { model } = await factory.resolveModel(input.profile ?? input.role);
+    const { model } = await factory.resolveModel(input.role);
     let thinkingLevel: ThinkingLevel =
       input.role === "main"
         ? (await loadSettings(config)).roles.main.thinkingLevel
