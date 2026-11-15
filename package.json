@@ -16,7 +16,8 @@
     "test:e2e": "playwright test",
     "test:live": "tsx scripts/live.ts",
     "test:live-logs": "tsx scripts/live-logs.ts",
-    "demo:prepare": "tsx scripts/prepare-demo.ts"
+    "demo:prepare": "tsx scripts/prepare-demo.ts",
+    "verify:agent-resources": "tsx scripts/verify-agent-resources.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.0.2",

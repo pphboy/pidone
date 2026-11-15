@@ -21,6 +21,11 @@ import type {
 import { useUI } from "./state";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
 import type { ModelSettings } from "../shared/model-settings";
+import type {
+  AgentResourcesView,
+  ProjectSkillDetail,
+  SkillFileView,
+} from "../shared/agent-resources";
 
 export class ApiError extends Error {
   constructor(
@@ -86,6 +91,29 @@ export const useMainSettings = (enabled: boolean) =>
 export const useModelSettings = () => useQuery({
   queryKey: ["model-settings"], queryFn: () => api<ModelSettings>("/api/model-settings"),
   staleTime: 1000, refetchOnWindowFocus: true,
+});
+export const useAgentResources = (enabled = true) => useQuery({
+  queryKey: ["agent-resources"],
+  queryFn: ({ signal }) => api<AgentResourcesView>("/api/agent-resources", undefined, { signal }),
+  enabled,
+  staleTime: 1000,
+  refetchOnWindowFocus: true,
+});
+export const useProjectSkill = (id: string | null) => useQuery({
+  queryKey: ["agent-resources", "skill", id],
+  queryFn: ({ signal }) => api<ProjectSkillDetail>(`/api/agent-resources/skills/${id}`, undefined, { signal }),
+  enabled: !!id,
+  retry: false,
+});
+export const useSkillFile = (id: string | null, path: string) => useQuery({
+  queryKey: ["agent-resources", "file", id, path],
+  queryFn: ({ signal }) => api<SkillFileView>(
+    `/api/agent-resources/skills/${id}/file?path=${encodeURIComponent(path)}`,
+    undefined,
+    { signal },
+  ),
+  enabled: !!id && !!path,
+  retry: false,
 });
 export const useTask = (id: string | null) =>
   useQuery({
@@ -331,6 +359,8 @@ export function useEvents(after: number | undefined) {
         void query.invalidateQueries({ queryKey: ["main-settings"] });
       if (event.data.modelSettings)
         void query.invalidateQueries({ queryKey: ["model-settings"] });
+      if (event.data.agentResources)
+        void query.invalidateQueries({ queryKey: ["agent-resources"] });
       const chatMessage = event.data.message as Message | undefined;
       const incremental =
         event.data.phase === "update" || event.data.phase === "start";

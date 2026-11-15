@@ -1780,13 +1780,13 @@ it("allows complete workers to collaborate and share results without write modes
       await invoke(
         input,
         "delegate_worker",
-        { name: "A", assignment: "Write code", profile: "worker", thinkingLevel: "low" },
+        { name: "A", assignment: "Write code", thinkingLevel: "low" },
         signal,
       );
       await invoke(
         input,
         "delegate_worker",
-        { name: "B", assignment: "Review result A", profile: "worker", thinkingLevel: "high" },
+        { name: "B", assignment: "Review result A", thinkingLevel: "high" },
         signal,
       );
       await new Promise<void>((_resolve, reject) =>
@@ -1819,6 +1819,16 @@ it("allows complete workers to collaborate and share results without write modes
   const task = store.listTasks()[0]!;
   await waitFor(() => runtime.scope(task.id).workers.size === 1);
   const lead = controlled.inputs.find((input) => input.role === "taskLead")!;
+  const scope = await invoke(lead, "read_scope", {});
+  expect(scope).not.toHaveProperty("workerProfiles");
+  await expect(
+    invoke(lead, "delegate_worker", {
+      name: "Old profile",
+      assignment: "Use the removed profile selection",
+      thinkingLevel: "low",
+      profile: "worker",
+    }),
+  ).rejects.toThrow();
   await invoke(lead, "delegate_worker", {
     name: "Concurrent",
     assignment: "Also write",
@@ -1844,8 +1854,13 @@ it("allows complete workers to collaborate and share results without write modes
   expect(
     controlled.inputs
       .filter((input) => input.role === "worker")
-      .map((input) => [input.name, input.profile, input.thinkingLevel]),
-  ).toEqual([["A", "worker", "low"], ["Concurrent", undefined, "medium"], ["B", "worker", "high"]]);
+      .map((input) => [input.name, input.thinkingLevel]),
+  ).toEqual([["A", "low"], ["Concurrent", "medium"], ["B", "high"]]);
+  const workerResources = controlled.inputs
+    .filter((input) => input.role === "worker")
+    .map((input) => input.resources?.key);
+  expect(new Set(workerResources).size).toBe(1);
+  expect(workerResources[0]).toBeTruthy();
   await runtime.pause(task.id);
   await runtime.close();
   store.close();

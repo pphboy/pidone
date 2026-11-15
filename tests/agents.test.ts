@@ -1,5 +1,7 @@
 import { it, expect, vi } from "vitest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { join } from "node:path";
 import {
   ModelRuntime,
@@ -15,18 +17,17 @@ import {
 import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
 import { tempDir, taskFixture, testConfig as serverConfig } from "./helpers.js";
+import { anthropicTextResponse } from "./model-http.js";
 
 it.each([
-  { role: "main", profile: undefined },
-  { role: "taskLead", profile: undefined },
-  { role: "worker", profile: undefined },
-  { role: "worker", profile: "reviewer" },
-] as const)("keeps complete SDK capabilities and normal resources for $role/$profile, including restoration", async ({ role, profile }) => {
+  { role: "main" },
+  { role: "taskLead" },
+  { role: "worker" },
+] as const)("keeps complete SDK capabilities and normal resources for $role, including restoration", async ({ role }) => {
   const root = await tempDir(),
     config = serverConfig(root, await tempDir(), 4310),
     store = new Store(":memory:");
   const settings = await loadSettings(config);
-  settings.roles.reviewer = { ...settings.roles.worker };
   const rolePackage = join(root, "role-package");
   await mkdir(join(rolePackage, "skills", "role-method"), { recursive: true });
   await writeFile(join(rolePackage, "package.json"), JSON.stringify({
@@ -34,7 +35,7 @@ it.each([
   }));
   await writeFile(join(rolePackage, "skills", "role-method", "SKILL.md"),
     "---\nname: role-method\ndescription: Supplemental role method.\n---\nUse actual results.\n");
-  settings.roles[profile ?? role]!.packages = [rolePackage];
+  settings.roles[role]!.packages = [rolePackage];
   await writeFile(config.settingsFile, JSON.stringify(settings));
   for (const directory of [
     join(config.piDir, "skills", "common-method"),
@@ -70,10 +71,15 @@ it.each([
   const factory = new AgentFactory(config, store, createAgentSession, {
     models, provider: "full-capabilities", model: "offline",
   });
+  const selected = await factory.resources.createSkill({
+    name: "selected-method",
+    description: "Selected project method.",
+  });
+  await factory.resources.setRoleSkill(role, selected.id, true, selected.selectionVersion);
   const task = store.insertTask(taskFixture(store)),
     session = role === "main" ? store.session(task.originMainSessionId) : store.createSession("Task", task.id);
   const input = {
-    role, profile, taskId: role === "main" ? null : task.id,
+    role, taskId: role === "main" ? null : task.id,
     sessionId: session.id, name: "Full Agent", cwd: root, persistConversation: true,
     tools: [tool("context_ping", "Read current context", z.object({}), () => role)],
   };
@@ -98,7 +104,9 @@ it.each([
     expect(actor.sdk.systemPrompt).toContain("GLOBAL_APPEND_SENTINEL");
     expect(actor.sdk.systemPrompt).toContain("PROJECT_GUIDELINE_SENTINEL");
     expect(actor.sdk.resourceLoader.getSkills().skills.map((skill) => skill.name))
-      .toEqual(expect.arrayContaining(["common-method", "project-method", "role-method"]));
+      .toEqual(["selected-method"]);
+    expect(actor.sdk.resourceLoader.getSkills().skills.map((skill) => skill.name))
+      .not.toEqual(expect.arrayContaining(["common-method", "project-method", "role-method"]));
     expect(actor.sdk.resourceLoader.getPrompts().prompts.map((prompt) => prompt.name)).toContain("common-prompt");
   };
   const actor = await factory.createActor(input);
@@ -262,22 +270,6 @@ it("uses real SDK instances with independent context and selected role packages"
     store = new Store(":memory:");
   const config = serverConfig(root, data, 4310),
     settings = await loadSettings(config);
-  for (const [name, role] of [
-    ["main-brief", "main"],
-    ["worker-code", "worker"],
-  ] as const) {
-    const pkg = join(root, name);
-    await mkdir(join(pkg, "skills", name), { recursive: true });
-    await writeFile(
-      join(pkg, "package.json"),
-      JSON.stringify({ name, pi: { skills: ["skills"], extensions: [] } }),
-    );
-    await writeFile(
-      join(pkg, "skills", name, "SKILL.md"),
-      `---\nname: ${name}\ndescription: Test role selection.\n---\nRole-specific instructions.\n`,
-    );
-    settings.roles[role].packages = [pkg];
-  }
   await writeFile(config.settingsFile, JSON.stringify(settings));
   const models = await ModelRuntime.create({ refreshOnCreate: false });
   models.registerProvider("offline-fixture", {
@@ -301,6 +293,21 @@ it("uses real SDK instances with independent context and selected role packages"
     provider: "offline-fixture",
     model: "offline",
   });
+  const brief = await factory.resources.createSkill({
+    name: "main-brief",
+    description: "Main project method.",
+  });
+  const code = await factory.resources.createSkill({
+    name: "worker-code",
+    description: "Worker project method.",
+  });
+  const select = async (role: "main" | "taskLead" | "worker", id: string, selected: boolean) => {
+    const library = await factory.resources.list();
+    const skill = library.skills.find((item) => item.id === id)!;
+    await factory.resources.setRoleSkill(role, id, selected, skill.selectionVersion);
+  };
+  await select("main", brief.id, true);
+  await select("worker", code.id, true);
   const options = await factory.mainSettings();
   expect(options.thinkingLevel).toBe("low");
   expect(options.effectiveThinkingLevel).toBe("off");
@@ -355,8 +362,8 @@ it("uses real SDK instances with independent context and selected role packages"
   main.dispose();
   otherMain.dispose();
   worker.dispose();
-  settings.roles.worker.packages = [join(root, "main-brief")];
-  await writeFile(config.settingsFile, JSON.stringify(settings));
+  await select("worker", code.id, false);
+  await select("worker", brief.id, true);
   const next = await factory.createActor({
     role: "worker",
     taskId: task.id,
@@ -366,24 +373,9 @@ it("uses real SDK instances with independent context and selected role packages"
     tools: [],
   });
   expect(next.sdk.resourceLoader.getSkills().skills.map(s => s.name)).toContain("main-brief");
+  expect(next.sdk.resourceLoader.getSkills().skills.map(s => s.name)).not.toContain("worker-code");
   expect(store.task(task.id).id).toBe(task.id);
   next.dispose();
-  settings.roles.reviewer = {
-    ...settings.roles.worker,
-  };
-  await writeFile(config.settingsFile, JSON.stringify(settings));
-  const reviewer = await factory.createActor({
-    role: "worker",
-    profile: "reviewer",
-    taskId: task.id,
-    sessionId: taskSession.id,
-    name: "Reviewer",
-    cwd: root,
-    tools: [],
-  });
-  expect(reviewer.sdk.resourceLoader.getSkills().skills.map(s => s.name)).toContain("main-brief");
-  expect(reviewer.sdk.getActiveToolNames()).toContain("write");
-  reviewer.dispose();
   store.close();
 });
 
@@ -615,4 +607,142 @@ it("keeps ordinary Main text normal and saves only complete messages", async () 
   expect(event?.role).toBe("main");
   actor.dispose();
   store.close();
+});
+
+it("keeps Skill bodies lazy, loads selected references, and isolates role instructions", async () => {
+  const requests: { system?: unknown }[] = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    requests.push(JSON.parse(body));
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.end(anthropicTextResponse("Observed."));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  const root = await tempDir(), store = new Store(":memory:");
+  const config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("lazy-fixture", {
+    baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "offline", api: "anthropic-messages",
+    models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"],
+      contextWindow: 32000, maxTokens: 1000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, {
+    models, provider: "lazy-fixture", model: "fixture",
+  });
+  const b64 = (value: string) => Buffer.from(value).toString("base64");
+  const mainSkill = await factory.resources.importSkill({ files: [
+    { path: "main-method/SKILL.md", data: b64(
+      "---\nname: main-method\ndescription: MAIN_INDEX_DESCRIPTION\n---\n\nMAIN_BODY_SENTINEL\n") },
+    { path: "main-method/references/guide.md", data: b64("REFERENCE_SENTINEL") },
+  ] });
+  const workerSkill = await factory.resources.createSkill({
+    name: "worker-method", description: "WORKER_INDEX_DESCRIPTION",
+  });
+  const select = async (role: "main" | "worker", id: string) => {
+    const current = (await factory.resources.list()).skills.find((item) => item.id === id)!;
+    await factory.resources.setRoleSkill(role, id, true, current.selectionVersion);
+  };
+  await select("main", mainSkill.id);
+  await select("worker", workerSkill.id);
+  const empty = (await factory.resources.list()).roles.find((role) => role.role === "main")!;
+  await factory.resources.writeInstruction("main", "MAIN_ROLE_SENTINEL", empty.instructionVersion);
+  await factory.resources.writeInstruction(
+    "worker", "WORKER_ROLE_SENTINEL", empty.instructionVersion,
+  );
+  const mainSession = store.createSession("Main lazy");
+  const main = await factory.createActor({
+    role: "main", taskId: null, sessionId: mainSession.id, name: "Main",
+    cwd: root, tools: [], persistConversation: true,
+  });
+  try {
+    const loaded = main.sdk.resourceLoader.getSkills().skills;
+    expect(loaded.map((skill) => skill.name)).toEqual(["main-method"]);
+    expect(main.sdk.systemPrompt).toContain("MAIN_INDEX_DESCRIPTION");
+    expect(main.sdk.systemPrompt).not.toContain("MAIN_BODY_SENTINEL");
+    expect(main.sdk.systemPrompt).not.toContain("REFERENCE_SENTINEL");
+    expect(main.sdk.systemPrompt).toContain("MAIN_ROLE_SENTINEL");
+    expect(main.sdk.systemPrompt).not.toContain("WORKER_ROLE_SENTINEL");
+    expect(main.sdk.resourceLoader.getAgentsFiles().agentsFiles
+      .filter((file) => file.content.includes("MAIN_ROLE_SENTINEL"))).toHaveLength(1);
+    const guide = join(loaded[0]!.baseDir, "references", "guide.md");
+    const read = await main.sdk.getToolDefinition("read")!.execute(
+      "lazy-read", { path: guide }, undefined, undefined,
+      { cwd: root, sessionManager: main.sdk.sessionManager } as never,
+    );
+    expect(JSON.stringify(read)).toContain("REFERENCE_SENTINEL");
+    for (const input of ["First turn", "Second turn"]) {
+      await main.run(input);
+      expect(JSON.stringify(requests.at(-1)!.system)).toContain("MAIN_ROLE_SENTINEL");
+      expect(JSON.stringify(requests.at(-1)!.system).match(/MAIN_ROLE_SENTINEL/g))
+        .toHaveLength(1);
+    }
+    await select("worker", mainSkill.id);
+    const workerSession = store.createSession("Worker lazy");
+    const worker = await factory.createActor({
+      role: "worker", taskId: null, sessionId: workerSession.id, name: "Worker",
+      cwd: root, tools: [], persistConversation: true,
+    });
+    try {
+      const skills = worker.sdk.resourceLoader.getSkills().skills;
+      expect(skills.map((skill) => skill.name).sort()).toEqual(["main-method", "worker-method"]);
+      expect(worker.sdk.systemPrompt).toContain("WORKER_ROLE_SENTINEL");
+      expect(worker.sdk.systemPrompt).not.toContain("MAIN_ROLE_SENTINEL");
+      const guide = join(
+        skills.find((skill) => skill.name === "main-method")!.baseDir,
+        "references", "guide.md",
+      );
+      const read = await worker.sdk.getToolDefinition("read")!.execute(
+        "worker-read", { path: guide }, undefined, undefined,
+        { cwd: root, sessionManager: worker.sdk.sessionManager } as never,
+      );
+      expect(JSON.stringify(read)).toContain("REFERENCE_SENTINEL");
+      await worker.run("Worker turn");
+      const workerSystem = JSON.stringify(requests.at(-1)!.system);
+      expect(workerSystem).toContain("WORKER_ROLE_SENTINEL");
+      expect(workerSystem).not.toContain("MAIN_ROLE_SENTINEL");
+      expect(workerSystem).not.toContain("MAIN_BODY_SENTINEL");
+    } finally {
+      worker.dispose();
+    }
+    store.patchSession(mainSession.id, { sdkSessionFile: main.sdk.sessionManager.getSessionFile()! });
+  } finally {
+    main.dispose();
+  }
+  const restored = await factory.createActor({
+    role: "main", taskId: null, sessionId: mainSession.id, name: "Main",
+    cwd: root, tools: [], persistConversation: true,
+  });
+  try {
+    await restored.run("Restored turn");
+    const system = JSON.stringify(requests.at(-1)!.system);
+    expect(system).toContain("MAIN_ROLE_SENTINEL");
+    expect(system).not.toContain("WORKER_ROLE_SENTINEL");
+    expect(system.match(/MAIN_ROLE_SENTINEL/g)).toHaveLength(1);
+    expect(restored.sdk.messages.some((message) => message.role === "user")).toBe(true);
+    const role = (await factory.resources.list()).roles.find((value) => value.role === "main")!;
+    await factory.resources.writeInstruction("main", "", role.instructionVersion);
+    const cleared = await factory.createActor({
+      role: "main", taskId: null, sessionId: mainSession.id, name: "Main",
+      cwd: root, tools: [], persistConversation: true,
+    });
+    try {
+      await cleared.run("Cleared turn");
+      const clearedSystem = JSON.stringify(requests.at(-1)!.system);
+      expect(clearedSystem).not.toContain("MAIN_ROLE_SENTINEL");
+      expect(cleared.sdk.messages.some((message) => message.role === "user")).toBe(true);
+    } finally {
+      cleared.dispose();
+    }
+  } finally {
+    restored.dispose();
+    store.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

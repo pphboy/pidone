@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bell, Cpu, ChevronRight, Plus, Settings, Trash2, X } from "lucide-react";
+import { Bell, Bot, Cpu, ChevronRight, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useModelSettings } from "../api";
 import { Button } from "./ui";
 import { NotificationSettings } from "./notification-settings";
 import { TrashSettings } from "./trash-settings";
+import { AgentSettings, SkillsSettings } from "./agent-resources";
 import type { ModelAssignments, ModelConnection, ModelSave, ModelSettings, ModelTest } from "../../shared/model-settings";
 import type { Role } from "../../shared/contracts";
 import "./model-settings.css";
@@ -16,9 +17,11 @@ const roles: { id: Role; name: string; description: string }[] = [
   { id: "worker", name: "Worker", description: "所有 Worker 共用此设置" },
 ];
 type Editor = { id?: string; target?: Role | "default"; revision: number };
-type Category = "models" | "notifications" | "trash";
+type Category = "models" | "skills" | "agent" | "notifications" | "trash";
 const categories = [
   { id: "models", name: "模型", icon: Cpu },
+  { id: "skills", name: "Skills", icon: Sparkles },
+  { id: "agent", name: "Agent", icon: Bot },
   { id: "notifications", name: "通知", icon: Bell },
   { id: "trash", name: "回收站", icon: Trash2 },
 ] as const;
@@ -118,7 +121,7 @@ function ModelSettingsDialog() {
   };
   return <Dialog.Root open={open} onOpenChange={(value) => { if (!saving) setOpen(value); }}><Dialog.Portal>
     <Dialog.Overlay className="model-settings-overlay" />
-    <Dialog.Content className="model-settings-dialog" onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }}
+    <Dialog.Content className="model-settings-dialog" data-active-category={active} onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }}
       onInteractOutside={(event) => { if (saving) event.preventDefault(); }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
@@ -126,7 +129,7 @@ function ModelSettingsDialog() {
         if (target?.isConnected && target.getClientRects().length) target.focus();
         else document.querySelector<HTMLButtonElement>("[data-model-settings-trigger]")?.focus();
       }}>
-      <header className="model-settings-heading"><div><Dialog.Title>设置</Dialog.Title><Dialog.Description className="sr-only">模型、任务提醒与回收站设置，按 Escape 关闭。</Dialog.Description></div>
+      <header className="model-settings-heading"><div><Dialog.Title>设置</Dialog.Title><Dialog.Description className="sr-only">模型、项目 Skills、Agent 角色资源、任务提醒与回收站设置，按 Escape 关闭。</Dialog.Description></div>
         <Dialog.Close asChild><Button type="button" disabled={saving} aria-label="关闭设置" title="关闭"><X size={18} /></Button></Dialog.Close></header>
       <div className="settings-body">
         <nav className="settings-nav" role="tablist" aria-label="设置分类" aria-orientation={vertical ? "vertical" : "horizontal"}>
@@ -177,6 +180,12 @@ function ModelSettingsDialog() {
                 </footer>
               </section>
             </div>}
+          </section>
+          <section role="tabpanel" className="settings-panel settings-skills" id="settings-panel-skills" aria-labelledby="settings-tab-skills" hidden={active !== "skills"}>
+            <SkillsSettings enabled={active === "skills"} />
+          </section>
+          <section role="tabpanel" className="settings-panel settings-agent" id="settings-panel-agent" aria-labelledby="settings-tab-agent" hidden={active !== "agent"}>
+            <AgentSettings enabled={active === "agent"} />
           </section>
           <section role="tabpanel" className="settings-panel settings-notifications" id="settings-panel-notifications" aria-labelledby="settings-tab-notifications" hidden={active !== "notifications"}>
             <NotificationSettings />

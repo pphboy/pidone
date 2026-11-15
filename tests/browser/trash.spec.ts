@@ -225,7 +225,11 @@ test("settings recycle bin keeps drafts and layout on desktop and narrow screens
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: "模型", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
   await expect(page.getByRole("tab", { name: "模型", exact: true })).toHaveAttribute("aria-selected", "true");
 
@@ -238,6 +242,6 @@ test("settings recycle bin keeps drafts and layout on desktop and narrow screens
       await expect(button).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(page.getByRole("button", { name: "关闭设置", exact: true })).toBeInViewport();
-    await expect(tabs).toHaveText(["模型", "通知", "回收站"]);
+    await expect(tabs).toHaveText(["模型", "Skills", "Agent", "通知", "回收站"]);
   }
 });

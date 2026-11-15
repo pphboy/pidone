@@ -18,12 +18,29 @@ import { attachmentPath } from "./attachments.js";
 import { readEvolution } from "./evolution.js";
 import { modelAssignmentsSchema, modelSaveSchema, modelTestSchema } from "../shared/model-settings.js";
 import { testModelConnection } from "./model-test.js";
+import {
+  fileCreateSchema,
+  fileSaveSchema,
+  resourcePathSchema,
+  roleInstructionSchema,
+  roleSkillSchema,
+  skillCreateSchema,
+  skillDeleteSchema,
+  skillImportSchema,
+  targetDeleteSchema,
+} from "../shared/agent-resources.js";
+import { roleSchema } from "../shared/contracts.js";
 
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   const store = runtime.store;
+  const resources = runtime.factory.resources;
   const settingsChanged = () => store.event({ kind: "system", summary: "全局模型配置已更新",
     data: { modelSettings: true, mainSettings: true } });
+  const resourcesChanged = (summary: string) =>
+    store.event({ kind: "system", summary, data: { agentResources: true } });
+  const skillParams = z.object({ id: z.string().regex(/^S-[a-z0-9]+$/) });
+  const roleParams = z.object({ role: roleSchema });
   app.get("/api/model-settings", (request) => {
     z.object({}).strict().parse(request.query);
     return runtime.factory.modelSettings();
@@ -175,6 +192,83 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
       .parse(request.body);
     return runtime.purgeTask(id, confirmed);
   });
+  app.get("/api/agent-resources", () => resources.list());
+  app.get("/api/agent-resources/skills/:id", async (request) =>
+    resources.detail(skillParams.parse(request.params).id),
+  );
+  app.get("/api/agent-resources/skills/:id/file", async (request) => {
+    const { id } = skillParams.parse(request.params);
+    const { path } = z.object({ path: resourcePathSchema }).strict().parse(request.query);
+    return resources.readFile(id, path);
+  });
+  app.post("/api/agent-resources/skills", async (request) => {
+    const result = await resources.createSkill(skillCreateSchema.parse(request.body));
+    resourcesChanged("项目 Skill 已创建");
+    return result;
+  });
+  app.post(
+    "/api/agent-resources/import",
+    { bodyLimit: attachmentLimits.requestBytes },
+    async (request) => {
+      const result = await resources.importSkill(skillImportSchema.parse(request.body));
+      resourcesChanged("项目 Skill 目录已导入");
+      return result;
+    },
+  );
+  app.post("/api/agent-resources/skills/:id/files", async (request) => {
+    const { id } = skillParams.parse(request.params);
+    const input = fileCreateSchema.parse(request.body);
+    const result = await resources.createFile(id, input.path, input.content);
+    resourcesChanged("Skill 文件已创建");
+    return result;
+  });
+  app.post("/api/agent-resources/skills/:id/file", async (request) => {
+    const { id } = skillParams.parse(request.params);
+    const input = fileSaveSchema.parse(request.body);
+    const result = await resources.saveFile(id, input.path, input.content, input.expectedVersion);
+    resourcesChanged("Skill 文件已保存");
+    return result;
+  });
+  app.post("/api/agent-resources/skills/:id/delete", async (request) => {
+    const { id } = skillParams.parse(request.params);
+    const input = targetDeleteSchema.parse(request.body);
+    const result = await resources.deleteTarget(id, input.path, input.expectedVersion);
+    resourcesChanged("Skill 文件或目录已删除");
+    return result;
+  });
+  app.post("/api/agent-resources/skills/:id/delete-skill", async (request) => {
+    const { id } = skillParams.parse(request.params);
+    const input = skillDeleteSchema.parse(request.body);
+    const result = await resources.deleteSkill(id, input.expectedVersion);
+    resourcesChanged("项目 Skill 已删除");
+    return result;
+  });
+  app.post("/api/agent-resources/roles/:role/skills", async (request) => {
+    const { role } = roleParams.parse(request.params);
+    const input = roleSkillSchema.parse(request.body);
+    const result = await resources.setRoleSkill(
+      role,
+      input.skillId,
+      input.selected,
+      input.expectedVersion,
+    );
+    resourcesChanged("角色 Skill 选择已保存");
+    return result;
+  });
+  app.post("/api/agent-resources/roles/:role/instructions", async (request) => {
+    const { role } = roleParams.parse(request.params);
+    const input = roleInstructionSchema.parse(request.body);
+    const result = await resources.writeInstruction(
+      role,
+      input.content,
+      input.expectedVersion,
+    );
+    resourcesChanged("角色指令已保存");
+    return result;
+  });
+  app.get("/api/agent-resources/project-instructions", () =>
+    resources.projectInstructions(),
+  );
   app.get("/api/tasks/:id/reports/:checkId", async (request, reply) => {
     const { id, checkId } = z
       .object({
