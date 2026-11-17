@@ -1,6 +1,8 @@
 # Harness packages
 
-Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成用户明确要求的现有项目运行操作，并对需要实施和交付的项目变更理解、确认需求和创建 Task；TaskLead 组织 AgentTeam、委派和复核；Workers 完成具体实现、工件编写、测试和修复。所有角色保留完整工具能力，职责约定不会注册工具拦截或切换只读模式。
+[返回 README](../README.md) · [使用指南](usage.md) · [验证指南](validation.md)
+
+Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成用户明确要求的现有项目运行操作，并对需要实施和交付的项目变更理解、确认需求和创建 Task；TaskLead 组织 AgentTeam、委派和复核；Workers 完成具体实现、工件编写、测试和修复。各角色使用同一 Pi SDK 底座，均具备文件读取、编辑、创建和命令执行能力，Task 协作工具在此基础上追加；职责约定不会注册工具拦截或切换只读模式。SDK 基础提示、Pi 用户配置、项目通用指令、extensions 和提示模板继续保留，既有会话恢复后使用同一完整能力。
 
 ## Main 的运行与实施边界
 
@@ -10,9 +12,11 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成
 
 ## 默认包和配置
 
-三个默认包分别位于 `src/harness/main/`、`src/harness/task-lead/`、`src/harness/worker/`。每个包包含独立 `package.json`、extension `index.ts` 和认知正文 `instructions.md`。维护角色行为时修改包内正文；工作方法需要独立复用时可以加入原生 package skills。
+三个默认包分别位于 `src/harness/main/`、`src/harness/task-lead/`、`src/harness/worker/`。每个包包含独立 `package.json`、extension `index.ts` 和认知正文 `instructions.md`。维护角色行为时修改包内正文；需要独立复用的 Skill 可导入项目库并为角色选择，包内声明不会自动扩大可用清单。
 
 `roles.<role>.harness` 选择该角色的主包，支持 Pi 已有的本地路径、npm 和 Git 来源。未配置时采用对应默认包；只有 Main、TaskLead、Worker 三套配置，所有 Worker 共用 Worker 配置。`packages` 仍是补充资源来源，可为角色提供 extensions、提示模板和其他 package 资源；包内声明的 Skills 不再绕过项目选择自动进入可用清单。旧 `skillPaths` 和包内 skill 声明保留原配置文本，但只有角色在项目 Skill 库中明确选择的目录才会被 Agent 发现。模型采用用户级默认和 Main/TaskLead/Worker 覆盖。尚未启用全局模型配置时，受支持的旧模型配置继续有效，原文件不自动改写。
+
+项目数据目录中的 `config.json` 继续保存 Main 思考强度、package 来源和角色配置。模型选择与旧 provider/model 字段的关系见 [模型设置](usage.md#模型设置)；省略 provider/model 不会覆盖全局选择，尚未启用全局设置时沿用明确配置的 Pi 默认模型。
 
 例如，在数据目录的 `config.json` 中指定：
 
@@ -26,9 +30,13 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成
 }
 ```
 
-`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。TaskLead 委派 Worker 时只提供名称、assignment 和 ThinkingLevel，不再选择 profile；旧调用携带 profile 会被明确拒绝。
+`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。所有 Worker 共用 Worker 角色的模型、Harness、项目 Skills 和补充指令。TaskLead 委派 Worker 时只提供名称、assignment 和 ThinkingLevel，不再选择 profile；旧调用携带 profile 会被明确拒绝。安装资源在 Server 端共享，不复制到每个 Task。
+
+应用不设置模型轮数、连续执行时间或命令执行总额度；旧配置中的 limits 字段仍能读取，但不再触发自动暂停或中断。用户可主动停止当前执行或暂停后台 Task。
 
 ## 项目 Skill 资源
+
+项目根目录的 `AGENTS.md` 提供共同的项目开发指引，应用保存的角色 `AGENTS.md` 则只补充当前角色；它们都不替代所选 Harness 的默认职责。设置中的通用项目指令用于查看当前项目的指令文件，三个角色的编辑内容分别保存到下列角色目录。
 
 项目 Skill 是当前项目拥有的原生目录资源，集中保存在项目数据目录：
 
@@ -97,21 +105,15 @@ export default function (pi: ExtensionAPI) {
 }
 ```
 
-正文在扩展初始化时读取，缺失或空正文直接报告加载错误。固定 section 保留基础系统指令和其他资源，也避免每轮重复追加角色正文。不要仅把默认认知放进 `pi.prompts`：它是按需调用的命令模板，默认不会自动应用。按需 skills、prompts 及其他资源仍可以通过原生 `pi` 清单提供。
+正文在扩展初始化时读取，缺失或空正文直接报告加载错误。固定 section 保留基础系统指令和其他资源，也避免每轮重复追加角色正文。不要仅把默认认知放进 `pi.prompts`：它是按需调用的命令模板，默认不会自动应用。extensions、prompts 等其他资源仍通过原生 `pi` 清单提供；可用 Skills 的发现范围遵循上述项目选择。
 
 ## 修改、生效和恢复
 
-修改本地包正文后，重新创建或加载 Agent 才使用新内容；正在执行的调用和工厂缓存的 Actor 不热切换。重启工作台会重建后续会话 Actor，原会话记录仍保留；Task 的中断状态按现有机制如实记录，不声称自动续跑。
+修改本地包正文后，重新创建或加载 Agent 才使用新内容；正在执行的调用和工厂缓存的 Actor 不热切换。当前调用先结束或中止，再重新装载配置。重启工作台会重建后续会话 Actor，原会话记录仍保留；Task 的中断状态按现有机制如实记录，不声称自动续跑。
 
 维护默认包后运行 `pnpm build`，构建会将完整包资源复制到 `dist/harness/`；开发启动直接读取 `src/harness/`。默认来源相对于应用模块定位，因此打开 TODO 等其他项目时不需要把包复制到目标项目。构建产物部署时一并携带 `dist/harness/`。外部 npm/Git 包使用 Pi 原有安装与来源机制。
 
-可运行 `pnpm exec vitest run tests/harness.test.ts tests/agents.test.ts` 验证加载、请求中的实际指令、包替换/恢复和完整工具。修改包方法后的业务行为还应使用真实模型验证；受控模型只证明接线及生命周期。
-
-构建后可运行 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.test.ts` 验证三个构建包的真实 SDK 加载。`pnpm exec tsx scripts/verify-harness.ts` 使用现有 ccProfile 接口在独立临时项目执行真实模型协作、目标变更和恢复验收，证据保存在 `.pidone/harness-acceptance/`，结束后关闭该次验收的服务与预览。
-
-对已真实交付、但验收收尾中断的目录，可运行 `pnpm exec tsx scripts/verify-harness.ts <验收目录>` 复核完成通知、完成卡片和恢复后的 Harness。它只接受已完成的原 Task，在临时端口检查同一交付版本，不重跑 Task、不覆盖原交付入口；报告区分临时复核入口并保留上次失败原因。验收中的澄清通过正式回答接口提交，页面标题按 `document.title` 校验。
-
-`pnpm exec tsx scripts/verify-main-runtime.ts` 聚焦默认 Main 的运行边界：真实模型接收自然的启动、重启、停止指令，自主选择工具，在隔离既有应用上执行并检查 HTTP/PID，不通过强制工具调用冒充行为验证。它同时检查无额外 Task/目标确认/worktree、正常回复后服务仍运行、旧 Task 与源码不变、重建 Main 后规则仍有效，以及新的代码变更仍等待确认。报告在 `.pidone/main-runtime-acceptance/<本次目录>/evidence.json`，只记录公开且脱敏的信息，验收结束清理该目录所属夹具进程；日常项目和用户级模型库不参与写入。夹具应用和历史任务由验收预先准备，不作为 Agent 自动交付的证据。
+加载、构建包检查见 [Harness 加载检查](validation.md#harness-加载检查)。受控模型验证接线及生命周期；角色方法的真实协作、目标变更和恢复验收见 [Harness 协作与恢复](validation.md#harness-协作与恢复)，启动、复用、重启和停止的行为验收见 [Main 运行边界](validation.md#main-运行边界)。
 
 ## Runtime 输入事实
 

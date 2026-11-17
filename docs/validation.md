@@ -1,0 +1,180 @@
+# 验证指南
+
+[返回 README](../README.md) · [使用指南](usage.md) · [Harness 维护指南](harness.md)
+
+按改动选择已有检查。以下命令是运行方法，文末的历史结果仅适用于原记录对应版本；新的检查以本次实际输出为准。
+
+## 常规检查
+
+在 PiDone 仓库目录使用 Node.js 24 和 pnpm 10，先按锁文件安装依赖：
+
+```sh
+pnpm install
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+`typecheck` 运行 TypeScript 检查，`test` 运行 Vitest，`build` 构建前端和 Server 并复制 Harness 资源至 `dist/harness/`。命令以 [package.json](../package.json) 为准。
+
+局部改动可用 `pnpm exec vitest run <测试文件>` 运行相关已有用例。纯文档改动核对内容、命令、路径和链接；不需要为了文档重排重新执行全部应用测试或真实模型交付。调整角色方法时，受控 SDK 测试用于验证接线及生命周期，适用的真实模型验收用于验证角色行为。
+
+`pnpm dev` 通过 tsx 运行服务端源码，`pnpm start` 运行构建后的 Server；页面均来自 `dist/web/`。修改前端后需重新构建，dev 脚本没有启动 Vite 前端热更新服务。
+
+## 浏览器检查
+
+```sh
+pnpm exec playwright install chromium
+pnpm build
+pnpm test:e2e
+```
+
+[Playwright 配置](../playwright.config.ts) 使用 Chromium，启动独立的 [受控服务](../tests/e2e-server.ts)，默认端口为 4410；可用 `PIDONE_E2E_PORT=4351 pnpm test:e2e` 更换端口。服务直接托管 `dist/web/`，`test:e2e` 自身不执行构建，改前端后需要先运行 `pnpm build`。截图与跟踪文件由 Playwright 写入相应用例输出目录。
+
+受控 SDK、HTTP 和浏览器夹具用于验证路由、暂停、目标更新、布局、交互及交付门槛，不作为真实模型自主交付的证据。
+
+## 项目资源检查
+
+```sh
+pnpm verify:agent-resources
+```
+
+受控资源验收在独立临时项目和隔离数据目录中导入包含 references 与二进制文件的 Skill，为 Worker 选择、读取真实 SDK 系统提示与原生文件工具，检查运行中使用保护、删除后角色引用清理和重启后的空库，并确认另一项目及来源目录未被修改。证据写入 `.pidone/agent-resources-acceptance/`，明确区分受控 SDK 验证与真实上游模型行为。正式界面流程由 [tests/browser/agent-resources.spec.ts](../tests/browser/agent-resources.spec.ts) 覆盖，截图证据保存在 `.pidone/agent-resources-ui-acceptance/`。
+
+单独运行正式资源 UI 用例时，先安装 Chromium 并构建前端，再执行：
+
+```sh
+pnpm exec playwright test tests/browser/agent-resources.spec.ts
+```
+
+## Harness 加载检查
+
+```sh
+pnpm exec vitest run tests/harness.test.ts tests/agents.test.ts
+pnpm build
+PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.test.ts
+```
+
+第一条检查加载、请求中的实际指令、包替换与恢复及完整工具；最后一条验证三个构建包的真实 SDK 加载。包结构与生效方法见 [Harness 维护指南](harness.md#修改生效和恢复)。
+
+## 真实模型验收
+
+### 本机接入与隔离
+
+需要已有可用上游接入、Git 和可执行 OpenSpec CLI；涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
+
+`serve-cc.ts` 是已有本机接入的可选验证启动器。日常启动使用 README 中的 `pnpm start`，模型按已保存的全局配置或尚未启用时的受支持 Pi 配置解析。
+
+原示例接入的是已确认支持 Thinking 和图片输入的模型，启动器声明 `reasoning: true` 和 `input: ["text", "image"]`，Main 的 low / medium / high 等有效档位可直接选择，Main / Task Chat 可向该模型发送图片。图片继续遵循[使用指南的格式和大小限制](usage.md#chat-输入与参考材料)。能力声明修改后，需正常关闭并重新运行 `pnpm exec tsx scripts/serve-cc.ts` 才会生效，原有会话和附件保留；日常启动按实际选择模型的能力处理，纯文本模型继续拒绝图片。
+
+`serve-cc.ts` 的 `PIDONE_TEST_PROJECT`、`PIDONE_TEST_DATA` 和 `PIDONE_TEST_PORT` 分别选择验证仓库、任务数据目录和端口。`live.ts` 与 `live-logs.ts` 用 `PIDONE_LIVE_URL` 选择已有实例；两者默认地址分别为 4310 和 4320 端口。空项目检查和独立数据目录不能相互替代。
+
+`serve-cc.ts` 沿用正常用户级模型库路径，独立 `PIDONE_TEST_DATA` 不会隔离全局模型设置；已保存的全局默认模型仍优先于其 ccProfile 回退。需要验证全局模型设置时，使用下文自行覆盖模型库位置的专用验收脚本，不把此启动器当作隔离全局设置的方式。
+
+### 首次完整交付
+
+在独立、尚无 Task 的验证实例中运行。默认目录为 `.demo/project` 和 `.pidone/demo`；已有 Task 时选择新的空验证仓库及独立数据目录，不把旧交付当作首次交付重跑。
+
+```sh
+pnpm exec playwright install chromium
+pnpm build
+pnpm demo:prepare
+pnpm exec tsx scripts/serve-cc.ts
+# 另一个终端，确认验证实例仍是空项目后：
+PIDONE_LIVE_URL=http://127.0.0.1:4310 pnpm test:live
+```
+
+`demo:prepare` 创建 `.demo/project` 下的独立 Git/OpenSpec 环境，不生成应用实现。真实 Agent 经正式 UI 确认目标后完成工程工作，测试再从 Main 的交付链接验证应用；报告与截图写入 `.pidone/acceptance/<本次目录>/`。夹具准备中的 Git 提交只属于验证仓库，不会自动提交 PiDone 宿主仓库的资料。
+
+### 模型设置
+
+```sh
+pnpm exec tsx scripts/verify-model-settings.ts
+```
+
+它复用既有 `cc_opdsf` 接入，在独立项目和隔离的全局模型库中，通过正式 UI 测试保存/Test、三角色连接选择、图片、Thinking 和空闲切换；脱敏报告与截图保存在 `.pidone/model-settings-acceptance/`，不改写日常模型库。报告区分实际可用的上游服务与本地 HTTP 协议覆盖。
+
+协议由 Pi Provider/model 定义选择：Anthropic Messages 使用 SDK 的 `thinking` 参数映射，OpenAI Chat Completions 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`；应用复用同一份 Main 思考设置。支持的档位和关闭方式仍以对应模型定义为准。
+
+OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服务要求的会话路由头；不会把凭据或路由设置写入浏览器。
+
+### Harness 协作与恢复
+
+`pnpm exec tsx scripts/verify-harness.ts` 使用现有 ccProfile 接口在独立临时项目执行真实模型协作、目标变更和恢复验收，证据保存在 `.pidone/harness-acceptance/`，结束后关闭该次验收的服务与预览。
+
+对已真实交付、但验收收尾中断的目录，可运行 `pnpm exec tsx scripts/verify-harness.ts <验收目录>` 复核完成通知、完成卡片和恢复后的 Harness。它只接受已完成的原 Task，在临时端口检查同一交付版本，不重跑 Task、不覆盖原交付入口；报告区分临时复核入口并保留上次失败原因。验收中的澄清通过正式回答接口提交，页面标题按 `document.title` 校验。
+
+运行前同样需要可用的 ccProfile、Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
+
+### Main 运行边界
+
+`pnpm exec tsx scripts/verify-main-runtime.ts` 聚焦默认 Main 的运行边界：真实模型接收自然的启动、重启、停止指令，自主选择工具，在隔离既有应用上执行并检查 HTTP/PID，不通过强制工具调用冒充行为验证。它同时检查无额外 Task/目标确认/worktree、正常回复后服务仍运行、旧 Task 与源码不变、重建 Main 后规则仍有效，以及新的代码变更仍等待确认。公开对话、命令归属与 HTTP/PID 证据保存在 `.pidone/main-runtime-acceptance/<本次目录>/evidence.json`，只记录公开且脱敏的信息，验收结束清理该目录所属夹具进程；日常项目和用户级模型库不参与写入。夹具应用和历史任务由验收预先准备，不作为 Agent 自动交付的证据。
+
+### 实时日志
+
+`pnpm test:e2e` 覆盖首页成员自动同步及两种桌面尺寸下的运行中日志、布局和滚动。真实 Agent 日志验收使用新的独立实例，避免影响原来的任务：
+
+```sh
+PIDONE_TEST_PROJECT=.demo/live-logs PIDONE_TEST_DATA=.pidone/live-logs PIDONE_TEST_PORT=4320 pnpm exec tsx scripts/serve-cc.ts
+# 另一个终端；验证实例必须尚未创建 Task：
+PIDONE_LIVE_URL=http://127.0.0.1:4320 pnpm test:live-logs
+```
+
+真实验收从 Web UI 确认目标，先在首页观察 Worker 自动出现，再打开详情确认 SDK 工具仍未结束时已有输出，并保存 `.pidone/log-acceptance/` 中的证据。该检查不使用固定生成模板，也不把受控事件测试当作真实 Agent 证据。
+
+启动器会准备所选空验证项目；在第一个终端运行前同样需要已有 ccProfile、Chromium 和最新前端构建。`.demo/live-logs` 或 `.pidone/live-logs` 已有 Task 时，改用新的独立目录，并让第二个终端的 `PIDONE_LIVE_URL` 与服务端口一致。
+
+## 大日志详情打开基准
+
+`tests/browser/workbench.spec.ts` 中的 `large cached task details` 场景使用受控的 500 条公开事件、约 60 万字符输出和三个执行者，连续五次打开详情，记录每次耗时、当前挂载的日志行数与详情节点数，并以 `large-cached-task-details.json` 附件保存。受控 fixture、同一台机器、同一 Chromium 版本和生产构建是结果可比的前提。
+
+```sh
+pnpm install
+pnpm exec playwright install chromium
+pnpm build   # e2e 服务直接托管 dist/web，改前端后必须重建
+pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task details"
+```
+
+测量边界：1440×1000 视口，分别记录正常 CPU 与 4 倍 CPU 降速的五次样本。起点是浏览器收到卡片激活事件；终点是任务头、可操作的关闭入口和最新日志共同进入视口后的两次 `requestAnimationFrame`。运行前先等待卡片自身的 TaskView 请求完成，因此这是暖缓存指标，不包含尚未取得数据时的网络等待；中位数只用于约定 fixture、机器与 Chromium 版本下的对照，不代表其他环境。
+
+该方法用于相同条件下的对照，原记录结果保留在下方历史区域。
+
+## 历史验收记录
+
+以下为迁移保留的原验收记录，本次文档整理没有重跑这些验收。日期、版本和范围按原记录保留，未注明的字段不作推断。`.pidone/...` 为原机器上未纳入版本控制的本机证据路径，不保证其他检出环境存在，也不作为读者可直接访问的链接。
+
+### 大日志详情性能
+
+原记录未注明执行日期和提交版本，以“变更前 / 变更后”区分两组结果；测试方法与测量边界见 [大日志详情打开基准](#大日志详情打开基准)。
+
+本变更前后的实测（WSL2、Node.js 24、Playwright 1.65.0 的 Chromium、生产构建、同一 fixture）：
+
+| 条件 | 正常 CPU 五次样本 (ms) | 中位数 | 4 倍降速五次样本 (ms) | 中位数 | 首开挂载行 / 详情节点 |
+| --- | --- | --- | --- | --- | --- |
+| 变更前 | 619.9 / 514.1 / 539.1 / 446.6 / 444.3 | 514.1 | 621.3 / 634.9 / 729.9 / 632.8 / 670.1 | 634.9 | 500 / 8,598 |
+| 变更后 | 52.7 / 111.8 / 78.3 / 95.4 / 77.7 | 78.3 | 214.0 / 202.3 / 211.8 / 209.1 / 201.8 | 209.1 | 13 / 281 |
+
+变更后另重复两次运行，正常 CPU 中位数分别为 78.4ms 与 78.0ms，4 倍降速中位数 205.5ms 与 197.3ms；4 倍降速的个别样本会低至 70–90ms，报告采用同次运行的中位数。首开只挂载 13 条日志、281 个详情节点，折叠记录不包含 `.log-full-output` 等完整正文节点；原先对 500 条日志整表执行同步 `scrollHeight` 测高与滚动的路径已移除，因此未再单独录制 profile。`pnpm typecheck`、`pnpm test`、`pnpm build` 与本场景均通过。
+
+### 首页单行日志与详情身份
+
+原记录未单列执行日期和整合版本，以下保留原证据路径中的时间标识与当时的结论：
+
+本次新增首页单行日志与详情身份/折叠验收已通过：Task `T-5c4f846924e3` 的 `Live Card Coder`（`deepseek-v4.1-flash`，采用 `Thinking: off`）真实运行 bash 命令，首页卡片与 TaskDetails 在同一条命令结束前分别显示 `PIDONE_CARD_LOG first` 和 `PIDONE_CARD_LOG second`，卡片与详情中的头像、名称、时间均与真实事件一致；无新输出时保持静止，命令结束后详情展示完整输出。记录与截图位于 `.pidone/card-log-live/acceptance/2026-11-10T04-25-19-630Z/evidence.json`；受控 Playwright 测试仍用于布局与交互边界，不替代本项真实 Agent 证据。
+
+### 首条真实交付
+
+原记录未单列执行日期，以下保留原 Task、整合版本和证据路径：
+
+`build-task-delivery-mvp` 的真实 Agent 验收已通过：从正式 Web UI 确认目标，TaskLead 委派独立 Worker，自动完成代码、测试、OpenSpec 归档、本地整合与成果启动。确认之后未人工代写应用或驱动内部阶段；Playwright 从 Main 的交付链接打开实际应用，完成新增、勾选完成和删除。
+
+- Task：`T-b215c486340d`
+- 整合版本：`fd56aff4b7b796e6f55515a423e24853aa1f1e99`
+- 结果与截图：`.pidone/acceptance/2026-11-09T17-10-20-557Z/evidence.json`
+- 模型：用户提供接口的 `deepseek-v4.1-flash`，通过原生 Pi SDK Session 运行。
+
+Vitest 和工作台 Playwright 另有受控 SDK 边界测试，用于验证路由、暂停、目标更新和交付门槛；这些测试不替代上述真实 Agent 验收。记录保存在本机忽略目录中，重跑真实验收需准备新的空验证实例。
+
+### 模型与统一设置
+
+见 [模型设置验收记录](model-settings-validation.md)，对应 2026-11-11（Asia/Shanghai）的 `add-global-model-settings` 变更与追加验收。该文档中的测试数量、界面方案代号和当时的提醒默认值均属于历史记录；当前操作以 [使用指南](usage.md) 为准。
