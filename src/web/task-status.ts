@@ -14,3 +14,9 @@ export function boardColumn(task: Task): "queued" | "active" | "completed" {
   const started = task.implementationStarted ?? (task.status !== "queued");
   return started ? "active" : "queued";
 }
+
+export function taskCardStatusText(task: Task): string {
+  return task.status === "running" && boardColumn(task) === "queued"
+    ? statusText.queued
+    : statusText[task.status];
+}

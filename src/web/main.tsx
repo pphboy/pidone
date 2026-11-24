@@ -35,7 +35,7 @@ import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
 import { filterTasks } from "./tags";
-import { boardColumn, statusText } from "./task-status";
+import { boardColumn, statusText, taskCardStatusText } from "./task-status";
 import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
@@ -299,7 +299,7 @@ function TaskCard({
       <div className="card-meta">
         <code>{short(task.id)}</code>
         <span className={cn("badge", task.status)}>
-          {task.status === "running" && boardColumn(task) === "queued" ? "待开始" : statusText[task.status]}
+          {taskCardStatusText(task)}
         </span>
         <span className="card-phase" title={task.phase}>{task.phase}</span>
       </div>

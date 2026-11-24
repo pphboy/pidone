@@ -1,9 +1,8 @@
 import type { EvolutionTask, EvolutionUpdate, EvolutionView, Task } from "../shared/contracts";
+import { taskCardStatusText } from "./task-status";
 
-export const evolutionStatus = (task: Task) => ({
-  queued: "待开始", running: "执行中", pausing: "正在暂停", paused: "已暂停", failed: "需处理",
-  completed: task.result ? "已交付" : "已完成",
-})[task.status];
+export const evolutionStatus = (task: Task) =>
+  task.status === "completed" && task.result ? "已交付" : taskCardStatusText(task);
 export const evolutionColor = (task: Task) => ({
   queued: "#8e9cac", running: "#557bc6", pausing: "#557bc6", paused: "#b28236", failed: "#b77979", completed: "#3d927b",
 })[task.status];

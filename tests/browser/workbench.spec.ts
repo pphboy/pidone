@@ -2137,11 +2137,20 @@ test("keeps planning in waiting and moves only on implementation and verified de
   const task = await (await request.post("/__test/plan")).json() as Task;
   const selector = `.task-card[data-task-id="${task.id}"]`;
   const cardIn = (name: string) => page.getByRole("region", {name, exact:true}).locator(selector);
+  const checkStatus = async (column: string, label: string) => {
+    await expect(cardIn(column).locator(".badge")).toHaveText(label);
+    await page.getByRole("button", { name: "任务演进", exact: true }).click();
+    const tree = page.getByRole("dialog", { name: "任务演进", exact: true });
+    await expect(tree.locator(`.tree-task[data-task-id="${task.id}"] .evolution-task-status`)).toHaveText(label);
+    await page.keyboard.press("Escape");
+    await expect(tree).toBeHidden();
+  };
   const stage = async (value: string) => {
     expect((await request.post(`/__test/plan/${task.id}/stage`, {data:{stage:value}})).ok()).toBe(true);
   };
   await page.goto("/");
   await expect(cardIn("待开始")).toContainText("制定计划中");
+  await checkStatus("待开始", "待开始");
   await cardIn("待开始").click();
   await expect(page.getByRole("dialog", {name:"Task 详情"}).getByText("执行日志", {exact:false}).first()).toBeVisible();
   await page.getByRole("button", {name:"与 TaskLead 对话"}).click();
@@ -2153,7 +2162,7 @@ test("keeps planning in waiting and moves only on implementation and verified de
   await expect(cardIn("待开始")).toContainText("需处理");
   await stage("plan");
   await request.post(`/__test/live/${task.id}/members`, {data:{count:1}});
-  await expect(cardIn("进行中")).toBeVisible();
+  await checkStatus("进行中", "执行中");
   await page.reload();
   await expect(cardIn("进行中")).toBeVisible();
   await stage("update");

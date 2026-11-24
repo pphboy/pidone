@@ -27,7 +27,7 @@ export async function evolutionFixture(project: string, store: Store) {
     await git(task.worktree!, "add", filename);
     await git(task.worktree!, "commit", "-m", "technical commit HEAD SHA must not appear in the graph");
     const sha = await git(task.worktree!, "rev-parse", "HEAD");
-    store.patchTask(task.id, { commitSha: sha });
+    store.patchTask(task.id, { commitSha: sha, implementationStarted: true });
     return sha;
   };
   const integrate = async (task: Task, tip: string) => {

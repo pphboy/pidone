@@ -27,7 +27,8 @@ it("orders by ancestry despite reversed times and keeps parallel task cards sepa
     expect(nodes.get("a")!.x).toBe(nodes.get("b")!.x);
     expect(layout.cards[0]!.y + 110).toBeLessThan(layout.cards[1]!.y);
     expect(layout.updates.filter(node => node.id === "start")).toHaveLength(1);
-    expect(evolutionStatus({...a,status:"running",mergeSha:"outcome"})).toBe("执行中");
+    expect(evolutionStatus({ ...a, status: "running", implementationStarted: false })).toBe("待开始");
+    expect(evolutionStatus({ ...a, status: "running", implementationStarted: true, mergeSha: "outcome" })).toBe("执行中");
     expect(layoutEvolution([a,b], {...graph,updates:[]}).unlinked).toHaveLength(2);
     const forked = structuredClone(graph);
     forked.updates.push(
