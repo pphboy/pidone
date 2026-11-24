@@ -681,6 +681,11 @@ app.post("/__test/trash/cleanup", async () => {
   return { removed: true };
 });
 // Test-only event controls. Never registered by the application server.
+app.get<{ Params: { id: string } }>("/__test/chat/:id/inputs", (request) =>
+  fixture.runs.filter((run) => run.input.sessionId === request.params.id).map((run) => ({
+    sessionId: run.input.sessionId, taskId: run.input.taskId, role: run.input.role, cwd: run.input.cwd, text: run.text,
+  })),
+);
 app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {
   const task = store.insertTask(taskFixture(store, {
     title: `后续对话 ${request.body.status}`, status: request.body.status, worktree: root,

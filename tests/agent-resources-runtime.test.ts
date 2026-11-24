@@ -37,6 +37,10 @@ it("rebuilds a Main actor only at an idle call boundary when resources change", 
     const main = () => f.controlled.inputs.filter((input) => input.role === "main");
     await f.runtime.send(session.id, "slow one");
     await waitFor(() => main().length === 1);
+    expect(await f.runtime.chatCandidates(session.id, "skill", "main")).toMatchObject([{ id: skill.id }]);
+    const skillVersion = (await f.runtime.factory.resources.list()).skills.find((item) => item.id === skill.id)!.selectionVersion;
+    await f.runtime.factory.resources.setRoleSkill("main", skill.id, false, skillVersion);
+    expect(await f.runtime.chatCandidates(session.id, "skill", "main")).toMatchObject([{ id: skill.id }]);
     const first = main()[0]!;
     expect(first.resources?.instruction).toBe("");
 
@@ -51,6 +55,8 @@ it("rebuilds a Main actor only at an idle call boundary when resources change", 
     expect(main()).toHaveLength(1);
     release();
     await waitFor(() => f.store.messages(session.id).filter((message) => message.role === "assistant").length === 2);
+    await waitFor(() => f.store.executions().every((execution) => execution.status !== "running"));
+    expect(await f.runtime.chatCandidates(session.id, "skill", "main")).toEqual([]);
     expect(main()).toHaveLength(1);
     expect(main()[0]!.resources?.instruction).toBe("");
 

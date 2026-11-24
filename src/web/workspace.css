@@ -112,7 +112,7 @@
 .docked-chat .message-by { font-size: 10px; margin-bottom: 5px; }
 .docked-chat .message .markdown { font-size: 14px; }
 .docked-chat .composer { margin: 0 11px 12px; padding: 8px; border: 1px solid #dfe4e9; border-radius: 11px; box-shadow: none; max-height: min(330px, calc(100dvh - 190px)); }
-.docked-chat .composer:has(textarea:focus) { border-color: #366b89; }
+.docked-chat .composer:has(.chat-editor:focus) { border-color: #366b89; }
 .docked-chat .composer-tools, .docked-chat .composer-actions { gap: 1px; }
 .docked-chat .composer-toolbar { gap: 4px; }
 .docked-chat .composer .btn-icon { width: 27px; height: 27px; }

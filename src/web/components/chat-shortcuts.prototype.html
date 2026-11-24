@@ -1,0 +1,679 @@
+<!doctype html>
+<!-- Disposable PiDone Chat study. Compare editable text (?variant=A) with inline tokens (?variant=B). -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<title>PiDone · Chat 输入交互原型</title>
+<style>
+:root {
+  color-scheme: light;
+  --canvas: #f3f6f8; --paper: #fff; --ink: #202f3b; --muted: #576b79;
+  --line: #dce5ea; --accent: #1a5a70; --selected: #e7f2f6;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", "Noto Sans CJK SC", monospace;
+  font: 14px Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+* { box-sizing: border-box; }
+body,h1,h2,h3,p { margin: 0; }
+h1,h2 { font-size: 15px; font-weight: 650; }
+h3 { font-size: 13px; font-weight: 650; }
+button,select { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:disabled { opacity: .42; cursor: default; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+code,kbd { font-family: var(--mono); }
+small { font-size: 11px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.project-bar { height: 51px; padding: 0 23px; display: flex; justify-content: space-between; align-items: center; gap: 9px; border-bottom: 1px solid var(--line); background: var(--paper); }
+.project { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.logo { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 7px; background: var(--ink); color: white; font: 20px Georgia,serif; }
+.project-name { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.project-name::before { content: "/"; margin-right: 10px; color: #8295a2; }
+.prototype { font: 10px var(--mono); color: var(--muted); white-space: nowrap; }
+.workspace { display: grid; grid-template-columns: minmax(420px, 40%) minmax(0, 1fr); height: calc(100dvh - 51px); }
+.chat { display: grid; grid-template-rows: 60px minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--paper); border-right: 1px solid var(--line); }
+.chat-header { display: flex; align-items: center; gap: 11px; padding: 0 20px; border-bottom: 1px solid #e8eef1; }
+.avatar { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 9px; background: #dcefed; color: #255a5b; font: 700 12px var(--mono); }
+.avatar.task { background: #e5edf6; color: #37587a; }
+.chat-heading { flex: 1; min-width: 0; }
+.chat-heading p { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.quiet { padding: 7px 9px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+.quiet:hover { background: var(--canvas); color: var(--ink); }
+.conversation { overflow-y: auto; padding: 24px 20px; display: flex; flex-direction: column; gap: 15px; }
+.bubble { align-self: flex-start; padding: 10px 12px; max-width: 90%; border-radius: 3px 11px 11px 11px; background: var(--canvas); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bubble.user { align-self: flex-end; border-radius: 11px 3px 11px 11px; background: #e9f3f6; }
+.bubble strong { display: block; margin-bottom: 3px; font-size: 11px; color: var(--accent); }
+
+.composer-area { position: relative; padding: 0 14px 16px; }
+.composer { border: 1px solid #bccdd7; border-radius: 12px; padding: 8px 10px 7px; background: var(--paper); }
+.composer:focus-within { border-color: #5793a7; box-shadow: 0 0 0 1px #5793a729; }
+.draft { min-height: 38px; max-height: 132px; overflow-y: auto; padding: 4px 4px 7px; font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
+.draft[data-empty=true]::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+.token { display: inline-flex; vertical-align: baseline; max-width: 100%; padding: 1px 6px; border-radius: 5px; background: var(--selected); color: #195266; font: 12px/1.45 var(--mono); white-space: nowrap; user-select: all; }
+.token.skill { background: #eeeaf7; color: #594777; }
+.token span { overflow: hidden; text-overflow: ellipsis; }
+.controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.triggers { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; }
+.trigger { display: inline-flex; align-items: center; gap: 5px; padding: 5px 6px; min-height: 29px; border-radius: 6px; color: var(--muted); font-size: 11px; }
+.trigger:hover { background: var(--canvas); color: var(--accent); }
+.trigger kbd { color: var(--accent); font-size: 13px; }
+.send { width: 31px; height: 31px; flex: 0 0 auto; border-radius: 8px; color: white; background: var(--accent); font-size: 19px; }
+.send:not(:disabled):hover { background: #12465a; }
+.note { margin: 8px 2px 0; min-height: 15px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.note.error { color: #a33342; }
+
+.popup { position: absolute; z-index: 20; bottom: calc(100% + 7px); left: 14px; right: 14px; border: 1px solid #b9ccd7; border-radius: 11px; background: var(--paper); overflow: hidden; box-shadow: 0 15px 36px #1d3d5026, 0 2px 6px #1d3d500d; }
+.popup-heading { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 9px 11px; border-bottom: 1px solid #e7eef2; }
+.popup-heading code { color: var(--accent); }
+.popup-heading strong { font-size: 12px; white-space: nowrap; }
+.popup-heading span { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
+.options { display: grid; gap: 2px; padding: 5px; max-height: min(210px, 37dvh, max(55px, calc(100dvh - 260px))); overflow: auto; }
+.option { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 43px; padding: 4px 7px; border-radius: 6px; cursor: pointer; }
+.option[aria-selected=true] { background: var(--selected); }
+.option-icon { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 5px; color: var(--accent); background: #f2f7f9; font: 12px var(--mono); }
+.option[aria-selected=true] .option-icon { background: #d8e9f0; }
+.option strong,.option small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option strong { font: 600 12px/1.5 var(--mono); }
+.option small { color: var(--muted); line-height: 1.5; }
+.option-enter { visibility: hidden; color: var(--accent); font-size: 12px; }
+.option[aria-selected=true] .option-enter { visibility: visible; }
+.popup-footer { display: flex; flex-wrap: wrap; gap: 5px 13px; padding: 7px 11px; border-top: 1px solid #e7eef2; color: var(--muted); font-size: 10px; }
+.popup-footer kbd { margin-right: 3px; color: var(--ink); }
+.empty-result { padding: 10px 8px; color: var(--muted); font-size: 12px; }
+
+.board { min-width: 0; overflow: auto; padding: 21px 22px 70px; }
+.board-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.board-heading small { color: var(--muted); }
+.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.column { min-width: 0; min-height: 151px; padding: 8px; border: 1px solid #e1e8ed; border-radius: 8px; background: #edf2f5; }
+.column-heading { display: flex; justify-content: space-between; gap: 5px; align-items: center; padding: 3px 2px 9px; color: var(--muted); font-size: 11px; }
+.column-heading span:last-child { font-family: var(--mono); }
+.task-card { display: block; width: 100%; min-height: 76px; padding: 9px; border: 1px solid #dbe5eb; border-radius: 6px; background: white; text-align: left; overflow-wrap: anywhere; }
+button.task-card:hover,button.task-card[aria-pressed=true] { border-color: #6ea0b3; }
+.task-card small { display: block; margin-top: 5px; color: var(--muted); line-height: 1.4; }
+.task-card .task-link { margin-top: 9px; color: var(--accent); }
+
+.switcher { position: fixed; z-index: 25; bottom: 14px; left: max(50%, 535px); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 9px; background: var(--ink); color: white; box-shadow: 0 3px 12px #162e402e; }
+.switcher button { width: 31px; height: 32px; border-radius: 6px; color: white; font-size: 19px; }
+.switcher button:hover { background: #ffffff25; }
+.switcher button:focus-visible { outline-color: white; outline-offset: -2px; }
+.switcher output { min-width: 94px; text-align: center; font-size: 12px; }
+dialog { width: min(400px, calc(100% - 30px)); padding: 17px; border: 1px solid var(--line); border-radius: 11px; color: var(--ink); box-shadow: 0 20px 60px #14283730; }
+dialog::backdrop { background: #2338464a; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.dialog-body,.dialog-body label { display: grid; gap: 7px; }
+.dialog-choice { padding: 9px; border-radius: 6px; background: var(--canvas); text-align: left; }
+.dialog-choice:hover { background: var(--selected); }
+.dialog-body select { padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: white; }
+@media (max-width: 769px) {
+  .project-bar { padding: 0 12px; }
+  .prototype { font-size: 8px; }
+  .workspace { grid-template-columns: minmax(0,1fr); height: calc(100dvh - 101px); }
+  .board { display: none; }
+  .chat { border-right: 0; }
+  .chat-header { padding: 0 13px; }
+  .conversation { padding: 17px 13px; }
+  .composer-area { padding: 0 9px 9px; }
+  .draft { max-height: min(132px, max(42px, calc(100dvh - 275px))); }
+  .popup { left: 9px; right: 9px; }
+  .switcher { left: 50%; bottom: 6px; }
+}
+</style>
+</head>
+<body>
+<header class="project-bar">
+  <div class="project"><span class="logo" aria-hidden="true">π</span><strong>PiDone</strong><span class="project-name">pi-done</span></div>
+  <small class="prototype">PROTOTYPE — NOT PRODUCTION</small>
+</header>
+<main class="workspace">
+  <section class="chat" aria-label="Chat">
+    <header class="chat-header">
+      <span id="avatar" class="avatar" aria-hidden="true">M</span>
+      <div class="chat-heading"><h1 id="session-name">Main</h1><p id="session-scope">项目会话</p></div>
+      <button id="sessions-button" class="quiet" type="button">切换会话 ⌄</button>
+    </header>
+    <div id="conversation" class="conversation" aria-label="会话记录" role="log"></div>
+    <div class="composer-area">
+      <div id="popup" class="popup" hidden>
+        <div class="popup-heading"><code id="popup-sigil" aria-hidden="true"></code><strong id="popup-title"></strong><span id="popup-scope"></span></div>
+        <div id="options" class="options" role="listbox" aria-labelledby="popup-title"></div>
+        <div id="popup-footer" class="popup-footer" aria-hidden="true"></div>
+      </div>
+      <div class="composer">
+        <div id="draft" class="draft" contenteditable="plaintext-only" role="textbox" aria-label="输入消息" aria-multiline="true" aria-autocomplete="list" aria-haspopup="listbox" aria-describedby="composer-note" data-placeholder="输入消息，或键入 /、@、$" spellcheck="false"></div>
+        <div class="controls">
+          <div class="triggers" aria-label="输入快捷入口">
+            <button class="trigger" type="button" data-trigger="/"><kbd>/</kbd> 命令</button>
+            <button class="trigger" type="button" data-trigger="@"><kbd>@</kbd> 文件</button>
+            <button class="trigger" type="button" data-trigger="$"><kbd>$</kbd> Skill</button>
+          </div>
+          <button id="send" class="send" type="button" aria-label="发送消息" title="Enter 发送">↑</button>
+        </div>
+      </div>
+      <p id="composer-note" class="note" role="status">Enter 发送，Shift + Enter 换行</p>
+      <span id="suggestion-count" class="sr-only" role="status"></span>
+    </div>
+  </section>
+  <section class="board" aria-label="示例任务看板">
+    <div class="board-heading"><h2>任务</h2><small>3 项</small></div>
+    <div class="columns">
+      <section class="column">
+        <h3 class="column-heading"><span>待开始</span><span>1</span></h3>
+        <article class="task-card"><h3>完善输入框键盘交互</h3><small>补全、发送与输入法</small></article>
+      </section>
+      <section class="column">
+        <h3 class="column-heading"><span>进行中</span><span>1</span></h3>
+        <button id="open-task" class="task-card" type="button" aria-pressed="false"><strong>整理 Chat 交互</strong><small>TaskLead · 2 项待检查</small><small class="task-link">打开 Task 会话</small></button>
+      </section>
+      <section class="column">
+        <h3 class="column-heading"><span>已完成</span><span>1</span></h3>
+        <article class="task-card"><h3>配置项目 Skills</h3><small>角色清单已保存</small></article>
+      </section>
+    </div>
+  </section>
+</main>
+<nav class="switcher" aria-label="切换原型方案">
+  <button id="previous" type="button" aria-label="上一个方案" title="上一个方案">‹</button>
+  <output id="variant"></output>
+  <button id="next" type="button" aria-label="下一个方案" title="下一个方案">›</button>
+</nav>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title"></h2><form method="dialog"><button class="quiet">关闭</button></form></div>
+  <div id="dialog-body" class="dialog-body"></div>
+</dialog>
+<script>
+const get = id => document.getElementById(id);
+const editor = get("draft");
+const dialog = get("dialog");
+const commands = [
+  { value: "/new", detail: "新建 Main 会话", mainOnly: true },
+  { value: "/resume", detail: "打开会话列表" },
+  { value: "/model", detail: "打开当前角色的模型设置" },
+  { value: "/thinking", detail: "调整 Main 的思考强度", mainOnly: true },
+];
+const projectFiles = [
+  "src/web/components/chat.tsx", "src/shared/chat.ts", "tests/chat.test.ts",
+  "tests/browser/z-chat.spec.ts", "src/server/agents.ts", "src/server/runtime.ts",
+  "README.md", "openspec/specs/task-workbench/spec.md",
+];
+const taskFiles = [
+  "src/web/components/chat.tsx", "src/web/workspace.css", "tests/browser/z-chat.spec.ts",
+  "openspec/changes/support-chat-shortcuts/design.md",
+];
+const commonSkill = { value: "$code-review", detail: "审查代码改动，列出风险与回归点" };
+const mainSkills = [
+  commonSkill,
+  { value: "$product-design", detail: "梳理功能入口和用户流程" },
+  { value: "$openspec-explore", detail: "探索需求和现有规格" },
+];
+const taskSkills = [
+  commonSkill,
+  { value: "$browser-check", detail: "走查浏览器交互和键盘操作" },
+];
+const sessions = [
+  {
+    name: "Main", role: "main", draft: "/", refs: [], exchanges: [],
+    text: "帮我看看 Chat 输入框的键盘交互。",
+    reply: "可以选一个文件缩小检查范围，也可以指定这次使用的 Skill。",
+  },
+  {
+    name: "整理 Chat 交互", role: "task", draft: "", refs: [], exchanges: [],
+    text: "需要检查 Task Chat 的文件引用。",
+    reply: "可以用 @ 搜当前任务工作区的文件。",
+  },
+];
+let variant = new URL(location.href).searchParams.get("variant") === "B" ? "B" : "A";
+let current = sessions[0];
+let active = null;
+let results = [];
+let selected = 0;
+let caret = current.draft.length;
+let dismissed = "";
+let composing = false;
+let previewing = true;
+let thinking = "中";
+const modelByRole = { main: "项目默认模型", task: "项目默认模型" };
+
+function element(tag, className, value) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (value != null) node.textContent = value;
+  return node;
+}
+
+function rawText(node) {
+  if (node.nodeType === Node.TEXT_NODE) return node.data.replaceAll("\u00a0", " ");
+  if (node.dataset?.value) return node.dataset.value;
+  if (node.nodeName === "BR") return "\n";
+  return Array.from(node.childNodes, rawText).join("");
+}
+
+function selectionOffsets() {
+  const selection = getSelection();
+  if (!selection.rangeCount || !editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return [caret, caret];
+  const range = selection.getRangeAt(0);
+  const before = document.createRange();
+  before.selectNodeContents(editor);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = rawText(before.cloneContents()).length;
+  before.setEnd(range.endContainer, range.endOffset);
+  return [start, rawText(before.cloneContents()).length];
+}
+
+function setCaret(position, focus = true) {
+  caret = position;
+  if (!focus) return;
+  editor.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  range.collapse(false);
+  let offset = 0;
+  for (const child of editor.childNodes) {
+    const end = offset + rawText(child).length;
+    if (position <= end) {
+      if (child.nodeType === Node.TEXT_NODE) range.setStart(child, Math.max(0, position - offset));
+      else if (position <= offset) range.setStartBefore(child);
+      else range.setStartAfter(child);
+      break;
+    }
+    offset = end;
+  }
+  range.collapse(true);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function updateDraftControls() {
+  editor.dataset.empty = current.draft.length === 0;
+  get("send").disabled = !current.draft.trim();
+}
+
+function renderDraft(focus = true) {
+  editor.contentEditable = variant === "A" ? "plaintext-only" : "true";
+  editor.replaceChildren();
+  let index = 0;
+  for (const ref of variant === "B" ? current.refs : []) {
+    editor.append(document.createTextNode(current.draft.slice(index, ref.start)));
+    const chip = element("span", ref.value.startsWith("$") ? "token skill" : "token");
+    chip.contentEditable = "false";
+    chip.dataset.value = ref.value;
+    chip.title = ref.value;
+    const label = ref.value.startsWith("@") ? "@" + ref.value.slice(1).split("/").at(-1) : ref.value;
+    chip.append(element("span", "", label));
+    editor.append(chip);
+    index = ref.end;
+  }
+  editor.append(document.createTextNode(current.draft.slice(index)));
+  setCaret(Math.min(caret, current.draft.length), focus);
+  updateDraftControls();
+}
+
+function edit(start, end, text, reference) {
+  const shift = text.length - (end - start);
+  current.refs = current.refs.flatMap(ref => {
+    if (ref.end <= start) return [ref];
+    if (ref.start >= end) return [{ ...ref, start: ref.start + shift, end: ref.end + shift }];
+    return [];
+  });
+  if (reference) {
+    current.refs.push({ value: reference, start, end: start + reference.length });
+    current.refs.sort((left, right) => left.start - right.start);
+  }
+  current.draft = current.draft.slice(0, start) + text + current.draft.slice(end);
+}
+
+function insert(start, end, text, reference) {
+  edit(start, end, text, reference);
+  caret = start + text.length;
+  dismissed = "";
+  renderDraft();
+  sync();
+}
+
+function syncNativeInput() {
+  const next = rawText(editor);
+  const old = current.draft;
+  if (old !== next) {
+    let start = 0, oldEnd = old.length, newEnd = next.length;
+    while (start < oldEnd && start < newEnd && old[start] === next[start]) start++;
+    while (start < oldEnd && start < newEnd && old[oldEnd - 1] === next[newEnd - 1]) {
+      oldEnd--;
+      newEnd--;
+    }
+    edit(start, oldEnd, next.slice(start, newEnd));
+    dismissed = "";
+    showNote();
+  }
+  updateDraftControls();
+  sync();
+}
+
+function findTarget() {
+  const [start, end] = selectionOffsets();
+  caret = start;
+  if (start !== end) return null;
+  const head = current.draft.slice(0, caret);
+  const tail = current.draft.slice(caret);
+  const slash = head.match(/^\/([\w-]*)$/);
+  if (slash) return { type: "/", query: slash[1], start: 0, end: caret + (tail.match(/^[\w-]*/)?.[0].length ?? 0) };
+  const mention = head.match(/(?:^|\s)([@$])([^\s@$，。；！？、]*)$/);
+  if (!mention) return null;
+  const startAt = caret - mention[1].length - mention[2].length;
+  const endAt = caret + (tail.match(/^[^\s@$，。；！？、]*/)?.[0].length ?? 0);
+  if (current.refs.some(ref => ref.start === startAt && ref.end <= endAt)) return null;
+  return { type: mention[1], query: mention[2], start: startAt, end: endAt };
+}
+
+function sync() {
+  const target = composing ? null : findTarget();
+  const key = target ? [target.type, target.start, target.end, target.query].join(":") : "";
+  if (!target || key === dismissed || (document.activeElement !== editor && !previewing)) {
+    closePopup();
+    return;
+  }
+  if (key === active?.key) return;
+  active = { ...target, key };
+  const isMain = current.role === "main";
+  const paths = isMain ? projectFiles : taskFiles;
+  const files = paths.map(path => ({ value: "@" + path, name: path.split("/").at(-1), detail: path }));
+  const pool = target.type === "/" ? commands.filter(item => isMain || !item.mainOnly)
+    : target.type === "@" ? files : isMain ? mainSkills : taskSkills;
+  const query = target.query.toLowerCase();
+  results = pool.filter(item => item.value.toLowerCase().includes(query) || item.detail.toLowerCase().includes(query));
+  if (target.type === "@" && query) {
+    results.sort((left, right) => Number(right.name.toLowerCase().startsWith(query)) - Number(left.name.toLowerCase().startsWith(query)));
+  }
+  renderPopup();
+}
+
+function closePopup() {
+  active = null;
+  get("popup").hidden = true;
+  editor.removeAttribute("aria-activedescendant");
+  editor.removeAttribute("aria-controls");
+}
+
+function renderPopup() {
+  const { type } = active;
+  const isMain = current.role === "main";
+  get("popup").hidden = false;
+  get("popup-sigil").textContent = type;
+  get("popup-title").textContent = { "/": "命令", "@": "工作区文件", "$": "可用 Skills" }[type];
+  get("popup-scope").textContent = type === "@" ? isMain ? "项目目录" : "Task 工作区" : isMain ? "Main" : "TaskLead";
+  get("popup-footer").innerHTML = '<span><kbd>↑ ↓</kbd> 选择</span>' +
+    (type === "/" ? '<span><kbd>Tab</kbd> 补全</span><span><kbd>Enter</kbd> 执行</span>' : '<span><kbd>Enter / Tab</kbd> 插入</span>') +
+    '<span><kbd>Esc</kbd> 关闭</span>';
+  const list = get("options");
+  list.replaceChildren();
+  if (!results.length) {
+    list.append(element("div", "empty-result", { "/": "没有匹配的命令。", "@": "没有匹配的文件。", "$": "当前角色没有匹配的 Skill。" }[type]));
+  }
+  for (const [index, item] of results.entries()) {
+    const row = element("div", "option");
+    row.id = "option-" + index;
+    row.setAttribute("role", "option");
+    const copy = element("div");
+    copy.append(element("strong", "", item.name ?? item.value), element("small", "", item.detail));
+    const arrow = element("span", "option-enter", "↵");
+    arrow.setAttribute("aria-hidden", "true");
+    const glyph = type === "@" ? item.name.split(".").at(-1).slice(0, 3) : type;
+    row.append(element("span", "option-icon", glyph), copy, arrow);
+    row.addEventListener("pointerdown", event => event.preventDefault());
+    row.addEventListener("pointermove", () => highlight(index, false));
+    row.addEventListener("click", () => choose(index, type === "/" ? "execute" : "insert"));
+    list.append(row);
+  }
+  editor.setAttribute("aria-controls", list.id);
+  get("suggestion-count").textContent = results.length ? results.length + " 项候选" : "没有结果";
+  highlight(0);
+}
+
+function highlight(index, scroll = true) {
+  selected = index;
+  const option = get("option-" + index);
+  for (const row of get("options").querySelectorAll("[role=option]")) row.setAttribute("aria-selected", row === option);
+  if (option) {
+    editor.setAttribute("aria-activedescendant", option.id);
+    if (scroll) option.scrollIntoView({ block: "nearest" });
+  } else editor.removeAttribute("aria-activedescendant");
+}
+
+function choose(index, action) {
+  const item = results[index];
+  if (!active || !item) return;
+  const { type, start, end } = active;
+  if (type === "/" && action === "execute") {
+    if (current.draft.slice(end).trim()) {
+      showNote("该命令无需参数。草稿已保留。", true);
+      return;
+    }
+    executeCommand(item.value);
+  } else {
+    const tail = current.draft.slice(end);
+    const separator = /^[\s，。；！？、》）]/.test(tail) ? "" : " ";
+    insert(start, end, item.value + separator, type === "/" ? undefined : item.value);
+    if (type === "/") closePopup();
+  }
+}
+
+function showNote(text = "Enter 发送，Shift + Enter 换行", error = false) {
+  const note = get("composer-note");
+  note.textContent = text;
+  note.classList.toggle("error", error);
+}
+
+function appendBubble(container, role, value, label) {
+  const bubble = element("div", "bubble" + (role === "user" ? " user" : ""));
+  if (label) bubble.append(element("strong", "", label));
+  bubble.append(document.createTextNode(value));
+  container.append(bubble);
+}
+
+function renderConversation() {
+  const task = current.role === "task";
+  get("session-name").textContent = current.name;
+  get("session-scope").textContent = task ? "TaskLead · 任务工作区" : "项目会话";
+  get("avatar").textContent = task ? "T" : "M";
+  get("avatar").classList.toggle("task", task);
+  get("open-task").setAttribute("aria-pressed", task);
+  const messages = get("conversation");
+  messages.replaceChildren();
+  if (current.text) appendBubble(messages, "user", current.text);
+  if (current.reply) appendBubble(messages, "agent", current.reply, task ? "TaskLead" : "Main");
+  for (const exchange of current.exchanges) {
+    appendBubble(messages, "user", exchange.text);
+    appendBubble(messages, "agent", exchange.receipt, "原型回显");
+  }
+  messages.scrollTop = messages.scrollHeight;
+}
+
+function clearDraft() {
+  current.draft = "";
+  current.refs = [];
+  caret = 0;
+  dismissed = "";
+  closePopup();
+}
+
+function switchSession(session) {
+  current = session;
+  caret = current.draft.length;
+  dismissed = "";
+  closePopup();
+  renderConversation();
+  renderDraft();
+  showNote();
+  sync();
+}
+
+function openDialog(title) {
+  closePopup();
+  get("dialog-title").textContent = title;
+  const body = get("dialog-body");
+  body.replaceChildren();
+  dialog.showModal();
+  return body;
+}
+
+function openSessions() {
+  const body = openDialog("选择会话");
+  for (const session of sessions) {
+    const button = element("button", "dialog-choice", session.name + (session === current ? "（当前）" : ""));
+    button.type = "button";
+    button.onclick = () => { dialog.close(); switchSession(session); };
+    body.append(button);
+  }
+}
+
+function executeCommand(value) {
+  clearDraft();
+  renderDraft();
+  if (value === "/new") {
+    const next = { name: "Main · 新会话 " + (sessions.length - 1), role: "main", draft: "", refs: [], exchanges: [] };
+    sessions.push(next);
+    switchSession(next);
+    showNote("已新建示例 Main 会话。");
+    return;
+  }
+  if (value === "/resume") { openSessions(); return; }
+  const isModel = value === "/model";
+  const title = isModel ? "模型设置" : "思考强度";
+  const body = openDialog(title);
+  const role = current.role;
+  const label = element("label", "", isModel ? (role === "main" ? "Main" : "TaskLead") + " 的模型（示例）" : "Main 的思考强度（示例）");
+  const control = element("select");
+  for (const choice of isModel ? ["项目默认模型", "示例模型"] : ["低", "中", "高"]) control.append(new Option(choice, choice));
+  control.value = isModel ? modelByRole[role] : thinking;
+  control.onchange = () => {
+    if (isModel) modelByRole[role] = control.value;
+    else thinking = control.value;
+    dialog.close();
+    showNote("已更新示例" + title + "。");
+  };
+  label.append(control);
+  body.append(label);
+  control.focus();
+}
+
+function send() {
+  const content = current.draft.trim();
+  if (!content) return;
+  const slash = current.draft.match(/^\/([\w-]+)(?=\s|$)/);
+  if (slash) {
+    const command = commands.find(item => item.value === slash[0] && (current.role === "main" || !item.mainOnly));
+    if (!command || current.draft.slice(slash[0].length).trim()) {
+      showNote(command ? "该命令无需参数。草稿已保留。" : "当前会话没有该命令。可在开头加空格，按正文发送。", true);
+    } else executeCommand(command.value);
+    return;
+  }
+  if (content === "/" && current.draft.startsWith("/")) {
+    showNote("请先选择一条命令。", true);
+    return;
+  }
+  const files = current.refs.filter(ref => ref.value.startsWith("@")).map(ref => ref.value.slice(1));
+  const skills = current.refs.filter(ref => ref.value.startsWith("$")).map(ref => ref.value);
+  const receipt = ["已模拟发送一条消息。"];
+  if (files.length) receipt.push("文件  " + files.join("、"));
+  if (skills.length) receipt.push("Skill  " + skills.join("、"));
+  current.exchanges.push({ text: content, receipt: receipt.join("\n") });
+  clearDraft();
+  renderDraft();
+  renderConversation();
+  showNote();
+}
+
+function renderVariant() {
+  get("variant").textContent = variant === "A" ? "A  可编辑文本" : "B  行内标签";
+}
+
+function toggleVariant() {
+  const [start] = selectionOffsets();
+  variant = variant === "A" ? "B" : "A";
+  const url = new URL(location.href);
+  url.searchParams.set("variant", variant);
+  history.replaceState(null, "", url);
+  caret = start;
+  renderVariant();
+  renderDraft();
+  sync();
+}
+
+editor.addEventListener("keydown", event => {
+  if (composing || event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape" && active) {
+    event.preventDefault(); dismissed = active.key; closePopup(); return;
+  }
+  if (event.key === "Enter" && event.shiftKey) {
+    event.preventDefault(); insert(...selectionOffsets(), "\n"); return;
+  }
+  if (active && results.length && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      highlight((selected + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
+      return;
+    }
+    if (event.key === "Tab" || event.key === "Enter") {
+      event.preventDefault();
+      choose(selected, event.key === "Enter" && active.type === "/" ? "execute" : "insert");
+      return;
+    }
+  }
+  if (event.key === "Enter" && !event.altKey) { event.preventDefault(); send(); }
+  if (variant === "B" && (event.key === "Backspace" || event.key === "Delete")) {
+    const [start, end] = selectionOffsets();
+    if (start !== end) return;
+    const ref = current.refs.find(item => event.key === "Backspace" ? item.end === start : item.start === start);
+    if (ref) { event.preventDefault(); insert(ref.start, ref.end, ""); }
+  }
+});
+editor.addEventListener("input", () => { if (!composing) syncNativeInput(); });
+editor.addEventListener("compositionstart", () => { composing = true; closePopup(); });
+editor.addEventListener("compositionend", () => { composing = false; syncNativeInput(); });
+editor.addEventListener("focus", () => queueMicrotask(sync));
+editor.addEventListener("blur", () => { previewing = false; closePopup(); });
+editor.addEventListener("paste", event => {
+  event.preventDefault();
+  insert(...selectionOffsets(), event.clipboardData.getData("text/plain").replaceAll("\r\n", "\n"));
+});
+document.addEventListener("selectionchange", () => { if (document.activeElement === editor && !composing) sync(); });
+document.addEventListener("keydown", event => {
+  if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || dialog.open ||
+      event.target.closest("input,textarea,select,[contenteditable]")) return;
+  event.preventDefault();
+  toggleVariant();
+});
+for (const button of document.querySelectorAll("[data-trigger]")) {
+  button.addEventListener("pointerdown", event => { if (document.activeElement === editor) event.preventDefault(); });
+  button.addEventListener("click", () => {
+    const type = button.dataset.trigger;
+    const prevTarget = findTarget();
+    if (type === "/") {
+      if (current.draft.trim() && !/^\/[\w-]*\s*$/.test(current.draft)) {
+        editor.focus();
+        showNote("命令从空草稿的开头输入。当前草稿已保留。", true);
+      } else insert(0, current.draft.length, "/");
+    } else if (prevTarget) insert(prevTarget.start, prevTarget.end, type);
+    else {
+      const [start, end] = selectionOffsets();
+      const prefix = start > 0 && !/\s/.test(current.draft[start - 1]) ? " " : "";
+      insert(start, end, prefix + type);
+    }
+  });
+}
+get("send").onclick = send;
+get("sessions-button").onclick = openSessions;
+get("open-task").onclick = () => switchSession(sessions[1]);
+get("previous").onclick = toggleVariant;
+get("next").onclick = toggleVariant;
+renderVariant();
+renderConversation();
+renderDraft(matchMedia("(min-width: 770px) and (pointer: fine)").matches);
+sync();
+</script>
+</body>
+</html>

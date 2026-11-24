@@ -373,6 +373,11 @@ export interface TextDelta {
   actorId: string;
   text: string;
 }
+export const chatReferenceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("file"), start: z.number().int().nonnegative(), end: z.number().int().positive(), path: z.string().min(1).max(4096), workspace: z.string().min(1).max(4096) }),
+  z.object({ kind: z.literal("skill"), start: z.number().int().nonnegative(), end: z.number().int().positive(), id: z.string().regex(/^S-[a-z0-9]+$/), name: z.string().min(1).max(64) }),
+]);
+export type ChatReference = z.infer<typeof chatReferenceSchema>;
 export const messageInput = z
   .object({
     content: z.string().trim().max(50_000).default(""),
@@ -380,6 +385,7 @@ export const messageInput = z
       .array(attachmentInputSchema)
       .max(attachmentLimits.count, "每条消息最多添加 5 个附件")
       .default([]),
+    references: z.array(chatReferenceSchema).max(100).default([]),
   })
   .refine(
     (value) => value.content.length > 0 || value.attachments.length > 0,

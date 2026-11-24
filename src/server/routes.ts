@@ -80,13 +80,17 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/sessions/:id/messages", async (request) =>
     store.messages(idParams.parse(request.params).id),
   );
+  app.get("/api/sessions/:id/candidates", async (request) => {
+    const { kind, q } = z.object({ kind: z.enum(["file", "skill"]), q: z.string().max(500).default("") }).strict().parse(request.query);
+    return runtime.chatCandidates(idParams.parse(request.params).id, kind, q);
+  });
   app.post(
     "/api/sessions/:id/messages",
     { bodyLimit: attachmentLimits.requestBytes },
     async (request, reply) => {
       const { id } = idParams.parse(request.params),
-        { content, attachments } = messageInput.parse(request.body);
-      const result = await runtime.send(id, content, attachments);
+        { content, attachments, references } = messageInput.parse(request.body);
+      const result = await runtime.send(id, content, attachments, references);
       return reply.code(202).send({ accepted: true, ...result });
     },
   );

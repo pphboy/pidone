@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { writeFile } from "node:fs/promises";
+import { writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
@@ -7,7 +7,7 @@ import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { loadSettings } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
 import { controlledFactory } from "./fakes.js";
-import { tempDir, testConfig } from "./helpers.js";
+import { exec, taskFixture, tempDir, testConfig } from "./helpers.js";
 import type { AgentResourcesView, ProjectSkillDetail, SkillFileView } from "../src/shared/agent-resources.js";
 
 async function fixture() {
@@ -35,6 +35,37 @@ async function fixture() {
   return { config, store, runtime, app, call };
 }
 const b64 = (value: string | Buffer) => Buffer.from(value).toString("base64");
+
+it("searches files in each session workspace and excludes ignored and escaping files", async () => {
+  const { config, store, runtime, app, call } = await fixture();
+  try {
+    const taskRoot = await tempDir();
+    for (const root of [config.project, taskRoot]) {
+      await exec("git", ["init", root]);
+      await writeFile(join(root, "common.txt"), root);
+      await writeFile(join(root, ".gitignore"), "ignored.txt\n");
+      await writeFile(join(root, "ignored.txt"), "ignored");
+      await exec("git", ["add", "common.txt", ".gitignore"], { cwd: root });
+    }
+    await writeFile(join(taskRoot, "new.txt"), "new");
+    await symlink(join(config.project, "common.txt"), join(taskRoot, "escape.txt"));
+    const task = store.insertTask(taskFixture(store, { worktree: taskRoot }));
+    const session = store.createSession(task.title, task.id);
+    const main = store.sessions().find((item) => item.target === "main")!;
+    const mainItems = (await call("GET", `/api/sessions/${main.id}/candidates?kind=file`)).json<{ path: string; workspace: string }[]>();
+    const taskItems = (await call("GET", `/api/sessions/${session.id}/candidates?kind=file`)).json<{ path: string; workspace: string }[]>();
+    expect(mainItems.map((item) => item.path)).toContain("common.txt");
+    expect(mainItems.map((item) => item.path)).not.toContain("new.txt");
+    expect(taskItems.map((item) => item.path)).toContain("new.txt");
+    expect(taskItems.map((item) => item.path)).not.toContain("ignored.txt");
+    expect(taskItems.map((item) => item.path)).not.toContain("escape.txt");
+    expect(taskItems.every((item) => item.workspace === taskRoot)).toBe(true);
+    const skill = await runtime.factory.resources.createSkill({ name: "lead-only", description: "Task only." });
+    await runtime.factory.resources.setRoleSkill("taskLead", skill.id, true, skill.selectionVersion);
+    expect((await call("GET", `/api/sessions/${main.id}/candidates?kind=skill`)).json()).toEqual([]);
+    expect((await call("GET", `/api/sessions/${session.id}/candidates?kind=skill&q=lead`)).json()).toMatchObject([{ id: skill.id, name: "lead-only" }]);
+  } finally { await runtime.close(); await app.close(); store.close(); }
+});
 
 it("serves the project resource API without requiring a configured model", async () => {
   const { config, store, runtime, app, call } = await fixture();

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { ChatReference } from "../shared/contracts";
 export interface DraftFile {
   id: string;
   file: File;
@@ -13,6 +14,7 @@ interface UIState {
   sidebarWidth: number;
   sessionId: string | null;
   drafts: Record<string, string>;
+  references: Record<string, ChatReference[]>;
   questionDrafts: Record<string, QuestionDraft>;
   files: Record<string, DraftFile[]>;
   chatErrors: Record<string, { message: string; code?: string }>;
@@ -28,11 +30,12 @@ interface UIState {
   set(patch: Partial<UIState>): void;
   notify(text: string): void;
   draft(id: string, value: string): void;
+  editDraft(id: string, value: string, references: ChatReference[]): void;
   questionDraft(key: string, patch: Partial<QuestionDraft>): void;
   clearQuestionDraft(key: string): void;
   addFiles(id: string, files: DraftFile[]): void;
   removeFile(id: string, fileId: string): void;
-  sent(id: string, content: string, fileIds: string[]): void;
+  sent(id: string, content: string, fileIds: string[], references?: ChatReference[]): void;
   chatError(id: string, message: string, code?: string): void;
   delta(id: string, value: string): void;
   clearStream(id: string): void;
@@ -44,6 +47,7 @@ export const useUI = create<UIState>()(
       sidebarWidth: 380,
       sessionId: null,
       drafts: {},
+      references: {},
       questionDrafts: {},
       files: {},
       chatErrors: {},
@@ -59,6 +63,9 @@ export const useUI = create<UIState>()(
       notify: (text) => set({ notice: { id: Date.now(), text } }),
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),
+      editDraft: (id, value, references) => set((state) => ({
+        drafts: { ...state.drafts, [id]: value }, references: { ...state.references, [id]: references },
+      })),
       questionDraft: (key, patch) =>
         set((state) => ({
           questionDrafts: {
@@ -91,12 +98,13 @@ export const useUI = create<UIState>()(
             [id]: (state.files[id] ?? []).filter((file) => file.id !== fileId),
           },
         })),
-      sent: (id, content, fileIds) =>
+      sent: (id, content, fileIds, references = []) =>
         set((state) => ({
           drafts: {
             ...state.drafts,
-            [id]: state.drafts[id] === content ? "" : (state.drafts[id] ?? ""),
+            [id]: state.drafts[id] === content && JSON.stringify(state.references[id] ?? []) === JSON.stringify(references) ? "" : (state.drafts[id] ?? ""),
           },
+          references: { ...state.references, [id]: state.drafts[id] === content && JSON.stringify(state.references[id] ?? []) === JSON.stringify(references) ? [] : (state.references[id] ?? []) },
           files: {
             ...state.files,
             [id]: (state.files[id] ?? []).filter(
@@ -125,6 +133,7 @@ export const useUI = create<UIState>()(
       partialize: (state) => ({
         sessionId: state.sessionId,
         drafts: state.drafts,
+        references: state.references,
         expanded: state.expanded,
         height: state.height,
         offset: state.offset,

@@ -109,6 +109,7 @@ async function sendQuestion(
   request: APIRequestContext,
   session: ChatSession,
   prompt = "fixture:question:single",
+  previousId?: string,
 ) {
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill(prompt);
@@ -123,7 +124,7 @@ async function sendQuestion(
       pending =
         snapshot.sessions.find((row) => row.id === session.id)
           ?.pendingQuestionId ?? null;
-      return pending;
+      return pending && pending !== previousId ? pending : null;
     })
     .not.toBeNull();
   await expect(
@@ -188,7 +189,7 @@ test("question drafts survive session switching and an unclear result is never r
   await expect(page.locator(".message.user")).toHaveCount(1);
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
   await selectSession(page, session.id, "main");
   await expect(
     page.locator(`.question-card[data-question-id="${questionId}"]`).getByRole(
@@ -285,7 +286,7 @@ test("a new question replaces the previous pending card and the old one cannot s
 }) => {
   const session = await openMain(page, request);
   const first = await sendQuestion(page, request, session);
-  const second = await sendQuestion(page, request, session, "fixture:question:text");
+  const second = await sendQuestion(page, request, session, "fixture:question:text", first);
   expect(second).not.toBe(first);
   const firstCard = page.locator(`.question-card[data-question-id="${first}"]`);
   await expect(firstCard).toHaveClass(/inactive/);
@@ -430,7 +431,7 @@ for (const expanded of [false, true]) {
     page,
     request,
   }) => {
-    await openMain(page, request);
+    const session = await openMain(page, request);
     const input = page.getByRole("textbox", { name: "输入消息" });
     if (expanded)
       await page
@@ -463,17 +464,17 @@ for (const expanded of [false, true]) {
       cancelable: true,
     });
     expect(sent).toHaveLength(0);
-    await expect(input).toHaveValue("fixture:chat:中文选词");
+    await expect(input).toHaveJSProperty("textContent", "fixture:chat:中文选词");
     await input.dispatchEvent("compositionend", { data: "中文" });
     await input.press("Shift+Enter");
-    await expect(input).toHaveValue("fixture:chat:中文选词\n");
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id)).toBe("fixture:chat:中文选词\n");
     expect(sent).toHaveLength(0);
     await input.press("Enter");
-    await expect(input).toHaveValue("");
+    await expect(input).toHaveJSProperty("textContent", "");
     for (const shortcut of ["Control+Enter", "Meta+Enter"]) {
       await input.fill(`fixture:chat:${shortcut}`);
       await input.press(shortcut);
-      await expect(input).toHaveValue("");
+      await expect(input).toHaveJSProperty("textContent", "");
     }
     await input.fill("fixture:chat:once");
     await input.evaluate((element) => {
@@ -487,7 +488,7 @@ for (const expanded of [false, true]) {
           }),
         );
     });
-    await expect(input).toHaveValue("");
+    await expect(input).toHaveJSProperty("textContent", "");
     expect(sent.filter((value) => value === "fixture:chat:once")).toHaveLength(
       1,
     );
@@ -524,7 +525,7 @@ test("file selection, clipboard, drop, removal and drafts work across Main and T
   await page.evaluate(() => navigator.clipboard.writeText("普通文字粘贴"));
   await page.getByRole("textbox", { name: "输入消息" }).focus();
   await page.keyboard.press("Control+V");
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent",
     "普通文字粘贴",
   );
   await page.locator(".command-deck").evaluate((element) => {
@@ -572,7 +573,7 @@ test("file selection, clipboard, drop, removal and drafts work across Main and T
   await page.getByRole("textbox", { name: "输入消息" }).fill("B 的草稿");
   await choose(page, [file("only-b.md")]);
   await selectSession(page, a.id, "main");
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent",
     "A 的草稿",
   );
   await expect(page.locator(".draft-file")).toHaveCount(5);
@@ -587,7 +588,7 @@ test("file selection, clipboard, drop, removal and drafts work across Main and T
   await choose(page, [file("task-reference.ts")]);
   await selectSession(page, a.id, "main");
   await expect(page.locator(".draft-file")).toHaveCount(5);
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent",
     "A 的草稿",
   );
 });
@@ -630,7 +631,7 @@ test("attachment-only messages retain history, original bytes and goal material 
   await page.reload();
   await expect(page.locator(".message.user .sent-file")).toHaveCount(2);
   await expect(page.locator(".draft-file")).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
 });
 
 test("a rejected send stays with its origin and a delayed success preserves later edits", async ({
@@ -663,12 +664,12 @@ test("a rejected send stays with its origin and a delayed success preserves late
   await input.fill("B 的新草稿");
   await choose(page, [file("b.md")]);
   release();
-  await expect(input).toHaveValue("B 的新草稿");
+  await expect(input).toHaveJSProperty("textContent", "B 的新草稿");
   await expect(page.locator(".draft-files")).toContainText("b.md");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await selectSession(page, a.id, "main");
   await expect(page.getByRole("alert")).toContainText("受控附件拒绝");
-  await expect(input).toHaveValue("fixture:chat:origin-a");
+  await expect(input).toHaveJSProperty("textContent", "fixture:chat:origin-a");
   await expect(page.locator(".draft-files")).toContainText("a.md");
   reject = false;
   gate = new Promise<void>((resolve) => {
@@ -680,7 +681,7 @@ test("a rejected send stays with its origin and a delayed success preserves late
   release();
   await expect(page.locator(".draft-file")).toHaveCount(1);
   await expect(page.locator(".draft-files")).toContainText("later.md");
-  await expect(input).toHaveValue("A 后来新增的内容");
+  await expect(input).toHaveJSProperty("textContent", "A 后来新增的内容");
 });
 
 test("an unconfirmed network result preserves the draft without automatic replay", async ({
@@ -698,7 +699,7 @@ test("an unconfirmed network result preserves the draft without automatic replay
   await page.getByRole("textbox", { name: "输入消息" }).fill("这次是否已接受");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("发送状态未确认");
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent",
     "这次是否已接受",
   );
   await expect(page.locator(".draft-file")).toHaveCount(1);
@@ -1054,7 +1055,7 @@ test("session picker restores focus and keeps drafts, attachments and background
   await sessionTab(page, "task").click();
   await page.getByRole("button", { name: "关闭会话列表", exact: true }).click();
   await expect(input).toBeFocused();
-  await expect(input).toHaveValue("Main 的待用草稿");
+  await expect(input).toHaveJSProperty("textContent", "Main 的待用草稿");
   await openSessions(page);
   await expect(sessionTab(page, "main")).toHaveAttribute(
     "aria-selected",
@@ -1065,7 +1066,7 @@ test("session picker restores focus and keeps drafts, attachments and background
   await selectSession(page, taskSession.id, "task");
   await expect(page.getByRole("complementary", { name: "会话列表" })).toHaveCount(0);
   await expect(input).toBeFocused();
-  await expect(input).toHaveValue("");
+  await expect(input).toHaveJSProperty("textContent", "");
   expect(
     ((await (await request.get("/api/snapshot")).json()) as Snapshot)
       .busySessionIds,
@@ -1077,7 +1078,7 @@ test("session picker restores focus and keeps drafts, attachments and background
   );
   await sessionTab(page, "main").click();
   await page.locator(`button[data-session-id="${main.id}"]`).click();
-  await expect(input).toHaveValue("Main 的待用草稿");
+  await expect(input).toHaveJSProperty("textContent", "Main 的待用草稿");
   await expect(
     page.getByRole("button", { name: "移除附件 return-draft.md", exact: true }),
   ).toBeVisible();
@@ -1193,7 +1194,7 @@ for (const width of [1280, 360]) {
       ),
     ).toBeGreaterThanOrEqual(4);
     await expect(input).toBeFocused();
-    await expect(input).toHaveValue(content);
+    await expect(input).toHaveJSProperty("innerText", content);
     await expect(page.locator(".draft-file")).toHaveCount(2);
     expect((await page.locator(".command-deck").boundingBox())!.height).toBe(
       beforeHeight,
@@ -1201,7 +1202,7 @@ for (const width of [1280, 360]) {
     await page
       .getByRole("button", { name: "收起多行输入", exact: true })
       .click();
-    await expect(input).toHaveValue(content);
+    await expect(input).toHaveJSProperty("innerText", content);
     expect(
       await input.evaluate((element) => element.clientHeight),
     ).toBeLessThanOrEqual(48);
@@ -1213,7 +1214,7 @@ for (const width of [1280, 360]) {
       page.getByRole("button", { name: "查看对话", exact: true }),
     ).toBeVisible();
     await expect(page.locator('[aria-label="聊天消息"]')).toHaveCount(0);
-    await expect(input).toHaveValue(content);
+    await expect(input).toHaveJSProperty("innerText", content);
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "会话列表", exact: true }).click();
     await page.getByRole("button", { name: "新建 Main 会话" }).click();
@@ -1222,7 +1223,7 @@ for (const width of [1280, 360]) {
     ).toHaveAttribute("aria-expanded", "false");
     await input.fill("B 的草稿");
     await selectSession(page, a.id, "main");
-    await expect(input).toHaveValue(content);
+    await expect(input).toHaveJSProperty("innerText", content);
     await expect(page.locator(".draft-file")).toHaveCount(2);
     await expect(
       page.getByRole("button", { name: "展开多行输入", exact: true }),
@@ -1247,7 +1248,7 @@ for (const viewport of [
     await expect(thinkingButton(page)).toBeEnabled();
     const empty = await page.locator(".composer").evaluate((element) => ({
       height: element.getBoundingClientRect().height,
-      fontSize: getComputedStyle(element.querySelector("textarea")!).fontSize,
+      fontSize: getComputedStyle(element.querySelector(".chat-editor")!).fontSize,
     }));
     expect(empty.height).toBeLessThanOrEqual(84);
     expect(empty.fontSize).toBe("14px");
@@ -1389,7 +1390,7 @@ for (const width of [1280, 360]) {
       await page.mouse.click(point.x, point.y);
       await expect(input).toBeFocused();
       await page.keyboard.type("direct");
-      await expect(input).toHaveValue("direct");
+      await expect(input).toHaveJSProperty("textContent", "direct");
       await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
     }
     await page.getByRole("heading", { level: 1 }).click();
@@ -1444,7 +1445,7 @@ for (const width of [1280, 360]) {
       await drag(page.getByRole("button", { name: "移动聊天窗口", exact: true }), -30);
       await expect.poll(async () => (await deck.boundingBox())!.y).toBeLessThan(before.y - 20);
       await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(expanded ? 1 : 0);
-      await expect(input).toHaveValue("窗口操作保留的草稿");
+      await expect(input).toHaveJSProperty("textContent", "窗口操作保留的草稿");
     }
     const beforeResize = (await deck.boundingBox())!.height;
     await drag(page.locator(".deck-resize"), -30);
@@ -1459,7 +1460,7 @@ for (const width of [1280, 360]) {
     expect(bounded.x).toBeGreaterThanOrEqual(0);
     expect(bounded.x + bounded.width).toBeLessThanOrEqual(width);
     expect(bounded.y + bounded.height).toBeLessThanOrEqual(720);
-    await expect(input).toHaveValue("窗口操作保留的草稿");
+    await expect(input).toHaveJSProperty("textContent", "窗口操作保留的草稿");
     expect(writes).toEqual([]);
   });
 }
@@ -1486,7 +1487,7 @@ test("session avatars resolve the corresponding lead and update with real execut
   await openPicker("main");
   await row(main.id).click();
   await expect(header.locator(".pixel-avatar")).toHaveAttribute("style", mainStyle!);
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("Main 的独立草稿");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "Main 的独立草稿");
   await openPicker("task");
   await expect(row(taskSession.id).getByRole("img", { name: "TaskLead 身份未记录" })).toBeVisible();
   await row(taskSession.id).click();
@@ -1516,7 +1517,7 @@ test("session avatars resolve the corresponding lead and update with real execut
   await expect(row(taskSession.id).getByRole("img", { name: "Recent Lead 头像" })).toBeVisible();
   await sessionTab(page, "main").click();
   await row(main.id).click();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("Main 的独立草稿");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "Main 的独立草稿");
 });
 
 test("floating title and toolbar dragging stay bounded without taking over editing", async ({ page, request }) => {
@@ -1556,7 +1557,7 @@ test("floating title and toolbar dragging stay bounded without taking over editi
   before = (await deck.boundingBox())!;
   await input.click();
   expect((await deck.boundingBox())!.x).toBeCloseTo(before.x, 0);
-  await expect(input).toHaveValue("移动与编辑分别保留");
+  await expect(input).toHaveJSProperty("textContent", "移动与编辑分别保留");
   expect(writes).toEqual([]);
 });
 
@@ -1600,7 +1601,7 @@ test("top-positioned compact Chat stays below the header when a background reply
     const text = (await input.boundingBox())!;
     expect(text.y).toBeGreaterThan(headerBottom);
     expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".project-header"), { x: text.x + 20, y: text.y + 4 })).toBe(false);
-    await expect(input).toHaveValue("后台回复期间保留草稿");
+    await expect(input).toHaveJSProperty("textContent", "后台回复期间保留草稿");
   } finally { await request.post(`/api/sessions/${session.id}/stop`); }
 });
 
@@ -1693,7 +1694,7 @@ test("placement changes preserve the conversation, pending files and existing st
   const writes: string[] = [];
   page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
   await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
-  await expect(input).toHaveValue("模式切换草稿\n第二行");
+  await expect(input).toHaveJSProperty("innerText", "模式切换草稿\n第二行");
   await expect(page.getByRole("button", { name: "移除附件 placement-reference.md", exact: true })).toBeVisible();
   await expect(page.locator(".message.assistant pre")).toBeVisible();
   await expect(thinkingButton(page)).toHaveText(thinking!);
@@ -1720,7 +1721,7 @@ test("placement changes preserve the conversation, pending files and existing st
   await page.reload();
   await expect(page.getByRole("button", { name: "切回浮动", exact: true })).toBeVisible();
   await expect(divider).toHaveAttribute("aria-valuenow", "440");
-  await expect(input).toHaveValue("模式切换草稿\n第二行");
+  await expect(input).toHaveJSProperty("innerText", "模式切换草稿\n第二行");
   await expect(page.locator(".draft-file")).toHaveCount(0);
   await expect(page.locator(".message.assistant pre")).toBeVisible();
   const reopened = await page.context().newPage();
@@ -1728,7 +1729,7 @@ test("placement changes preserve the conversation, pending files and existing st
     await reopened.goto("/");
     await expect(reopened.getByRole("button", { name: "切回浮动", exact: true })).toBeVisible();
     await expect(reopened.getByRole("separator", { name: "调整左侧 Chat 宽度" })).toHaveAttribute("aria-valuenow", "440");
-    await expect(reopened.getByRole("textbox", { name: "输入消息" })).toHaveValue("模式切换草稿\n第二行");
+    await expect(reopened.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("innerText", "模式切换草稿\n第二行");
   } finally {
     await reopened.close();
   }
@@ -1763,10 +1764,10 @@ test("left Chat resizes, switches sessions and returns to the board on a narrow 
   await page.locator(`button[data-session-id="${b.id}"]`).click();
   await expect(page.getByRole("complementary", { name: "会话列表" })).toHaveCount(0);
   await expect(input).toBeFocused();
-  await expect(input).toHaveValue(""); await input.fill("B 的草稿");
+  await expect(input).toHaveJSProperty("textContent", ""); await input.fill("B 的草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(`button[data-session-id="${a.id}"]`).click();
-  await expect(input).toHaveValue("A 的草稿");
+  await expect(input).toHaveJSProperty("textContent", "A 的草稿");
   await expect(page.getByRole("button", { name: "移除附件 a-layout.md" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("left-chat-1440.png") });
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1789,7 +1790,7 @@ test("left Chat resizes, switches sessions and returns to the board on a narrow 
   await expect(page.getByRole("button", { name: "展开左侧对话", exact: true })).toBeFocused();
   expect(await page.locator(".chat-rail").innerText()).toBe("");
   await page.getByRole("button", { name: "展开左侧对话", exact: true }).click();
-  await expect(input).toHaveValue("长草稿\n".repeat(30));
+  await expect.poll(() => input.evaluate((element) => (element as HTMLElement).innerText.trimEnd())).toBe("长草稿\n".repeat(30).trimEnd());
   await expect(page.locator(".draft-file")).toHaveCount(5);
   await page.reload();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state.sidebarWidth)).toBe(440);
@@ -1838,7 +1839,7 @@ test("placement and D1 toolbar operations do not stop an in-flight Main response
   }
   await page.getByRole("button", { name: "停止生成", exact: true }).click();
   await expect(page.getByRole("button", { name: "停止生成", exact: true })).toHaveCount(0);
-  await expect(input).toHaveValue("下一条草稿");
+  await expect(input).toHaveJSProperty("textContent", "下一条草稿");
 });
 
 test("left Task details and target cards keep existing conversation entry paths", async ({ page, request }) => {
@@ -1880,4 +1881,278 @@ test("complete history retains read failure feedback and retry", async ({ page, 
   await page.getByRole("button", { name: "重新读取", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "从一个交付目标开始。", exact: true })).toBeVisible();
+});
+
+test("inline file and Skill references survive reload and send together", async ({ page, request }) => {
+  const session = await openMain(page, request, "Shortcut test", true);
+  const skill = await (await request.post("/api/agent-resources/skills", { data: { name: "shortcut-review", description: "Review the current change." } })).json();
+  await request.post("/api/agent-resources/roles/main/skills", { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("请看 ");
+  await input.pressSequentially("@READ");
+  await expect(page.getByRole("listbox", { name: "输入候选" })).toContainText("README.md");
+  await input.press("Enter");
+  await input.pressSequentially(" 和 $shortcut");
+  await expect(page.getByRole("listbox", { name: "输入候选" })).toContainText("shortcut-review");
+  await input.press("Enter");
+  await expect(input.locator(".chat-reference")).toHaveCount(2);
+  await page.reload();
+  await expect(input.locator(".chat-reference")).toHaveCount(2);
+  await choose(page, [file("reference.txt")]);
+  const posted = page.waitForRequest((event) => event.method() === "POST" && event.url().endsWith(`/sessions/${session.id}/messages`));
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const body = (await posted).postDataJSON();
+  expect(body.references).toHaveLength(2);
+  expect(body.attachments).toHaveLength(1);
+  await expect(input).toHaveJSProperty("textContent", "");
+  const messages = await (await request.get(`/api/sessions/${session.id}/messages`)).json();
+  expect(messages.some((message: { content: string }) => message.content.includes("@README.md") && message.content.includes("$shortcut-review"))).toBe(true);
+});
+
+test("inline references can be inserted in the middle and removed atomically", async ({ page, request }) => {
+  await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("前文 后文");
+  const point = await input.evaluate((element) => {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, 3);
+    range.setEnd(element.firstChild!, 4);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y);
+  await input.pressSequentially("@READ");
+  await expect(page.getByRole("listbox", { name: "输入候选" })).toContainText("README.md");
+  await input.press("Enter");
+  await expect(input).toHaveJSProperty("textContent", "前文 @README.md后文");
+  await expect(input.locator(".chat-reference")).toHaveCount(1);
+  await input.press("Backspace");
+  await expect(input.locator(".chat-reference")).toHaveCount(0);
+  await expect(input).toHaveJSProperty("textContent", "前文 后文");
+});
+
+test("slash shortcuts open existing workbench actions and preserve other input", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  const sent: string[] = [];
+  page.on("request", (event) => { if (event.method() === "POST" && event.url().endsWith(`/sessions/${session.id}/messages`)) sent.push(event.postData()!); });
+  await input.fill("/ne");
+  await input.press("Tab");
+  await expect(input).toHaveJSProperty("textContent", "/new");
+  await input.press("Escape");
+  await input.fill("/model other text");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("单独执行");
+  await expect(input).toHaveJSProperty("textContent", "/model other text");
+  await input.fill("/resume");
+  await input.press("Enter");
+  await expect(page.getByRole("complementary", { name: "会话列表" })).toBeVisible();
+  expect(sent).toHaveLength(0);
+});
+
+test("reference drafts stay with their session through rejection and delayed acceptance", async ({ page, request }) => {
+  const first = await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("@READ");
+  await expect(page.getByRole("listbox", { name: "输入候选" })).toContainText("README.md");
+  await input.press("Enter");
+  let release!: () => void;
+  let gate = new Promise<void>((resolve) => { release = resolve; });
+  let reject = true;
+  await page.route(`**/api/sessions/${first.id}/messages`, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await gate;
+    return reject ? route.fulfill({ status: 400, json: { message: "引用已失效" } }) : route.continue();
+  });
+  await input.press("Enter");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await input.fill("第二个草稿");
+  release();
+  await selectSession(page, first.id, "main");
+  await expect(page.getByRole("alert")).toContainText("引用已失效");
+  await expect(input.locator(".chat-reference")).toHaveCount(1);
+  reject = false;
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  await input.press("Enter");
+  await input.pressSequentially(" 新内容");
+  release();
+  await expect(input).toContainText("新内容");
+  await expect(input.locator(".chat-reference")).toHaveCount(1);
+});
+
+test("shortcut menu supports dismissal, commands, and legacy slash messages", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("/mo");
+  await expect(page.getByRole("listbox", { name: "输入候选" })).toBeVisible();
+  await input.press("Escape");
+  await expect(page.getByRole("listbox", { name: "输入候选" })).toHaveCount(0);
+  await expect(input).toHaveJSProperty("textContent", "/mo");
+  await input.fill("/model");
+  await input.press("Enter");
+  await expect(page.getByRole("dialog", { name: "设置" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await input.fill("/thinking");
+  await input.press("Enter");
+  await expect(page.getByRole("menu", { name: "Main 思考强度" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await input.fill("/custom-command");
+  const posted = page.waitForRequest((event) => event.method() === "POST" && event.url().endsWith(`/sessions/${session.id}/messages`));
+  await input.press("Enter");
+  expect((await posted).postDataJSON().content).toBe("/custom-command");
+});
+
+for (const layout of ["compact", "expanded", "left"] as const) {
+  test(`shortcut candidates remain usable at 360px in ${layout} layout`, async ({ page, request }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openMain(page, request);
+    if (layout === "compact") await page.getByRole("button", { name: "折叠聊天" }).click();
+    if (layout === "left") await page.getByRole("button", { name: "嵌入左侧" }).click();
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    await input.fill("@READ");
+    const option = page.getByRole("option", { name: /README.md/ });
+    await expect(option).toBeVisible();
+    await option.click();
+    await expect(input.locator(".chat-reference")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
+
+test("Tab completes new and Enter opens a new Main without sending", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("/ne");
+  await input.press("Tab");
+  await input.press("Enter");
+  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.filter((item) => item.target === "main").length).toBeGreaterThan(1);
+  await expect(input).toHaveJSProperty("textContent", "");
+  expect(await (await request.get(`/api/sessions/${session.id}/messages`)).json()).toEqual([]);
+});
+
+for (const target of ["main", "taskLead"] as const) {
+  test(`actual ${target} Chat delivers references and attachment to its Agent`, async ({ page, request }) => {
+    const skill = await (await request.post("/api/agent-resources/skills", { data: { name: `acceptance-${target === "main" ? "main" : "lead"}`, description: `Acceptance instruction for ${target}` } })).json();
+    await request.post(`/api/agent-resources/roles/${target}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+    let session: ChatSession;
+    let taskId: string | null = null;
+    if (target === "main") session = await openMain(page, request, "Reference acceptance", true);
+    else {
+      const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+      session = setup.session; taskId = setup.task.id;
+      await page.addInitScript((id) => { if (!localStorage.getItem("pidone-ui")) localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })); }, session.id);
+      await page.goto("/");
+    }
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    await input.fill("请参考 "); await input.pressSequentially("@READ");
+    await expect(page.getByRole("option", { name: /README.md/ })).toBeVisible(); await input.press("Enter");
+    await input.pressSequentially(` 和 $acceptance-${target === "main" ? "main" : "lead"}`);
+    await expect(page.getByRole("listbox", { name: "输入候选" })).toContainText(skill.name); await input.press("Enter");
+    await choose(page, [file(`acceptance-${target}.txt`)]);
+    await input.press("Enter");
+    await expect.poll(async () => (await (await request.get(`/__test/chat/${session.id}/inputs`)).json()).length).toBe(1);
+    const [run] = await (await request.get(`/__test/chat/${session.id}/inputs`)).json();
+    expect(run).toMatchObject({ sessionId: session.id, taskId, role: target });
+    expect(run.text).toContain(`${run.cwd}/README.md`);
+    expect(run.text).toContain(`Acceptance instruction for ${target}`);
+    expect(run.text).toContain(`acceptance-${target}.txt`);
+    await page.reload();
+    await expect(page.locator(".message.user").last()).toContainText("@README.md");
+    await expect(page.locator(".message.user").last()).toContainText(`$${skill.name}`);
+    await expect(page.locator(".message.user").last()).toContainText(`acceptance-${target}.txt`);
+  });
+}
+
+test("multiline typing preserves the caret and supports a reference on the next line", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.click();
+  await input.pressSequentially("first");
+  await input.press("Shift+Enter");
+  await input.pressSequentially("second ");
+  await input.pressSequentially("@READ");
+  await expect(page.getByRole("option", { name: /README.md/ }).first()).toBeVisible();
+  await input.press("Enter");
+  await expect(input.locator(".chat-reference")).toHaveCount(1);
+  const draft = await page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id);
+  expect(draft).toBe("first\nsecond @README.md");
+});
+
+test("pasting multiline text leaves the caret after its final newline", async ({ page, request }) => {
+  await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.click();
+  await input.evaluate((element) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "first\n");
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await input.pressSequentially("second");
+  await expect(input).toHaveJSProperty("textContent", "first\nsecond");
+});
+
+test("candidate menu stays visible at the top of the viewport and scrolls its keyboard selection", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  const session = (await (await request.post("/api/sessions", { data: { name: "菜单位置" } })).json()) as ChatSession;
+  await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: false, height: 420, drafts: {}, offset: { x: 0, y: -1000 } }, version: 0 })), session.id);
+  await page.route("**/candidates?*", (route) => route.fulfill({ json: Array.from({ length: 15 }, (_, i) => ({ name: `file${i}`, path: `dir/file${i}`, workspace: "/tmp" })) }));
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("@");
+  const menu = page.getByRole("listbox", { name: "输入候选" });
+  await expect(menu.getByRole("option")).toHaveCount(15);
+  const bounds = (await menu.boundingBox())!;
+  expect(bounds.y).toBeGreaterThanOrEqual(0);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(720);
+  for (let n = 0; n < 10; n++) await input.press("ArrowDown");
+  const selected = menu.locator('[role="option"][aria-selected="true"]');
+  await expect(selected).toHaveCount(1);
+  const option = (await selected.boundingBox())!;
+  const visible = (await menu.boundingBox())!;
+  expect(option.y).toBeGreaterThanOrEqual(visible.y);
+  expect(option.y + option.height).toBeLessThanOrEqual(visible.y + visible.height);
+});
+
+test("new command keeps its draft after a failed creation", async ({ page, request }) => {
+  await openMain(page, request);
+  await page.route("**/api/sessions", (route) => route.request().method() === "POST" ? route.fulfill({ status: 500, json: { message: "创建失败" } }) : route.continue());
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("/new");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("创建失败");
+  await expect(input).toHaveJSProperty("textContent", "/new");
+});
+
+test("IME confirmation does not select an open candidate or send", async ({ page, request }) => {
+  await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("@READ");
+  const menu = page.getByRole("listbox", { name: "输入候选" });
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  let sends = 0;
+  page.on("request", (event) => { if (event.method() === "POST" && /\/sessions\/[^/]+\/messages$/.test(event.url())) sends++; });
+  await input.dispatchEvent("compositionstart", { data: "中文" });
+  await input.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, bubbles: true, cancelable: true });
+  expect(sends).toBe(0);
+  await expect(input.locator(".chat-reference")).toHaveCount(0);
+  await expect(input).toHaveJSProperty("textContent", "@READ");
+  await expect(menu).toBeVisible();
+  await input.dispatchEvent("compositionend", { data: "中文" });
+});
+
+test("a draft ending with a newline can continue after reload", async ({ page, request }) => {
+  const session = await openMain(page, request, "多行草稿", true);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("first");
+  await input.press("Shift+Enter");
+  await page.reload();
+  await input.focus();
+  await input.evaluate((root) => {
+    const selection = window.getSelection()!, range = document.createRange();
+    range.selectNodeContents(root); range.collapse(false);
+    selection.removeAllRanges(); selection.addRange(range);
+  });
+  await input.pressSequentially("second");
+  await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id)).toBe("first\nsecond");
 });

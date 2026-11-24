@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
+import { ChatEditor } from "./chat-editor";
 import { TaskTagList } from "./task-tags";
 import { UserQuestion } from "./user-question";
 import { useModelConfiguration } from "./model-settings";
@@ -49,6 +50,7 @@ import type {
   Attachment,
   AttachmentInput,
   ChatSession,
+  ChatReference,
   Delivery,
   MainSettings,
   Message,
@@ -626,11 +628,10 @@ export function Chat({ data }: { data: Snapshot }) {
   );
   const settings = useMainSettings(session?.target === "main");
   const deck = useRef<HTMLElement>(null),
-    input = useRef<HTMLTextAreaElement>(null),
+    input = useRef<HTMLDivElement>(null),
     fileInput = useRef<HTMLInputElement>(null),
     messageList = useRef<HTMLDivElement>(null);
-  const composing = useRef(false),
-    inFlight = useRef(new Set<string>());
+  const inFlight = useRef(new Set<string>());
   const [sending, setSending] = useState(new Set<string>()),
     [creatingMain, setCreatingMain] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
@@ -646,6 +647,7 @@ export function Chat({ data }: { data: Snapshot }) {
   const resize = useRef<{ y: number; height: number } | null>(null);
   const sessionId = session?.id ?? "",
     draft = ui.drafts[sessionId] ?? "",
+    references = ui.references[sessionId] ?? [],
     files = ui.files[sessionId] ?? [];
   const error = ui.chatErrors[sessionId];
   const setError = (value: string, id = sessionId, code?: string) => ui.chatError(id, value, code);
@@ -675,7 +677,6 @@ export function Chat({ data }: { data: Snapshot }) {
     if (session?.pendingProposal) ui.set({ expanded: true });
   }, [session?.pendingProposal?.id]);
   useEffect(() => {
-    composing.current = false;
     if (session?.target === "main")
       void query.invalidateQueries({ queryKey: ["main-settings"] });
   }, [sessionId]);
@@ -756,6 +757,7 @@ export function Chat({ data }: { data: Snapshot }) {
       sessionId: string;
       content: string;
       files: DraftFile[];
+      references: ChatReference[];
     }) => {
       const attachments: AttachmentInput[] = await Promise.all(
         value.files.map(async ({ file }) => ({
@@ -764,9 +766,11 @@ export function Chat({ data }: { data: Snapshot }) {
           data: await encodeFile(file),
         })),
       );
+      const leading = value.content.length - value.content.trimStart().length;
       return api(`/api/sessions/${value.sessionId}/messages`, {
-        content: value.content,
+        content: value.content.trim(),
         attachments,
+        references: value.references.map((ref) => ({ ...ref, start: ref.start - leading, end: ref.end - leading })),
       });
     },
     onSuccess: (_result, value) => {
@@ -774,6 +778,7 @@ export function Chat({ data }: { data: Snapshot }) {
         value.sessionId,
         value.content,
         value.files.map((file) => file.id),
+        value.references,
       );
       setError("", value.sessionId);
       void query.invalidateQueries({ queryKey: ["messages", value.sessionId] });
@@ -844,13 +849,19 @@ export function Chat({ data }: { data: Snapshot }) {
   const submit = () => {
     const state = useUI.getState(),
       content = state.drafts[session.id] ?? "",
-      pending = state.files[session.id] ?? [];
+      pending = state.files[session.id] ?? [],
+      refs = state.references[session.id] ?? [];
     if (
       creatingMain ||
       inFlight.current.has(session.id) ||
       (!content.trim() && !pending.length)
     )
       return;
+    const command = content.match(/^\/(new|resume|model|thinking)(?:\s|$)/)?.[1];
+    if (command && (session.target === "main" || command === "resume" || command === "model")) {
+      runCommand(command);
+      return;
+    }
     const role = session.target === "main" ? "main" : "taskLead";
     if (!busy && models.query.data && !models.query.data.effective[role].configured) {
       models.openSettings(input.current ?? undefined);
@@ -859,7 +870,7 @@ export function Chat({ data }: { data: Snapshot }) {
     inFlight.current.add(session.id);
     setSending(new Set(inFlight.current));
     ui.set({ expanded: true });
-    send.mutate({ sessionId: session.id, content, files: pending });
+    send.mutate({ sessionId: session.id, content, files: pending, references: refs });
   };
   const stop = async () => {
     try {
@@ -872,11 +883,17 @@ export function Chat({ data }: { data: Snapshot }) {
       setError((error as Error).message);
     }
   };
-  const makeMain = async () => {
+  const makeMain = async (commandDraft?: { sessionId: string; content: string }) => {
     setCreatingMain(true);
     try {
       const next = await api<ChatSession>("/api/sessions", {});
       cacheSession(query, next);
+      if (commandDraft) {
+        const state = useUI.getState();
+        if (state.drafts[commandDraft.sessionId] === commandDraft.content &&
+          !(state.references[commandDraft.sessionId] ?? []).length && !(state.files[commandDraft.sessionId] ?? []).length)
+          ui.editDraft(commandDraft.sessionId, "", []);
+      }
       ui.set({ sessionId: next.id, expanded: true, showSessions: false });
       await query.invalidateQueries({ queryKey: ["snapshot"] });
       focusChat();
@@ -885,6 +902,23 @@ export function Chat({ data }: { data: Snapshot }) {
     } finally {
       setCreatingMain(false);
     }
+  };
+  const runCommand = (command: string) => {
+    const state = useUI.getState();
+    const content = state.drafts[session.id] ?? "";
+    if (!/^\/[a-z]+$/.test(content.trim()) || (state.references[session.id] ?? []).length || (state.files[session.id] ?? []).length) {
+      setError("该命令需要单独执行，请先移除其他内容和附件。");
+      return;
+    }
+    if (command === "thinking") {
+      const control = deck.current?.querySelector<HTMLButtonElement>(".thinking-control");
+      if (!control || control.disabled || control.getAttribute("aria-disabled") === "true") { setError("当前模型无法调整思考强度。"); return; }
+      control.click();
+    } else if (command === "resume") ui.set({ expanded: true, showSessions: true });
+    else if (command === "model") models.openSettings(input.current ?? undefined);
+    else if (command === "new") { setError(""); void makeMain({ sessionId: session.id, content }); return; }
+    ui.editDraft(session.id, "", []);
+    setError("");
   };
   const closeSessions = () => {
     ui.set({ showSessions: false });
@@ -1184,6 +1218,7 @@ export function Chat({ data }: { data: Snapshot }) {
         className={cn("composer", inputExpanded && "input-expanded")}
         onPointerDown={(event) => {
           if (event.button !== 0 || !(event.target instanceof Element) ||
+              input.current?.contains(event.target) ||
               event.target.closest("button, textarea, input, select, label, summary, a")) return;
           event.preventDefault();
           input.current?.focus({ preventScroll: true });
@@ -1204,48 +1239,9 @@ export function Chat({ data }: { data: Snapshot }) {
             ))}
           </div>
         )}
-        <textarea
-          ref={input}
-          id="chat-draft"
-          aria-label="输入消息"
-          aria-describedby="composer-shortcuts"
-          disabled={creatingMain}
-          placeholder={
-            task ? "向 TaskLead 询问进展或补充材料…" : "描述需求，或继续讨论…"
-          }
-          rows={1}
-          value={draft}
-          onChange={(event) => ui.draft(session.id, event.target.value)}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onPaste={(event) => {
-            const selected = Array.from(event.clipboardData.items)
-              .filter((item) => item.kind === "file")
-              .map((item) => item.getAsFile())
-              .filter((file): file is File => !!file);
-            if (selected.length) {
-              event.preventDefault();
-              addFiles(selected);
-            }
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.altKey &&
-              !composing.current &&
-              !event.nativeEvent.isComposing &&
-              event.keyCode !== 229
-            ) {
-              event.preventDefault();
-              submit();
-            }
-          }}
-        />
+        <ChatEditor key={session.id} sessionId={session.id} target={session.target} content={draft} references={references}
+          editorRef={input} disabled={creatingMain} onChange={(value, refs) => ui.editDraft(session.id, value, refs)}
+          onSubmit={submit} onCommand={runCommand} onFiles={addFiles} />
         <div className="composer-toolbar" onPointerDown={compact ? beginTitleDrag : undefined}>
           {compact && <div className="composer-window-tools">{moveControl}<PlacementButton /></div>}
           <div className="composer-tools">
@@ -1301,7 +1297,7 @@ export function Chat({ data }: { data: Snapshot }) {
           </div>
         </div>
         <span id="composer-shortcuts" className="sr-only">
-          Enter 发送，Shift + Enter 换行，Ctrl 或 Cmd + Enter
+          输入 / 查找命令，@ 查找文件，$ 查找 Skill。Enter 发送，Shift + Enter 换行，Ctrl 或 Cmd + Enter
           也可发送；输入法确认候选词时不发送。
         </span>
         {!task &&
