@@ -100,11 +100,13 @@ OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服
 
 ### Harness 协作与恢复
 
+首次实施前核对 TaskLead 写入规划工件的公开事件、委派时 TaskView 的真实 TODO 及随后 Worker 的开工顺序。目标变更通过同一 TaskLead 的更新控制调用验证，正式交付仍需整合后的测试与浏览器证据。
+
 `pnpm exec tsx scripts/verify-harness.ts` 使用现有 ccProfile 接口在独立临时项目执行真实模型协作、目标变更和恢复验收，证据保存在 `.pidone/harness-acceptance/`，结束后关闭该次验收的服务与预览。
 
 对已真实交付、但验收收尾中断的目录，可运行 `pnpm exec tsx scripts/verify-harness.ts <验收目录>` 复核完成通知、完成卡片和恢复后的 Harness。它只接受已完成的原 Task，在临时端口检查同一交付版本，不重跑 Task、不覆盖原交付入口；报告区分临时复核入口并保留上次失败原因。验收中的澄清通过正式回答接口提交，页面标题按 `document.title` 校验。
 
-运行前同样需要可用的 ccProfile、Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
+也可设置 `PIDONE_TEST_MODEL_ID` 为已保存连接的 ID（可从本机 `GET /api/model-settings` 查看），三个角色会在本次验收中共用该连接。脚本以只读方式读取选定连接，并在进程内使用凭据。默认沿用 ccProfile。两种方式均需 Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
 
 ### Main 运行边界
 

@@ -2,7 +2,7 @@
 
 [返回 README](../README.md) · [使用指南](usage.md) · [验证指南](validation.md)
 
-Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成用户明确要求的现有项目运行操作，并对需要实施和交付的项目变更理解、确认需求和创建 Task；TaskLead 组织 AgentTeam、委派和复核；Workers 完成具体实现、工件编写、测试和修复。各角色使用同一 Pi SDK 底座，均具备文件读取、编辑、创建和命令执行能力，Task 协作工具在此基础上追加；职责约定不会注册工具拦截或切换只读模式。SDK 基础提示、Pi 用户配置、项目通用指令、extensions 和提示模板继续保留，既有会话恢复后使用同一完整能力。
+Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成用户明确要求的现有项目运行操作，并对需要实施和交付的项目变更理解、确认需求和创建 Task；TaskLead 亲自维护规格和可验证 TODO，再组织 AgentTeam 并复核成果。Workers 按计划实现、测试和修复。各角色使用同一 Pi SDK 底座，均具备文件读取、编辑、创建和命令执行能力，Task 协作工具在此基础上追加；职责约定不会注册工具拦截或切换只读模式。SDK 基础提示、Pi 用户配置、项目通用指令、extensions 和提示模板继续保留，既有会话恢复后使用同一完整能力。
 
 ## Main 的运行与实施边界
 
@@ -131,9 +131,9 @@ export default function (pi: ExtensionAPI) {
 | `goal_update_failed` | 未生效的 proposal、当前 scope 和 error |
 | `question_answer` | 用户回答的问题标识、原问题正文和可读回答正文 |
 
-scope 含 task、attachments、results、checks；目标更新时还含 `control: { kind: "goal_update", goal, attachments }`。该控制工作使用同一个 Task 的工作区和停止信号，由 TaskLead 委派 Worker 整理工件，复核后提交 `complete_plan_update`。旧后台执行保持停止，校验与实际工件变化都成立后才更新版本和恢复。停止或失败不留下继续写入的控制 Workers。
+scope 含 task、attachments、results、checks；目标更新时还含 `control: { kind: "goal_update", goal, attachments }`。该控制工作使用同一个 Task 的工作区和停止信号，由 TaskLead 亲自修订规划工件，复核后提交 `complete_plan_update`。旧后台执行保持停止。Runtime 按当前 schema 的 `artifacts[].generates` 和 `apply.tracks` 比较文件路径和内容，确认计划已有变化且校验通过后才更新目标版本并恢复执行。指向同一文件的符号链接只计一次。已有 Task 在确认请求的模型预检期间被暂停时，该请求取消，用户可以重新确认原提案。暂停也覆盖工件准备、模型解析、TaskLead 编写、等待回答和最终校验。提交新版本前停止，任务保留旧版本及已写工件；提交后、重新排队前停止，任务保留新版本并保持暂停。同一 Task 在停止时已排队的目标更新也一并取消。
 
-目标更新从准备到收尾完成期间，外部“继续执行”请求返回 `GOAL_UPDATE_IN_PROGRESS`，不会打断更新 Worker。成功后按新目标自动排队；操作失败或旧版本请求被拒绝后会释放该保护，未完成工件仍按现有规则保持暂停。多个目标变更排队时，前一个完成不会提前解除后一个的保护。
+目标更新从准备到收尾完成期间，外部“继续执行”请求返回 `GOAL_UPDATE_IN_PROGRESS`，不会打断正在修订计划的 TaskLead。成功后按新目标自动排队；操作失败或旧版本请求被拒绝后会释放该保护，未完成工件仍按现有规则保持暂停。多个目标变更排队时，前一个完成不会提前解除后一个的保护。
 
 Harness 根据这些事实选择沟通、委派和交付方法；工具参数、返回值、状态前提以及真正的目标版本、停止和证据校验仍由代码保证。
 

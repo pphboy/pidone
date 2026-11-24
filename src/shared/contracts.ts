@@ -144,6 +144,8 @@ export interface Delivery {
   previewStatus: "running" | "stopped";
 }
 export interface Task {
+  /** Null denotes an older task whose implementation start was not recorded. */
+  implementationStarted: boolean | null;
   id: string;
   title: string;
   confirmedGoal: string;

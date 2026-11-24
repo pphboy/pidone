@@ -35,7 +35,7 @@ import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
 import { filterTasks } from "./tags";
-import { statusText } from "./task-status";
+import { boardColumn, statusText } from "./task-status";
 import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
@@ -193,13 +193,7 @@ function App() {
         <div className="workspace">
         <div className="board">
           {(["queued", "active", "completed"] as const).map((column, index) => {
-            const tasks = filtered.filter((t) =>
-              column === "queued"
-                ? t.status === "queued"
-                : column === "completed"
-                  ? t.status === "completed"
-                  : !["queued", "completed"].includes(t.status),
-            );
+            const tasks = filtered.filter(task => boardColumn(task) === column);
             return (
               <section
                 className="column"
@@ -305,7 +299,7 @@ function TaskCard({
       <div className="card-meta">
         <code>{short(task.id)}</code>
         <span className={cn("badge", task.status)}>
-          {statusText[task.status]}
+          {task.status === "running" && boardColumn(task) === "queued" ? "待开始" : statusText[task.status]}
         </span>
         <span className="card-phase" title={task.phase}>{task.phase}</span>
       </div>

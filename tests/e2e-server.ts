@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { exec, tempDir, gitProject, taskFixture, testConfig as serverConfig } from "./helpers.js";
+import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, testConfig as serverConfig } from "./helpers.js";
 import { writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
@@ -168,6 +168,7 @@ const fixture = controlledFactory(
       }
       if (store.task(input.taskId!).status !== "running")
         return "This is the same task lead.";
+      await writeFixturePlan(store.task(input.taskId!).changeRoot!);
       await invoke(
         input,
         "report_progress",
@@ -702,6 +703,32 @@ app.post<{
   store.putExecution(execution);
   return execution;
 });
+app.post("/__test/plan", async () => {
+  const workspace = await tempDir();
+  return store.insertTask(taskFixture(store, {
+    status: "running", phase: "制定计划中", worktree: workspace,
+    artifacts: { tasks: [join(workspace, "tasks.md")] },
+  }));
+});
+app.post<{Params: {id: string}; Body: {stage: "plan" | "verified" | "update" | "failed" | "deliver"}}>(
+  "/__test/plan/:id/stage", async ({params, body}) => {
+    const task = store.task(params.id);
+    switch (body.stage) {
+      case "plan":
+      case "verified": {
+        const checked = body.stage === "verified";
+        await writeFile(task.artifacts.tasks![0]!, `- [${checked ? "x" : " "}] 验证组内新增\n`);
+        return store.patchTask(task.id, {status: "running", pauseReason: null, phase: checked ? "正在验证交付" : "计划就绪，等待实施"});
+      }
+      case "update": return store.patchTask(task.id, {status: "paused", phase: "正在更新计划"});
+      case "failed": return store.patchTask(task.id, {status: "failed", phase: "初始化或执行失败"});
+      case "deliver": return store.completeTask(task.id, {
+        summary: "受控交付", url: `http://127.0.0.1:${port}/api/health`,
+        commitSha: "fixture", mergeSha: "fixture", checks: [], deliveredAt: now(), previewStatus: "running",
+      });
+    }
+  },
+);
 app.post("/__test/live/setup", async () => {
   const workspace = await tempDir();
   const tasks = join(workspace, "tasks.md");
@@ -715,6 +742,7 @@ app.post("/__test/live/setup", async () => {
   const task = store.insertTask(
     taskFixture(store, {
       title: `实时日志 ${Date.now()}`,
+      implementationStarted: true,
       status: "running",
       worktree: workspace,
       artifacts: { tasks: [tasks] },
@@ -915,7 +943,7 @@ app.post<{ Params: { id: string }; Body: { count: number; update?: boolean } }>(
         result: null,
         createdAt: previous?.createdAt ?? now(),
         updatedAt: now(),
-      });
+      }, !request.body.update);
     }
     return { accepted: true };
   },

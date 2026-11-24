@@ -75,6 +75,7 @@ function task(id: string, title: string, tags: string[]): Task {
     tags,
     originMainSessionId: main.id,
     relatedTaskId: null,
+    implementationStarted: false,
     goalRevision: 1,
     status: "paused",
     phase: "已暂停",

@@ -2134,3 +2134,37 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
   await page.screenshot({ path: info.outputPath("tag-card-left-chat.png") });
 });
+
+test("keeps planning in waiting and moves only on implementation and verified delivery", async ({ page, request }) => {
+  const task = await (await request.post("/__test/plan")).json() as Task;
+  const selector = `.task-card[data-task-id="${task.id}"]`;
+  const cardIn = (name: string) => page.getByRole("region", {name, exact:true}).locator(selector);
+  const stage = async (value: string) => {
+    expect((await request.post(`/__test/plan/${task.id}/stage`, {data:{stage:value}})).ok()).toBe(true);
+  };
+  await page.goto("/");
+  await expect(cardIn("待开始")).toContainText("制定计划中");
+  await cardIn("待开始").click();
+  await expect(page.getByRole("dialog", {name:"Task 详情"}).getByText("执行日志", {exact:false}).first()).toBeVisible();
+  await page.getByRole("button", {name:"与 TaskLead 对话"}).click();
+  await page.getByRole("button", {name:"暂停任务",exact:true}).click();
+  await expect(cardIn("待开始")).toContainText("已暂停");
+  await stage("plan");
+  await expect(cardIn("待开始").locator(".todo-count")).toHaveText("0 / 1");
+  await stage("failed");
+  await expect(cardIn("待开始")).toContainText("需处理");
+  await stage("plan");
+  await request.post(`/__test/live/${task.id}/members`, {data:{count:1}});
+  await expect(cardIn("进行中")).toBeVisible();
+  await page.reload();
+  await expect(cardIn("进行中")).toBeVisible();
+  await stage("update");
+  await expect(cardIn("进行中")).toContainText("正在更新计划");
+  await stage("failed");
+  await expect(cardIn("进行中")).toContainText("需处理");
+  await stage("verified");
+  await expect(cardIn("进行中").locator(".todo-count")).toHaveText("1 / 1");
+  await stage("deliver");
+  await expect(cardIn("已完成")).toBeVisible();
+  await expect(page.locator(selector)).toHaveCount(1);
+});

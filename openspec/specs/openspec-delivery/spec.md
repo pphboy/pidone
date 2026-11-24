@@ -33,7 +33,7 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 
 ### Requirement: Shared writes and verification preserve evidence integrity
 
-默认 TaskLead SHALL 组织 Workers 在同一 Worktree 完成实现、工件编写、测试和修复，协调修改以避免覆盖已有工作；TaskLead SHALL 复核真实成果并调用正式验证和交付控制工具。协作安排 MUST NOT 通过裁剪基础工具实现。验证 MUST 针对当前目标和实际代码执行，报告真实命令、结果及版本；普通失败 SHALL 由 TaskLead 安排 Worker 修复与复测，不因内置额度中断。失败或证据不足 MUST NOT 标为完成。
+默认 TaskLead SHALL 在同一 Worktree 亲自整理和修订规划工件，并组织 Workers 在计划就绪后完成实现、测试和修复，协调修改以避免覆盖已有工作；TaskLead SHALL 复核真实成果并调用正式验证和交付控制工具。协作安排 MUST NOT 通过裁剪基础工具实现。验证 MUST 针对当前目标和实际代码执行，报告真实命令、结果及版本；普通失败 SHALL 由 TaskLead 安排 Worker 修复与复测，不因内置额度中断。失败或证据不足 MUST NOT 标为完成。
 
 #### Scenario: Verification fails and work is corrected
 - **WHEN** 测试或行为检查发现未满足已确认目标
@@ -49,7 +49,7 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 
 ### Requirement: Integration uses actual repository state
 
-交付 MUST 包含必要的 Spec 同步/归档、提交、本地受控整合和合并后验证证据。系统 SHALL 核对实际 Git/OpenSpec 状态，保护已有变更；超时或中断 MUST NOT 被当作操作未发生的证明。TaskLead SHALL 组织整合与复核，需修改项目或工件的普通冲突由 Worker 在确认范围内处理。
+交付 MUST 包含必要的 Spec 同步/归档、提交、本地受控整合和合并后验证证据。系统 SHALL 核对实际 Git/OpenSpec 状态，保护已有变更；超时或中断 MUST NOT 被当作操作未发生的证明。TaskLead SHALL 组织整合与复核，项目实现冲突由 Worker 处理，涉及当前规划内容的冲突由 TaskLead 在确认范围内亲自处理。
 
 #### Scenario: Local integration completes
 - **WHEN** 任务修改通过验证并完成本地整合
@@ -57,7 +57,7 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 
 #### Scenario: Integration or post-integration checks are unresolved
 - **WHEN** 工作区存在未处理变更、整合失败或合并后检查未通过
-- **THEN** 系统保留真实原因，不覆盖用户工作、不标为完成，由 TaskLead 委派 Worker 处理范围内问题或向 Main 汇报需决策的阻塞
+- **THEN** 系统保留真实原因，不覆盖用户工作、不标为完成，由 TaskLead 依上述归属组织范围内的修复，或向 Main 汇报需决策的阻塞
 
 ### Requirement: Delivery includes a running verified application
 

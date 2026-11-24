@@ -29,6 +29,7 @@ const tasks = sqliteTable("tasks", {
   tags: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   originMainSessionId: text().notNull(),
   relatedTaskId: text(),
+  implementationStarted: integer({ mode: "boolean" }),
   goalRevision: integer().notNull(),
   status: text({
     enum: ["queued", "running", "pausing", "paused", "failed", "completed"],
@@ -229,7 +230,7 @@ export class Store {
     this.raw.pragma("journal_mode = WAL");
     this.raw.pragma("foreign_keys = ON");
     this.raw.exec(`
-      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT);
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT, implementationStarted INTEGER);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
@@ -273,6 +274,11 @@ export class Store {
       );
     if (!columns.some((column) => column.name === "deletedAt"))
       this.raw.exec("ALTER TABLE tasks ADD COLUMN deletedAt TEXT");
+    if (!columns.some(column => column.name === "implementationStarted"))
+      this.raw.transaction(() => {
+        this.raw.exec("ALTER TABLE tasks ADD COLUMN implementationStarted INTEGER");
+        this.raw.exec("UPDATE tasks SET implementationStarted = 1 WHERE mergeSha IS NOT NULL");
+      })();
     const executionColumns = this.raw.pragma("table_info(executions)") as {
       name: string;
     }[];
@@ -782,22 +788,27 @@ export class Store {
           .all()
       : this.db.select().from(executions).all();
   }
-  putExecution(value: Execution) {
-    this.db
-      .insert(executions)
-      .values(value)
-      .onConflictDoUpdate({ target: executions.id, set: value })
-      .run();
-    this.event({
-      taskId: value.taskId,
-      sessionId: value.sessionId,
-      actorId: value.id,
-      role: value.role,
-      model: value.model,
-      kind: "agent",
-      summary: `${value.name} · ${value.status}`,
-      data: { execution: value },
+  putExecution(value: Execution, startsImplementation = false) {
+    const pending: TaskEvent[] = [];
+    this.db.transaction(() => {
+      this.db.insert(executions).values(value)
+        .onConflictDoUpdate({ target: executions.id, set: value }).run();
+      if (startsImplementation && value.taskId && value.role === "worker") {
+        const changed = this.raw.prepare(
+          "UPDATE tasks SET implementationStarted = 1, phase = ?, updatedAt = ? WHERE id = ? AND implementationStarted IS NOT 1",
+        ).run("正在实施", now(), value.taskId);
+        if (changed.changes) {
+          const task = this.task(value.taskId);
+          pending.push(this.insertEvent({ taskId: task.id, kind: "task", summary: task.phase, data: { task } }));
+        }
+      }
+      pending.push(this.insertEvent({
+        taskId: value.taskId, sessionId: value.sessionId, actorId: value.id,
+        role: value.role, model: value.model, kind: "agent",
+        summary: `${value.name} · ${value.status}`, data: { execution: value },
+      }));
     });
+    for (const event of pending) this.publish(event);
   }
   check(value: Check) {
     this.db.insert(checks).values(value).run();

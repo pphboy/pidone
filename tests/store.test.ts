@@ -603,3 +603,41 @@ describe("durable task facts", () => {
     restored.close();
   });
 });
+
+it("persists first implementation once, independently of initialization and scheduling status", async () => {
+  const file = join(await tempDir(), "start.sqlite");
+  const store = new Store(file);
+  const task = store.insertTask(taskFixture(store, {status: "running"}));
+  const worker = {
+    id: newId("W"), taskId: task.id, sessionId: task.originMainSessionId,
+    role: "worker" as const, name: "Coder", model: "fixture", thinkingLevel: null,
+    status: "running" as const, assignment: "", result: null, createdAt: now(), updatedAt: now(),
+  };
+  store.putExecution(worker);
+  expect(store.task(task.id).implementationStarted).toBe(false);
+  store.putExecution({...worker, assignment: "Implement the plan"}, true);
+  store.putExecution({...worker, id: newId("W"), assignment: "Test the plan"}, true);
+  expect(store.eventList(task.id).filter(e => e.kind === "task" && e.summary === "正在实施")).toHaveLength(1);
+  store.patchTask(task.id, {status:"paused"});
+  store.close();
+  const reopened = new Store(file);
+  try { expect(reopened.task(task.id).implementationStarted).toBe(true); }
+  finally { reopened.close(); }
+});
+
+it("migrates existing tasks without mistaking historical planning Workers for implementation", async () => {
+  const file = join(await tempDir(), "old-tasks.sqlite");
+  const original = new Store(file);
+  const historic = original.insertTask(taskFixture(original, {status:"paused"}));
+  const integrated = original.insertTask(taskFixture(original, {mergeSha:"integrated",status:"paused"}));
+  original.raw.exec("ALTER TABLE tasks DROP COLUMN implementationStarted");
+  original.close();
+  for (let i=0; i<2; i++) {
+    const upgraded = new Store(file);
+    try {
+      expect(upgraded.task(historic.id).implementationStarted).toBeNull();
+      expect(upgraded.task(integrated.id).implementationStarted).toBe(true);
+      expect(upgraded.insertTask(taskFixture(upgraded)).implementationStarted).toBe(false);
+    } finally { upgraded.close(); }
+  }
+});

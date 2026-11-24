@@ -28,6 +28,7 @@ export function taskFixture(store: Store, patch: Partial<Task> = {}): Task {
     tags: [],
     originMainSessionId: session.id,
     relatedTaskId: null,
+    implementationStarted: false,
     goalRevision: 1,
     status: "queued",
     phase: "等待执行",
@@ -74,3 +75,15 @@ export async function gitProject() {
   );
   return root;
 }
+
+// The controlled TaskLead uses a real, isolated spec-driven change.
+export async function writeFixturePlan(changeRoot: string, description = "Verify the implementation") {
+  await mkdir(changeRoot, { recursive: true });
+  await writeFile(join(changeRoot, ".openspec.yaml"), "schema: spec-driven\nskip_specs: true\n");
+  await writeFile(join(changeRoot, "proposal.md"), "# Proposal\n\nExercise the confirmed workflow.\n");
+  await writeFile(join(changeRoot, "design.md"), "# Design\n\nUse the existing fixture.\n");
+  await writeFile(join(changeRoot, "tasks.md"), `# Tasks\n\n- [ ] ${description}\n`);
+}
+
+// Goal-control unit fixtures model a single declared proposal file.
+export const fixtureProposalSchema = { artifacts: [{ id: "proposal", generates: "proposal.md" }] };

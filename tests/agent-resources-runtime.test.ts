@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
@@ -131,6 +131,7 @@ it("releases Worker resource use on completion, abort and failure", async () => 
   const task = f.store.insertTask(taskFixture(f.store, {
     status: "running", worktree: f.root, changeRoot: join(f.root, "change"),
   }));
+  vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
   const workerSkill = await f.runtime.factory.resources.createSkill({
     name: "worker-skill", description: "Worker selected skill.",
   });
@@ -202,6 +203,7 @@ it("releases Worker resource use when actor initialization fails", async () => {
     "worker", skill.id, true, skill.selectionVersion,
   );
   const detail = await f.runtime.factory.resources.detail(skill.id);
+  vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
   const original = f.controlled.factory.createActor;
   f.controlled.factory.createActor = async () => {
     throw new Error("Controlled initialization failure");
@@ -216,6 +218,7 @@ it("releases Worker resource use when actor initialization fails", async () => {
       ): Promise<unknown>;
     }).runWorker(task.id, "Failing Worker", "initialization", "low"))
       .rejects.toThrow(/Controlled initialization failure/);
+    expect(f.store.task(task.id)).toMatchObject({implementationStarted: false, phase: "Controlled initialization failure"});
     await f.runtime.factory.resources.deleteSkill(skill.id, detail.contentVersion);
   } finally {
     f.controlled.factory.createActor = original;

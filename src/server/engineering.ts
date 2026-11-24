@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
+import { parse as parseYaml } from "yaml";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readFile, readdir, realpath, stat } from "node:fs/promises";
-import { resolve, relative, isAbsolute, join, dirname, sep } from "node:path";
+import { glob, mkdir, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { resolve, relative, isAbsolute, join, dirname, basename, sep } from "node:path";
 import { AppError, errorText, newId, redactText, Store } from "./store.js";
 import { ActivityOutput } from "./activity.js";
 import type { ServerConfig } from "./config.js";
@@ -204,7 +206,110 @@ export class CommandRunner {
   }
 }
 
+// Match OpenSpec's parseLocatedTaskLines for both live files and archived Cards.
+// A link bullet (including a one-character label) is not a checkbox.
+const taskLine = /^\s*(?:[-*+]|\d{1,9}[.)])\s*\[(?:\s*([^\]\s]?)\s*\](?![([])|\s+\])\s*(.*)/;
+const paragraphBreak = /^\s*(?:$|#{1,6}(?:\s|$)|`{3}|~{3}|>|<[!?]|(?:=+|-+)$|([-*_])(?:\s*\1){2,}\s*$|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
+function trackedTodos(content: string, file: string): Todo[] {
+  const todos: Todo[] = [];
+  let current: Todo | undefined;
+  for (const line of content.split(/\r?\n/)) {
+    const match = taskLine.exec(line);
+    if (match) {
+      current = { id: `${file}:${todos.length + 1}`, text: match[2]!.trim(), done: match[1]?.toLowerCase() === "x" };
+      todos.push(current);
+    } else if (current && !paragraphBreak.test(line)) {
+      current.text = [current.text.replace(/(?<!\\)\\$/, "").trimEnd(), line.trim()].filter(Boolean).join(" ");
+    } else {
+      current = undefined;
+    }
+  }
+  return todos;
+}
+
+type WorkflowSchema = {
+  artifacts: { id: string; generates: string; instruction?: string }[];
+  apply?: { tracks?: string | null };
+};
+
+// OpenSpec 2 expresses conditional creation in the artifact instruction. Look
+// for an instruction about creating the design itself, not conditions on its contents.
+function designIsConditional(instruction = "") {
+  const lines = instruction.split(/\r?\n/).map(line => line.replace(/[`*]/g, "").trim());
+  // A rule for a section (e.g. "Include diagrams only if ...") cannot waive the artifact.
+  const creation = /^(?:when to |only )?(?:create|include|write)\s+(?:(?:a|the|this)\s+)?(?:technical\s+)?design(?:\.md|\s+document)?\b/i;
+  const optional = /^(?:(?:a|the|this)\s+)?(?:design(?:\.md|\s+document)?|this artifact)\s+is\s+optional\b/i;
+  const mandatory = /^(?:always (?:create|include|write) (?:a |the |this )?design\b|(?:the |this )?design(?:\.md| document)? is (?:mandatory|always required)\b)/i;
+  if (lines.some(line => mandatory.test(line))) return false;
+  return lines.some(line => {
+    if (optional.test(line)) return true;
+    const subject = creation.exec(line);
+    if (!subject) return false;
+    const condition = line.slice(subject[0].length).trim();
+    return /^(?:\(create\s+)?only\s+(?:if|when)\b/i.test(condition) ||
+      (/^only\s/i.test(line) && /^(?:if|when)\b/i.test(condition));
+  });
+}
+
+// Resolve membership on each read. Only schema locations may be reused.
+async function matchingFiles(root: string, pattern: string): Promise<string[]> {
+  within(root, pattern);
+  const canonicalRoot = await realpath(root);
+  const files = new Set<string>();
+  for await (const match of glob(pattern, { cwd: root })) {
+    const file = within(canonicalRoot, await realpath(within(root, match)));
+    if ((await stat(file)).isFile()) files.add(join(root, relative(canonicalRoot, file)));
+  }
+  return [...files].sort();
+}
+
 export class Engineering {
+  private readonly schemaLocations = new Map<string, string>();
+
+  async workflowSchema(task: Task, signal?: AbortSignal, resolvedName?: string): Promise<WorkflowSchema> {
+    if (!task.worktree || !task.changeRoot) throw new AppError(409, "WORKSPACE_NOT_READY", "任务工作区尚未就绪");
+    const root = await existingWithin(task.worktree, task.changeRoot);
+    let name = resolvedName;
+    if (!name) {
+      const metadata = join(root, ".openspec.yaml");
+      if (await exists(metadata)) {
+        const file = await existingWithin(root, metadata);
+        name = parseYaml(await readFile(file, "utf8"))?.schema;
+      }
+      if (!name) {
+        const status = parseJson(await this.cli(task.id, task.worktree,
+          ["status", "--change", task.changeName, "--json"], signal, true)) as { schemaName: string };
+        name = status.schemaName;
+      }
+    }
+    if (typeof name !== "string" || !name) throw new AppError(409, "PLAN_SCHEMA_UNKNOWN", "无法确定当前 change 的工作流 schema");
+    const key = JSON.stringify([task.worktree, name]);
+    let path = this.schemaLocations.get(key);
+    if (!path || resolvedName) {
+      const location = parseJson(await this.cli(task.id, task.worktree,
+        ["schema", "which", name, "--json"], signal, true)) as { path: string };
+      path = join(location.path, "schema.yaml");
+      this.schemaLocations.set(key, path);
+    }
+    return parseYaml(await readFile(path, "utf8"));
+  }
+
+  async planContent(task: Task, signal?: AbortSignal): Promise<string> {
+    const schema = await this.workflowSchema(task, signal);
+    const root = task.changeRoot!;
+    const patterns = new Set(schema.artifacts.map(item => item.generates));
+    if (schema.apply?.tracks) patterns.add(schema.apply.tracks);
+    const files = new Set<string>();
+    for (const pattern of patterns)
+      for (const path of await matchingFiles(root, pattern)) files.add(path);
+    const contents: [string, string][] = [];
+    for (const path of [...files].sort()) {
+      const bytes = await readFile(path, { signal });
+      contents.push([relative(root, path), createHash("sha256").update(bytes).digest("hex")]);
+    }
+    return JSON.stringify(contents);
+  }
+
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -219,8 +324,10 @@ export class Engineering {
       throw new AppError(409, "GIT_FAILED", result.output || "Git 命令未成功");
     return result.output;
   }
-  async cli(taskId: string, cwd: string, args: string[], signal?: AbortSignal) {
+  async cli(taskId: string, cwd: string, args: string[], signal?: AbortSignal, silent = false) {
     const result = await this.runner.exec(taskId, cwd, "openspec", args, {
+      // Apply instructions can include private project guidance.
+      silent: silent || args[0] === "instructions",
       signal,
     });
     if (result.exitCode)
@@ -304,7 +411,8 @@ export class Engineering {
     this.store.patchTask(task.id, { worktree, baseSha, baseBranch });
     return this.refresh(task.id, signal);
   }
-  async refresh(taskId: string, signal?: AbortSignal) {
+  async refresh(taskId: string, signal?: AbortSignal, check: "inspect" | "ready" | "complete" = "inspect") {
+    const requirePlan = check !== "inspect";
     const task = this.store.task(taskId);
     if (!task.worktree) return task;
     const status = parseJson(
@@ -316,12 +424,17 @@ export class Engineering {
       ),
     ) as {
       changeRoot: string;
+      schemaName: string;
+      applyRequires: string[];
+      artifacts: { id: string; status: string; requires: string[] }[];
       artifactPaths: Record<
         string,
         { existingOutputPaths: string[]; resolvedOutputPath: string }
       >;
     };
     await existingWithin(task.worktree, status.changeRoot);
+    if (resolve(status.changeRoot) !== join(task.worktree, "openspec/changes", task.changeName))
+      throw new AppError(409, "PLANNING_ROOT", "工件位置与当前 Task 的 change 不匹配");
     const artifacts: Record<string, string[]> = {};
     for (const [key, value] of Object.entries(status.artifactPaths))
       artifacts[key] = value.existingOutputPaths.length
@@ -329,33 +442,111 @@ export class Engineering {
         : value.resolvedOutputPath.includes("*")
           ? []
           : [value.resolvedOutputPath];
+    const schema = await this.workflowSchema({ ...task, changeRoot: status.changeRoot }, signal, status.schemaName);
+    if (requirePlan) {
+      const missing = (detail: string) => new AppError(409, "PLAN_NOT_READY", `当前 Task 计划未就绪：${detail}`);
+      const required = new Set(status.applyRequires);
+      for (const id of required) {
+        const artifact = status.artifacts.find(item => item.id === id);
+        if (artifact?.status === "skipped") continue;
+        const paths = status.artifactPaths[id]?.existingOutputPaths;
+        if (!artifact) throw missing(id);
+        for (const dependency of artifact.requires) required.add(dependency);
+        if (artifact.status !== "done" || !paths?.length) {
+          if (id === "design" && !paths?.length && !status.applyRequires.includes(id) &&
+              designIsConditional(schema.artifacts.find(item => item.id === id)?.instruction)) continue;
+          throw missing(id);
+        }
+        for (const path of paths) {
+          const safe = await existingWithin(status.changeRoot, path);
+          if (!(await readFile(safe, "utf8")).trim()) throw missing(path);
+        }
+      }
+    }
+    // status resolves every output of the tracking artifact, including files
+    // whose checkboxes have no descriptions and so are absent from apply.tasks.
+    const tracks = schema.apply?.tracks;
+    const owner = tracks && schema.artifacts.find(item => item.generates === tracks);
+    if (owner) {
+      const outputs = status.artifactPaths[owner.id];
+      artifacts.tasks = outputs?.existingOutputPaths.length ? outputs.existingOutputPaths :
+        tracks && !/[*?{[(]/.test(tracks) ? [within(status.changeRoot, tracks)] : [];
+    } else {
+      artifacts.tasks = tracks ? await matchingFiles(status.changeRoot, tracks) : [];
+    }
+    if (requirePlan) {
+      const apply = parseJson(await this.cli(taskId, task.worktree,
+        ["instructions", "apply", "--change", task.changeName, "--json"], signal)) as {
+          changeDir: string;
+          state: string;
+          progress: { total: number; complete: number; remaining: number };
+          unavailableTrackingFiles?: { path: string }[];
+          instruction: string;
+        };
+      if (resolve(apply.changeDir) !== resolve(status.changeRoot))
+        throw new AppError(409, "PLANNING_ROOT", "追踪工件不属于当前 change");
+      if (apply.unavailableTrackingFiles?.length)
+        throw new AppError(409, "PLAN_NOT_READY", `无法读取计划文件：${apply.unavailableTrackingFiles[0]!.path}`);
+      if (apply.state === "blocked")
+        throw new AppError(409, "PLAN_NOT_READY", apply.instruction || "请核对当前 change 的追踪工件");
+      if (check === "complete" && apply.progress.remaining !== 0)
+        throw new AppError(409, "TODOS_UNFINISHED", "OpenSpec 检查项尚未全部完成，请核对实际结果后更新");
+      if (!(await this.todos({ ...task, changeRoot: status.changeRoot, artifacts })).some(todo => todo.text))
+        throw new AppError(409, "PLAN_NOT_READY", "请在当前 change 写入至少一条有内容的 TODO");
+    }
+    signal?.throwIfAborted();
+    if (this.store.task(taskId).goalRevision !== task.goalRevision)
+      throw new AppError(409, "STALE_GOAL", "目标版本已变化，请重新读取计划");
     return this.store.patchTask(taskId, {
       changeRoot: status.changeRoot,
       artifacts,
     });
   }
-  async todos(task: Task): Promise<Todo[]> {
-    const result: Todo[] = [];
-    for (const path of task.artifacts.tasks ?? []) {
-      if (!task.worktree) break;
+  async requirePlan(task: Task, signal: AbortSignal) {
+    if (!task.worktree || !task.changeRoot)
+      throw new AppError(409, "PLAN_NOT_READY", "任务工作区和 change 尚未就绪");
+    // An integrated Task may need a repair after the post-merge check.
+    if (task.mergeSha && dirname(task.changeRoot) === join(task.worktree, "openspec/changes/archive")) {
+      await existingWithin(task.worktree, task.changeRoot);
+      const suffix = `-${task.changeName}`;
+      if (!basename(task.changeRoot).endsWith(suffix) ||
+          (await this.git(task.id, task.worktree, ["diff", "--name-only", task.mergeSha, "--", task.changeRoot], signal)).trim())
+        throw new AppError(409, "PLAN_NOT_READY", "归档工件与本任务已验证的整合版本不一致");
+      if ((await this.todos(task)).some(todo => todo.text)) return;
+      throw new AppError(409, "PLAN_NOT_READY", "已归档的当前计划缺少 TODO");
+    }
+    await this.refresh(task.id, signal, "ready");
+    await this.cli(task.id, task.worktree,
+      ["validate", task.changeName, "--type", "change", "--strict", "--no-interactive"], signal);
+  }
+  async todos(task: Task, signal?: AbortSignal): Promise<Todo[]> {
+    return (await this.readChecklist(task, signal)).todos;
+  }
+  async readChecklist(task: Task, signal?: AbortSignal) {
+    let artifacts = task.artifacts;
+    const todos: Todo[] = [];
+    if (!task.worktree) return { artifacts, todos };
+    // Older snapshots and archived Tasks retain their recorded artifact paths.
+    const activeRoot = join(task.worktree, "openspec/changes", task.changeName);
+    if (task.changeRoot === activeRoot && await exists(join(task.worktree, "openspec/config.yaml"))) {
+      const schema = await this.workflowSchema(task, signal);
+      const tracks = schema.apply?.tracks;
+      const paths = tracks ? await matchingFiles(activeRoot, tracks) : [];
+      artifacts = { ...artifacts, tasks: paths };
+      const owner = tracks && schema.artifacts.find(item => item.generates === tracks);
+      if (owner) artifacts[owner.id] = paths;
+    }
+    for (const path of artifacts.tasks ?? []) {
       try {
         const safe = await existingWithin(task.worktree, path);
-        const content = await readFile(safe, "utf8");
-        let index = 0;
-        for (const line of content.split("\n")) {
-          const match = line.match(/^\s*-\s+\[([^\]]*)\]\s*(.*)$/);
-          if (match)
-            result.push({
-              id: `${relative(task.worktree, path)}:${++index}`,
-              text: match[2]!.trim(),
-              done: match[1]!.trim().toLowerCase() === "x",
-            });
-        }
+        if (task.changeRoot) await existingWithin(task.changeRoot, safe);
+        const content = await readFile(safe, { encoding: "utf8", signal });
+        todos.push(...trackedTodos(content, relative(task.worktree, path)));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
-    return result;
+    return { artifacts, todos };
   }
   async checkpoint(task: Task, message: string, signal?: AbortSignal) {
     if (!task.worktree)
@@ -395,8 +586,11 @@ export class Engineering {
   }
   async integrate(taskId: string, signal: AbortSignal) {
     let task = this.store.task(taskId);
-    if (!task.worktree)
+    const worktree = task.worktree;
+    if (!worktree)
       throw new AppError(409, "WORKSPACE_NOT_READY", "工作区尚未就绪");
+    const activeChange = join(worktree, "openspec", "changes", task.changeName);
+    if (await exists(activeChange)) task = await this.refresh(taskId, signal, "complete");
     const todos = await this.todos(task);
     if (!todos.length || todos.some((t) => !t.done))
       throw new AppError(
@@ -450,16 +644,10 @@ export class Engineering {
         "PROJECT_DIRTY",
         "目标项目有未提交修改，不能覆盖用户工作",
       );
-    const activeChange = join(
-      task.worktree,
-      "openspec",
-      "changes",
-      task.changeName,
-    );
     if (await exists(activeChange)) {
       await this.cli(
         task.id,
-        task.worktree,
+        worktree,
         [
           "validate",
           task.changeName,
@@ -472,7 +660,7 @@ export class Engineering {
       );
       const archived = await this.cli(
         task.id,
-        task.worktree,
+        worktree,
         ["archive", task.changeName, "--yes", "--json"],
         signal,
       );
@@ -483,7 +671,7 @@ export class Engineering {
         data: { output: archived.slice(-8000) },
       });
       const { readdir } = await import("node:fs/promises");
-      const archiveBase = join(task.worktree, "openspec", "changes", "archive");
+      const archiveBase = join(worktree, "openspec", "changes", "archive");
       const folders = (await readdir(archiveBase)).filter((name) =>
         name.endsWith(`-${task.changeName}`),
       );
@@ -563,21 +751,6 @@ export async function exists(path: string) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
-}
-export async function planContent(root: string): Promise<string> {
-  const result: Array<[string, string]> = [];
-  async function walk(path: string) {
-    for (const entry of (await readdir(path, { withFileTypes: true })).sort(
-      (a, b) => a.name.localeCompare(b.name),
-    )) {
-      const file = join(path, entry.name);
-      if (entry.isDirectory()) await walk(file);
-      else if (entry.isFile() && /\.(md|ya?ml)$/.test(entry.name))
-        result.push([relative(root, file), await readFile(file, "utf8")]);
-    }
-  }
-  await walk(root);
-  return JSON.stringify(result);
 }
 export function parseJson(text: string): unknown {
   const start = text.indexOf("{"),

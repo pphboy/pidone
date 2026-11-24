@@ -45,6 +45,8 @@ export interface Actor {
   dispose(): void;
 }
 export interface ActorInput {
+  /** This Worker will run an admitted implementation assignment. */
+  implementationWorker?: boolean;
   preparedModel?: ModelResolution;
   role: Role;
   taskId: string | null;
@@ -526,7 +528,7 @@ export class AgentFactory {
           }
           checkAbort();
           record.thinkingLevel = session.thinkingLevel;
-          this.store.putExecution(record);
+          this.store.putExecution(record, input.implementationWorker);
           await session.prompt(text, { streamingBehavior: behavior, images });
           checkAbort();
           const last = session.messages.findLast(

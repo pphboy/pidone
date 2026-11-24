@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { readFile, readdir, chmod } from "node:fs/promises";
+import { readFile, readdir, chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
@@ -7,7 +7,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { tempDir, taskFixture } from "./helpers.js";
+import { tempDir, taskFixture, writeFixturePlan } from "./helpers.js";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -45,6 +45,56 @@ async function fixture(behavior: Behavior = async () => "Received") {
     },
   };
 }
+
+it("honors a Task pause while a workbench goal confirmation checks its models", async () => {
+  const f = await fixture(async (input, _text, signal) => {
+    if (input.name.includes("目标更新")) {
+      await writeFile(join(input.cwd, "openspec/changes/existing/proposal.md"), "Revised proposal");
+      await invoke(input, "complete_plan_update", { summary: "Updated" }, signal);
+    }
+    return "Done";
+  });
+  let started!: () => void, release!: () => void;
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const resolveModel = f.controlled.factory.resolveModel.bind(f.controlled.factory);
+  vi.spyOn(f.controlled.factory, "resolveModel").mockImplementationOnce(async (...args) => {
+    started();
+    await gate;
+    return resolveModel(...args);
+  });
+  const schedule = vi.spyOn(f.runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  try {
+    const changeRoot = join(f.config.project, "openspec/changes/existing");
+    await writeFixturePlan(changeRoot);
+    await writeFile(join(f.config.project, "openspec/config.yaml"), "schema: spec-driven\n");
+    const file = join(changeRoot, "proposal.md");
+    const original = await readFile(file, "utf8");
+    const task = f.store.insertTask(taskFixture(f.store, { status: "running", worktree: f.config.project, changeName: "existing", changeRoot }));
+    const session = task.originMainSessionId;
+    const proposal = f.runtime.proposal(session, { title: "New", goal: "Revised goal", criteria: ["Works"] },
+      { taskId: task.id, baseRevision: 1 });
+    const confirm = async () => f.request("POST", `/api/sessions/${session}/confirm`, { proposalId: proposal.proposalId, action: "confirm" });
+    const pending = confirm();
+    await checking;
+    expect((await f.request("POST", `/api/tasks/${task.id}/pause`, {})).statusCode).toBe(202);
+    await waitFor(() => f.store.task(task.id).status === "paused");
+    const cancelled = await pending;
+    expect(cancelled.statusCode).toBe(409);
+    expect(cancelled.json().code).toBe("GOAL_CONFIRMATION_CANCELLED");
+    release();
+    expect(f.store.task(task.id)).toMatchObject({ status: "paused", goalRevision: 1 });
+    expect(await readFile(file, "utf8")).toBe(original);
+    expect(schedule).not.toHaveBeenCalled();
+    expect(f.store.messages(session).some(m => m.role === "user" && m.proposal?.id === proposal.proposalId)).toBe(false);
+
+    expect((await confirm()).statusCode).toBe(202);
+    await waitFor(() => schedule.mock.calls.length > 0);
+    expect(f.store.task(task.id)).toMatchObject({ goalRevision: 2, status: "queued" });
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(await readFile(file, "utf8")).toBe("Revised proposal");
+  } finally { release(); await f.close(); }
+});
 
 it("accepts bounded files above the old body limit, sends actual image content and serves only the owning conversation", async () => {
   const f = await fixture();
@@ -467,6 +517,7 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
     return "Read";
   });
   try {
+    vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
     vi.spyOn(f.runtime.engineering, "prepare").mockImplementation(
       async (task) =>
         f.store.patchTask(task.id, {

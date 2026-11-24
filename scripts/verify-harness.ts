@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile, cp, appendFile, readdir, readlink } from "node:fs/promises";
+import { globSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -6,6 +7,10 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { createAgentSession } from "@earendil-works/pi-coding-agent";
+import Database from "better-sqlite3";
+import { createManagedModelRuntime, managedProviderId } from "../src/server/model-runtime.js";
+import type { StoredModel } from "../src/server/model-settings.js";
+import { redactText } from "../src/server/store.js";
 import { ccProfile } from "./cc-profile.js";
 import { prepareDemo } from "./prepare-demo.js";
 import { serverConfig, loadSettings } from "../src/server/config.js";
@@ -29,9 +34,24 @@ const address = reserve.address();
 if (!address || typeof address === "string") throw new Error("Missing address");
 await new Promise<void>(resolve => reserve.close(() => resolve()));
 const config = serverConfig(project, join(folder, "data"), address.port);
+const userModelLibrary = config.globalModelSettingsFile;
 config.globalModelSettingsFile = join(folder, "global-models.sqlite");
 await loadSettings(config);
-const profile = await ccProfile();
+// Use one explicitly chosen saved connection for every role in the isolated project.
+async function savedProfile(id: string) {
+  const library = new Database(userModelLibrary, { readonly: true, fileMustExist: true });
+  let connection: StoredModel;
+  try {
+    const row = library.prepare(`SELECT model.value AS record FROM settings,
+      json_each(settings.value, '$.models') AS model WHERE json_extract(model.value, '$.id') = ?`).get(id) as
+      { record: string } | undefined;
+    if (!row) throw new Error("Selected PiDone model connection does not exist");
+    connection = JSON.parse(row.record) as StoredModel;
+  } finally { library.close(); }
+  return { models: await createManagedModelRuntime([connection]), provider: managedProviderId(connection),
+    model: connection.modelId, redact: redactText };
+}
+const profile = process.env.PIDONE_TEST_MODEL_ID ? await savedProfile(process.env.PIDONE_TEST_MODEL_ID) : await ccProfile();
 const store = new Store(join(config.dataDir, "pidone.sqlite"));
 const factory = () => new AgentFactory(config, store, createAgentSession, profile);
 let runtime = new Runtime(config, store, factory());
@@ -47,12 +67,48 @@ if (existing) {
   delete evidence.error;
   evidence.status = "running";
 }
+type PlanSample = { seq: number; taskId: string; revision: number; todos: { text: string; done: boolean }[]; started: boolean | null };
+// Observe effects around a Lead tool call, including plans written via bash.
+function planFiles(root: string) {
+  const files = new Map<string, string>();
+  for (const path of globSync(["*.md", "specs/**/*.md"], { cwd: root })) {
+    const file = lstatSync(join(root, path), { bigint: true });
+    if (file.isFile()) files.set(path, `${file.ino}:${file.size}:${file.mtimeNs}`);
+  }
+  return files;
+}
+const beforePlanTool = new Map<string, Map<string, string>>();
+const planChanges: { seq: number; actor: string; paths: string[] }[] = [];
+const plans: Promise<PlanSample>[] = [];
 const actions: { actorId?: string | null; role?: string | null; toolName: unknown; summary: string }[] = [];
 store.onEvent(event => {
+  const activity = event.data.activityId;
+  if (event.taskId && event.actorId && event.role === "taskLead" && activity &&
+      ["write", "edit", "bash"].includes(String(event.data.toolName))) {
+    const task = store.task(event.taskId);
+    if (task.changeRoot && (!task.implementationStarted || runtime.scope(task.id).control)) {
+      if (event.data.phase === "start") beforePlanTool.set(activity, planFiles(task.changeRoot));
+      if (event.data.phase === "end") {
+        const before = beforePlanTool.get(activity);
+        beforePlanTool.delete(activity);
+        if (before) {
+          const paths = [...planFiles(task.changeRoot)].filter(([path, version]) => before.get(path) !== version).map(([path]) => path);
+          if (paths.length) planChanges.push({seq:event.seq, actor:event.actorId, paths});
+        }
+      }
+    }
+  }
+  if (event.taskId && event.data.toolName === "delegate_worker" && event.data.phase === "start") {
+    const taskId = event.taskId;
+    plans.push(runtime.view(taskId).then(task => ({
+      seq: event.seq, taskId, revision: task.goalRevision,
+      todos: task.todos.map(({text, done}) => ({text, done})), started: task.implementationStarted,
+    })));
+  }
   if (event.kind === "tool" && event.data.phase === "start")
     actions.push({ actorId: event.actorId, role: event.role, toolName: event.data.toolName, summary: event.summary });
 });
-const save = () => writeFile(join(folder, "evidence.json"), JSON.stringify(evidence, null, 2) + "\n");
+const save = () => writeFile(join(folder, "evidence.json"), profile.redact(JSON.stringify(evidence, null, 2)) + "\n");
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function wait(check: () => boolean, description: string, milliseconds = 180_000) {
   const start = Date.now();
@@ -98,7 +154,29 @@ async function verifyCompletion(taskId: string, applicationUrl?: string) {
   expect(workers.length).toBeGreaterThan(0);
   expect(store.eventList(taskId).some(e => e.role === "worker" && e.kind === "tool")).toBe(true);
   const allActions = store.eventList().filter(event => event.kind === "tool" && event.data.phase === "start");
-  expect(allActions.filter(action => ["main", "taskLead"].includes(action.role ?? "") && ["write", "edit"].includes(String(action.data.toolName)))).toEqual([]);
+  const edits = allActions.filter(action => ["write", "edit"].includes(String(action.data.toolName)));
+  expect(edits.filter(action => action.role === "main")).toEqual([]);
+  if (!existing) {
+    const samples = (await Promise.all(plans)).filter(sample => sample.taskId === taskId);
+    const first = samples[0];
+    if (!first) throw new Error("Missing TaskView before delegation");
+    expect(first.todos.length).toBeGreaterThan(0);
+    expect(first.started).toBe(false);
+    expect(first.todos.every(todo => !todo.done)).toBe(true);
+    const history = store.eventList();
+    const started = history.find(event => event.taskId === taskId &&
+      (event.data.task as { implementationStarted?: boolean } | undefined)?.implementationStarted);
+    expect(started!.seq).toBeGreaterThan(first.seq);
+    const planningWrites = edits.filter(event => event.taskId === taskId && event.role === "taskLead");
+    const changePath = `openspec/changes/${task.changeName}/`;
+    for (const entry of planningWrites) expect(entry.summary).toContain(changePath);
+    const initial = planChanges.filter(entry => entry.seq < first.seq).flatMap(entry => entry.paths);
+    expect(initial).toContain("tasks.md");
+    expect(initial.some(path => path.startsWith("specs/") && path.endsWith("/spec.md"))).toBe(true);
+    const revisionActor = store.executions(taskId).find(run => run.name === "TaskLead · 目标更新");
+    expect(planChanges.some(entry => entry.actor === revisionActor?.id)).toBe(true);
+    evidence.planning = { samples, firstStartSeq: started!.seq, authors: planChanges };
+  }
   evidence.actions = allActions.map(event => ({ actorId: event.actorId, role: event.role, toolName: event.data.toolName, summary: event.summary }));
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -130,7 +208,10 @@ try {
   evidence.discussionPreservedProject = true;
   await say("请整理目标和验收条件供我明确确认：Node.js 本地应用支持 PORT 环境变量；页面标题 Harness Demo，按钮可访问名称“增加”，初始显示 0，点击变成 1；补实际自动测试。确认后按团队方式自主实现、验证、整合并返回运行链接。不要增加功能。");
   const proposal = store.session(main.id).pendingProposal;
-  if (!proposal) throw new Error("Main did not propose a goal");
+  if (!proposal) {
+    const failure = store.messages(main.id).findLast(message => message.role === "system" && message.content.startsWith("操作未完成"));
+    throw new Error(failure ? profile.redact(failure.content) : "Main did not propose a goal");
+  }
   await runtime.confirm(main.id, proposal.id);
   await wait(() => store.listTasks().length === 1, "Task creation");
   const taskId = store.listTasks()[0]!.id;
@@ -151,10 +232,10 @@ try {
       const changed = store.session(main.id).pendingProposal;
       if (!changed || changed.taskId !== taskId) throw new Error("Main did not propose the current Task goal change");
       await runtime.confirm(main.id, changed.id);
-      await wait(() => store.task(taskId).goalRevision === 2 || !!store.task(taskId).pauseReason?.startsWith("目标工件更新未完成"), "Worker goal update", 300_000);
+      await wait(() => store.task(taskId).goalRevision === 2 || !!store.task(taskId).pauseReason?.startsWith("目标工件更新未完成"), "TaskLead goal update", 300_000);
       if (store.task(taskId).goalRevision !== 2) throw new Error(store.task(taskId).pauseReason ?? "Goal update failed");
-      evidence.goalUpdatedByTeam = store.executions(taskId).filter(e => e.role === "worker" && e.status === "completed").map(e => e.id);
-      console.log("Confirmed goal updated through Worker");
+      evidence.goalUpdateAuthor = store.executions(taskId).find(e => e.name === "TaskLead · 目标更新")?.id;
+      console.log("Confirmed goal updated through TaskLead");
     }
     if (task.status === "completed") break;
     await pause(1000);

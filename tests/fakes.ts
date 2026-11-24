@@ -120,7 +120,8 @@ export function controlledFactory(
         busy = true;
         actor.record.status = "running";
         actor.record.thinkingLevel = thinkingLevel;
-        store.putExecution(actor.record);
+        actor.record.assignment = text.slice(0, 3000);
+        store.putExecution(actor.record, input.implementationWorker);
         const signal = controller.signal;
         pending = (async () => {
           let result = "";

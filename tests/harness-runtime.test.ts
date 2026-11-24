@@ -1,11 +1,11 @@
 import { it, expect, vi } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
-import { tempDir, taskFixture, testConfig } from "./helpers.js";
+import { fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 
 it("keeps bare confirmation in dialogue and binds an explicit confirmation to one Task", async () => {
@@ -39,29 +39,27 @@ it("keeps bare confirmation in dialogue and binds an explicit confirmation to on
 });
 
 for (const stopping of ["pause", "session", "close"] as const) {
-  it(`waits for a goal-update Worker still initializing before ${stopping} completes`, async () => {
+  it(`waits for a goal-update TaskLead still initializing before ${stopping} completes`, async () => {
     const config = testConfig(await tempDir(), await tempDir(), 4310);
     await loadSettings(config);
     const store = new Store(":memory:");
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const controlled = controlledFactory(config, store, async (input, _text, signal) => {
-      if (input.role === "worker") {
+      if (input.role === "taskLead" && !signal.aborted) {
         await writeFile(join(input.cwd, "late-write.txt"), "must not happen");
-      } else if (input.role === "taskLead") {
-        await invoke(input, "delegate_worker", { name: "Plan editor", assignment: "Update artifacts", thinkingLevel: "low" }, signal);
-        await invoke(input, "complete_plan_update", { summary: "Updated" }, signal);
       }
       return "";
     });
     const original = controlled.factory.createActor.bind(controlled.factory);
     let initializing = false;
     controlled.factory.createActor = async input => {
-      if (input.role === "worker") { initializing = true; await gate; }
+      if (input.role === "taskLead") { initializing = true; await gate; }
       return original(input);
     };
     const runtime = new Runtime(config, store, controlled.factory);
     const changeRoot = join(config.project, "openspec/changes/existing");
+    vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
     await mkdir(changeRoot, { recursive: true });
     await writeFile(join(changeRoot, "proposal.md"), "Old goal");
     const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot }));
@@ -70,9 +68,9 @@ for (const stopping of ["pause", "session", "close"] as const) {
     try {
       const update = runtime.changeGoal(task.originMainSessionId, task.id, 1, { title: "New", goal: "New goal", criteria: ["Works"] });
       const result = update.then(() => null, error => error);
-      await waitFor(() => initializing && runtime.scope(task.id).workerJobs.size === 1);
+      await waitFor(() => initializing);
       let stopped = false;
-      const leadSession = controlled.inputs.find(input => input.role === "taskLead")!.sessionId;
+      const leadSession = store.sessions().find(item => item.taskId === task.id)!.id;
       const stop = (stopping === "pause" ? runtime.pause(task.id)
         : stopping === "session" ? runtime.stopSession(leadSession) : runtime.close()).then(() => { stopped = true; });
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -89,22 +87,142 @@ for (const stopping of ["pause", "session", "close"] as const) {
   });
 }
 
-it("keeps the old goal paused when its Worker fails", async () => {
+function testGate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(accept => { resolve = accept; });
+  return { promise, resolve };
+}
+
+it.each(["pause", "session", "close"] as const)("cancels pending goal updates during model resolution on %s", async stopping => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const root = join(config.project, "openspec/changes/existing");
+  await writeFixturePlan(root);
+  const file = join(root, "proposal.md");
+  const originalPlan = await readFile(file, "utf8");
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (input.name.includes("目标更新")) {
+      await writeFile(file, "Revised proposal");
+      await invoke(input, "complete_plan_update", { summary: "Updated" }, signal);
+    }
+    return "";
+  });
+  const reached = testGate();
+  const release = testGate();
+  const resolveModel = controlled.factory.resolveModel.bind(controlled.factory);
+  vi.spyOn(controlled.factory, "resolveModel").mockImplementation(async (...args) => {
+    if (args[0] === "taskLead") {
+      reached.resolve();
+      await release.promise;
+    }
+    return resolveModel(...args);
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  const schedule = vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot: root }));
+  const session = store.createSession(task.title, task.id);
+  const revise = () => runtime.changeGoal(task.originMainSessionId, task.id, 1,
+    { title: "Revised", goal: "New confirmed goal", criteria: ["Updated UI"] });
+  try {
+    const first = revise();
+    await reached.promise;
+    const updates = Promise.allSettled([first, revise()]);
+    const stopped = stopping === "pause" ? runtime.pause(task.id)
+      : stopping === "session" ? runtime.stopSession(session.id) : runtime.close();
+    if (stopping === "close") release.resolve();
+    await stopped;
+    release.resolve();
+    expect((await updates).map(result => result.status)).toEqual(["rejected", "rejected"]);
+    expect(controlled.inputs.filter(input => input.name.includes("目标更新"))).toHaveLength(0);
+    expect(await readFile(file, "utf8")).toBe(originalPlan);
+    expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: 1 });
+    expect(schedule).not.toHaveBeenCalled();
+  } finally { release.resolve(); await runtime.close(); store.close(); }
+});
+
+it.each(["preparing", "writing", "waiting", "validation", "committed"] as const)("preserves the correct revision when pausing a %s goal update", async phase => {
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const root = join(config.project, "openspec/changes/existing");
+  await writeFixturePlan(root);
+  const originalPlan = await readFile(join(root, "proposal.md"), "utf8");
+  const store = new Store(":memory:");
+  const reached = testGate();
+  const release = testGate();
+  const file = join(root, "proposal.md");
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (input.name.includes("目标更新")) {
+      await writeFile(file, "Revised proposal");
+      if (phase === "writing") {
+        reached.resolve();
+        await release.promise;
+        signal.throwIfAborted();
+        await writeFile(file, "Late edit");
+      }
+      if (phase === "waiting") {
+        await invoke(input, "ask_user", { question: "Which title?", kind: "text" }, signal);
+      } else {
+        await invoke(input, "complete_plan_update", { summary: "Updated" }, signal);
+      }
+    }
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot: root }));
+  const session = store.createSession(task.title, task.id);
+  const schedule = vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
+  const content = runtime.engineering.planContent.bind(runtime.engineering);
+  vi.spyOn(runtime.engineering, "planContent").mockImplementation(async (...args) => {
+    if (phase === "preparing") { reached.resolve(); await release.promise; }
+    return content(...args);
+  });
+  vi.spyOn(runtime.engineering, "refresh").mockResolvedValue(task);
+  vi.spyOn(runtime.engineering, "cli").mockImplementation(async () => {
+    if (phase === "validation") { reached.resolve(); await release.promise; }
+    return "{}";
+  });
+  // A Task event is published synchronously when the new revision becomes visible.
+  const off = store.onEvent(event => {
+    if (phase === "committed" && event.taskId === task.id && store.task(task.id).goalRevision === 2) reached.resolve();
+  });
+  try {
+    const update = runtime.changeGoal(task.originMainSessionId, task.id, 1, { title: "New", goal: "New goal", criteria: ["Works"] });
+    const result = Promise.allSettled([update]);
+    if (phase === "waiting") {
+      await waitFor(() => !!store.session(session.id).pendingQuestionId &&
+        store.executions(task.id).some(exec => exec.role === "taskLead" && exec.status === "completed"));
+    } else await reached.promise;
+    const stopping = runtime.pause(task.id);
+    release.resolve();
+    await stopping;
+    const committed = phase === "committed";
+    expect((await result)[0]?.status).toBe(committed ? "fulfilled" : "rejected");
+    expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: committed ? 2 : 1 });
+    expect(await readFile(file, "utf8")).toBe(phase === "preparing" ? originalPlan : "Revised proposal");
+    expect(schedule).not.toHaveBeenCalled();
+    if (committed) {
+      await runtime.resume(task.id);
+      expect(schedule).toHaveBeenCalledTimes(1);
+    } else await expect(runtime.resume(task.id)).rejects.toMatchObject({ code: "PLAN_UPDATE_INCOMPLETE" });
+  } finally { off(); release.resolve(); await runtime.close(); store.close(); }
+});
+
+it("keeps the old goal paused when its planner fails", async () => {
   const config = testConfig(await tempDir(), await tempDir(), 4310);
   await loadSettings(config);
   const store = new Store(":memory:");
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
-    if (input.role === "worker") throw new Error("Actual worker failure");
-    if (input.role === "taskLead") await invoke(input, "delegate_worker", { name: "Failing editor", assignment: "Update", thinkingLevel: "low" }, signal);
+    if (input.role === "taskLead") throw new Error("Actual planner failure");
     return "";
   });
   const runtime = new Runtime(config, store, controlled.factory);
   const changeRoot = join(config.project, "openspec/changes/existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   await writeFile(join(changeRoot, "proposal.md"), "Old goal");
   const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot }));
   try {
-    await expect(runtime.changeGoal(task.originMainSessionId, task.id, 1, { title: "New", goal: "New goal", criteria: ["Works"] })).rejects.toThrow("Actual worker failure");
+    await expect(runtime.changeGoal(task.originMainSessionId, task.id, 1, { title: "New", goal: "New goal", criteria: ["Works"] })).rejects.toThrow("Actual planner failure");
     expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: 1 });
     expect(runtime.scope(task.id).workerJobs.size).toBe(0);
     expect(runtime.scope(task.id).control).toBeUndefined();
@@ -119,6 +237,7 @@ it("releases goal-update control when the lead cannot initialize", async () => {
   controlled.factory.createActor = async () => { throw new Error("Harness initialization failed"); };
   const runtime = new Runtime(config, store, controlled.factory);
   const changeRoot = join(config.project, "openspec/changes/existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   await writeFile(join(changeRoot, "proposal.md"), "Old goal");
   const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot }));
@@ -129,7 +248,7 @@ it("releases goal-update control when the lead cannot initialize", async () => {
   } finally { await runtime.close(); store.close(); }
 });
 
-for (const phase of ["preparation", "initialization", "worker", "validation", "finalization"] as const) {
+for (const phase of ["preparation", "initialization", "writing", "validation", "finalization"] as const) {
   it(`rejects resume during goal-update ${phase} and resumes the new goal after completion`, async () => {
     const config = testConfig(await tempDir(), await tempDir(), 4310);
     await loadSettings(config);
@@ -141,46 +260,43 @@ for (const phase of ["preparation", "initialization", "worker", "validation", "f
       if (phase === at) { reached = true; await gate; }
     };
     const controlled = controlledFactory(config, store, async (input, _text, signal) => {
-      if (input.role === "worker") {
-        await hold("worker");
+      if (input.role === "taskLead") {
+        await hold("writing");
         await writeFile(join(input.cwd, "openspec/changes/existing/proposal.md"), "Updated goal");
-      } else if (input.role === "taskLead") {
-        await invoke(input, "delegate_worker", { name: "Editor", assignment: "Update artifacts", thinkingLevel: "low" }, signal);
+        expect(input.tools.some(tool => tool.name === "delegate_worker")).toBe(false);
         await invoke(input, "complete_plan_update", { summary: "Updated" }, signal);
       }
       return "";
     });
     const create = controlled.factory.createActor.bind(controlled.factory);
     controlled.factory.createActor = async input => {
-      if (input.role === "worker") await hold("initialization");
+      if (input.role === "taskLead") await hold("initialization");
       return create(input);
     };
     const runtime = new Runtime(config, store, controlled.factory);
     const changeRoot = join(config.project, "openspec/changes/existing");
+    vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
     await mkdir(changeRoot, { recursive: true });
     await writeFile(join(changeRoot, "proposal.md"), "Old goal");
     const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot }));
     const schedule = vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
-    const pause = runtime.pause.bind(runtime);
-    vi.spyOn(runtime, "pause").mockImplementation(async (...args) => {
-      const result = await pause(...args);
+    const planContent = runtime.engineering.planContent.bind(runtime.engineering);
+    vi.spyOn(runtime.engineering, "planContent").mockImplementation(async (...args) => {
       await hold("preparation");
-      return result;
+      return planContent(...args);
     });
     vi.spyOn(runtime.engineering, "cli").mockImplementation(async () => {
       await hold("validation");
       return "{}";
     });
-    let refreshes = 0;
     vi.spyOn(runtime.engineering, "refresh").mockImplementation(async () => {
-      if (++refreshes === 2) await hold("finalization");
+      await hold("finalization");
       return store.task(task.id);
     });
     const update = runtime.changeGoal(task.originMainSessionId, task.id, 1, { title: "New", goal: "New goal", criteria: ["Works"] });
     const settled = update.catch(() => undefined);
     try {
       await waitFor(() => reached);
-      if (phase === "preparation") expect(runtime.scope(task.id).control).toBeUndefined();
       await expect(runtime.resume(task.id)).rejects.toMatchObject({ code: "GOAL_UPDATE_IN_PROGRESS", status: 409 });
       expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: 1 });
       expect(schedule).not.toHaveBeenCalled();
@@ -196,18 +312,17 @@ for (const phase of ["preparation", "initialization", "worker", "validation", "f
   });
 }
 
-it.each(["stale", "workerFailure"] as const)("releases resume protection after a %s goal update", async failure => {
+it.each(["stale", "plannerFailure"] as const)("releases resume protection after a %s goal update", async failure => {
   const config = testConfig(await tempDir(), await tempDir(), 4310);
   await loadSettings(config);
   const store = new Store(":memory:");
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
-    if (input.role === "worker") throw new Error("Worker failed");
-    if (input.role === "taskLead")
-      await invoke(input, "delegate_worker", { name: "Editor", assignment: "Update", thinkingLevel: "low" }, signal);
+    if (input.role === "taskLead") throw new Error("Planner failed");
     return "";
   });
   const runtime = new Runtime(config, store, controlled.factory);
   const changeRoot = join(config.project, "openspec/changes/existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   await writeFile(join(changeRoot, "proposal.md"), "Old goal");
   const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot }));
@@ -228,19 +343,19 @@ it("keeps resume protection for a queued goal update after the preceding update 
   const gate = new Promise<void>(resolve => { release = resolve; });
   let secondReached = false;
   const controlled = controlledFactory(config, store, async (input, text, signal) => {
-    if (input.role === "worker") {
-      const goal = JSON.parse(text).scope.control.goal.goal;
+    if (input.role === "taskLead") {
+      const goal = JSON.parse(text).goal.goal;
       if (goal === "Second goal") { secondReached = true; await gate; }
       expect(store.task(input.taskId!).status).toBe("paused");
       await writeFile(join(input.cwd, "openspec/changes/existing/proposal.md"), goal);
-    } else if (input.role === "taskLead") {
-      await invoke(input, "delegate_worker", { name: "Editor", assignment: "Update", thinkingLevel: "low" }, signal);
+
       await invoke(input, "complete_plan_update", { summary: "Updated" }, signal);
     }
     return "";
   });
   const runtime = new Runtime(config, store, controlled.factory);
   const changeRoot = join(config.project, "openspec/changes/existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   await writeFile(join(changeRoot, "proposal.md"), "Old goal");
   const task = store.insertTask(taskFixture(store, { status: "paused", worktree: config.project, changeName: "existing", changeRoot }));
@@ -260,4 +375,119 @@ it("keeps resume protection for a queued goal update after the preceding update 
     store.patchTask(task.id, { status: "paused", pauseReason: "User pause" });
     await expect(runtime.resume(task.id)).resolves.toMatchObject({ accepted: true });
   } finally { release(); await settled; await runtime.close(); store.close(); }
+});
+
+it("keeps the old goal paused when the Lead invalidates a spec after submitting it", async () => {
+  const config = testConfig(await gitProject(),await tempDir(),4310);
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  let specFile: string, submitted = false;
+  const controlled = controlledFactory(config,store,async (input,_text,signal)=>{
+    if (input.name === "TaskLead · 目标更新") {
+      await writeFile(specFile, "# Spec Delta\n\n## ADDED Requirements\n\n### Requirement: Counter\nThe app SHALL display a counter.\n\n#### Scenario: Open\n- **WHEN** the page opens\n- **THEN** the counter is visible\n");
+      await invoke(input,"complete_plan_update",{summary:"Validated"},signal);
+      submitted = true;
+      await writeFile(specFile, "# Spec Delta\n");
+    }
+    return "";
+  });
+  const runtime = new Runtime(config,store,controlled.factory);
+  try {
+    const task = await runtime.engineering.prepare(store.insertTask(taskFixture(store,{status:"paused"})),new AbortController().signal);
+    await writeFixturePlan(task.changeRoot!);
+    await writeFile(join(task.changeRoot!,".openspec.yaml"), "schema: spec-driven\n");
+    const dir=join(task.changeRoot!,"specs/counter");
+    await mkdir(dir,{recursive:true});
+    specFile=join(dir,"spec.md");
+    await expect(runtime.changeGoal(task.originMainSessionId,task.id,1,{title:"New",goal:"Revised",criteria:["Counter"]})).rejects.toMatchObject({code:"OPENSPEC_FAILED"});
+    expect(submitted).toBe(true);
+    expect(store.task(task.id)).toMatchObject({status:"paused",goalRevision:1,confirmedGoal:task.confirmedGoal});
+    expect(controlled.runs.some(run => run.input.role === "worker")).toBe(false);
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("compares schema outputs and live tracking files for replanning and both TODO readers", async () => {
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const root = join(config.project, "openspec/changes/existing");
+  const schemaDir = join(config.project, "openspec/schemas/split-plan");
+  const files = join(root, "plans");
+  await mkdir(files, { recursive: true });
+  await mkdir(schemaDir, { recursive: true });
+  await writeFile(join(config.project, "openspec/config.yaml"), "schema: split-plan\n");
+  await writeFile(join(schemaDir, "schema.yaml"), [
+    "name: split-plan", "version: 1", "artifacts:",
+    "  - id: plan", "    generates: brief.txt", "    template: brief.txt", "    description: Proposal",
+    "  - id: checklist", '    generates: "plans/a.txt"', "    template: checklist.txt",
+    "    description: Checks", "    requires: [plan]", "apply:", "  requires: [checklist]",
+    '  tracks: "plans/*.txt"',
+  ].join("\n"));
+  await writeFile(join(root, ".openspec.yaml"), "schema: split-plan\nskip_specs: true\n");
+  await writeFile(join(root, "brief.txt"), "Verify the task UI.");
+  await writeFile(join(files, "a.txt"), "- [x] Verify the initial view\n");
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  let updateFile = "meeting-notes.md";
+  let leadReads: { paths: string[]; texts: string[] }[] = [];
+  const controlled = controlledFactory(config, store, async (input, _text, signal) => {
+    if (input.name === "TaskLead · 目标更新") {
+      if (updateFile === "plans/alias.txt") await symlink("a.txt", join(root, updateFile));
+      else await writeFile(join(root, updateFile), "- [ ] Verify keyboard controls\n");
+      await invoke(input, "complete_plan_update", { summary: "Checked" }, signal);
+    } else if (input.role === "taskLead") {
+      const result = await invoke(input, "read_scope", {}, signal);
+      const block = result.content[0];
+      if (block?.type !== "text") throw new Error("Missing scope");
+      const scope = JSON.parse(block.text);
+      leadReads.push({ paths: scope.task.artifacts.tasks, texts: scope.todos.map((t: { text: string }) => t.text) });
+    }
+    return "Done";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  const schedule = vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  try {
+    const task = store.insertTask(taskFixture(store, {
+      changeName: "existing", changeRoot: root, worktree: config.project, status: "paused",
+    }));
+    await runtime.engineering.refresh(task.id);
+    const session = store.createSession(task.title, task.id);
+    const observe = async (texts: string[], names: string[]) => {
+      const paths = names.map(name => join(files, name));
+      const view = await runtime.view(task.id);
+      expect(view.todos.map(t => t.text)).toEqual(texts);
+      expect(view.artifacts.tasks).toEqual(paths);
+      leadReads = [];
+      await runtime.send(session.id, "Read the current checklist");
+      await waitFor(() => leadReads.length === 1 && !runtime.snapshot().busySessionIds.includes(session.id));
+      expect(leadReads[0]).toEqual({ paths, texts });
+    };
+    await observe(["Verify the initial view"], ["a.txt"]);
+    await writeFile(join(files, "b.txt"), "- [ ] Verify keyboard controls\n");
+    await observe(["Verify the initial view", "Verify keyboard controls"], ["a.txt", "b.txt"]);
+    const apply = JSON.parse(await runtime.engineering.cli(task.id, config.project,
+      ["instructions", "apply", "--change", task.changeName, "--json"]));
+    const { todos } = await runtime.view(task.id);
+    expect(apply.progress).toMatchObject({ complete: todos.filter(todo => todo.done).length, total: todos.length });
+    await rm(join(files, "b.txt"));
+    await observe(["Verify the initial view"], ["a.txt"]);
+
+    const goal = { title: "Keyboard", goal: "Verify keyboard support", criteria: ["Controls work"] };
+    const update = () => runtime.changeGoal(task.originMainSessionId, task.id, 1, goal);
+    await expect(update()).rejects.toMatchObject({ code: "PLAN_UNCHANGED" });
+    expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: 1 });
+    expect(schedule).not.toHaveBeenCalled();
+    updateFile = "plans/alias.txt";
+    await expect(update()).rejects.toMatchObject({ code: "PLAN_UNCHANGED" });
+    await observe(["Verify the initial view"], ["a.txt"]);
+    const aliased = JSON.parse(await runtime.engineering.cli(task.id, config.project,
+      ["instructions", "apply", "--change", task.changeName, "--json"]));
+    expect(aliased.progress).toMatchObject({ complete: 1, total: 1 });
+    expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: 1 });
+    expect(schedule).not.toHaveBeenCalled();
+    updateFile = "plans/b.txt";
+    await expect(update()).resolves.toMatchObject({ status: "queued", goalRevision: 2 });
+    expect(schedule).toHaveBeenCalledTimes(1);
+    const beforeRename = await runtime.engineering.planContent(store.task(task.id));
+    await rename(join(files, "b.txt"), join(files, "c.txt"));
+    expect(await runtime.engineering.planContent(store.task(task.id))).not.toEqual(beforeRename);
+  } finally { await runtime.close(); store.close(); }
 });

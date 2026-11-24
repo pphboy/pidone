@@ -8,3 +8,9 @@ export const statusText: Record<Task["status"], string> = {
   failed: "需处理",
   completed: "已完成",
 };
+
+export function boardColumn(task: Task): "queued" | "active" | "completed" {
+  if (task.status === "completed") return "completed";
+  const started = task.implementationStarted ?? (task.status !== "queued");
+  return started ? "active" : "queued";
+}

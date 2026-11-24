@@ -1,3 +1,4 @@
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { it, expect, vi } from "vitest";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { writeFile, readFile, mkdir, rm } from "node:fs/promises";
@@ -9,7 +10,7 @@ import {
 } from "../src/server/engineering.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { serverConfig } from "../src/server/config.js";
-import { exec, gitProject, taskFixture, tempDir } from "./helpers.js";
+import { exec, gitProject, taskFixture, tempDir, writeFixturePlan } from "./helpers.js";
 import { waitFor } from "./fakes.js";
 
 it("does not invent a workspace reference when project initialization is incomplete", async () => {
@@ -241,6 +242,13 @@ it("archives valid specs, preserves archive Todos, and integrates without overwr
     output: check.output,
     createdAt: now(),
   });
+  const checklist = join(root, "tasks.md");
+  const verified = await readFile(checklist, "utf8");
+  await writeFile(checklist, verified + "* [ ] Still pending\n");
+  await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({code: "TODOS_UNFINISHED"});
+  expect(store.task(task.id).mergeSha).toBeNull();
+  expect(await exists(root)).toBe(true);
+  await writeFile(checklist, verified);
   await writeFile(join(project, "user-note.txt"), "preserve user work");
   await expect(engineering.integrate(task.id, signal)).rejects.toThrow(
     "未提交修改",
@@ -261,4 +269,131 @@ it("archives valid specs, preserves archive Todos, and integrates without overwr
   ).toBe("");
   await runner.close();
   store.close();
+});
+
+it("admits only real, readable plan inputs in the active change", async () => {
+  const project = await gitProject(), store = new Store(":memory:");
+  const runner = new CommandRunner(store), engineering = new Engineering(serverConfig(project, await tempDir(), 4310), store, runner);
+  const signal = new AbortController().signal;
+  try {
+    const task = await engineering.prepare(store.insertTask(taskFixture(store)), signal);
+    await expect(engineering.requirePlan(task, signal)).rejects.toMatchObject({code: "PLAN_NOT_READY"});
+    await writeFixturePlan(task.changeRoot!);
+    const file = join(task.changeRoot!, "tasks.md");
+    await rm(join(task.changeRoot!, "proposal.md"));
+    await expect(engineering.requirePlan(task, signal)).rejects.toThrow("proposal");
+    await writeFile(join(task.changeRoot!, "proposal.md"), "A real proposal");
+    await writeFile(file, "# Tasks\n- [ ]  \n");
+    await expect(engineering.requirePlan(task, signal)).rejects.toThrow(/TODO|task|check/i);
+    await writeFile(file, "- [ ] Verify the first feature\n");
+    await engineering.requirePlan(task, signal);
+    expect(await engineering.todos(store.task(task.id))).toEqual([expect.objectContaining({text:"Verify the first feature",done:false})]);
+  } finally { await runner.close(); store.close(); }
+});
+
+it("matches the OpenSpec CLI for alternate markers, wrapped text, links and empty checkboxes", async () => {
+  const project = await gitProject(), store = new Store(":memory:");
+  const runner = new CommandRunner(store), eng = new Engineering(serverConfig(project, await tempDir(), 4310), store, runner);
+  const signal = new AbortController().signal;
+  try {
+    const task = await eng.prepare(store.insertTask(taskFixture(store)), signal);
+    await writeFixturePlan(task.changeRoot!);
+    const path = task.artifacts.tasks![0]!;
+    for (const contents of [
+      "* [ ] One action",
+      ["- [X] Done", "  * [ ] Pending", "    wrapped description", "+ [~] Later",
+       "1. [] Ordered", "2) [ x ] Checked", "- [Reference](./guide.md)", "- [A](./guide.md)", "- [ ]"].join("\r\n"),
+    ]) {
+      await writeFile(path, contents);
+      const {stdout} = await exec("openspec", ["instructions","apply","--change",task.changeName,"--json"], {cwd: task.worktree!});
+      const cli = JSON.parse(stdout);
+      await eng.requirePlan(task,signal);
+      const todos = await eng.todos(store.task(task.id));
+      expect(todos.length).toBe(cli.progress.total);
+      expect(todos.filter(t=>t.done).length).toBe(cli.progress.complete);
+      expect(todos.filter(t=>t.text).map(t=>[t.text,t.done])).toEqual(cli.tasks.map((t: {description:string;done:boolean})=>[t.description,t.done]));
+    }
+  } finally { await runner.close(); store.close(); }
+});
+
+it("allows a conditional design omission but honors a schema that requires design", async () => {
+  const project = await gitProject(), store = new Store(":memory:");
+  const runner = new CommandRunner(store), eng = new Engineering(serverConfig(project,await tempDir(),4310),store,runner);
+  const signal = new AbortController().signal;
+  try {
+    const task = await eng.prepare(store.insertTask(taskFixture(store)),signal);
+    const root = task.changeRoot!, cwd = task.worktree!;
+    await writeFixturePlan(root,"Correct the typo");
+    await rm(join(root,"design.md"));
+    await eng.requirePlan(task,signal);
+    await rm(join(root,"proposal.md"));
+    await expect(eng.requirePlan(task,signal)).rejects.toThrow("proposal");
+    await writeFile(join(root,"proposal.md"),"Correct one typo.");
+    await exec("openspec", ["schema","fork","spec-driven","required-design"],{cwd});
+    const schema = join(cwd,"openspec/schemas/required-design/schema.yaml");
+    const original = await readFile(schema,"utf8");
+    await writeFile(schema, original.replace("When to include design.md (create only if any apply):","Always create design.md."));
+    await writeFile(join(root,".openspec.yaml"),"schema: required-design\nskip_specs: true\n");
+    await expect(eng.requirePlan(task,signal)).rejects.toThrow("design");
+  } finally { await runner.close(); store.close(); }
+});
+
+it("rejects a required empty delta before delegation and accepts the repaired spec", async () => {
+  const project = await gitProject(), store = new Store(":memory:");
+  const runner = new CommandRunner(store), eng = new Engineering(serverConfig(project, await tempDir(), 4310), store, runner);
+  const signal = new AbortController().signal;
+  try {
+    const task = await eng.prepare(store.insertTask(taskFixture(store)), signal);
+    const root = task.changeRoot!, dir = join(root, "specs/counter");
+    await writeFixturePlan(root);
+    await writeFile(join(root, ".openspec.yaml"), "schema: spec-driven\n");
+    await mkdir(dir, { recursive: true });
+    const delta = join(dir, "spec.md");
+    await writeFile(delta, "# Spec Delta\n\n## ADDED Requirements\n");
+    await expect(eng.requirePlan(task, signal)).rejects.toMatchObject({ code: "OPENSPEC_FAILED" });
+    await writeFile(delta, [
+      "# Spec Delta", "", "## Purpose",
+      "Describe the visible count so the test can verify how the counter is displayed in its initial state.",
+      "", "## ADDED Requirements", "", "### Requirement: Display a count",
+      "The page SHALL show the current count.", "", "#### Scenario: Open the page",
+      "- **WHEN** the user opens the page", "- **THEN** the count is visible",
+    ].join("\n"));
+    await eng.requirePlan(task, signal);
+    expect((await eng.todos(store.task(task.id)))[0]?.text).toBe("Verify the implementation");
+  } finally { await runner.close(); store.close(); }
+});
+
+it("uses the forked schema's conditional design and full tracking glob for Card and integration", async () => {
+  const project = await gitProject(), store = new Store(":memory:");
+  const runner = new CommandRunner(store), eng = new Engineering(serverConfig(project, await tempDir(), 4310), store, runner);
+  const signal = new AbortController().signal;
+  try {
+    const task = await eng.prepare(store.insertTask(taskFixture(store)), signal);
+    const cwd = task.worktree!, root = task.changeRoot!;
+    await writeFixturePlan(root);
+    await rm(join(root, "design.md"));
+    await exec("openspec", ["schema", "fork", "spec-driven", "split-plan"], {cwd});
+    const schema = join(cwd, "openspec/schemas/split-plan/schema.yaml");
+    const custom = parseYaml(await readFile(schema, "utf8"));
+    const checklist = custom.artifacts.find((a: { id: string }) => a.id === "tasks");
+    checklist.id = "checklist";
+    checklist.generates = custom.apply.tracks = "plans/*.md";
+    custom.apply.requires = ["checklist"];
+    custom.artifacts.find((a: { id: string }) => a.id === "design").instruction =
+      "Create this design document only if at least one condition below applies:\n- Cross-module changes.";
+    await writeFile(schema, stringifyYaml(custom));
+    await writeFile(join(root, ".openspec.yaml"), "schema: split-plan\nskip_specs: true\n");
+    await mkdir(join(root, "plans"));
+    const a = join(root, "plans/a.md"), b = join(root, "plans/b.md");
+    await writeFile(a, "- [x] Implement feature\n");
+    await writeFile(b, "- [ ]\n");
+    await eng.requirePlan(task, signal);
+    const current = store.task(task.id);
+    expect(current.artifacts.tasks).toEqual([a,b]);
+    const todos = await eng.todos(current);
+    const cli = JSON.parse((await exec("openspec", ["instructions","apply","--change",task.changeName,"--json"], {cwd})).stdout);
+    expect(todos.map(t => t.done)).toEqual([true,false]);
+    expect(cli.progress).toEqual({complete:1,remaining:1,total:todos.length});
+    await expect(eng.integrate(task.id, signal)).rejects.toMatchObject({code:"TODOS_UNFINISHED"});
+  } finally { await runner.close(); store.close(); }
 });

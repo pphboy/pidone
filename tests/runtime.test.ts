@@ -6,7 +6,7 @@ import { Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { gitProject, taskFixture, tempDir, testConfig } from "./helpers.js";
+import { fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, writeFixturePlan } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,
@@ -271,6 +271,7 @@ it("does not finish a verified goal while a Worker is still initializing", async
     return create(input);
   };
   try {
+    vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
     await f.runtime.resume(f.task.id);
     await waitFor(() => calls === 2);
     expect(f.runtime.scope(f.task.id).workers.size).toBe(0);
@@ -398,6 +399,7 @@ it("confirms once, delegates actual scope work and pauses all workers without co
     },
   );
   runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
     store.patchTask(task.id, {
       worktree: root,
@@ -503,6 +505,7 @@ it("binds ask_user to the calling Main or TaskLead and keeps it away from Worker
   const runtime = new Runtime(config, store, controlled.factory),
     a = store.sessions()[0]!,
     b = store.createSession("Main B");
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   try {
     await runtime.send(a.id, "ask main");
     await waitFor(() => !!store.session(a.id).pendingQuestionId);
@@ -595,6 +598,7 @@ it("waits a running TaskLead for exactly one answer while Workers finish", async
     },
   );
   const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
     store.patchTask(task.id, {
       worktree: root,
@@ -1003,13 +1007,6 @@ it.each(["early", "late"] as const)("waits for a %s answer inside goal-update co
     config,
     store,
     async (input, text, signal) => {
-      if (input.role === "worker") {
-        await writeFile(
-          join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
-          `Updated confirmed goal ${++planRevision}`,
-        );
-        return "Worker updated";
-      }
       if (input.name.includes("目标更新")) {
         if (text.includes("question_answer")) {
           await invoke(
@@ -1020,15 +1017,9 @@ it.each(["early", "late"] as const)("waits for a %s answer inside goal-update co
           );
           return "Completed";
         }
-        await invoke(
-          input,
-          "delegate_worker",
-          {
-            name: "Goal editor",
-            assignment: "Update the confirmed goal artifacts",
-            thinkingLevel: "low",
-          },
-          signal,
+        await writeFile(
+          join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
+          `Updated confirmed goal ${++planRevision}`,
         );
         await invoke(
           input,
@@ -1051,6 +1042,7 @@ it.each(["early", "late"] as const)("waits for a %s answer inside goal-update co
   );
   const runtime = new Runtime(config, store, controlled.factory),
     changeRoot = join(root, "openspec", "changes", "existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   const task = store.insertTask(
     taskFixture(store, {
@@ -1232,7 +1224,7 @@ it("applies a goal change only after stopped work and successful artifact valida
     config,
     store,
     async (input, _text, signal) => {
-      if (input.role === "worker") {
+      if (input.name.includes("目标更新")) {
         expect(store.task(input.taskId!).status).toBe("paused");
         const shared = await invoke(input, "read_scope", {}, signal);
         const context = JSON.parse((shared.content[0] as { text: string }).text);
@@ -1243,10 +1235,6 @@ it("applies a goal change only after stopped work and successful artifact valida
           join(input.cwd, "openspec", "changes", "existing", "proposal.md"),
           `Updated confirmed goal ${++planRevision}`,
         );
-      } else if (input.name.includes("目标更新")) {
-        await invoke(input, "delegate_worker", {
-          name: "Goal editor", assignment: "Update the confirmed goal artifacts", thinkingLevel: "low",
-        }, signal);
         await invoke(
           input,
           "complete_plan_update",
@@ -1259,6 +1247,7 @@ it("applies a goal change only after stopped work and successful artifact valida
   );
   const runtime = new Runtime(config, store, controlled.factory),
     changeRoot = join(root, "openspec", "changes", "existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   const task = store.insertTask(
     taskFixture(store, {
@@ -1419,6 +1408,7 @@ it("does not apply replacement tags when a goal update is stopped", async () => 
   });
   const runtime = new Runtime(config, store, controlled.factory),
     changeRoot = join(root, "openspec", "changes", "existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   const task = store.insertTask(
     taskFixture(store, {
@@ -1478,6 +1468,7 @@ it("exposes tag metadata maintenance only to Main and preserves task execution f
     },
   );
   const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
   const main = store.sessions()[0]!;
   const completed = store.insertTask(
@@ -1800,6 +1791,7 @@ it("allows complete workers to collaborate and share results without write modes
     },
   );
   const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
     store.patchTask(task.id, {
       worktree: root,
@@ -1898,6 +1890,7 @@ it("ignores former execution allowances and still stops all work on user pause",
     },
   );
   const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
     store.patchTask(task.id, {
       worktree: root,
@@ -1953,6 +1946,7 @@ it("moves a running task to the recycle bin only after its worker and task conve
   const runtime = new Runtime(config, store, controlled.factory),
     main = store.sessions()[0]!,
     other = store.createSession("Other Main");
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   const task = store.insertTask(taskFixture(store, { status: "running", worktree: root })),
     taskSession = store.createSession("Task chat", task.id);
   try {
@@ -2109,6 +2103,7 @@ it("settles an in-flight goal update and unanswered question before deleting wit
   });
   const runtime = new Runtime(config, store, controlled.factory),
     changeRoot = join(root, "openspec", "changes", "existing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   const task = store.insertTask(
       taskFixture(store, {
@@ -2253,6 +2248,7 @@ it("does not start a goal-update control that is still preparing when deletion b
   };
   const runtime = new Runtime(config, store, controlled.factory),
     changeRoot = join(root, "openspec", "changes", "preparing");
+  vi.spyOn(runtime.engineering, "workflowSchema").mockResolvedValue(fixtureProposalSchema);
   await mkdir(changeRoot, { recursive: true });
   const task = store.insertTask(
     taskFixture(store, {
@@ -2352,4 +2348,75 @@ it("cancels a task conversation whose TaskLead is still initializing before dele
     await runtime.close();
     store.close();
   }
+});
+
+it("keeps a new task in planning until the lead prepares a readable plan and the first worker runs", async () => {
+  const root = await gitProject(), store = new Store(":memory:");
+  const config = testConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const attempts: string[] = [];
+  const controlled = controlledFactory(config, store, async (input, text, signal) => {
+    if (input.role !== "taskLead") return "done";
+    const task = store.task(input.taskId!);
+    const delegate = () => invoke(input, "delegate_worker", {
+      name:"Builder", assignment:"Implement the first TODO", thinkingLevel:"low",
+    },signal);
+    const before = store.sessions().length;
+    await expect(delegate()).rejects.toMatchObject({code:"PLAN_NOT_READY"});
+    expect(store.sessions()).toHaveLength(before);
+    expect(store.task(task.id).implementationStarted).toBe(false);
+    attempts.push("refused");
+    await writeFixturePlan(task.changeRoot!);
+    const view = await runtime.view(task.id);
+    expect(view.todos[0]?.done).toBe(false);
+    expect(view.implementationStarted).toBe(false);
+    await delegate();
+    attempts.push("started");
+    await new Promise<void>((_resolve,reject) => signal.addEventListener("abort", () => reject(new Error("Stopped")), {once:true}));
+    return "";
+  });
+  const runtime = new Runtime(config,store,controlled.factory);
+  try {
+    const main = store.sessions()[0]!;
+    runtime.proposal(main.id,{title:"Plan first",goal:"Implement a feature",criteria:["Works"]});
+    await runtime.confirm(main.id,store.session(main.id).pendingProposal!.id);
+    await waitFor(()=>attempts.includes("started"),25_000);
+    expect(attempts).toEqual(["refused","started"]);
+    expect(store.listTasks()[0]?.implementationStarted).toBe(true);
+    expect(controlled.runs.filter(run => run.input.role === "worker")).toHaveLength(1);
+  } finally { await runtime.close(); store.close(); }
+});
+
+it.each(["pause", "goal change"] as const)("cancels delegation during the plan check on %s", async reason => {
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const task = store.insertTask(taskFixture(store, {status: "running", worktree: config.project}));
+  const session = store.createSession(task.title, task.id);
+  let markEntered!: () => void, release!: () => void;
+  const entered = new Promise<void>(resolve => { markEntered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(runtime.engineering, "requirePlan").mockImplementation(async () => {
+    markEntered();
+    await gate;
+  });
+  try {
+    await runtime.send(session.id, "Read the confirmed goal");
+    await waitFor(() => controlled.runs.some(run => run.input.role === "taskLead"));
+    const lead = controlled.inputs.find(input => input.role === "taskLead")!;
+    const before = store.sessions().length;
+    const result = invoke(lead, "delegate_worker", {name:"Coder", assignment:"Implement", thinkingLevel:"low"})
+      .then(() => undefined, error => error);
+    await entered;
+    const stopping = reason === "pause" ? runtime.pause(task.id, "Stop planning") : undefined;
+    if (reason === "goal change") store.patchTask(task.id, {goalRevision:2});
+    release();
+    expect(await result).toBeInstanceOf(Error);
+    await stopping;
+    expect(controlled.inputs.filter(input => input.role === "worker")).toHaveLength(0);
+    expect(store.sessions()).toHaveLength(before);
+    expect(store.task(task.id).implementationStarted).toBe(false);
+  } finally { release(); await runtime.close(); store.close(); }
 });
