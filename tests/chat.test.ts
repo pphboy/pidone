@@ -1,13 +1,18 @@
 import { it, expect, vi } from "vitest";
-import { readFile, readdir, chmod, writeFile } from "node:fs/promises";
+import { readFile, readdir, chmod, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { AgentFactory } from "../src/server/agents.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { tempDir, taskFixture, writeFixturePlan } from "./helpers.js";
+import { exec, tempDir, taskFixture, testConfig, writeFixturePlan } from "./helpers.js";
+import { anthropicTextResponse } from "./model-http.js";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -93,6 +98,177 @@ it("honors a Task pause while a workbench goal confirmation checks its models", 
     expect(f.store.task(task.id)).toMatchObject({ goalRevision: 2, status: "queued" });
     expect(schedule).toHaveBeenCalledTimes(1);
     expect(await readFile(file, "utf8")).toBe("Revised proposal");
+  } finally { release(); await f.close(); }
+});
+
+it("delivers selected references through real SDK sessions to a controlled model", async () => {
+  const requests: Array<{ messages: unknown }> = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    requests.push(JSON.parse(body));
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.end(anthropicTextResponse("Received"));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  const root = await tempDir(), store = new Store(":memory:");
+  const config = testConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("reference-fixture", {
+    baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "offline", api: "anthropic-messages",
+    models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 1000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "reference-fixture", model: "fixture" });
+  const runtime = new Runtime(config, store, factory);
+  try {
+    await writeFile(join(root, "reference.txt"), "workspace source");
+    const skill = await factory.resources.createSkill({ name: "sdk-reference", description: "SDK_REFERENCE_BODY" });
+    for (const role of ["main", "taskLead"] as const) {
+      const current = (await factory.resources.list()).skills.find((item) => item.id === skill.id)!;
+      await factory.resources.setRoleSkill(role, skill.id, true, current.selectionVersion);
+      const task = role === "taskLead" ? store.insertTask(taskFixture(store, { worktree: root })) : null;
+      const session = task ? store.createSession(task.title, task.id) : store.sessions()[0]!;
+      const content = `inspect @reference.txt $sdk-reference ${role}`;
+      const start = content.indexOf("@reference.txt"), skillStart = content.indexOf("$sdk-reference");
+      await runtime.send(session.id, content, [text("attached.txt", "attachment contents")], [
+        { kind: "file", start, end: start + "@reference.txt".length, path: "reference.txt", workspace: root },
+        { kind: "skill", start: skillStart, end: skillStart + "$sdk-reference".length, id: skill.id, name: "sdk-reference" },
+      ]);
+      const expected = role === "main" ? 1 : 2;
+      await waitFor(() => requests.length >= expected);
+      const messages = JSON.stringify(requests[expected - 1]!.messages);
+      expect(messages).toContain(join(root, "reference.txt"));
+      expect(messages).toContain("SDK_REFERENCE_BODY");
+      expect(messages).toContain("attached.txt");
+      expect(messages).toContain(`inspect @reference.txt $sdk-reference ${role}`);
+      await waitFor(() => store.messages(session.id).some((message) => message.role === "assistant"));
+    }
+  } finally {
+    await runtime.close(); store.close(); server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("validates references before recording and delivers multiple skills with attachments", async () => {
+  const f = await fixture();
+  try {
+    const session = f.store.sessions()[0]!;
+    await writeFile(join(f.config.project, "note.txt"), "workspace file");
+    await symlink(join(f.config.dataDir, "outside"), join(f.config.project, "escape"));
+    const skills = await Promise.all(["first", "second"].map((name) =>
+      f.runtime.factory.resources.createSkill({ name, description: `${name} skill` })));
+    for (const skill of skills) await f.runtime.factory.resources.setRoleSkill("main", skill.id, true, skill.selectionVersion);
+    const content = "查看 @note.txt $first $second";
+    const file = { kind: "file", start: 3, end: 12, path: "note.txt", workspace: f.config.project };
+    const refs = [file, ...skills.map((skill) => {
+      const start = content.indexOf(`$${skill.name}`);
+      return { kind: "skill", start, end: start + skill.name.length + 1, id: skill.id, name: skill.name };
+    })];
+    const url = `/api/sessions/${session.id}/messages`;
+    const invalid = await f.request("POST", url, { content, references: [{ ...file, workspace: f.config.dataDir }], attachments: [text("draft.txt", "x")] });
+    expect(invalid.statusCode).toBe(400);
+    expect(f.store.messages(session.id)).toEqual([]);
+    await expect(readdir(join(f.config.dataDir, "attachments"))).rejects.toMatchObject({ code: "ENOENT" });
+    const response = await f.request("POST", url, { content, references: refs, attachments: [text("draft.txt", "x")] });
+    expect(response.statusCode).toBe(202);
+    await waitFor(() => f.controlled.runs.length === 1);
+    expect(f.controlled.runs[0]!.text).toContain(join(f.config.project, "note.txt"));
+    expect(f.controlled.runs[0]!.text).toContain("first skill");
+    expect(f.controlled.runs[0]!.text).toContain("second skill");
+    expect(f.controlled.runs[0]!.text).toContain("draft.txt");
+    expect(f.store.messages(session.id)[0]!.content).toBe(content);
+    const staleContent = "$first";
+    const selection = (await f.runtime.factory.resources.list()).skills.find((item) => item.id === skills[0]!.id)!;
+    await waitFor(() => f.store.executions().every((item) => item.status !== "running"));
+    await f.runtime.factory.resources.setRoleSkill("main", skills[0]!.id, false, selection.selectionVersion);
+    const stale = await f.request("POST", url, { content: staleContent, references: [
+      { kind: "skill", start: 0, end: staleContent.length, id: skills[0]!.id, name: "first" },
+    ] });
+    expect(stale.statusCode).toBe(400);
+    const outsideContent = "@../outside";
+    const outside = await f.request("POST", url, { content: outsideContent, references: [
+      { kind: "file", start: 0, end: outsideContent.length, path: "../outside", workspace: f.config.project },
+    ] });
+    expect(outside.statusCode).toBe(400);
+    expect(f.store.messages(session.id).filter((item) => item.role === "user")).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+it.each(["main", "taskLead"] as const)("delivers references during an active %s conversation", async (role) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const f = await fixture(async (_input, value) => { if (value === "hold") await gate; return "ok"; });
+  try {
+    const task = role === "taskLead" ? f.store.insertTask(taskFixture(f.store, { worktree: f.config.project })) : null;
+    const session = task ? f.store.createSession(task.title, task.id) : f.store.sessions()[0]!;
+    const skill = await f.runtime.factory.resources.createSkill({ name: "queued-skill", description: "queued skill instructions" });
+    await f.runtime.factory.resources.setRoleSkill(role, skill.id, true, skill.selectionVersion);
+    await writeFile(join(f.config.project, "queued.txt"), "data");
+    await f.runtime.send(session.id, "hold");
+    await waitFor(() => f.controlled.runs.length === 1);
+    const content = "@queued.txt $queued-skill";
+    const response = await f.request("POST", `/api/sessions/${session.id}/messages`, {
+      content, attachments: [text("queued-attachment.txt", "data")], references: [
+        { kind: "file", start: 0, end: 11, path: "queued.txt", workspace: f.config.project },
+        { kind: "skill", start: 12, end: content.length, id: skill.id, name: skill.name },
+      ],
+    });
+    expect(response.statusCode).toBe(202);
+    release();
+    await waitFor(() => f.controlled.runs.length === 2);
+    expect(f.controlled.runs[1]!.input.sessionId).toBe(session.id);
+    expect(f.controlled.runs[1]!.text).toContain("queued skill instructions");
+    expect(f.controlled.runs[1]!.text).toContain("queued-attachment.txt");
+    expect(f.controlled.runs[1]!.text).toContain(join(f.config.project, "queued.txt"));
+  } finally { release(); await f.close(); }
+});
+
+it("keeps a reference-bearing confirmation as dialogue", async () => {
+  const f = await fixture();
+  try {
+    const session = f.store.sessions()[0]!;
+    f.runtime.proposal(session.id, { title: "Goal", goal: "Build it", criteria: ["Works"] });
+    const proposalId = f.store.session(session.id).pendingProposal!.id;
+    await writeFile(join(f.config.project, "note.txt"), "detail");
+    const content = "确认并执行 @note.txt";
+    const response = await f.request("POST", `/api/sessions/${session.id}/messages`, { content, references: [
+      { kind: "file", start: 6, end: content.length, path: "note.txt", workspace: f.config.project },
+    ] });
+    expect(response.statusCode).toBe(202);
+    expect(f.store.session(session.id).pendingProposal?.id).toBe(proposalId);
+    expect(f.store.listTasks()).toHaveLength(0);
+    await waitFor(() => f.controlled.runs.some((run) => run.text.includes("note.txt")));
+  } finally { await f.close(); }
+});
+
+it("rejects a workspace switch while a TaskLead still uses the previous directory", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const f = await fixture(async (_input, value) => { if (value === "hold") await gate; return "ok"; });
+  try {
+    await exec("git", ["init", f.config.project]);
+    await writeFile(join(f.config.project, "old.txt"), "old");
+    const task = f.store.insertTask(taskFixture(f.store));
+    const session = f.store.createSession(task.title, task.id);
+    await f.runtime.send(session.id, "hold");
+    await waitFor(() => f.controlled.runs.length === 1);
+    const next = await tempDir();
+    await exec("git", ["init", next]);
+    await writeFile(join(next, "old.txt"), "new");
+    f.store.patchTask(task.id, { worktree: next });
+    const candidates = await f.runtime.chatCandidates(session.id, "file", "old");
+    expect(candidates).toMatchObject([{ path: "old.txt", workspace: f.config.project }]);
+    const content = "@old.txt";
+    const rejected = await f.request("POST", `/api/sessions/${session.id}/messages`, { content, references: [
+      { kind: "file", start: 0, end: content.length, path: "old.txt", workspace: f.config.project },
+    ] });
+    expect(rejected.statusCode).toBe(400);
+    expect(f.store.messages(session.id).filter((item) => item.role === "user")).toHaveLength(1);
   } finally { release(); await f.close(); }
 });
 

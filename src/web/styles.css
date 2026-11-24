@@ -726,7 +726,7 @@ textarea {
   max-height: min(300px, calc(100dvh - 160px));
   flex-shrink: 1;
 }
-.composer textarea {
+.composer .chat-editor {
   width: 100%;
   resize: none;
   line-height: 1.55;
@@ -739,17 +739,19 @@ textarea {
   padding: 1px 2px;
   min-width: 0;
 }
-.composer.input-expanded textarea {
+.composer.input-expanded .chat-editor {
   max-height: 144px;
 }
-.composer textarea:focus-visible {
+.composer .chat-editor:focus-visible {
   outline: none;
 }
-.composer:has(textarea:focus) {
+.composer:has(.chat-editor:focus) {
   border-color: #366b89;
   outline: 1px solid #366b8926;
 }
-.composer textarea::placeholder {
+.composer .chat-editor:empty::before {
+  content: attr(data-placeholder);
+  pointer-events: none;
   color: #757d89;
 }
 .composer-toolbar,
@@ -2425,3 +2427,11 @@ textarea {
 
 .evolution-task-warning { color: #9aa6b6; }
 .evolution-legend { justify-content: flex-end; }
+
+.chat-editor { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-reference { display: inline-block; max-width: 100%; color: #285d80; background: #e8f1f7; border: 1px solid #c5dbe8; border-radius: 5px; padding: 0 4px; vertical-align: baseline; overflow-wrap: anywhere; }
+.chat-candidates { position: fixed; overflow: auto; z-index: 40; border: 1px solid #dce3e8; background: white; border-radius: 9px; box-shadow: 0 8px 24px #26324724; padding: 5px; }
+.chat-candidates-title, .chat-candidates-empty { padding: 6px 8px; font-size: 12px; color: #687888; }
+.chat-candidates button { display: flex; flex-direction: column; width: 100%; text-align: left; padding: 6px 8px; border-radius: 5px; }
+.chat-candidates button[aria-selected="true"], .chat-candidates button:hover { background: #eaf2f8; }
+.chat-candidates small { color: #687888; overflow-wrap: anywhere; }

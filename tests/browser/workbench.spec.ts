@@ -170,7 +170,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   await textbox.fill("A 草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
-  await expect(textbox).toHaveValue("");
+  await expect(textbox).toHaveJSProperty("textContent", "");
   await textbox.fill("B 草稿");
   const current = (await (
     await request.get("/api/snapshot")
@@ -205,7 +205,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications[0]?.title).toContain(a.name);
   expect(fixture.notifications[0]?.body).toContain("需要处理的事项");
   expect(fixture.notifications[0]?.silent).toBe(true);
-  await expect(textbox).toHaveValue("B 草稿");
+  await expect(textbox).toHaveJSProperty("textContent", "B 草稿");
   await expect(page.getByText("需要处理的事项")).toHaveCount(0);
   await expect(page.locator(".message-type")).toHaveCount(0);
   await request.post("/__test/messages/replay", {
@@ -238,7 +238,7 @@ test("alerts once for typed Main messages and returns to the source conversation
       }
     ).__alertFixture.notifications[0]?.onclick?.();
   });
-  await expect(textbox).toHaveValue("A 草稿");
+  await expect(textbox).toHaveJSProperty("textContent", "A 草稿");
   await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
   await expect(page.getByText("需要处理的事项")).toBeVisible();
   await expect(page.locator(".message-type.attention")).toHaveText("需关注");
@@ -249,7 +249,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   )
     await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(`button[data-session-id="${b.id}"]`).click();
-  await expect(textbox).toHaveValue("B 草稿");
+  await expect(textbox).toHaveJSProperty("textContent", "B 草稿");
   await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
@@ -801,7 +801,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await page.getByRole("textbox", { name: "输入消息" }).fill("A 未发送的草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
   const b = (
     (await (await request.get("/api/snapshot")).json()) as Snapshot
   ).sessions.filter((s) => s.target === "main").at(-1)!;
@@ -833,9 +833,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
         ).status,
     )
     .toBe("paused");
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue(
-    "A 未发送的草稿",
-  );
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "A 未发送的草稿");
   await expect(page.getByText(/Task 已暂停，原因是用户请求/)).toBeVisible();
   const paused = (await (
     await request.get(`/api/tasks/${task.id}`)

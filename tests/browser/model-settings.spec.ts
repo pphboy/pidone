@@ -41,7 +41,7 @@ test("sets up one default from an unsent draft without losing files or sending a
   await expect(dialog).toBeVisible();
   await page.getByRole("button", { name: "完成", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(input).toHaveValue("配置前保留的草稿"); await expect(input).toBeFocused();
+  await expect(input).toHaveJSProperty("textContent", "配置前保留的草稿"); await expect(input).toBeFocused();
   await expect(page.locator(".draft-file").filter({ hasText: "note.txt" })).toBeVisible();
   expect(await (await request.get(`/api/sessions/${main.id}/messages`)).json()).toEqual(before);
   expect((await readSettings(request)).roles).toEqual({ main: null, taskLead: null, worker: null });
@@ -97,7 +97,7 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   await dialog.getByRole("button", { name: "保存默认模型", exact: true }).click();
   await dialog.getByRole("button", { name: "完成", exact: true }).click();
   await expect(confirm).toBeEnabled();
-  await expect(input).toHaveValue("配置过程中保留的草稿");
+  await expect(input).toHaveJSProperty("textContent", "配置过程中保留的草稿");
   expect(confirmations).toBe(1);
   expect(await (await request.get(`/api/sessions/${main.id}/messages`)).json()).toEqual(messages);
   expect((await (await request.get("/api/snapshot")).json()).tasks).toEqual(snapshot.tasks);

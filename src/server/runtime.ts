@@ -1,11 +1,12 @@
 import { basename } from "node:path";
 import { aborted } from "node:util";
-import { rename } from "node:fs/promises";
+import { realpath, rename } from "node:fs/promises";
 import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
+import { fileCandidates, referencePrompt, skillCandidates } from "./chat-candidates.js";
 import {
   CommandRunner,
   Engineering,
@@ -37,6 +38,7 @@ import {
   questionInputSchema,
   type AnswerInput,
   type AttachmentInput,
+  type ChatReference,
   thinkingLevelSchema,
   type BrowserStep,
   type Goal,
@@ -67,10 +69,12 @@ interface Scope {
   leadSlot?: ActorSlot;
   leadPrepared?: ModelResolution;
   leadResources?: RoleResources;
+  leadCwd?: string;
 }
 interface ActorSlot {
   prepared: ModelResolution;
   resources: RoleResources;
+  cwd?: string;
   users: number;
   actor?: Actor;
   promise?: Promise<Actor>;
@@ -629,6 +633,31 @@ export class Runtime {
     return slot.users > 0 || (!!slot.promise && !slot.actor && !slot.failed) ||
       (!!slot.actor && (!slot.actor.sdk.isIdle || slot.actor.sdk.pendingMessageCount > 0));
   }
+  async chatCandidates(sessionId: string, kind: "file" | "skill", query: string) {
+    const session = this.store.session(sessionId);
+    const task = session.taskId ? this.store.task(session.taskId) : undefined;
+    return this.prepareActor(task ? `lead:${task.id}` : `main:${sessionId}`, async () => {
+      if (kind === "file") {
+        const scope = task ? this.taskLayer.scopes.get(task.id) : undefined;
+        const slot = scope?.leadSlot;
+        const leadActive = scope?.lead && (!scope.lead.sdk.isIdle || scope.lead.sdk.pendingMessageCount > 0);
+        const active = !!scope?.control || !!leadActive || !!(scope?.leadPromise && !scope.lead) || !!(slot && this.pinned(slot));
+        return fileCandidates((active && (slot?.cwd ?? scope?.leadCwd)) || task?.worktree || this.config.project, query);
+      }
+      const fresh = await this.factory.resources.snapshot(task ? "taskLead" : "main");
+      if (!task) {
+        const slot = this.mainLayer.agents.get(sessionId);
+        return skillCandidates(slot && this.pinned(slot) ? slot.resources : fresh, query);
+      }
+      const scope = this.taskLayer.scopes.get(task.id);
+      const slot = scope?.leadSlot;
+      const leadActive = scope?.lead && (!scope.lead.sdk.isIdle || scope.lead.sdk.pendingMessageCount > 0);
+      const resources = slot && (scope?.control || this.pinned(slot)) ? slot.resources
+        : scope?.control || leadActive || (scope?.leadPromise && !scope.lead) ? scope?.lead?.resources ?? scope?.leadResources ?? fresh
+        : fresh;
+      return skillCandidates(resources, query);
+    });
+  }
   private lease(slot: ActorSlot, forget: () => void): ActorLease {
     slot.users++;
     const releaseUse = this.factory.resources.use(slot.resources.skillIds);
@@ -671,6 +700,7 @@ export class Runtime {
     sessionId: string,
     content: string,
     inputs: AttachmentInput[] = [],
+    references: ChatReference[] = [],
   ) {
     const session = this.store.session(sessionId);
     if (session.taskId) {
@@ -692,6 +722,7 @@ export class Runtime {
     if (
       session.target === "main" &&
       !inputs.length &&
+      !references.length &&
       session.pendingProposal &&
       /^(确认并执行|确认目标并执行|开始执行|就按这个做)[。！!\s]*$/.test(
         content.trim(),
@@ -710,7 +741,15 @@ export class Runtime {
     const lease = session.target === "main" ? await this.acquireMain(sessionId, validate)
       : await this.acquireLead(this.store.task(session.taskId!), validate);
     let message;
+    let referenceMaterials = "";
     try {
+      if (references.length) {
+        const root = session.taskId ? this.store.task(session.taskId).worktree ?? this.config.project : this.config.project;
+        if (session.taskId && references.some((ref) => ref.kind === "file") && lease.slot.cwd &&
+          await realpath(root).catch(() => "") !== await realpath(lease.slot.cwd).catch(() => ""))
+          throw new AppError(400, "INVALID_REFERENCE", "工作区已改变，请重新选择文件");
+        referenceMaterials = await referencePrompt(root, lease.slot.resources, content, references);
+      }
       await saveAttachmentFiles(this.config.dataDir, files);
       if (this.closed) throw new DOMException("Server is closing", "AbortError");
       message = this.store.message(sessionId, "user", content, {
@@ -722,11 +761,12 @@ export class Runtime {
       await removeAttachmentFiles(this.config.dataDir, files);
       throw error;
     }
-    const text = materialPrompt(
+    const baseText = materialPrompt(
       this.config.dataDir,
       content,
       message.attachments,
     );
+    const text = references.length ? `用户消息：\n${baseText}\n\n用户选择的参考资料：\n${referenceMaterials}` : baseText;
     const images: ImageContent[] = files
       .filter((file) => imageMimeTypes.includes(file.mimeType))
       .map((file) => ({
@@ -1355,12 +1395,13 @@ export class Runtime {
         slot = {
           prepared: scope.lead.preparedModel ?? await this.factory.resolveModel("taskLead"),
           resources: scope.lead.resources ?? scope.leadResources ?? fresh,
+          cwd: scope.leadCwd ?? task.worktree ?? this.config.project,
           users: 0, actor: scope.lead, promise: Promise.resolve(scope.lead), control: scope.control,
         };
       } else if (!slot && scope.leadPromise) {
         slot = {
           prepared: scope.leadPrepared ?? await this.factory.resolveModel("taskLead"),
-          resources: scope.leadResources ?? fresh, users: 0, promise: scope.leadPromise, control: scope.control,
+          resources: scope.leadResources ?? fresh, cwd: scope.leadCwd ?? task.worktree ?? this.config.project, users: 0, promise: scope.leadPromise, control: scope.control,
         };
         const pending = slot;
         void scope.leadPromise.then((actor) => { pending.actor = actor; }, () => { pending.failed = true; });
@@ -1370,10 +1411,11 @@ export class Runtime {
       if (!slot || slot.failed || (!this.pinned(slot) && !scope.control && (
         prepared.key !== slot.prepared.key ||
         !!slot.control ||
+        slot.cwd !== (task.worktree ?? this.config.project) ||
         fresh.key !== slot.resources.key
       ))) {
         slot?.actor?.dispose(); scope.lead = undefined;
-        slot = { prepared, resources: fresh, users: 0 };
+        slot = { prepared, resources: fresh, cwd: task.worktree ?? this.config.project, users: 0 };
       }
       scope.leadSlot = slot;
       const selected = slot;
@@ -1386,9 +1428,10 @@ export class Runtime {
     const session = this.store.createSession(task.title, task.id);
     scope.leadPrepared = slot.prepared;
     scope.leadResources = slot.resources;
+    scope.leadCwd = slot.cwd ?? task.worktree ?? this.config.project;
     const promise = this.factory.createActor({
       role: "taskLead", taskId: task.id, sessionId: session.id, name: "TaskLead",
-      cwd: task.worktree ?? this.config.project,
+      cwd: scope.leadCwd,
       tools: this.leadTools(session.id, task.id),
       persistConversation: true, preparedModel: slot.prepared,
       resources: slot.resources,
@@ -2141,6 +2184,7 @@ export class Runtime {
         scope.leadSlot = undefined;
         scope.leadPrepared = preparedModel;
         scope.leadResources = goalResources;
+        scope.leadCwd = task.worktree!;
         scope.leadPromise = this.factory
           .createActor({
             preparedModel,

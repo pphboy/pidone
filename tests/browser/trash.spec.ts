@@ -82,10 +82,10 @@ test("deleting the current task chat returns to Main without mixing drafts", asy
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("tab", { name: "Task 会话", exact: true }).click();
   await page.locator(`button[data-session-id="${session.id}"]`).click();
-  await expect(input).toHaveValue("");
+  await expect(input).toHaveJSProperty("textContent", "");
   await input.fill("任务草稿");
   await deleteFirst(page, first);
-  await expect(input).toHaveValue("Main 草稿");
+  await expect(input).toHaveJSProperty("textContent", "Main 草稿");
   const drafts = await page.evaluate(() => {
     const raw = JSON.parse(localStorage.getItem("pidone-ui")!);
     return raw.state.drafts as Record<string, string>;
