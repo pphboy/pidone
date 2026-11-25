@@ -20,6 +20,10 @@ import type {
   ThinkingLevel,
 } from "../shared/contracts.js";
 
+type MessageExtra = Partial<Pick<Message,
+  "proposal" | "question" | "replyToQuestionId" | "delivery" | "taskId" | "type"
+>> & { attachments?: Omit<Attachment, "messageId" | "sessionId">[] };
+
 const tasks = sqliteTable("tasks", {
   id: text().primaryKey(),
   title: text().notNull(),
@@ -392,18 +396,35 @@ export class Store {
     if (!row) throw new AppError(404, "TASK_NOT_FOUND", "找不到这个 Task");
     return row;
   }
-  insertTask(task: Task) {
-    let event: TaskEvent;
-    this.db.transaction(() => {
-      this.db.insert(tasks).values(task).run();
-      event = this.insertEvent({
-        taskId: task.id,
-        kind: "task",
-        summary: "目标已确认，Task 已创建",
-        data: { task },
-      });
+  private writeNewTask(task: Task) {
+    this.db.insert(tasks).values(task).run();
+    return this.insertEvent({
+      taskId: task.id,
+      kind: "task",
+      summary: "目标已确认，Task 已创建",
+      data: { task },
     });
-    this.publish(event!);
+  }
+  insertTask(task: Task) {
+    this.publish(this.db.transaction(() => this.writeNewTask(task)));
+    return task;
+  }
+  insertConfirmedTask(task: Task, proposal: Proposal) {
+    const events = this.db.transaction(() => {
+      const session = this.session(task.originMainSessionId);
+      if (session.target !== "main" || session.pendingProposal?.id !== proposal.id)
+        throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+      const confirmation = this.newMessage(session.id, "user", "确认目标并执行", { proposal });
+      const created = this.newMessage(session.id, "system",
+        `已创建 ${task.id} · ${task.title}，TaskLead 将自动推进。`, { taskId: task.id });
+      return [
+        this.writeMessage(confirmation, session.name, {}, { pendingProposal: null }),
+        this.writeNewTask(task),
+        this.writeSession(task.title, task.id).event,
+        this.writeMessage(created, session.name),
+      ];
+    }, { behavior: "immediate" });
+    for (const event of events) this.publish(event);
     return task;
   }
   patchTask(id: string, patch: Partial<Omit<Task, "id" | "createdAt">>) {
@@ -520,6 +541,11 @@ export class Store {
       if (existing) return existing;
       this.task(taskId);
     }
+    const { session, event } = this.writeSession(name, taskId);
+    this.publish(event);
+    return session;
+  }
+  private writeSession(name: string, taskId?: string) {
     const stamp = now();
     const session: ChatSession = {
       id: newId("S"),
@@ -533,12 +559,12 @@ export class Store {
       updatedAt: stamp,
     };
     this.db.insert(sessions).values(session).run();
-    this.event({
+    const event = this.insertEvent({
       sessionId: session.id,
       kind: "system",
       summary: "会话已创建",
     });
-    return session;
+    return { session, event };
   }
   patchSession(
     id: string,
@@ -635,23 +661,12 @@ export class Store {
       },
     });
   }
-  message(
+  private newMessage(
     sessionId: string,
     role: Message["role"],
     content: string,
-    extra: Partial<
-      Pick<
-        Message,
-        "proposal" | "question" | "replyToQuestionId" | "delivery" | "taskId" | "type"
-      >
-    > & {
-      attachments?: Omit<Attachment, "messageId" | "sessionId">[];
-    } = {},
-    activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
-      hideFromLog?: boolean;
-    } = {},
+    extra: MessageExtra,
   ): Message {
-    const session = this.session(sessionId);
     const message: Message = {
       id: newId("msg"),
       sessionId,
@@ -677,11 +692,20 @@ export class Store {
         sessionId,
       }),
     );
-    let event: TaskEvent;
-    this.db.transaction(() => {
-      event = this.writeMessage(message, session.name, activity);
-    });
-    this.publish(event!);
+    return message;
+  }
+  message(
+    sessionId: string,
+    role: Message["role"],
+    content: string,
+    extra: MessageExtra = {},
+    activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
+      hideFromLog?: boolean;
+    } = {},
+  ): Message {
+    const session = this.session(sessionId);
+    const message = this.newMessage(sessionId, role, content, extra);
+    this.publish(this.db.transaction(() => this.writeMessage(message, session.name, activity)));
     return message;
   }
   // Publishing a question makes it the only submittable question in the

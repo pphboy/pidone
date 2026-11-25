@@ -1,15 +1,15 @@
 import { it, expect, vi } from "vitest";
-import { mkdir, readFile, writeFile, rm, rename, symlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile, rm, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
-import { fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan } from "./helpers.js";
+import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 
-it("keeps bare confirmation in dialogue and binds an explicit confirmation to one Task", async () => {
-  const config = testConfig(await tempDir(), await tempDir(), 4310);
+it("keeps bare confirmation in dialogue and provisions a separate worktree for a queued Task", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
   await loadSettings(config);
   const store = new Store(":memory:");
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
@@ -18,7 +18,6 @@ it("keeps bare confirmation in dialogue and binds an explicit confirmation to on
     return "";
   });
   const runtime = new Runtime(config, store, controlled.factory);
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async task => store.patchTask(task.id, { worktree: config.project, changeRoot: join(config.project, "change") }));
   try {
     const main = store.sessions()[0]!;
     runtime.proposal(main.id, { title: "Scope", goal: "Confirmed goal", criteria: ["Works"] });
@@ -30,11 +29,105 @@ it("keeps bare confirmation in dialogue and binds an explicit confirmation to on
     await runtime.send(main.id, "确认目标并执行");
     expect(store.listTasks()).toHaveLength(1);
     const task = store.listTasks()[0]!;
-    await waitFor(() => controlled.runs.some(run => run.input.role === "taskLead"));
+    await waitFor(() => controlled.runs.some(run => run.input.role === "taskLead"), 15_000);
     const start = controlled.runs.find(run => run.input.role === "taskLead")!;
     expect(JSON.parse(start.text)).toMatchObject({ event: "task_start", scope: { task: { id: task.id } } });
     await expect(runtime.confirm(main.id, id)).rejects.toThrow("摘要已变化");
     expect(store.listTasks()).toHaveLength(1);
+
+    const next = runtime.proposal(main.id, { title: "Queued", goal: "Another change", criteria: ["Works"] });
+    const confirmation = runtime.confirm(main.id, next.proposalId);
+    await expect(runtime.confirm(main.id, next.proposalId)).rejects.toMatchObject({ code: "TASK_CONFIRMATION_IN_PROGRESS" });
+    await confirmation;
+    expect(store.listTasks()).toHaveLength(2);
+    const queued = store.listTasks().find(item => item.id !== task.id)!;
+    const worktree = join(config.project, ".pidone/worktrees", queued.id);
+    expect(queued).toMatchObject({ status: "queued", worktree, changeRoot: null });
+    expect(task.worktree).not.toBe(worktree);
+    expect(await exists(join(config.dataDir, "worktrees"))).toBe(false);
+    const registered = await exec("git", ["worktree", "list", "--porcelain"], { cwd: config.project });
+    expect(registered.stdout).toContain(`worktree ${worktree}\n`);
+    expect(store.session(main.id).pendingProposal).toBeNull();
+    expect(store.sessions().filter(session => session.taskId === queued.id)).toHaveLength(1);
+    expect(store.messages(main.id).filter(message => message.role === "system" && message.taskId === queued.id)).toHaveLength(1);
+    expect(controlled.runs.some(run => run.input.taskId === queued.id)).toBe(false);
+
+    await runtime.pause(task.id);
+    await waitFor(() => controlled.runs.some(run => run.input.taskId === queued.id), 15_000);
+    const started = controlled.runs.find(run => run.input.taskId === queued.id)!;
+    const changeRoot = join(worktree, "openspec/changes", queued.changeName);
+    expect(started.input.cwd).toBe(worktree);
+    expect(JSON.parse(started.text)).toMatchObject({ scope: { task: { worktree, changeRoot } } });
+    expect(await exists(join(changeRoot, ".openspec.yaml"))).toBe(true);
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("keeps confirmation pending until its worktree has a readable OpenSpec config", async () => {
+  const project = await gitProject();
+  const config = testConfig(project, await tempDir(), 4310);
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const hook = join(project, ".git/hooks/post-checkout");
+  await writeFile(hook, "#!/bin/sh\nmkdir -p dist\nprintf 'local output' > dist/keep.txt\nrm openspec/config.yaml\nexit 1\n", { mode: 0o700 });
+  try {
+    const main = store.sessions()[0]!;
+    const pending = runtime.proposal(main.id, { title: "Retry", goal: "Prepare the worktree", criteria: ["Works"] });
+    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({
+      code: "WORKTREE_PREPARE_FAILED", message: expect.stringContaining("已保留"),
+    });
+    expect(store.listTasks()).toEqual([]);
+    expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
+    expect(store.messages(main.id).filter(message => message.taskId || message.role === "user")).toEqual([]);
+    const worktrees = join(project, ".pidone/worktrees");
+    const entries = await readdir(worktrees);
+    expect(entries).toHaveLength(1);
+    const worktree = join(worktrees, entries[0]!);
+    expect(await readFile(join(worktree, "dist/keep.txt"), "utf8")).toBe("local output");
+
+    await rm(hook);
+    const configPath = join(worktree, "openspec/config.yaml");
+    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({
+      code: "OPENSPEC_NOT_INITIALIZED", message: expect.stringContaining(configPath),
+    });
+    expect(store.listTasks()).toEqual([]);
+    expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
+    expect(store.messages(main.id).filter(message => message.taskId || message.role === "user")).toEqual([]);
+
+    await writeFile(configPath, await readFile(join(project, "openspec/config.yaml"), "utf8"));
+    await runtime.confirm(main.id, pending.proposalId);
+    expect(store.listTasks()).toHaveLength(1);
+    expect(store.listTasks()[0]?.worktree).toBe(worktree);
+    expect(await readdir(worktrees)).toEqual(entries);
+    expect(await readFile(join(worktree, "dist/keep.txt"), "utf8")).toBe("local output");
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("discards an unpublished clean checkout when the goal is replaced during preparation", async () => {
+  const project = await gitProject();
+  const config = testConfig(project, await tempDir(), 4310);
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  try {
+    const main = store.sessions()[0]!;
+    const goal = { title: "Old goal", goal: "Prepare the first option", criteria: ["Works"] };
+    const pending = runtime.proposal(main.id, goal);
+    const prepare = runtime.engineering.prepareWorkspace.bind(runtime.engineering);
+    vi.spyOn(runtime.engineering, "prepareWorkspace").mockImplementationOnce(async (id, signal) => {
+      const ready = await prepare(id, signal);
+      runtime.proposal(main.id, { ...goal, title: "New goal" });
+      return ready;
+    });
+
+    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({ code: "PROPOSAL_CHANGED" });
+    expect(store.session(main.id).pendingProposal?.title).toBe("New goal");
+    expect(store.listTasks()).toEqual([]);
+    expect(await readdir(join(project, ".pidone/worktrees"))).toEqual([]);
+    const refs = await exec("git", ["branch", "--list", "pidone/*"], { cwd: project });
+    expect(refs.stdout).toBe("");
   } finally { await runtime.close(); store.close(); }
 });
 

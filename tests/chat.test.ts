@@ -694,10 +694,12 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
   });
   try {
     vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
+    vi.spyOn(f.runtime.engineering, "prepareWorkspace").mockResolvedValue({
+      workspace: { worktree: f.config.project, baseSha: "base", baseBranch: "main" },
+    });
     vi.spyOn(f.runtime.engineering, "prepare").mockImplementation(
       async (task) =>
         f.store.patchTask(task.id, {
-          worktree: f.config.project,
           changeRoot: join(f.config.project, "change"),
         }),
     );
