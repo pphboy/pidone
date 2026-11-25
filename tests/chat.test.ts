@@ -735,3 +735,164 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
     await f.close();
   }
 });
+
+it("scopes Main previews and their questions to the originating message and session", async () => {
+  const variants = [
+    {
+      id: "a",
+      label: "侧栏",
+      format: "html" as const,
+      content: "<p>unique visual body A</p>",
+    },
+    {
+      id: "b",
+      label: "页面",
+      format: "html" as const,
+      content: "<p>unique visual body B</p>",
+    },
+  ];
+  const options = variants.map(({ id, label }) => ({ id, label }));
+  const input = { title: "详情", variants };
+  let messageId = "",
+    questionId = "",
+    answerFact = "";
+  let revise!: () => Promise<unknown>;
+  const f = await fixture(async (actor, prompt, signal) => {
+    if (prompt.includes("question_answer")) {
+      answerFact = prompt;
+      return "收到";
+    }
+    const result = await invoke(actor, "publish_preview", input, signal);
+    messageId = JSON.parse(
+      String((result.content[0] as { text: string }).text),
+    ).messageId;
+    revise = () =>
+      invoke(actor, "publish_preview", {
+        ...input,
+        messageId,
+        variants: [
+          { ...variants[0]!, content: "<p>revised visual body A</p>" },
+          variants[1]!,
+        ],
+      });
+    await invoke(
+      actor,
+      "publish_preview",
+      { ...input, title: "另一张" },
+      signal,
+    );
+    await invoke(
+      actor,
+      "ask_user",
+      {
+        previewMessageId: messageId,
+        kind: "single",
+        question: "哪个？",
+        options,
+      },
+      signal,
+    );
+    return "";
+  });
+  try {
+    const a = f.store.createSession("A"),
+      b = f.store.createSession("B");
+    await f.runtime.send(a.id, "讨论");
+    await waitFor(() => !!f.store.session(a.id).pendingQuestionId);
+    questionId = f.store.session(a.id).pendingQuestionId!;
+    const path = (session: string) =>
+      `/api/sessions/${session}/previews/${messageId}`;
+    expect((await f.request("GET", path(a.id))).json().variants).toEqual(
+      variants,
+    );
+    expect((await f.request("GET", path(b.id))).statusCode).toBe(404);
+    expect(
+      (
+        await f.app.inject({
+          url: path(a.id),
+          headers: { ...headers, origin: "https://other.invalid" },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await f.app.inject({
+          url: path(a.id),
+          headers: { host: "other.invalid" },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (await f.request("GET", path(a.id).replace(messageId, "invalid")))
+        .statusCode,
+    ).toBe(400);
+    await expect(
+      f.store.publishPreview(b.id, { ...input, messageId }),
+    ).rejects.toThrow();
+    expect(f.store.listTasks()).toHaveLength(0);
+    expect(
+      JSON.stringify(f.store.eventList()) +
+        (await f.request("GET", `/api/sessions/${a.id}/messages`)).body,
+    ).not.toContain("unique visual body");
+    const renamed = { ...input, messageId, title: "任务详情" };
+    await f.store.publishPreview(a.id, renamed);
+    expect(f.store.session(a.id).pendingQuestionId).toBe(questionId);
+    const changedDefault = { ...renamed, defaultVariantId: "b" };
+    await f.store.publishPreview(a.id, changedDefault);
+    expect(f.store.session(a.id).pendingQuestionId).toBe(questionId);
+    await f.runtime.answer(a.id, {
+      questionId,
+      optionIds: ["b"],
+      text: "确认目标并执行",
+    });
+    await waitFor(() => answerFact.includes(messageId));
+    expect(f.store.listTasks()).toHaveLength(0);
+    expect(f.store.answerForQuestion(questionId)?.content).toContain("页面");
+    await expect(
+      f.runtime.answer(a.id, { questionId, optionIds: ["a"], text: "" }),
+    ).rejects.toThrow();
+    const q = { previewMessageId: messageId, kind: "single" as const, options };
+    expect(() =>
+      f.store.askQuestion(
+        a.id,
+        "选择",
+        { ...q, options: [options[0]!] },
+        { type: "attention", taskId: null },
+      ),
+    ).toThrow();
+    const textQuestion = f.store.askQuestion(a.id, "选择", q, {
+      type: "attention",
+      taskId: null,
+    });
+    await f.runtime.answer(a.id, {
+      questionId: textQuestion.id,
+      optionIds: [],
+      text: "保留抽屉",
+    });
+    expect(f.store.answerForQuestion(textQuestion.id)?.content).toBe(
+      "保留抽屉",
+    );
+    const stale = f.store.askQuestion(a.id, "再选", q, {
+      type: "attention",
+      taskId: null,
+    });
+    await f.store.publishPreview(a.id, changedDefault);
+    expect(f.store.session(a.id).pendingQuestionId).toBe(stale.id);
+    await revise();
+    await expect(
+      f.runtime.answer(a.id, {
+        questionId: stale.id,
+        optionIds: ["b"],
+        text: "",
+      }),
+    ).rejects.toThrow();
+    expect(
+      f.store
+        .messages(a.id)
+        .filter((m) => m.preview)
+        .map((m) => m.preview!.revision),
+    ).toEqual([4, 1]);
+  } finally {
+    await f.close();
+  }
+});

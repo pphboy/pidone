@@ -2156,3 +2156,117 @@ test("a draft ending with a newline can continue after reload", async ({ page, r
   await input.pressSequentially("second");
   await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id)).toBe("first\nsecond");
 });
+
+test("Main previews hand off a local view and record only the explicit answer", async ({
+  page,
+  request,
+  context,
+}) => {
+  const session = await openMain(page, request);
+  const questionId = await sendQuestion(
+    page,
+    request,
+    session,
+    "fixture:visual-preview",
+  );
+  const card = page.locator(".vp-card"),
+    question = page.locator(`[data-question-id="${questionId}"]`);
+  await card.getByRole("button", { name: "独立页面" }).click();
+  await expect(question.getByRole("radio").nth(1)).not.toBeChecked();
+  await question.getByRole("textbox").fill("默认展示日志");
+  const frame = card.frameLocator("iframe");
+  await frame.getByRole("button", { name: "查看日志" }).click();
+  await expect(frame.getByText("测试已通过")).toBeVisible();
+  await expect(card.getByRole("link")).toHaveAttribute("href", /logs/);
+  const open = context.waitForEvent("page");
+  await card.getByRole("link", { name: "新窗口打开" }).click();
+  const viewer = await open;
+  const trigger = viewer.getByRole("button", { name: "预览工具" });
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    viewer.frameLocator("iframe").getByText("测试已通过"),
+  ).toBeVisible();
+  const content = viewer.locator("iframe");
+  await expect(content).toHaveAttribute("sandbox", "allow-scripts");
+  const generatedFrame = await (await content.elementHandle())!.contentFrame();
+  const isolated = await generatedFrame!.evaluate(async () => {
+    function denied(read: () => unknown) {
+      try {
+        read();
+        return false;
+      } catch {
+        return true;
+      }
+    }
+    return {
+      host: denied(() => parent.document),
+      storage: denied(() => window.localStorage),
+      network: await fetch("/api/health").then(
+        () => false,
+        () => true,
+      ),
+    };
+  });
+  expect(isolated).toEqual({ host: true, storage: true, network: true });
+  for (const size of [
+    { width: 1280, height: 768 },
+    { width: 360, height: 740 },
+  ]) {
+    await viewer.setViewportSize(size);
+    const full = { x: 0, y: 0, ...size };
+    await expect.poll(() => content.boundingBox()).toEqual(full);
+    await trigger.focus();
+    await trigger.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(viewer.locator(".vp-panel")).toBeHidden();
+    expect(await content.boundingBox()).toEqual(full);
+    await trigger.press("Enter");
+    await expect(viewer.locator(".vp-panel")).toBeVisible();
+  }
+  await viewer.getByRole("link", { name: "打开原对话" }).click();
+  await expect(viewer.locator(".vp-card")).toBeVisible();
+  await viewer.close();
+  await page.bringToFront();
+  await expect(question.getByRole("textbox")).toHaveValue("默认展示日志");
+  await question.getByRole("radio", { name: "右侧抽屉" }).check();
+  await question.getByRole("button", { name: "确认发送" }).click();
+  await expect(card.getByText("已调整的详情")).toBeVisible();
+  await expect(card).toHaveCount(1);
+  await expect(
+    page.locator(".message.user", { hasText: "默认展示日志" }),
+  ).toHaveCount(1);
+  await expect(question).toHaveAttribute("aria-label", "已回答的问题");
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await expect(page.locator(".docked-chat .vp-card")).toBeVisible();
+});
+
+test("a single picture opens fitted to the viewport and missing previews report failure", async ({
+  page,
+  request,
+  context,
+}) => {
+  await openMain(page, request);
+  await page
+    .getByRole("textbox", { name: "输入消息" })
+    .fill("fixture:visual-preview:image");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const card = page.locator(".vp-card");
+  await expect(card.getByRole("img")).toBeVisible();
+  await expect(card.locator(".vp-choices")).toHaveCount(0);
+  const open = context.waitForEvent("page");
+  await card.getByRole("link").click();
+  const viewer = await open;
+  await viewer.setViewportSize({ width: 360, height: 740 });
+  const picture = viewer.getByRole("img");
+  await expect(picture).toHaveCSS("object-fit", "contain");
+  expect(await picture.boundingBox()).toEqual({
+    x: 0,
+    y: 0,
+    width: 360,
+    height: 740,
+  });
+  await expect(viewer.locator(".vp-panel")).toBeVisible();
+  await expect(viewer.locator(".vp-choices")).toHaveCount(0);
+  await viewer.goto("/preview?session=S-missing&message=msg-dead");
+  await expect(viewer.getByRole("status")).toHaveText("此会话的预览不可用。");
+});

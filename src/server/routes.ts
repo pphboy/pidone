@@ -80,6 +80,11 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/sessions/:id/messages", async (request) =>
     store.messages(idParams.parse(request.params).id),
   );
+  app.get("/api/sessions/:id/previews/:messageId", (request, reply) => {
+    const { id, messageId } = idParams.extend({ messageId: z.string().regex(/^msg-[a-f0-9]+$/) }).parse(request.params);
+    return reply.header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-store")
+      .send(store.visualPreview(id, messageId));
+  });
   app.get("/api/sessions/:id/candidates", async (request) => {
     const { kind, q } = z.object({ kind: z.enum(["file", "skill"]), q: z.string().max(500).default("") }).strict().parse(request.query);
     return runtime.chatCandidates(idParams.parse(request.params).id, kind, q);

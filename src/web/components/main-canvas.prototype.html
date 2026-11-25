@@ -1,0 +1,1631 @@
+<!doctype html>
+<!-- Disposable PiDone study: can a user compare Agent-drawn alternatives and ask for a revision entirely in chat? -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" href="data:," />
+    <title>PiDone · Main 交互预览</title>
+    <style>
+      :root {
+        --paper: #fff;
+        --wash: #f5f6f5;
+        --ink: #202b36;
+        --quiet: #586773;
+        --line: #d9dfe1;
+        --accent: #334db6;
+        --stage: #192e41;
+        --page-inset: clamp(12px, 2vw, 32px);
+        font:
+          15px/1.55 Inter,
+          "Segoe UI",
+          "PingFang SC",
+          "Microsoft YaHei",
+          "Noto Sans CJK SC",
+          sans-serif;
+        color: var(--ink);
+        background: var(--wash);
+        font-synthesis: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      a {
+        touch-action: manipulation;
+      }
+      button {
+        border: 0;
+        background: none;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+      }
+      a {
+        color: inherit;
+      }
+      :is(button, a, textarea, [tabindex]):focus-visible {
+        outline: 3px solid #5676dd;
+        outline-offset: 3px;
+      }
+      .ico {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        vertical-align: middle;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .shell {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        height: 100dvh;
+      }
+      .mast {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 0 var(--page-inset);
+        min-height: 60px;
+        background: #fff;
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 750;
+        letter-spacing: -0.045em;
+        font-size: 22px;
+        line-height: 1;
+      }
+      .monogram {
+        width: 29px;
+        height: 29px;
+        display: grid;
+        place-items: center;
+        background: #253747;
+        color: white;
+        border-radius: 9px 9px 9px 3px;
+        font-size: 21px;
+      }
+      .mast h1 {
+        border-left: 1px solid #d3dadd;
+        padding-left: 16px;
+        font-size: 14px;
+        font-weight: 560;
+      }
+      .mast nav {
+        display: flex;
+        margin-left: auto;
+        gap: 4px;
+      }
+      .scenario {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        border-radius: 7px;
+        padding: 7px 12px;
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      .scenario .ico {
+        width: 15px;
+        height: 15px;
+      }
+      .scenario:hover {
+        background: #f3f5f6;
+      }
+      .scenario[aria-current="true"] {
+        background: #e9edf9;
+        color: #344d9a;
+      }
+      .work {
+        display: grid;
+        min-height: 0;
+        grid-template-rows: minmax(0, 1fr) auto;
+      }
+      .thread {
+        overflow: auto;
+        overscroll-behavior: contain;
+        min-height: 0;
+        scrollbar-gutter: auto;
+      }
+      .inside,
+      .writing {
+        width: min(calc(100% - 24px), 850px);
+        min-width: 0;
+        margin-inline: auto;
+      }
+      .inside {
+        padding: 22px 0;
+      }
+      .turn + .turn {
+        margin-top: 14px;
+      }
+      .from-user {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .bubble {
+        background: #e7ebeb;
+        padding: 9px 14px;
+        border-radius: 13px 13px 3px 13px;
+        font-size: 14px;
+        max-width: min(80ch, 92%);
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      .byline {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 680;
+        font-size: 13px;
+        color: #293d50;
+      }
+      .avatar {
+        width: 25px;
+        height: 25px;
+        display: grid;
+        place-items: center;
+        background: #e4e8f7;
+        color: #3d539c;
+        border-radius: 7px;
+      }
+      .avatar .ico {
+        width: 17px;
+        height: 17px;
+      }
+      .reply {
+        margin: 3px 0 9px;
+        font-size: 14px;
+        line-height: 1.65;
+      }
+      .artifact {
+        width: 100%;
+        border: 1px solid #bdcbd1;
+        border-radius: 12px;
+        overflow: hidden;
+        background: var(--paper);
+      }
+      .art-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px var(--page-inset);
+      }
+      .art-title,
+      .open {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .art-title .ico {
+        width: 21px;
+        height: 21px;
+        color: #485a71;
+      }
+      .art-title h2 {
+        font-size: 19px;
+        line-height: 1.25;
+        letter-spacing: -0.025em;
+        font-weight: 680;
+      }
+      .open {
+        font-size: 12px;
+        color: #45576d;
+        text-decoration: none;
+        border-radius: 4px;
+        padding: 4px;
+      }
+      .open:hover {
+        background: #f0f3f7;
+      }
+      .open .ico {
+        width: 14px;
+        height: 14px;
+      }
+      .picks {
+        position: absolute;
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        z-index: 1;
+        display: flex;
+        gap: 3px;
+        max-width: calc(100% - 16px);
+        padding: 4px;
+        border: 1px solid #aebdc9;
+        border-radius: 24px;
+        background: #f7f9fc;
+        box-shadow: 0 3px 14px #172e4336;
+      }
+      .pick {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 12px 6px 8px;
+        border-radius: 18px;
+        font-size: 13px;
+        line-height: 1.3;
+        white-space: nowrap;
+        color: #465569;
+      }
+      .pick b {
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #e3e9ee;
+        font-size: 11px;
+      }
+      .pick:hover {
+        background: #e4ebf0;
+      }
+      .pick[aria-pressed="true"] {
+        background: #283e57;
+        color: #fff;
+      }
+      .pick[aria-pressed="true"] b {
+        background: #e4edf9;
+        color: #243c5f;
+      }
+      .surface {
+        position: relative;
+        background-color: var(--stage);
+        background-image: radial-gradient(#456077 0.8px, transparent 1px);
+        background-size: 18px 18px;
+        border-block: 1px solid #233c52;
+      }
+      .drawing {
+        display: block;
+        padding-bottom: 58px;
+      }
+      .drawing img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .caption {
+        display: flex;
+        align-items: baseline;
+        gap: 9px;
+        color: #495968;
+        font-size: 12px;
+        padding: 8px var(--page-inset);
+        line-height: 1.6;
+      }
+      .caption b {
+        color: #304666;
+        white-space: nowrap;
+      }
+      canvas-question {
+        display: block;
+        margin-top: 9px;
+      }
+      .compose {
+        padding: 9px 0 7px;
+        background: #fcfcfb;
+        border-top: 1px solid var(--line);
+      }
+      .editor {
+        background: white;
+        border: 1px solid #b9c3c9;
+        border-radius: 13px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px 6px 12px;
+      }
+      .editor:focus-within {
+        border-color: #6077bc;
+        box-shadow: 0 0 0 2px #526ab31c;
+      }
+      .editor textarea {
+        border: 0;
+        outline: none;
+        resize: none;
+        width: 100%;
+        height: 36px;
+        padding: 7px 2px;
+        background: none;
+        line-height: 1.5;
+        font-size: 14px;
+      }
+      .editor textarea:focus-visible {
+        outline: 0;
+      }
+      .editor textarea::placeholder {
+        color: #64717b;
+      }
+      .send {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: white;
+      }
+      .send:disabled {
+        background: #e8ecee;
+        color: #7a8791;
+      }
+      .labnote {
+        margin: 4px 2px 0;
+        text-align: right;
+        color: #63707d;
+        font-size: 10px;
+      }
+      /* The artifact owns the viewport. PiDone controls are its fixed-position sibling. */
+      .standalone {
+        position: fixed;
+        inset: 0;
+        isolation: isolate;
+      }
+      .viewer-stage {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        background: #fff;
+      }
+      .viewer-stage .app-window {
+        display: flex;
+        flex-direction: column;
+        min-height: 100%;
+        padding: 0;
+      }
+      .viewer-stage .demo-region {
+        flex: 1;
+      }
+      .viewer-stage .appbar {
+        min-height: 44px;
+        font-size: 14px;
+      }
+      .viewer-stage .tasklist,
+      .viewer-stage .taskdetail {
+        padding: clamp(14px, 2.4vw, 36px);
+      }
+      .viewer-stage .detail-head,
+      .viewer-stage .mini-title {
+        font-size: clamp(18px, 2vw, 25px);
+        margin-bottom: 16px;
+      }
+      .viewer-stage .item {
+        padding: 10px 12px;
+      }
+      .viewer-stage :is(.item, .demo-tab, .demo-text, .log) {
+        font-size: 14px;
+      }
+      .viewer-stage .small-btn {
+        font-size: 13px;
+      }
+      .viewer-stage .demo-tabs {
+        margin-bottom: 12px;
+      }
+      .viewer-stage .drawing {
+        height: 100%;
+        padding: 0;
+      }
+      .viewer-stage .drawing img {
+        height: 100%;
+        object-fit: contain;
+        background: var(--stage);
+      }
+      .viewer-tools {
+        position: fixed;
+        right: max(12px, env(safe-area-inset-right));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        z-index: 1;
+        color: #203347;
+      }
+      .viewer-trigger {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 40px;
+        padding: 5px 12px 5px 7px;
+        border: 1px solid #9daebc;
+        border-radius: 24px;
+        background: #fbfcfe;
+        box-shadow: 0 2px 10px #16283b24;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .viewer-trigger .monogram {
+        width: 25px;
+        height: 25px;
+        font-size: 16px;
+        border-radius: 50%;
+      }
+      .viewer-trigger .ico {
+        width: 14px;
+        height: 14px;
+      }
+      .viewer-trigger[aria-expanded="true"] .ico {
+        transform: rotate(180deg);
+      }
+      .viewer-panel {
+        position: absolute;
+        right: 0;
+        bottom: calc(100% + 7px);
+        width: min(318px, calc(100vw - 32px));
+        max-height: calc(100dvh - 80px);
+        overflow: auto;
+        padding: 14px;
+        border: 1px solid #bdc9d4;
+        border-radius: 13px;
+        background: #fbfcfe;
+        box-shadow: 0 8px 30px #16283b29;
+      }
+      .viewer-panel h1 {
+        margin: 0 0 10px;
+        font-size: 15px;
+      }
+      .viewer-panel .picks {
+        position: static;
+        transform: none;
+        max-width: 100%;
+        width: fit-content;
+        box-shadow: none;
+        padding: 2px;
+      }
+      .viewer-panel p {
+        margin: 10px 0;
+        font-size: 12px;
+        color: var(--quiet);
+      }
+      .viewer-panel a {
+        color: #354f91;
+        font-size: 12px;
+      }
+      @media (max-width: 650px) {
+        .mast {
+          min-height: 51px;
+          gap: 10px;
+          padding: 0 12px;
+        }
+        .mast h1 {
+          font-size: 12px;
+          padding-left: 9px;
+        }
+        .brand {
+          font-size: 18px;
+        }
+        .monogram {
+          width: 24px;
+          height: 24px;
+          font-size: 17px;
+        }
+        .scenario {
+          gap: 4px;
+          font-size: 12px;
+          padding: 6px;
+        }
+        .scenario .ico {
+          display: none;
+        }
+        .inside {
+          padding-top: 14px;
+        }
+        .bubble {
+          max-width: 96%;
+          font-size: 13px;
+        }
+        .turn + .turn {
+          margin-top: 11px;
+        }
+        .art-top {
+          padding: 11px 12px 7px;
+        }
+        .art-title h2 {
+          font-size: 17px;
+        }
+        .caption {
+          padding: 7px 12px;
+        }
+        .reply {
+          font-size: 13px;
+        }
+      }
+      @media (max-width: 540px) {
+        .mast {
+          gap: 6px;
+        }
+        .mast nav {
+          gap: 0;
+        }
+        .compose {
+          padding-bottom: max(6px, env(safe-area-inset-bottom));
+        }
+        .labnote {
+          font-size: 9px;
+        }
+        .art-title .ico {
+          width: 18px;
+          height: 18px;
+        }
+      }
+      @media (max-width: 375px) {
+        .mast h1 {
+          border: 0;
+          padding: 0;
+        }
+        .brand {
+          gap: 4px;
+        }
+        .mast {
+          padding-inline: 8px;
+        }
+        .scenario {
+          padding-inline: 5px;
+        }
+      }
+      .app-window {
+        width: 100%;
+        padding-bottom: 58px;
+        background: white;
+        color: #233d4a;
+      }
+      .appbar {
+        background: #eef3f5;
+        padding: 7px var(--page-inset);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        border-bottom: 1px solid #d4dfe4;
+        font-size: 11px;
+        color: #4e6877;
+      }
+      .appbar .ico {
+        width: 14px;
+        height: 14px;
+      }
+      .demo-region {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        min-height: clamp(166px, 24vh, 320px);
+      }
+      .demo-region.split {
+        grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+      }
+      .tasklist,
+      .taskdetail {
+        padding: 12px var(--page-inset);
+        min-width: 0;
+      }
+      .split .taskdetail {
+        border-left: 1px solid #bbccd5;
+        box-shadow: -4px 0 10px #385a6e09;
+      }
+      .mini-title,
+      .detail-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 9px;
+      }
+      .mini-title {
+        font-size: 13px;
+        font-weight: 650;
+      }
+      .item {
+        display: block;
+        text-align: left;
+        width: 100%;
+        border: 1px solid #dce5e8;
+        border-radius: 5px;
+        padding: 6px 9px;
+        margin: 5px 0;
+        font-size: 12px;
+        background: #fff;
+      }
+      .item:hover,
+      .item[aria-current="true"] {
+        background: #edf4f7;
+        border-color: #9cb8c9;
+      }
+      .item small {
+        color: var(--quiet);
+        margin-left: 6px;
+      }
+      .detail-head {
+        font-size: 15px;
+        font-weight: 650;
+      }
+      .small-btn {
+        font-size: 11px;
+        color: #315f7b;
+        padding: 3px 5px;
+        border-radius: 4px;
+      }
+      .small-btn:hover {
+        background: #e8f2f7;
+      }
+      .demo-tabs {
+        display: flex;
+        gap: 13px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 7px;
+      }
+      .demo-tab {
+        padding: 2px 0 5px;
+        color: var(--quiet);
+        font-size: 12px;
+      }
+      .demo-tab[aria-pressed="true"] {
+        color: #23567a;
+        border-bottom: 2px solid #326c91;
+      }
+      .demo-text {
+        font-size: 12px;
+        line-height: 1.7;
+      }
+      .log {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 8px;
+        font-size: 12px;
+        line-height: 1.8;
+      }
+      .log time {
+        color: #607786;
+      }
+      .page-back {
+        margin: 0 0 4px;
+      }
+
+      @media (max-width: 540px) {
+        .tasklist,
+        .taskdetail {
+          padding: 8px;
+        }
+        .detail-head {
+          font-size: 13px;
+        }
+        .split .item small {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createElement as h } from "react";
+      import { createRoot } from "react-dom/client";
+      import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+      import { UserQuestion } from "./user-question";
+      import workbenchStyles from "../styles.css?inline";
+      const shapes = {
+        main: '<path d="M3 15V9l5-3 4 3 4-3 5 3v6l-5 3-4-3-4 3z"/><path d="m3 9 5 3 4-3 4 3 5-3M8 12v6m8-6v6"/>',
+        flow: '<rect x="2" y="9" width="5" height="5" rx="1"/><rect x="17" y="3" width="5" height="5" rx="1"/><rect x="17" y="15" width="5" height="5" rx="1"/><path d="M7 11.5h4V5.5h6m-6 6v6h6"/>',
+        layout:
+          '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-7 0v11"/>',
+        up: '<path d="m6 15 6-6 6 6"/>',
+        open: '<path d="M14 3h7v7m0-7L11 13"/><path d="M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
+        send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+        design: '<path d="m4 15 10-10 5 5L9 20H4zM12 7l5 5"/>',
+        code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/>',
+        measure: '<path d="M4 19h16M6 16v-4m6 4V5m6 11V9"/>',
+        verify: '<path d="m5 12 4 4L19 6"/>',
+        review:
+          '<path d="M4 12s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6z"/><circle cx="12" cy="12" r="2"/>',
+      };
+      function icon(name) {
+        return (
+          '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' +
+          shapes[name] +
+          "</svg>"
+        );
+      }
+      function avatar() {
+        return '<span class="avatar">' + icon("main") + "</span>";
+      }
+      function escapeHtml(value) {
+        return String(value).replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      }
+      const examples = {
+        flow: {
+          nav: "登录页改版",
+          icon: "flow",
+          title: "登录页改版流程",
+          options: ["并行推进", "顺序推进"],
+          ask: "登录页要改版。页面开发和埋点配置怎么排？画两个方案给我看看。",
+          intro: "我画了两种排法。切换看看，留意埋点配置从哪一步开始。",
+          question: "你想采用哪种排期？",
+          exampleReply: "用 A，验收前加人工审核",
+        },
+        ui: {
+          nav: "任务详情布局",
+          icon: "layout",
+          title: "任务详情原型",
+          options: ["右侧抽屉", "独立详情页"],
+          ask: "点开看板里的任务后，我想看执行日志。给我两个能点的方案。",
+          intro:
+            "试着查看「登录页改版」的日志，再回到任务列表。两个方案的返回路径不同。",
+          question: "你想采用哪种详情布局？",
+          exampleReply: "用 A，默认打开日志",
+        },
+      };
+      const params = new URL(location.href).searchParams;
+      let topic = params.get("example") === "ui" ? "ui" : "flow";
+      const standalone = params.get("view") === "canvas";
+      const startInChat = !standalone && params.get("start") === "chat";
+      const variant = () => (params.get("variant") === "B" ? "B" : "A");
+      function firstBoard(key) {
+        return {
+          type: key,
+          v: "A",
+          extra: "",
+          defaultTab: "overview",
+          tab: "overview",
+          task: 0,
+          opened: true,
+        };
+      }
+      function firstTurns(key) {
+        if (startInChat)
+          return [
+            {
+              who: "main",
+              text: "输入框里有一条示例需求。发送后，可以在这里比较两个方案。",
+            },
+          ];
+        return [
+          { who: "user", text: examples[key].ask },
+          {
+            who: "main",
+            text: examples[key].intro,
+            question: true,
+            board: firstBoard(key),
+          },
+        ];
+      }
+      const threads = { flow: firstTurns("flow"), ui: firstTurns("ui") },
+        drafts = {
+          flow: startInChat ? examples.flow.ask : "",
+          ui: startInChat ? examples.ui.ask : "",
+        },
+        scrolls = { flow: 0, ui: 0 };
+      const initial = threads[topic][1]?.board;
+      if (initial) initial.v = variant();
+      if (standalone) {
+        initial.extra = (params.get("step") || "").slice(0, 16);
+        initial.tab = initial.defaultTab =
+          params.get("tab") === "log" ? "log" : "overview";
+        initial.task = ["0", "1", "2"].includes(params.get("task"))
+          ? Number(params.get("task"))
+          : 0;
+        initial.opened = params.get("opened") !== "0";
+      }
+      function boardUrl(b) {
+        const u = new URL(location.href);
+        u.search = "";
+        u.hash = "";
+        u.searchParams.set("example", b.type);
+        u.searchParams.set("variant", b.v);
+        u.searchParams.set("view", "canvas");
+        if (b.extra) u.searchParams.set("step", b.extra);
+        if (b.type === "ui") {
+          if (b.tab === "log") u.searchParams.set("tab", "log");
+          if (b.task) u.searchParams.set("task", String(b.task));
+          if (!b.opened) u.searchParams.set("opened", "0");
+        }
+        return u;
+      }
+      function topicUrl() {
+        const u = new URL(location.href);
+        u.search = "";
+        u.hash = "";
+        u.searchParams.set("example", topic);
+        return u;
+      }
+      const tones = {
+        neutral: ["#2b4359", "#7690a5", "#d6e3eb"],
+        blue: ["#c9dafc", "#adc8ff", "#253d68"],
+        teal: ["#a4d8ce", "#8ec9bb", "#1c4842"],
+        plum: ["#e6d6ed", "#c8b2d6", "#584361"],
+      };
+      const nodeInfo = {
+        start: ["设计定稿", "design", "neutral"],
+        page: ["页面开发", "code", "blue"],
+        data: ["埋点配置", "measure", "teal"],
+        end: ["联调验收", "verify", "neutral"],
+      };
+      function graph(board, canvasWidth) {
+        const small = canvasWidth < 680;
+        const parallel = board.v === "A",
+          has = !!board.extra;
+        const ids = [
+          "start",
+          "page",
+          "data",
+          ...(has ? ["review"] : []),
+          "end",
+        ];
+        const width = canvasWidth;
+        const height = small
+          ? parallel
+            ? has
+              ? 244
+              : 200
+            : 56 + (ids.length - 1) * 49
+          : 248;
+        const w = small
+          ? Math.min(128, width * 0.45)
+          : Math.min(178, (width - 70) / ids.length - 16);
+        const h = small ? 38 : 54,
+          half = w / 2;
+        const inset = Math.min(60, width * 0.03) + half;
+        const xAt = (fraction) => inset + fraction * (width - 2 * inset);
+        const midY = height / 2;
+        const nodes = small
+          ? parallel
+            ? [
+                [width / 2, 28],
+                [width / 4, 94],
+                [(width * 3) / 4, 94],
+                ...(has
+                  ? [
+                      [width / 2, 160],
+                      [width / 2, 216],
+                    ]
+                  : [[width / 2, 172]]),
+              ]
+            : ids.map((_, i) => [
+                i % 2 ? width * 0.72 : width * 0.28,
+                28 + i * 49,
+              ])
+          : parallel
+            ? [
+                [xAt(0), midY],
+                [xAt(has ? 1 / 3 : 1 / 2), height / 4],
+                [xAt(has ? 1 / 3 : 1 / 2), (height * 3) / 4],
+                ...(has ? [[xAt(2 / 3), midY]] : []),
+                [xAt(1), midY],
+              ]
+            : ids.map((_, i) => [xAt(i / (ids.length - 1)), midY]);
+        const config = Object.fromEntries(ids.map((id, i) => [id, nodes[i]]));
+        const links = parallel
+          ? [
+              ["start", "page"],
+              ["start", "data"],
+              ["page", has ? "review" : "end"],
+              ["data", has ? "review" : "end"],
+              ...(has ? [["review", "end"]] : []),
+            ]
+          : ids.slice(1).map((id, i) => [ids[i], id]);
+        let drawing = "";
+        for (const [a, b] of links) {
+          const [x, y] = config[a],
+            [tx, ty] = config[b];
+          const color =
+            a === "data" || b === "data"
+              ? "#85c6b6"
+              : a === "page" || b === "page"
+                ? "#97b7ed"
+                : "#a6b9c8";
+          let d, head;
+          if (small) {
+            const sy = y + h / 2,
+              ey = ty - h / 2,
+              mid = (sy + ey) / 2;
+            d =
+              "M " + x + " " + sy + " V " + mid + " H " + tx + " V " + (ey - 3);
+            head = "m " + (tx - 3.3) + " " + (ey - 6) + " 3.3 4 3.3 -4";
+          } else {
+            const sx = x + half,
+              ex = tx - half,
+              mid = (sx + ex) / 2;
+            d =
+              "M " + sx + " " + y + " H " + mid + " V " + ty + " H " + (ex - 3);
+            head = "m " + (ex - 6) + " " + (ty - 3.5) + " 4 3.5 -4 3.5";
+          }
+          drawing +=
+            '<g fill="none" stroke="' +
+            color +
+            '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+            d +
+            '"/><path d="' +
+            head +
+            '"/></g>';
+        }
+        for (const id of ids) {
+          const [label, glyph, tone] = nodeInfo[id] || [
+              board.extra,
+              "review",
+              "plum",
+            ],
+            [bg, line, fg] = tones[tone],
+            [x, y] = config[id];
+          const offset = small ? 9 : 13,
+            iw = small ? 18 : 22,
+            tx = x - half + offset + iw + 6;
+          const fs = small ? 13 : 14,
+            available = x + half - tx - 5;
+          const adjust =
+            Array.from(label).length * fs > available
+              ? ' textLength="' +
+                available +
+                '" lengthAdjust="spacingAndGlyphs"'
+              : "";
+          drawing +=
+            '<g><rect x="' +
+            (x - half) +
+            '" y="' +
+            (y - h / 2) +
+            '" width="' +
+            w +
+            '" height="' +
+            h +
+            '" rx="6" fill="' +
+            bg +
+            '" stroke="' +
+            line +
+            '" stroke-width="1.5"/><svg x="' +
+            (x - half + offset) +
+            '" y="' +
+            (y - iw / 2) +
+            '" width="' +
+            iw +
+            '" height="' +
+            iw +
+            '" viewBox="0 0 24 24" fill="none" stroke="' +
+            fg +
+            '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+            shapes[glyph] +
+            '</svg><text x="' +
+            tx +
+            '" y="' +
+            (y + 1) +
+            '" dominant-baseline="middle" fill="' +
+            fg +
+            '" font-size="' +
+            fs +
+            '" font-weight="600"' +
+            adjust +
+            ">" +
+            escapeHtml(label) +
+            "</text></g>";
+        }
+        return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"
+            viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">
+          <defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r=".8" fill="#456077"/>
+          </pattern></defs>
+          <rect width="100%" height="100%" fill="#192e41"/>
+          <rect width="100%" height="100%" fill="url(#dots)"/>
+          ${drawing}</svg>`;
+      }
+      function diagramImage(b) {
+        // These are two renditions of the Agent's diagram. The viewer fits
+        // the image to its own viewport, independently of the tools.
+        const source = (width) =>
+          "data:image/svg+xml," + encodeURIComponent(graph(b, width));
+        return `<picture class="drawing">
+          <source media="(max-width: 679px) and (orientation: portrait)" srcset="${source(352)}">
+          <img src="${source(850)}" alt="${escapeHtml(description(b))}">
+        </picture>`;
+      }
+
+      function description(b) {
+        if (b.type === "ui")
+          return b.v === "A"
+            ? "任务列表留在左侧，切换任务可以直接对照日志。"
+            : "详情占满预览区域，点「返回任务列表」回到看板。";
+        const order =
+          b.v === "A"
+            ? "设计定稿后，页面开发和埋点配置同时开始"
+            : "设计定稿后，先开发页面，再配置埋点";
+        return (
+          order +
+          (b.extra
+            ? "，经过「" + b.extra + "」后联调验收。"
+            : "，最后联调验收。")
+        );
+      }
+      const tasks = [
+        {
+          name: "登录页改版",
+          status: "执行中",
+          goal: "更新登录页布局，并补齐按钮埋点。",
+          logs: [
+            ["10:42", "页面布局已更新"],
+            ["10:45", "开始核对按钮埋点"],
+          ],
+        },
+        {
+          name: "修复筛选条件",
+          status: "待验收",
+          goal: "切换列表后保留筛选条件。",
+          logs: [
+            ["09:21", "修复筛选状态"],
+            ["09:34", "回归检查通过"],
+          ],
+        },
+        {
+          name: "整理帮助文案",
+          status: "待开始",
+          goal: "统一新用户引导中的按钮名称。",
+          logs: [["09:12", "任务已创建"]],
+        },
+      ];
+      function mockUi(b) {
+        const t = tasks[b.task],
+          split = b.v === "A" && b.opened;
+        const list =
+          '<div class="tasklist"><div class="mini-title">任务列表</div>' +
+          tasks
+            .map(
+              (t, i) =>
+                '<button type="button" class="item" data-task="' +
+                i +
+                '" aria-current="' +
+                (b.opened && i === b.task) +
+                '">' +
+                t.name +
+                "<small>" +
+                t.status +
+                "</small></button>",
+            )
+            .join("") +
+          "</div>";
+        const detail =
+          '<div class="taskdetail">' +
+          (b.v === "B"
+            ? '<button class="small-btn page-back" data-close>‹ 返回任务列表</button>'
+            : "") +
+          '<div class="detail-head"><span>' +
+          t.name +
+          "</span>" +
+          (b.v === "A"
+            ? '<button class="small-btn" data-close>收起详情</button>'
+            : "") +
+          '</div><div class="demo-tabs">' +
+          [
+            ["overview", "任务概览"],
+            ["log", "执行日志"],
+          ]
+            .map(
+              ([key, name]) =>
+                '<button class="demo-tab" data-tab="' +
+                key +
+                '" aria-pressed="' +
+                (b.tab === key) +
+                '">' +
+                name +
+                "</button>",
+            )
+            .join("") +
+          "</div>" +
+          (b.tab === "log"
+            ? t.logs
+                .map(
+                  ([time, msg]) =>
+                    '<p class="log"><time>' + time + "</time>" + msg + "</p>",
+                )
+                .join("")
+            : '<p class="demo-text">' + t.goal + "</p>") +
+          "</div>";
+        return (
+          '<div class="app-window"><div class="appbar">' +
+          icon("layout") +
+          '任务看板</div><div class="demo-region ' +
+          (split ? "split" : "") +
+          '">' +
+          (split || !b.opened ? list : "") +
+          (b.opened ? detail : "") +
+          "</div></div>"
+        );
+      }
+      function variantPicker(board) {
+        const buttons = examples[board.type].options
+          .map((label, index) => {
+            const variant = index === 0 ? "A" : "B";
+            return `<button type="button" class="pick" data-v="${variant}" aria-pressed="${board.v === variant}">
+            <b>${variant}</b>${label}</button>`;
+          })
+          .join("");
+        return `<div class="picks" role="group" aria-label="预览方案">${buttons}</div>`;
+      }
+      function previewContent(board) {
+        return board.type === "flow" ? diagramImage(board) : mockUi(board);
+      }
+      function boardMarkup(board, index) {
+        const { title, icon: kind } = examples[board.type];
+        return `<section class="artifact" data-i="${index}" aria-label="${title}">
+          <div class="art-top"><div class="art-title">${icon(kind)}<h2>${title}</h2></div>
+            <a class="open" href="${escapeHtml(boardUrl(board))}" target="_blank" rel="noopener">新窗口打开 ${icon("open")}</a>
+          </div>
+          <div class="surface">${variantPicker(board)}${previewContent(board)}</div>
+          <div class="caption"><b>方案 ${board.v}</b><span>${escapeHtml(description(board))}</span></div>
+        </section>`;
+      }
+      function viewerPanel(board) {
+        return `<h1>${examples[board.type].title}</h1>${variantPicker(board)}
+          <p>${escapeHtml(description(board))}</p><a href="${escapeHtml(topicUrl())}">打开示例对话</a>`;
+      }
+      function standaloneView(board) {
+        return `<main class="standalone" data-i="1" aria-label="${examples[board.type].title}">
+          <div class="viewer-stage">${previewContent(board)}</div>
+          <aside class="viewer-tools" aria-label="PiDone 预览工具">
+            <button type="button" class="viewer-trigger" aria-controls="viewer-panel" aria-expanded="true">
+              <span class="monogram" aria-hidden="true">P</span>预览工具 ${icon("up")}
+            </button>
+            <div class="viewer-panel" id="viewer-panel">${viewerPanel(board)}</div>
+          </aside>
+        </main>`;
+      }
+      function setViewerTools(open) {
+        const trigger = app.querySelector(".viewer-trigger");
+        trigger.setAttribute("aria-expanded", String(open));
+        app.querySelector(".viewer-panel").hidden = !open;
+        if (!open) trigger.focus({ preventScroll: true });
+      }
+      function turnMarkup(t, i) {
+        return t.who === "user"
+          ? '<div class="turn from-user"><p class="bubble">' +
+              escapeHtml(t.text) +
+              "</p></div>"
+          : '<div class="turn"><div class="byline">' +
+              avatar() +
+              ' Main</div><p class="reply">' +
+              escapeHtml(t.text) +
+              "</p>" +
+              (t.board ? boardMarkup(t.board, i) : "") +
+              (t.question
+                ? `<canvas-question data-topic="${topic}" data-index="${i}"></canvas-question>`
+                : "") +
+              "</div>";
+      }
+      const app = document.querySelector("#app");
+      function shell() {
+        if (standalone) {
+          document.title = examples[initial.type].title + " · PiDone 预览";
+          app.innerHTML = standaloneView(initial);
+          return;
+        }
+        const navigation = Object.entries(examples)
+          .map(
+            ([key, e]) => `
+          <button class="scenario" data-topic="${key}" aria-current="${key === topic}">${icon(e.icon)}${e.nav}</button>`,
+          )
+          .join("");
+        app.innerHTML = `<div class="shell">
+          <header class="mast"><div class="brand"><span class="monogram">P</span>PiDone</div><h1>Main 对话</h1>
+            <nav aria-label="切换示例对话">${navigation}</nav></header>
+          <main class="work"><div class="thread" role="region" aria-label="对话记录" tabindex="0">
+            <div class="inside">${threads[topic].map(turnMarkup).join("")}</div></div>
+            <form class="compose"><div class="writing"><div class="editor">
+              <label for="entry" class="sr">给 Main 发消息</label>
+              <textarea id="entry" rows="1" maxlength="1500" placeholder="给 Main 发消息…"></textarea>
+              <button type="submit" class="send" aria-label="发送给 Main">${icon("send")}</button>
+            </div><div class="labnote" title="PROTOTYPE — NOT PRODUCTION">交互原型 · 预设回应</div></div></form>
+            <div class="sr" id="notice" role="status"></div></main></div>`;
+        const entry = document.querySelector("#entry");
+        entry.value = drafts[topic];
+        updateSend();
+        document.querySelector(".thread").scrollTop = scrolls[topic];
+      }
+      function updateSend() {
+        document.querySelector(".send").disabled = !document
+          .querySelector("#entry")
+          .value.trim();
+      }
+      function respond(raw, previous) {
+        const text = raw.normalize("NFKC");
+        const target = /画.{0,6}流程图/.test(text)
+          ? "flow"
+          : /(画|看|做).{0,5}(界面|交互)原型/.test(text)
+            ? "ui"
+            : (previous?.type ?? topic);
+        if (!previous || target !== previous.type)
+          return {
+            who: "main",
+            text: examples[target].intro,
+            question: true,
+            board: firstBoard(target),
+          };
+        const b = { ...previous };
+        const picked =
+          text.match(
+            /(?:选(?:择)?|采用|换(?:成)?|改(?:成)?|用|保留|方案)\s*([ab])\b/i,
+          ) || text.match(/^\s*([ab])\s*[。！!]?$/i);
+        let v = picked?.[1].toUpperCase() || "";
+        if (!v)
+          v =
+            b.type === "flow"
+              ? /并行|同时开/.test(text)
+                ? "A"
+                : /串行|顺序/.test(text)
+                  ? "B"
+                  : ""
+              : /抽屉/.test(text)
+                ? "A"
+                : /独立详情页/.test(text)
+                  ? "B"
+                  : "";
+        if (v) b.v = v;
+        if (b.type === "flow") {
+          const remove = /(移除|去掉|删除|取消)/.test(text);
+          const m = text.match(
+            /(?:加上|加个|加一[步个]|新增|增加|添加|插入|加入|加)\s*[「“"]?([^」”"，,。！？!?\n]{1,16})/,
+          );
+          const step = m?.[1].trim().replace(/这一[步项]$/, "") || "";
+          if (remove && b.extra && text.includes(b.extra)) {
+            b.extra = "";
+            return {
+              who: "main",
+              text: "已移除「" + previous.extra + "」。这是更新后的流程。",
+              board: b,
+            };
+          }
+          if (step) {
+            b.extra = step;
+            return {
+              who: "main",
+              text:
+                "方案 " + b.v + " 已更新，「" + step + "」放在联调验收之前。",
+              board: b,
+            };
+          }
+          if (v)
+            return {
+              who: "main",
+              text:
+                "已选方案 " +
+                v +
+                "，" +
+                (v === "A"
+                  ? "页面开发和埋点配置并行推进。"
+                  : "页面开发完成后再开始埋点配置。"),
+              board: b,
+            };
+        } else {
+          const tab = /日志/.test(text)
+            ? "log"
+            : /概览|概况/.test(text)
+              ? "overview"
+              : "";
+          if (v || tab) {
+            b.tab = b.defaultTab = tab || b.defaultTab;
+            b.opened = true;
+            if (!tab)
+              return {
+                who: "main",
+                text:
+                  "已选方案 " +
+                  v +
+                  " · " +
+                  examples.ui.options[v === "A" ? 0 : 1] +
+                  "。",
+                board: b,
+              };
+            return {
+              who: "main",
+              text:
+                "已按" +
+                examples.ui.options[b.v === "A" ? 0 : 1] +
+                "更新原型。现在点开任务会先看到" +
+                (b.tab === "log" ? "执行日志。" : "任务概览。"),
+              board: b,
+            };
+          }
+        }
+        return {
+          who: "main",
+          text:
+            "这条反馈已留在本次预览里。演示使用预设回应，可以试试「" +
+            examples[b.type].exampleReply +
+            "」。",
+        };
+      }
+      function renderBoard(section, i, b, focus) {
+        if (standalone) {
+          section.querySelector(".viewer-stage").innerHTML = previewContent(b);
+          section.querySelector(".viewer-panel").innerHTML = viewerPanel(b);
+        } else {
+          section.outerHTML = boardMarkup(b, i);
+        }
+        if (focus)
+          app
+            .querySelector(`[data-i="${i}"] ${focus}`)
+            ?.focus({ preventScroll: true });
+      }
+      app.addEventListener("click", (event) => {
+        const el = event.target.closest("button");
+        if (!el) return;
+        if (el.matches(".viewer-trigger")) {
+          setViewerTools(app.querySelector(".viewer-panel").hidden);
+          return;
+        }
+        if (el.dataset.topic) {
+          if (el.dataset.topic === topic) return;
+          drafts[topic] = document.querySelector("#entry").value;
+          scrolls[topic] = document.querySelector(".thread").scrollTop;
+          topic = el.dataset.topic;
+          history.replaceState(null, "", topicUrl());
+          shell();
+          document.querySelector('[data-topic="' + topic + '"]').focus();
+          return;
+        }
+        const section = el.closest("[data-i]");
+        if (!section) return;
+        const i = Number(section.dataset.i),
+          b = threads[topic][i].board;
+        let focus = "";
+        if (el.dataset.v) {
+          b.v = el.dataset.v;
+          b.opened = true;
+          b.tab = b.defaultTab;
+          focus = '[data-v="' + b.v + '"]';
+        } else if (el.dataset.task !== undefined) {
+          b.task = Number(el.dataset.task);
+          b.opened = true;
+          b.tab = b.defaultTab;
+          focus = b.v === "B" ? "[data-close]" : '[data-task="' + b.task + '"]';
+        } else if (el.dataset.tab) {
+          b.tab = el.dataset.tab;
+          focus = '[data-tab="' + b.tab + '"]';
+        } else if (el.hasAttribute("data-close")) {
+          b.opened = false;
+          focus = '[data-task="' + b.task + '"]';
+        } else return;
+        if (standalone) history.replaceState(null, "", boardUrl(b));
+        else if (threads[topic].find((t) => t.board)?.board === b) {
+          const u = topicUrl();
+          u.searchParams.set("variant", b.v);
+          history.replaceState(null, "", u);
+        }
+        renderBoard(section, i, b, focus);
+      });
+      app.addEventListener("input", (event) => {
+        if (event.target.id === "entry") updateSend();
+      });
+      app.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const entry = document.querySelector("#entry"),
+          value = entry.value.trim();
+        if (!value) return;
+        appendExchange(
+          topic,
+          value,
+          threads[topic].findLast((t) => t.board)?.board,
+        );
+        drafts[topic] = "";
+        entry.value = "";
+        updateSend();
+        entry.focus();
+      });
+      function appendExchange(key, value, previous) {
+        const turns = threads[key],
+          index = turns.length;
+        const user = { who: "user", text: value },
+          answer = respond(value, previous);
+        // Revisions belong to the original canvas. A request for a different
+        // artifact starts its own question and canvas in a new turn.
+        const boardIndex = turns.findLastIndex((t) => t.board === previous);
+        const update = answer.board && !answer.question;
+        if (update) {
+          turns[boardIndex].board = answer.board;
+          delete answer.board;
+        }
+        turns.push(user, answer);
+        if (key !== topic) return;
+        if (update) {
+          const section = document.querySelector(
+            `.artifact[data-i="${boardIndex}"]`,
+          );
+          renderBoard(section, boardIndex, turns[boardIndex].board);
+        }
+        document
+          .querySelector(".inside")
+          .insertAdjacentHTML(
+            "beforeend",
+            turnMarkup(user, index) + turnMarkup(answer, index + 1),
+          );
+        for (const card of document.querySelectorAll("canvas-question"))
+          card.refresh();
+        document.querySelector("#notice").textContent = "Main：" + answer.text;
+        const thread = document.querySelector(".thread");
+        requestAnimationFrame(() => {
+          if (answer.board)
+            thread
+              .querySelector(".turn:last-child")
+              ?.scrollIntoView({ block: "start" });
+          else thread.scrollTop = thread.scrollHeight;
+        });
+      }
+      app.addEventListener("keydown", (event) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (
+          standalone &&
+          event.key === "Escape" &&
+          !app.querySelector(".viewer-panel").hidden
+        ) {
+          event.preventDefault();
+          setViewerTools(false);
+          return;
+        }
+        if (
+          event.target.id === "entry" &&
+          event.key === "Enter" &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          document.querySelector(".compose").requestSubmit();
+          return;
+        }
+        const group = event.target.closest(".picks");
+        if (
+          group &&
+          (event.key === "ArrowRight" || event.key === "ArrowLeft")
+        ) {
+          event.preventDefault();
+          group.querySelector('.pick[aria-pressed="false"]').click();
+        }
+      });
+      // The real question component owns selection, drafts, validation and submission.
+      // Only its two demo answer endpoints are handled in memory on this page.
+      const queryClient = new QueryClient();
+      const questionStyles = new CSSStyleSheet();
+      questionStyles.replaceSync(workbenchStyles);
+      const previewTheme = new CSSStyleSheet();
+      previewTheme.replaceSync(`
+        :host{display:block;font:inherit;color:inherit}
+        .question-card{margin:0;border-color:#ccd4da;border-radius:10px}
+        .question-body{padding:12px 16px 7px}
+        .question-title{font-size:14px;margin-bottom:7px}
+        .choice{padding:6px 9px;align-items:center;font-size:13px}
+        .choice input{margin:0;accent-color:#3e57a4}
+        .choice:has(input:checked){background:#eff2fb;box-shadow:inset 3px 0 #4961ad}
+        .supplement{margin-top:5px;padding:4px 8px;background:#f5f7f8}
+        .supplement textarea{font-size:13px;color:#263848}
+        .supplement textarea::placeholder{color:#5a6878;opacity:1}
+        .question-footer{min-height:39px;padding:5px 16px}
+        .question-action.btn-primary{background:#334c91;color:#fff;border:0;border-radius:6px;font-size:12px;padding-inline:13px}
+        .question-action.btn-primary:enabled:hover{background:#273d79}
+        .answered .question-body{padding:9px 14px}
+        .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+        .error{color:#9f303b;font-size:12px;margin:5px 0}
+      `);
+      function questionOptions(type) {
+        return examples[type].options.map((name, i) => {
+          const id = i === 0 ? "A" : "B";
+          return { id, label: "方案 " + id + " · " + name };
+        });
+      }
+      function pendingQuestionIndex(key) {
+        return threads[key].findLastIndex((t) => t.board);
+      }
+      class CanvasQuestion extends HTMLElement {
+        connectedCallback() {
+          const shadow = this.attachShadow({ mode: "open" });
+          shadow.adoptedStyleSheets = [questionStyles, previewTheme];
+          const mount = document.createElement("div");
+          this.error = document.createElement("p");
+          this.error.className = "error";
+          this.error.setAttribute("role", "alert");
+          shadow.append(mount, this.error);
+          this.root = createRoot(mount);
+          this.refresh();
+        }
+        disconnectedCallback() {
+          this.root.unmount();
+        }
+        refresh() {
+          const key = this.dataset.topic,
+            i = Number(this.dataset.index),
+            turn = threads[key][i];
+          const type = turn.board.type;
+          const question = { kind: "single", options: questionOptions(type) };
+          this.root.render(
+            h(
+              QueryClientProvider,
+              { client: queryClient },
+              h(UserQuestion, {
+                message: {
+                  id: String(i),
+                  sessionId: "canvas-demo-" + key,
+                  content: examples[type].question,
+                },
+                question,
+                answer: turn.answer,
+                pending: i === pendingQuestionIndex(key),
+                senderName: "Main",
+                onError: (message) => {
+                  this.error.textContent = message;
+                },
+              }),
+            ),
+          );
+        }
+      }
+      customElements.define("canvas-question", CanvasQuestion);
+
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (path, options) => {
+        const match =
+          typeof path === "string" &&
+          path.match(/^\/api\/sessions\/canvas-demo-(flow|ui)\/answers$/);
+        if (!match || options?.method !== "POST")
+          return originalFetch(path, options);
+        const key = match[1],
+          { questionId, optionIds, text } = JSON.parse(options.body);
+        const idx = Number(questionId),
+          turn = threads[key][idx];
+        if (
+          !turn?.question ||
+          turn.answer ||
+          idx !== pendingQuestionIndex(key)
+        ) {
+          return Response.json(
+            { message: "该问题已处理，请查看最新回复。" },
+            { status: 409 },
+          );
+        }
+        const selected = questionOptions(turn.board.type).find(
+          (option) => option.id === optionIds[0],
+        );
+        const note = text.trim();
+        const content = [
+          selected?.label,
+          note && (selected ? "补充：" + note : note),
+        ]
+          .filter(Boolean)
+          .join("\n");
+        if (!content)
+          return Response.json(
+            { message: "请选择方案或输入回答。" },
+            { status: 400 },
+          );
+        turn.answer = { content };
+        appendExchange(key, content, turn.board);
+        return Response.json({ accepted: true });
+      };
+
+      shell();
+    </script>
+  </body>
+</html>

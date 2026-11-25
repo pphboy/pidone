@@ -30,6 +30,7 @@ import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
 import { ChatEditor } from "./chat-editor";
 import { TaskTagList } from "./task-tags";
+import { MessagePreview } from "./visual-preview";
 import { UserQuestion } from "./user-question";
 import { useModelConfiguration } from "./model-settings";
 import {
@@ -1417,7 +1418,7 @@ function ChatMessage({
       {replyQuestion && (
         <div className="reply-reference">回复：{replyQuestion.content}</div>
       )}
-      {message.question ? (
+      {message.preview ? <MessagePreview message={message} /> : message.question ? (
         <UserQuestion
           message={message}
           question={message.question}

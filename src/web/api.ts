@@ -366,6 +366,8 @@ export function useEvents(after: number | undefined) {
         event.data.phase === "update" || event.data.phase === "start";
       if (!incremental && event.kind !== "tool" && event.kind !== "error")
         void query.invalidateQueries({ queryKey: ["snapshot"] });
+      if (event.sessionId && event.data.previewUpdated)
+        void query.invalidateQueries({ queryKey: ["messages", event.sessionId] });
       handleAlertEvent(
         event,
         query.getQueryData<Snapshot>(["snapshot"])?.sessions ?? [],

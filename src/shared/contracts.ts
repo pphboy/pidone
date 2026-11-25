@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { attachmentLimits } from "./chat.js";
+import type { PreviewSummary } from "./visual-preview.js";
 import { tagListSchema } from "./tags.js";
 export { attachmentLimits, attachmentKind, imageMimeTypes } from "./chat.js";
 export {
@@ -76,6 +77,7 @@ export const questionOptionSchema = z.object({
 });
 export type QuestionOption = z.infer<typeof questionOptionSchema>;
 export interface Question {
+  previewMessageId?: string;
   kind: QuestionKind;
   description?: string;
   options?: QuestionOption[];
@@ -115,7 +117,10 @@ export const questionInputSchema = z
         path: ["options"],
       });
   });
-export type QuestionInput = z.infer<typeof questionInputSchema>;
+export const mainQuestionInputSchema = questionInputSchema.safeExtend({
+  previewMessageId: z.string().regex(/^msg-[a-f0-9]+$/).optional(),
+});
+export type QuestionInput = z.infer<typeof mainQuestionInputSchema>;
 export const goalSchema = z.object({
   title: z.string().min(1).max(120),
   goal: z.string().min(1).max(30_000),
@@ -184,6 +189,7 @@ export interface ChatSession {
   updatedAt: string;
 }
 export interface Message {
+  preview?: PreviewSummary | null;
   id: string;
   sessionId: string;
   role: "user" | "assistant" | "system";
