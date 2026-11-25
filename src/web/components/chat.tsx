@@ -29,6 +29,7 @@ import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
 import { ChatEditor } from "./chat-editor";
 import { ChatMarkdown } from "./chat-markdown";
+import { ReplyActivityLine } from "./reply-activity";
 import { TaskTagList } from "./task-tags";
 import { MessagePreview } from "./visual-preview";
 import { UserQuestion } from "./user-question";
@@ -861,6 +862,9 @@ export function Chat({ data }: { data: Snapshot }) {
   });
   if (!session) return null;
   const stream = ui.streams[session.id] ?? "",
+    activity = ui.replyActivities[session.id],
+    runningActivity = activity?.status === "running" ? activity : null,
+    pendingReply = runningActivity ? ui.pendingReplyMessages[session.id] : undefined,
     targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
   const addFiles = (selected: File[]) => {
     const accepted: DraftFile[] = [],
@@ -1203,7 +1207,7 @@ export function Chat({ data }: { data: Snapshot }) {
                 </div>
               )
             )}
-            {messages.map((message) => (
+            {messages.filter((message) => message.id !== pendingReply?.id).map((message) => (
               <ChatMessage
                 key={message.id}
                 message={message}
@@ -1224,16 +1228,11 @@ export function Chat({ data }: { data: Snapshot }) {
                 onError={(value, code) => setError(value, message.sessionId, code)}
               />
             ))}
-            {stream && (
+            {(runningActivity || stream || (busy && !activity)) && (
               <div className="message assistant streaming">
                 <div className="message-by">{targetName}</div>
-                <ChatMarkdown>{stream}</ChatMarkdown>
-              </div>
-            )}
-            {busy && !stream && (
-              <div className="chat-working">
-                <i className="thinking-dot" />
-                {targetName} 正在处理…
+                <ReplyActivityLine activity={runningActivity ?? { id: `pending-${session.id}`, sessionId: session.id, thinkingLevel: null, status: "running", events: [] }} />
+                {(stream || pendingReply?.content) && <ChatMarkdown>{stream || pendingReply!.content}</ChatMarkdown>}
               </div>
             )}
           </div>
@@ -1454,6 +1453,7 @@ function ChatMessage({
           })}
         </time>
       </div>
+      {message.replyActivity && <ReplyActivityLine activity={message.replyActivity} />}
       {replyQuestion && (
         <div className="reply-reference">回复：{replyQuestion.content}</div>
       )}

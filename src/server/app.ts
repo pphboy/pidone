@@ -127,6 +127,10 @@ export async function buildServer(
     const offDelta = store.onDelta((event) =>
       res.write(`event: delta\ndata: ${JSON.stringify(event)}\n\n`),
     );
+    const sendReplyActivity = (event: import("../shared/contracts.js").ReplyActivity) =>
+      res.write(`event: reply_activity\ndata: ${JSON.stringify(event)}\n\n`);
+    const offReplyActivity = store.onReplyActivity(sendReplyActivity);
+    for (const event of store.currentReplyActivities()) sendReplyActivity(event);
     for (const event of store.eventList(undefined, after)) {
       last = event.seq;
       res.write(
@@ -138,6 +142,7 @@ export async function buildServer(
       clearInterval(heartbeat);
       off();
       offDelta();
+      offReplyActivity();
       offActiveWorkers();
       streams.delete(close);
       res.end();

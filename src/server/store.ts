@@ -20,6 +20,7 @@ import type {
   TaskEvent,
   TextDelta,
   ThinkingLevel,
+  ReplyActivity,
 } from "../shared/contracts.js";
 
 export interface IntegrationRecord {
@@ -84,6 +85,7 @@ const messages = sqliteTable("messages", {
   proposal: text({ mode: "json" }).$type<Proposal>(),
   question: text({ mode: "json" }).$type<Question>(),
   preview: text({ mode: "json" }).$type<PreviewSummary>(),
+  replyActivity: text({ mode: "json" }).$type<Omit<ReplyActivity, "message">>(),
   replyToQuestionId: text(),
   delivery: text({ mode: "json" }).$type<Delivery>(),
   taskId: text(),
@@ -242,6 +244,8 @@ export class Store {
   readonly db: ReturnType<typeof drizzle>;
   private listeners = new Set<(event: TaskEvent) => void>();
   private deltaListeners = new Set<(event: TextDelta) => void>();
+  private replyActivityListeners = new Set<(event: ReplyActivity) => void>();
+  private activeReplyActivities = new Map<string, ReplyActivity>();
   // Ephemeral execution identities, never restored from historical records.
   private activeWorkers = new Map<string, { id: string; name: string }>();
   private activeWorkerListeners = new Set<(event: import("../shared/contracts.js").ActiveWorkersEvent) => void>();
@@ -275,6 +279,8 @@ export class Store {
       this.raw.exec("ALTER TABLE messages ADD COLUMN replyToQuestionId TEXT");
     if (!messageColumns.some((column) => column.name === "preview"))
       this.raw.exec("ALTER TABLE messages ADD COLUMN preview TEXT");
+    if (!messageColumns.some((column) => column.name === "replyActivity"))
+      this.raw.exec("ALTER TABLE messages ADD COLUMN replyActivity TEXT");
     this.raw.exec(
       "CREATE TABLE IF NOT EXISTS visual_previews (messageId TEXT PRIMARY KEY REFERENCES messages(id), variants TEXT NOT NULL)",
     );
@@ -325,6 +331,23 @@ export class Store {
   }
   delta(event: TextDelta) {
     for (const fn of this.deltaListeners) fn(event);
+  }
+  onReplyActivity(fn: (event: ReplyActivity) => void) {
+    this.replyActivityListeners.add(fn);
+    return () => this.replyActivityListeners.delete(fn);
+  }
+  currentReplyActivities() {
+    return [...this.activeReplyActivities.values()];
+  }
+  replyActivity(event: ReplyActivity) {
+    if (event.status === "running") this.activeReplyActivities.set(event.id, event);
+    else this.activeReplyActivities.delete(event.id);
+    for (const fn of this.replyActivityListeners) fn(event);
+  }
+  attachReplyActivity(messageId: string, sessionId: string, activity: Omit<ReplyActivity, "message">) {
+    this.db.update(messages).set({ replyActivity: activity })
+      .where(and(eq(messages.id, messageId), eq(messages.sessionId, sessionId), eq(messages.role, "assistant"))).run();
+    return this.messages(sessionId).find((message) => message.id === messageId);
   }
   currentActiveWorkers() {
     return [...this.activeWorkers.values()];

@@ -1,0 +1,83 @@
+import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+
+async function open(page: Page, sessionId: string) {
+  await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), sessionId);
+  await page.goto("/");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+}
+async function start(page: Page, request: APIRequestContext, id: string) {
+  await page.getByRole("textbox", { name: "输入消息" }).fill(`fixture:activity:${id}`);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect.poll(async () => (await (await request.get(`/__test/activity/${id}`)).json()).ready).toBe(true);
+}
+async function event(request: APIRequestContext, id: string, kind: string, tool?: string) {
+  expect((await request.post(`/__test/activity/${id}`, { data: { kind, tool } })).ok()).toBeTruthy();
+}
+
+test("Main activity follows SDK events, preserves scroll and terminal history", async ({ page, request }, testInfo) => {
+  await request.post("/__test/activity/enable");
+  const session = await (await request.post("/api/sessions", { data: { name: "执行动态验收" } })).json();
+  await open(page, session.id);
+  await start(page, request, session.id);
+  const row = page.locator('.reply-activity[data-status="running"]');
+  await expect(row).toContainText("开始处理");
+  const slot = row.locator(".reply-activity-slot");
+  const before = await slot.innerText();
+  await page.waitForTimeout(800);
+  expect(await slot.innerText()).toBe(before);
+  await row.locator("button").focus();
+  await page.keyboard.press("Enter");
+  await expect(row.locator("button")).toHaveAttribute("aria-expanded", "true");
+  for (let i = 0; i < 12; i++) await event(request, session.id, i % 2 ? "end" : "start");
+  const list = row.locator("ol");
+  await expect(list.locator("li")).toHaveCount(13);
+  await list.evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); });
+  await event(request, session.id, "start", "read");
+  await expect(list.locator("li")).toHaveCount(14);
+  expect(await list.evaluate(el => el.scrollTop)).toBeLessThan(8);
+  await event(request, session.id, "delta");
+  await expect(page.getByText("受控流式正文")).toBeVisible();
+  await event(request, session.id, "unrelated");
+  await expect(page.getByText("独立消息")).toBeVisible();
+  await expect(page.getByText("受控流式正文")).toBeVisible();
+  await event(request, session.id, "message_end");
+  await expect(page.getByText("受控流式正文")).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("desktop-running.png") });
+  await event(request, session.id, "completed");
+  const done = page.locator('.reply-activity[data-status="completed"]');
+  await expect(done).toBeVisible();
+  await expect(done.locator("button")).toHaveAttribute("aria-expanded", "false");
+  await done.locator("button").click();
+  await expect(done.locator("ol")).toContainText("运行命令");
+  await expect(page.locator("body")).not.toContainText("SECRET_ARGUMENT");
+  await expect(page.locator("body")).not.toContainText("SECRET_OUTPUT");
+  await page.reload();
+  await expect(page.locator('.reply-activity[data-status="completed"]')).toBeVisible();
+});
+
+test("narrow TaskLead failure remains isolated from Main and can be reopened", async ({ page, request }, testInfo) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await request.post("/__test/activity/enable");
+  const main = await (await request.post("/api/sessions", { data: { name: "隔离 Main" } })).json();
+  const { session } = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+  await open(page, session.id);
+  await start(page, request, session.id);
+  await event(request, session.id, "start", "read");
+  const row = page.locator('.reply-activity[data-status="running"]');
+  await expect(row).toContainText("正在读取");
+  await page.screenshot({ path: testInfo.outputPath("narrow-task.png") });
+  await event(request, session.id, "failed");
+  const failed = page.locator('.reply-activity[data-status="failed"]');
+  await expect(failed).toContainText("回复失败");
+  await failed.locator("button").click();
+  await expect(failed.locator("ol")).toContainText("正在读取");
+  await page.getByRole("button", { name: "会话列表", exact: true }).click();
+  await page.getByRole("tab", { name: "Main 讨论", exact: true }).click();
+  await page.locator(`button[data-session-id="${main.id}"]`).click();
+  await expect(page.locator(".reply-activity")).toHaveCount(0);
+  await start(page, request, main.id);
+  await page.getByRole("button", { name: "停止生成", exact: true }).click();
+  const stopped = page.locator('.reply-activity[data-status="paused"]');
+  await expect(stopped).toContainText("已停止");
+  await expect(stopped.locator(".reply-activity-new")).toHaveCount(0);
+});

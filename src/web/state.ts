@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { ActiveWorkersEvent, ChatReference } from "../shared/contracts";
+import type { ActiveWorkersEvent, ChatReference, Message, ReplyActivity } from "../shared/contracts";
 export interface DraftFile {
   id: string;
   file: File;
@@ -25,6 +25,8 @@ interface UIState {
   selectedTask: string | null;
   tree: boolean;
   streams: Record<string, string>;
+  replyActivities: Record<string, ReplyActivity>;
+  pendingReplyMessages: Record<string, Message | undefined>;
   activeWorkers: ActiveWorkersEvent | null;
   /** Transient board feedback; never persisted with the UI state. */
   notice: { id: number; text: string } | null;
@@ -59,6 +61,8 @@ export const useUI = create<UIState>()(
       selectedTask: null,
       tree: false,
       streams: {},
+      replyActivities: {},
+      pendingReplyMessages: {},
       activeWorkers: null,
       notice: null,
       set: (patch) => set(patch),

@@ -33,6 +33,8 @@ pnpm test:e2e
 
 受控 SDK、HTTP 和浏览器夹具用于验证路由、暂停、目标更新、布局、交互及交付门槛，不作为真实模型自主交付的证据。
 
+Chat 回复动态的定向检查使用 `pnpm exec playwright test tests/browser/reply-activity.spec.ts`。它在正式工作台中通过受控 SDK 事件检查 Main 与 TaskLead 的动态、正文、终态及会话隔离，并在 Playwright 输出目录保存桌面和窄屏截图；不是上游模型行为验收。测试服务的 `/__test/activity/enable` 与事件控制接口仅供该夹具使用，正常应用不注册。
+
 ## 项目资源检查
 
 ```sh
