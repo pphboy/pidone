@@ -242,6 +242,9 @@ export class Store {
   readonly db: ReturnType<typeof drizzle>;
   private listeners = new Set<(event: TaskEvent) => void>();
   private deltaListeners = new Set<(event: TextDelta) => void>();
+  // Ephemeral execution identities, never restored from historical records.
+  private activeWorkers = new Map<string, { id: string; name: string }>();
+  private activeWorkerListeners = new Set<(event: import("../shared/contracts.js").ActiveWorkersEvent) => void>();
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.raw = new Database(path);
@@ -323,8 +326,25 @@ export class Store {
   delta(event: TextDelta) {
     for (const fn of this.deltaListeners) fn(event);
   }
+  currentActiveWorkers() {
+    return [...this.activeWorkers.values()];
+  }
+  onActiveWorkers(fn: (event: import("../shared/contracts.js").ActiveWorkersEvent) => void) {
+    this.activeWorkerListeners.add(fn);
+    return () => this.activeWorkerListeners.delete(fn);
+  }
+  private publishActiveWorkers(outputWorkerId?: string) {
+    const event = { workers: this.currentActiveWorkers(), ...(outputWorkerId ? { outputWorkerId } : {}) };
+    for (const fn of this.activeWorkerListeners) fn(event);
+  }
   private publish(event: TaskEvent) {
     for (const fn of this.listeners) fn(event);
+    if (event.actorId && this.activeWorkers.has(event.actorId) &&
+        (event.kind === "message" || event.kind === "tool") &&
+        (event.data.phase === "update" ||
+          (event.kind === "tool" && event.data.phase === "end" && !event.data.streamed)) &&
+        typeof event.data.output === "string" && event.data.output.trim())
+      this.publishActiveWorkers(event.actorId);
     return event;
   }
   private insertEvent(input: NewEvent) {
@@ -1002,6 +1022,12 @@ export class Store {
         summary: `${value.name} · ${value.status}`, data: { execution: value },
       }));
     });
+    const active = this.activeWorkers.has(value.id);
+    if (value.role === "worker" && startsImplementation && value.status === "running")
+      this.activeWorkers.set(value.id, { id: value.id, name: value.name });
+    else if (active && value.status !== "running")
+      this.activeWorkers.delete(value.id);
+    if (active !== this.activeWorkers.has(value.id)) this.publishActiveWorkers();
     for (const event of pending) this.publish(event);
   }
   check(value: Check) {

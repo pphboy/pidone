@@ -273,6 +273,11 @@ export interface TaskView extends Task {
   events: TaskEvent[];
   checks: Check[];
 }
+export interface ActiveWorkersEvent {
+  workers: { id: string; name: string }[];
+  outputWorkerId?: string;
+}
+
 export interface Snapshot {
   project: string;
   sessions: ChatSession[];

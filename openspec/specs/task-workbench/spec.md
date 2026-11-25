@@ -635,7 +635,6 @@ Main Chat SHALL 在输入区提供 ThinkingLevel 控件，并明确说明该设�
 
 Main 和 Task Chat SHALL 采用用户确认的最终 D1 一体输入框结构，将文字输入与附件、独立多行展开、发送及当前作用范围的停止操作组织为内聚组件。浮动模式收起完整历史时 SHALL 只显示紧凑输入行和工具行，不显示独立标题行或最新回复预览；工具行 SHALL 按视觉及键盘顺序组织窗口操作组（拖动、嵌入）、会话组（当前会话、明确的“查看对话”入口）和编辑发送组（附件、Main 的思考设置、独立多行展开、适用的停止/暂停及最右侧发送）。Task 不显示 Main 的思考设置。浮动、嵌入、收起及重新展开侧栏的窗口控件 SHALL 使用纯图标，并提供悬停说明、可访问名称和可见键盘焦点。输入组件四角 SHALL 统一为完整圆角，不保留凸出的拖柄或独占输入区域的侧边空列，展开完整对话或嵌入左侧后仍保持输入区的完整轮廓；会话身份与窗口操作可由展开态头部承载，避免重复常驻。正文及输入文字 MUST 保持现有 14px 阅读基线。正常可用时，共享范围和快捷键 SHALL 通过就近的按需说明与可访问描述提供，不再各自常驻占行；错误和能力限制 MUST 继续提供真实、可访问的反馈。展开态 SHALL 保留会话身份及既有窗口操作。输入区没有文字编辑焦点时，操作思考菜单等工具 MUST NOT 点亮整个输入区的编辑焦点边框；各控件仍 MUST 提供可见的键盘焦点。
 
-
 #### Scenario: Open an empty compact composer
 - **WHEN** 用户在 1280×720 或 360×720 视口、100% 缩放和默认字体下，在浮动模式打开模型设置已加载且可调整、无附件、无错误、无执行中回复且输入区未展开的空 Chat
 - **THEN** 输入区以紧凑的输入行和工具行呈现，高度不超过既有 84px 上限，文字保持可读，四角完整圆润
@@ -1520,3 +1519,27 @@ Chat 内嵌与独立窗口 SHALL 对 Agent 生成的内容使用相同的权限�
 #### Scenario: Open an unavailable preview
 - **WHEN** 独立窗口的地址指向不存在或不属于指定会话的预览
 - **THEN** 窗口如实提示预览不可用，不展示其他会话的内容
+
+### Requirement: Board header shows the current project active Worker total
+看板 Header SHALL 在任务统计组内单独显示当前项目实际执行的 Worker 头像与总数，按执行身份去重，不受筛选影响，不添加独立状态条或常驻说明句。数字 SHALL 有提示与可访问名称；确认空闲显示 0，无法确认显示「—」，不展示过期头像。
+
+#### Scenario: Project Worker execution changes
+- **WHEN** 当前项目多个 Worker 并行，包含同名的不同执行身份，且任务被搜索或标签筛选隐藏
+- **THEN** 总数实时包含全部实际执行的 Worker，不包含排队、空闲、等待用户、暂停、结束、Main 或 TaskLead
+
+#### Scenario: Activity available and unavailable
+- **WHEN** 最后一位 Worker 结束、连接随后中断并重新同步
+- **THEN** 分别显示 0、「—」以及重新确认的项目实际总数
+
+### Requirement: Board header fits and reacts with real Worker avatars
+看板 Header SHALL 按可用宽度尽量展示完整的真实 Worker 头像，优先保留搜索、任务演进和真实总数。头像变化 MUST 由实际活动或尺寸变化触发，不轮播；真实公开输出的反馈 SHALL 尊重减少动态效果偏好。
+
+#### Scenario: Header width changes
+- **WHEN** 在桌面使用侧栏压缩看板，或在 360px 窄屏打开看板
+- **THEN** 头像按实际可用宽度增减，不显示半张头像，不挤走控件或撑出屏幕，总数仍包含隐藏 Worker
+
+#### Scenario: Worker emits public output
+- **WHEN** 已可见 Worker 产生新公开输出
+- **THEN** 该头像原位轻弹，不调序
+- **WHEN** 未可见 Worker 产生新公开输出且有头像位
+- **THEN** 它滑到首位再轻弹，末位让出，而总数不变；减少动态效果时直接换位

@@ -874,6 +874,35 @@ it.each(["empty plan", "unfinished plan", "old checks"] as const)(
   },
 );
 
+it("counts only executing implementation Workers through initialization and completion", async () => {
+  let releaseInit!: () => void, releaseWork!: () => void, initializing = false;
+  const initGate = new Promise<void>(resolve => { releaseInit = resolve; });
+  const workGate = new Promise<void>(resolve => { releaseWork = resolve; });
+  const f = await completionFixture(async (input, _text, signal) => {
+    if (input.role === "worker") { await workGate; return "done"; }
+    void invoke(input, "delegate_worker", { name: "First", assignment: "work", thinkingLevel: "low" }, signal).catch(() => {});
+    void invoke(input, "delegate_worker", { name: "Second", assignment: "work", thinkingLevel: "low" }, signal).catch(() => {});
+    await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+    return "";
+  });
+  const create = f.controlled.factory.createActor.bind(f.controlled.factory);
+  f.controlled.factory.createActor = async input => {
+    if (input.role === "worker" && input.name === "Second") { initializing = true; await initGate; }
+    return create(input);
+  };
+  try {
+    vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => initializing && f.store.currentActiveWorkers().length === 1);
+    expect(f.store.currentActiveWorkers().map(worker => worker.name)).toEqual(["First"]);
+    releaseInit();
+    await waitFor(() => f.store.currentActiveWorkers().length === 2);
+    expect(f.store.currentActiveWorkers().map(worker => worker.name).sort()).toEqual(["First", "Second"]);
+    releaseWork();
+    await waitFor(() => f.store.currentActiveWorkers().length === 0);
+  } finally { releaseInit(); releaseWork(); await f.close(); }
+});
+
 it("does not finish a verified goal while a Worker is still initializing", async () => {
   let initializing = false, calls = 0, release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
