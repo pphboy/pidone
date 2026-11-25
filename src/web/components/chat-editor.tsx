@@ -218,8 +218,8 @@ export function ChatEditor({ sessionId, target, content, references, editorRef, 
         }
         if (event.key === "Enter" && !event.altKey) { event.preventDefault(); onSubmit(); }
       }} />
-    {trigger && menuOpen && createPortal(<div ref={menu} id="chat-candidates" className="chat-candidates" role="listbox" aria-label="输入候选" style={position}>
-      <div className="chat-candidates-title">{trigger.kind === "/" ? "命令" : trigger.kind === "@" ? "工作区文件" : "可用 Skills"}</div>
+    {trigger && menuOpen && createPortal(<div ref={menu} id="chat-candidates" className={`chat-candidates${trigger.kind === "$" ? " chat-candidates-skills" : ""}`} role="listbox" aria-label="输入候选" style={position}>
+      {trigger.kind !== "$" && <div className="chat-candidates-title">{trigger.kind === "/" ? "命令" : "工作区文件"}</div>}
       {list.length ? list.map((item, index) => <button type="button" id={`chat-candidate-${index}`} role="option" aria-selected={index === highlight} key={"path" in item ? String(item.path) : "id" in item ? String(item.id) : item.name}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(item)}>
         <strong>{trigger.kind === "/" ? `/${item.name}` : item.name}</strong><small>{"path" in item ? String(item.path) : "description" in item ? String(item.description) : ""}</small>

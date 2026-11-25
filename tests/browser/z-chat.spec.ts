@@ -1935,6 +1935,92 @@ test("complete history retains read failure feedback and retry", async ({ page, 
   await expect(page.getByRole("heading", { name: "从一个交付目标开始。", exact: true })).toBeVisible();
 });
 
+for (const target of ["main", "taskLead"] as const) {
+  test(`Skill candidates stay in the ${target} role scope and support compact selection`, async ({ page, request }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const prefix = `popup-${target === "main" ? "main" : "lead"}`;
+    const createSkill = async (name: string, description: string) => {
+      const response = await request.post("/api/agent-resources/skills", { data: { name, description } });
+      expect(response.ok()).toBeTruthy();
+      return response.json();
+    };
+    const longName = `${prefix}-${"a".repeat(40)}`;
+    const first = await createSkill(longName, "A very long description ".repeat(20));
+    const second = await createSkill(`${prefix}-second`, "Second selected description");
+    const other = await createSkill(`${prefix}-other-role`, "Other role description");
+    const unselected = await createSkill(`${prefix}-unselected`, "Not selected description");
+    for (const [skill, role] of [[first, target], [second, target], [other, target === "main" ? "taskLead" : "main"]] as const) {
+      const response = await request.post(`/api/agent-resources/roles/${role}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+      expect(response.ok()).toBeTruthy();
+    }
+    let session: ChatSession;
+    if (target === "main") session = await openMain(page, request);
+    else {
+      const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+      session = setup.session;
+      await openStoredSession(page, session);
+    }
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    const menu = page.getByRole("listbox", { name: "输入候选" });
+    let sends = 0;
+    page.on("request", event => { if (event.method() === "POST" && event.url().endsWith(`/sessions/${session.id}/messages`)) sends++; });
+    await input.fill(`$${prefix}`);
+    await expect(menu.getByRole("option")).toHaveCount(2);
+    await expect(menu).toContainText(first.name);
+    await expect(menu).toContainText(second.name);
+    await expect(menu).not.toContainText(other.name);
+    await expect(menu).not.toContainText(unselected.name);
+    await expect(menu.locator(".chat-candidates-title")).toHaveCount(0);
+    await expect(menu.locator(":scope > :not([role=option])")).toHaveCount(0);
+    const longOption = menu.getByRole("option", { name: new RegExp(longName) });
+    const geometry = await longOption.evaluate(element => {
+      const name = element.querySelector("strong")!, description = element.querySelector("small")!;
+      const box = element.getBoundingClientRect(), nameBox = name.getBoundingClientRect(), descriptionBox = description.getBoundingClientRect();
+      return { right: box.right, nameBottom: nameBox.bottom, descriptionTop: descriptionBox.top, nameOverflow: name.scrollWidth > name.clientWidth, descriptionOverflow: description.scrollWidth > description.clientWidth, ellipsis: getComputedStyle(name).textOverflow === "ellipsis" && getComputedStyle(description).textOverflow === "ellipsis" };
+    });
+    expect(geometry.right).toBeLessThanOrEqual(360);
+    expect(geometry.descriptionTop).toBeGreaterThanOrEqual(geometry.nameBottom);
+    expect(geometry.nameOverflow && geometry.descriptionOverflow && geometry.ellipsis).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(menu.getByRole("option", { selected: true })).toHaveCount(1);
+    await input.press("ArrowDown");
+    const selectedText = await menu.getByRole("option", { selected: true }).locator("strong").innerText();
+    await input.press("Enter");
+    await expect(input.locator(".chat-reference")).toHaveText(`$${selectedText}`);
+    expect(sends).toBe(0);
+    await input.fill(`$${prefix}-second`);
+    await expect(menu.getByRole("option")).toHaveCount(1);
+    await input.press("Tab");
+    await expect(input.locator(".chat-reference")).toHaveText(`$${second.name}`);
+    await input.fill(`$${prefix}-second`);
+    await expect(menu.getByRole("option")).toHaveCount(1);
+    await menu.getByRole("option").click();
+    await expect(input.locator(".chat-reference")).toHaveText(`$${second.name}`);
+    await input.fill(`$${prefix}-other`);
+    await expect(menu).toContainText("没有匹配的候选");
+    await input.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(input).toHaveJSProperty("textContent", `$${prefix}-other`);
+    await input.fill(`$${prefix}-second`);
+    await expect(menu.getByRole("option")).toHaveCount(1);
+    await input.dispatchEvent("compositionstart", { data: "中文" });
+    await input.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    await expect(input.locator(".chat-reference")).toHaveCount(0);
+    await expect(menu).toBeVisible();
+    expect(sends).toBe(0);
+    await input.dispatchEvent("compositionend", { data: "中文" });
+  });
+}
+
+test("Skill candidate search errors remain visible without menu chrome", async ({ page, request }) => {
+  await openMain(page, request);
+  await page.route("**/candidates?kind=skill&*", route => route.fulfill({ status: 500, json: { message: "failed" } }));
+  await page.getByRole("textbox", { name: "输入消息" }).fill("$failure");
+  const menu = page.getByRole("listbox", { name: "输入候选" });
+  await expect(menu).toHaveText("候选搜索不可用");
+  await expect(menu.locator(".chat-candidates-title")).toHaveCount(0);
+});
+
 test("inline file and Skill references survive reload and send together", async ({ page, request }) => {
   const session = await openMain(page, request, "Shortcut test", true);
   const skill = await (await request.post("/api/agent-resources/skills", { data: { name: "shortcut-review", description: "Review the current change." } })).json();
