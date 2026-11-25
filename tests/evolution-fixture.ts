@@ -6,6 +6,14 @@ import { Store, now } from "../src/server/store.js";
 import { exec, taskFixture, tempDir } from "./helpers.js";
 
 export async function evolutionFixture(project: string, store: Store) {
+  return (await buildEvolutionFixture(project, store)).parallel!;
+}
+
+export async function singleEvolutionFixture(project: string, store: Store) {
+  return (await buildEvolutionFixture(project, store, true)).single!;
+}
+
+async function buildEvolutionFixture(project: string, store: Store, single = false) {
   const git = async (cwd: string, ...args: string[]) => (await exec("git", [
     "-c", "user.name=Evolution Test", "-c", "user.email=evolution@localhost", "-c", "commit.gpgsign=false", ...args,
   ], { cwd })).stdout.trim();
@@ -37,6 +45,11 @@ export async function evolutionFixture(project: string, store: Store) {
     store.patchTask(task.id, { mergeSha: sha, commitSha: sha });
     return sha;
   };
+  if (single) {
+    const task = await create("单任务成果", base);
+    await save(task, "single.txt", "single update");
+    return { single: { task, base } };
+  }
   const a = await create("实时日志改进", base), b = await create("任务卡片布局", base);
   const a1 = await save(a, "a.txt", "one"), a2 = await save(a, "a.txt", "two");
   const b1 = await save(b, "b.txt", "parallel");
@@ -45,5 +58,5 @@ export async function evolutionFixture(project: string, store: Store) {
     summary: "Controlled graph fixture; not real Agent delivery evidence.", url: "http://127.0.0.1:4410/api/health",
     commitSha: mergedA, mergeSha: mergedA, checks: [], deliveredAt: now(), previewStatus: "running",
   } });
-  return { a: store.task(a.id), b: store.task(b.id), base, a1, a2, b1, mergedA, mergedB, create, save, integrate, git };
+  return { parallel: { a: store.task(a.id), b: store.task(b.id), base, a1, a2, b1, mergedA, mergedB, create, save, integrate, git } };
 }

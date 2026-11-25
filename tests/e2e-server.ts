@@ -11,7 +11,7 @@ import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import type { Execution, MessageType, Proposal } from "../src/shared/contracts.js";
 import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
-import { evolutionFixture } from "./evolution-fixture.js";
+import { evolutionFixture, singleEvolutionFixture } from "./evolution-fixture.js";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import Database from "better-sqlite3";
@@ -396,6 +396,15 @@ app.post<{ Body: ModelSave }>("/__test/models/external", async (request) => {
 });
 const evolutionContexts = new Map<string, { task: Awaited<ReturnType<typeof evolutionFixture>>["a"]; save: Awaited<ReturnType<typeof evolutionFixture>>["save"] }>();
 const evolutionTasks = new Set<string>();
+app.post("/__test/evolution/single", async () => {
+  const previous = new Set(store.listTasks().map(task => task.id));
+  try {
+    const { task, base } = await singleEvolutionFixture(root, store);
+    return { task: task.id, base };
+  } finally {
+    for (const task of store.listTasks()) if (!previous.has(task.id)) evolutionTasks.add(task.id);
+  }
+});
 app.post("/__test/evolution/setup", async () => {
   const previous = new Set(store.listTasks().map(task => task.id));
   try {
