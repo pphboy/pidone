@@ -1349,6 +1349,15 @@ textarea {
 .sent-file > svg {
   flex-shrink: 0;
 }
+button.sent-image {
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+button.sent-image:focus-visible {
+  outline: 2px solid #366b89;
+  outline-offset: 2px;
+}
 .sent-image {
   flex-direction: column;
   align-items: stretch;
@@ -1361,6 +1370,63 @@ textarea {
   object-position: top;
   border-radius: 3px;
 }
+.image-attachment-dialog {
+  box-sizing: border-box;
+  width: min(960px, calc(100vw - 32px));
+  height: min(760px, calc(100dvh - 32px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #dfe2e7;
+  border-radius: 9px;
+  color: #34363c;
+  background: #fff;
+  overflow: hidden;
+}
+.image-attachment-dialog[open] { display: flex; flex-direction: column; }
+.image-attachment-dialog::backdrop { background: #182630b3; }
+.image-attachment-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #dfe2e7;
+}
+.image-attachment-header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.image-attachment-header button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 5px;
+  color: #34363c;
+  background: transparent;
+  cursor: pointer;
+}
+.image-attachment-header button:hover { background: #edf1f4; }
+.image-attachment-header button:focus-visible { outline: 2px solid #366b89; outline-offset: 1px; }
+.image-attachment-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: #f2f4f6;
+}
+.image-attachment-body img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.image-attachment-body p { margin: 0; color: #596674; }
 .file-drop-hint {
   position: absolute;
   inset: 6px;
@@ -2448,3 +2514,5 @@ textarea {
 .chat-candidates button { display: flex; flex-direction: column; width: 100%; text-align: left; padding: 6px 8px; border-radius: 5px; }
 .chat-candidates button[aria-selected="true"], .chat-candidates button:hover { background: #eaf2f8; }
 .chat-candidates small { color: #687888; overflow-wrap: anywhere; }
+.chat-candidates-skills button { min-width: 0; gap: 2px; }
+.chat-candidates-skills strong, .chat-candidates-skills small { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

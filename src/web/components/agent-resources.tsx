@@ -33,6 +33,13 @@ const draftKey = (skillId: string, path: string) => `${skillId}\u0000${path}`;
 type Notice = { key: "saved" | "created" | "skillAdded" | "imported" | "deleted" | "roleSaved"; name: string } | { raw: string };
 const noticeText = (notice: Notice, t: ReturnType<typeof useI18n>["t"]) => "raw" in notice ? notice.raw : t(m, notice.key, { name: notice.name });
 
+function migrationWarning(warning: string, t: ReturnType<typeof useI18n>["t"]) {
+  const conflict = /^Skill (.+) 与全局内容冲突，旧文件和选择保留在 (.+)$/.exec(warning);
+  const failed = /^Skill (.+) 无法迁移，旧文件和选择保留在 (.+)$/.exec(warning);
+  const match = conflict ?? failed;
+  return match ? `${t(m, conflict ? "migrationConflict" : "migrationFailed", { name: match[1]!, path: match[2]! })}\n${warning}` : warning;
+}
+
 function sortNodes(nodes: ResourceFileNode[]): ResourceFileNode[] {
   return [...nodes].sort((a, b) => {
     if (a.path === "SKILL.md") return -1;
@@ -400,6 +407,8 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       <h3>{t(m, "projectSkills")}</h3>
       <span>{t(m, "skillCount", { count: skills.length.toLocaleString(locale) })}</span>
     </header>
+    <p>{t(m, "globalLibraryScope")}</p>
+    {library.data.migrationWarnings?.map((warning) => <p role="alert" key={warning}>{migrationWarning(warning, t)}</p>)}
     <div className="ar-project-library">
       <aside className="ar-explorer">
         <label className="ar-search"><Search size={14} />
@@ -602,6 +611,8 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
       <h3>Agent</h3>
       <button type="button" aria-label={t(m, "viewProjectInstructions") } onClick={() => setProjectOpen(true)}>{t(m, "projectInstructions")}</button>
     </header>
+    <p>{t(m, "agentScope")}</p>
+    {library.data.migrationWarnings?.map((warning) => <p role="alert" key={warning}>{migrationWarning(warning, t)}</p>)}
     {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
     <div className="ar-team-columns">
       {roleList.map((entry) => <section className="ar-team-role" key={entry.id}>

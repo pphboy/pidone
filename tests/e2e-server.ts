@@ -387,6 +387,8 @@ app.post<{ Body: { unconfigured?: boolean; mode?: "success" | "auth" | "slow" } 
 });
 app.post("/__test/agent-resources/reset", async () => {
   await rm(join(config.dataDir, "agent-resources"), { recursive: true, force: true });
+  await Promise.all(["skills", ".staging", ".removed"].map((name) =>
+    rm(join(config.globalSkillsDir!, name), { recursive: true, force: true })));
   return { ok: true };
 });
 app.post<{ Body: { mode: "success" | "auth" | "slow" } }>("/__test/models/mode", async (request) => { modelMode = request.body.mode; return { ok: true }; });

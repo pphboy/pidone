@@ -173,6 +173,7 @@ export interface AgentResourcesView {
   skills: ProjectSkillSummary[];
   roles: RoleResourcesView[];
   projectInstructions: ProjectInstructionsView;
+  migrationWarnings?: string[];
 }
 
 export interface ResourceMutationResult {

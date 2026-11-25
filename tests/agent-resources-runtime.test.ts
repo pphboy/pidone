@@ -6,9 +6,10 @@ import { loadSettings } from "../src/server/config.js";
 import { controlledFactory, waitFor } from "./fakes.js";
 import { taskFixture, tempDir, testConfig } from "./helpers.js";
 
-async function fixture(behavior: Parameters<typeof controlledFactory>[2]) {
+async function fixture(behavior: Parameters<typeof controlledFactory>[2], globalSkillsDir?: string) {
   const root = await tempDir(), store = new Store(":memory:");
   const config = testConfig(root, await tempDir(), 4310);
+  if (globalSkillsDir) config.globalSkillsDir = globalSkillsDir;
   await loadSettings(config);
   const controlled = controlledFactory(config, store, behavior);
   const runtime = new Runtime(config, store, controlled.factory);
@@ -119,6 +120,57 @@ it("rejects Skill content changes while a Main call is active and releases them"
   } finally {
     await f.runtime.close();
     f.store.close();
+  }
+});
+
+it("isolates shared Skills across project runtimes and protects an active call", async () => {
+  const global = await tempDir();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const a = await fixture(async () => "A done", global);
+  const b = await fixture(async () => { await gate; return "B done"; }, global);
+  try {
+    const skill = await a.runtime.factory.resources.importSkill({
+      files: Object.entries({
+        "shared-kit/SKILL.md": "---\nname: shared-kit\ndescription: Shared runtime skill.\n---\n",
+        "shared-kit/references/guide.md": "Shared reference",
+      }).map(([path, content]) => ({ path, data: Buffer.from(content).toString("base64") })),
+    });
+    expect((await b.runtime.factory.resources.list()).skills.map(item => item.id)).toContain(skill.id);
+    expect((await b.runtime.factory.resources.readFile(skill.id, "references/guide.md")).content).toBe("Shared reference");
+    await b.runtime.factory.resources.setRoleSkill("main", skill.id, true, skill.selectionVersion);
+    const aSession = a.store.sessions()[0]!, bSession = b.store.sessions()[0]!;
+    expect(await a.runtime.chatCandidates(aSession.id, "skill", "shared")).toEqual([]);
+    expect(await b.runtime.chatCandidates(bSession.id, "skill", "shared")).toMatchObject([{ id: skill.id }]);
+
+    await a.runtime.send(aSession.id, "A call");
+    await waitFor(() => a.controlled.inputs.some(input => input.role === "main"));
+    expect(a.controlled.inputs.find(input => input.role === "main")!.resources?.skillIds).toEqual([]);
+    expect(a.controlled.inputs.find(input => input.role === "main")!.resources?.skillDirs).toEqual([]);
+
+    const detail = await a.runtime.factory.resources.detail(skill.id);
+    const file = await a.runtime.factory.resources.readFile(skill.id, "SKILL.md");
+    const sending = b.runtime.send(bSession.id, "B hold");
+    await waitFor(() => b.controlled.inputs.some(input => input.role === "main"));
+    const loaded = b.controlled.inputs.find(input => input.role === "main")!.resources!;
+    expect(loaded.skillIds).toEqual([skill.id]);
+    expect(loaded.skillDirs).toHaveLength(1);
+    expect(await b.runtime.chatCandidates(bSession.id, "skill", "shared")).toMatchObject([{ id: skill.id }]);
+    await expect(a.runtime.factory.resources.saveFile(skill.id, "SKILL.md", file.content, file.version))
+      .rejects.toMatchObject({ code: "SKILL_IN_USE" });
+    await expect(a.runtime.factory.resources.deleteSkill(skill.id, detail.contentVersion))
+      .rejects.toMatchObject({ code: "SKILL_IN_USE" });
+    release();
+    await sending;
+    await waitFor(() => b.store.executions().every(execution => execution.status !== "running"));
+    await a.runtime.factory.resources.deleteSkill(skill.id, detail.contentVersion);
+    expect(await b.runtime.chatCandidates(bSession.id, "skill", "shared")).toEqual([]);
+  } finally {
+    release();
+    await a.runtime.close();
+    await b.runtime.close();
+    a.store.close();
+    b.store.close();
   }
 });
 

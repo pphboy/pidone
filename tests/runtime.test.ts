@@ -4,10 +4,10 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
 import { IntegrationBlocked } from "../src/server/engineering.js";
 import { AppError, Store, newId, now } from "../src/server/store.js";
-import { loadSettings, serverConfig } from "../src/server/config.js";
+import { loadSettings } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { exec, fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, writeFixturePlan } from "./helpers.js";
+import { exec, fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,

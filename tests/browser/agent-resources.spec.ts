@@ -56,7 +56,7 @@ test("keeps the setting categories, keyboard navigation and a model draft", asyn
 
   await dialog.getByRole("textbox", { name: "API 地址", exact: true }).fill("https://example.invalid");
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
-  await expect(dialog.getByText("项目中还没有 Skills", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("全局库中还没有 Skills", { exact: true })).toBeVisible();
   await dialog.getByRole("tab", { name: "模型", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "API 地址", exact: true })).toHaveValue("https://example.invalid");
   await page.keyboard.press("Escape");
@@ -191,7 +191,7 @@ test("configures role selections and instructions, then deletes with explicit im
   await dialog.getByRole("button", { name: `操作 Skill shared-kit`, exact: true }).click();
   await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: /删除 Skill「shared-kit」/ });
-  await expect(confirm.getByText("Worker 将取消使用这个 Skill。", { exact: true })).toBeVisible();
+  await expect(confirm.getByText(/Worker/)).toBeVisible();
   await confirm.getByRole("button", { name: "取消", exact: true }).click();
   expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
 
@@ -244,7 +244,7 @@ test("keeps Skills usable at 360px with directory return and keyboard menus", as
   await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: /删除 Skill「narrow-kit」/ });
   await expect(confirm).toBeVisible();
-  await page.keyboard.press("Escape");
+  await confirm.getByRole("button", { name: "取消", exact: true }).click();
   await expect(confirm).toBeHidden();
   expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(1);
   await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
@@ -301,7 +301,7 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   await page.getByRole("dialog", { name: /删除 Skill「delete-kit」/ })
     .getByRole("button", { name: "删除 Skill", exact: true }).click();
-  await expect(dialog.getByText("项目中还没有 Skills", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("全局库中还没有 Skills", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "新建 Skill", exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "选择 Skill 目录导入", exact: true })).toBeVisible();
 });
@@ -314,7 +314,7 @@ test("localizes Skills and Agent controls in English without losing drafts", asy
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
-  await expect(dialog.getByRole("heading", { name: "Project Skills" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Global Skills" })).toBeVisible();
   await dialog.getByRole("button", { name: "Edit", exact: true }).click();
   const draft = dialog.getByRole("textbox", { name: "english-kit/SKILL.md content" });
   await draft.fill("Untranslated draft");

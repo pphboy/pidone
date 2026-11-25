@@ -673,16 +673,129 @@ test("attachment-only messages retain history, original bytes and goal material 
   expect(
     await (await request.get((await link.getAttribute("href"))!)).text(),
   ).toBe("# Reference\n中文材料");
-  const imageLink = page
-    .locator(".message.user")
-    .getByRole("link", { name: "查看图片 screen.png", exact: true });
-  expect(
-    await (await request.get((await imageLink.getAttribute("href"))!)).body(),
-  ).toEqual(png);
+  const image = page.locator(".message.user").getByRole("button", { name: "查看图片 screen.png", exact: true });
+  expect(await (await request.get((await image.locator("img").getAttribute("src"))!)).body()).toEqual(png);
+  const material = page.getByLabel("目标参考材料").getByRole("link", { name: "查看图片 screen.png" });
+  await expect(material).toHaveAttribute("target", "_blank");
+  await expect(material).toHaveAttribute("href", (await image.locator("img").getAttribute("src"))!);
   await page.reload();
   await expect(page.locator(".message.user .sent-file")).toHaveCount(2);
   await expect(page.locator(".draft-file")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
+});
+
+async function largePng(page: Page) {
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 2400;
+    canvas.height = 1600;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#438ab0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  return Buffer.from(base64, "base64");
+}
+
+for (const target of ["Main", "Task"] as const) {
+  test(`sent image modal preserves ${target} context and supports keyboard and pointer dismissal`, async ({ page, request, context }) => {
+    if (target === "Main") await openMain(page, request);
+    else {
+      const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+      await openStoredSession(page, setup.session);
+    }
+    await choose(page, [
+      { name: "modal.png", mimeType: "image/png", buffer: await largePng(page) },
+      file("source.ts", "const answer = 42;"),
+    ]);
+    await expect(page.locator(".draft-file")).toHaveCount(2);
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    const trigger = page.locator(".message.user").getByRole("button", { name: "查看图片 modal.png" });
+    await expect(trigger).toBeVisible();
+    const download = page.locator(".message.user").getByRole("link", { name: "下载附件 source.ts" });
+    await expect(download).toHaveAttribute("target", "_blank");
+    expect(await (await request.get((await download.getAttribute("href"))!)).text()).toBe("const answer = 42;");
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    await input.fill("保留的草稿");
+    const messages = page.getByLabel("聊天消息", { exact: true });
+    await trigger.scrollIntoViewIfNeeded();
+    const scroll = await messages.evaluate(el => el.scrollTop);
+    const pages: Page[] = [];
+    context.on("page", page => pages.push(page));
+    await trigger.focus();
+    await trigger.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "modal.png" });
+    await expect(dialog).toBeVisible();
+    const close = dialog.getByRole("button", { name: "关闭图片预览" });
+    await expect(close).toBeFocused();
+    const image = dialog.getByRole("img", { name: "modal.png" });
+    await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    const box = (await image.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+    expect(box.width / box.height).toBeCloseTo(2400 / 1600, 2);
+    expect(box.width).toBeLessThan(2400);
+    expect(box.height).toBeLessThan(1600);
+    for (const key of ["Tab", "Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      expect(await dialog.evaluate(el => document.activeElement === document.body || el.contains(document.activeElement))).toBe(true);
+    }
+    await close.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(1, 1);
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(await messages.evaluate(el => el.scrollTop)).toBe(scroll);
+    await expect(input).toHaveJSProperty("textContent", "保留的草稿");
+    expect(pages).toHaveLength(0);
+    await trigger.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await trigger.press("Space");
+    await expect(dialog).toBeVisible();
+  });
+}
+
+test("sent image modal fits narrow screens and reports loading failure", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await openMain(page, request);
+  await choose(page, [{ name: "narrow.png", mimeType: "image/png", buffer: await largePng(page) }]);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const trigger = page.locator(".message.user").getByRole("button", { name: "查看图片 narrow.png" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "narrow.png" });
+  const image = dialog.getByRole("img", { name: "narrow.png" });
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  const imageBox = (await image.boundingBox())!;
+  expect(imageBox.width / imageBox.height).toBeCloseTo(2400 / 1600, 2);
+  expect(imageBox.x).toBeGreaterThanOrEqual(0);
+  expect(imageBox.y).toBeGreaterThanOrEqual(0);
+  expect(imageBox.x + imageBox.width).toBeLessThanOrEqual(360);
+  expect(imageBox.y + imageBox.height).toBeLessThanOrEqual(720);
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  expect(box.y + box.height).toBeLessThanOrEqual(720);
+  await dialog.getByRole("button", { name: "关闭图片预览" }).click();
+  const src = (await trigger.locator("img").getAttribute("src"))!;
+  await page.route(`**${src}`, route => route.abort());
+  await trigger.click();
+  await expect(dialog.getByRole("alert")).toContainText("图片加载失败");
+  await dialog.getByRole("button", { name: "关闭图片预览" }).click();
+  await expect(trigger).toBeFocused();
 });
 
 test("a rejected send stays with its origin and a delayed success preserves later edits", async ({
@@ -1933,6 +2046,92 @@ test("complete history retains read failure feedback and retry", async ({ page, 
   await page.getByRole("button", { name: "重新读取", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "从一个交付目标开始。", exact: true })).toBeVisible();
+});
+
+for (const target of ["main", "taskLead"] as const) {
+  test(`Skill candidates stay in the ${target} role scope and support compact selection`, async ({ page, request }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const prefix = `popup-${target === "main" ? "main" : "lead"}`;
+    const createSkill = async (name: string, description: string) => {
+      const response = await request.post("/api/agent-resources/skills", { data: { name, description } });
+      expect(response.ok()).toBeTruthy();
+      return response.json();
+    };
+    const longName = `${prefix}-${"a".repeat(40)}`;
+    const first = await createSkill(longName, "A very long description ".repeat(20));
+    const second = await createSkill(`${prefix}-second`, "Second selected description");
+    const other = await createSkill(`${prefix}-other-role`, "Other role description");
+    const unselected = await createSkill(`${prefix}-unselected`, "Not selected description");
+    for (const [skill, role] of [[first, target], [second, target], [other, target === "main" ? "taskLead" : "main"]] as const) {
+      const response = await request.post(`/api/agent-resources/roles/${role}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+      expect(response.ok()).toBeTruthy();
+    }
+    let session: ChatSession;
+    if (target === "main") session = await openMain(page, request);
+    else {
+      const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+      session = setup.session;
+      await openStoredSession(page, session);
+    }
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    const menu = page.getByRole("listbox", { name: "输入候选" });
+    let sends = 0;
+    page.on("request", event => { if (event.method() === "POST" && event.url().endsWith(`/sessions/${session.id}/messages`)) sends++; });
+    await input.fill(`$${prefix}`);
+    await expect(menu.getByRole("option")).toHaveCount(2);
+    await expect(menu).toContainText(first.name);
+    await expect(menu).toContainText(second.name);
+    await expect(menu).not.toContainText(other.name);
+    await expect(menu).not.toContainText(unselected.name);
+    await expect(menu.locator(".chat-candidates-title")).toHaveCount(0);
+    await expect(menu.locator(":scope > :not([role=option])")).toHaveCount(0);
+    const longOption = menu.getByRole("option", { name: new RegExp(longName) });
+    const geometry = await longOption.evaluate(element => {
+      const name = element.querySelector("strong")!, description = element.querySelector("small")!;
+      const box = element.getBoundingClientRect(), nameBox = name.getBoundingClientRect(), descriptionBox = description.getBoundingClientRect();
+      return { right: box.right, nameBottom: nameBox.bottom, descriptionTop: descriptionBox.top, nameOverflow: name.scrollWidth > name.clientWidth, descriptionOverflow: description.scrollWidth > description.clientWidth, ellipsis: getComputedStyle(name).textOverflow === "ellipsis" && getComputedStyle(description).textOverflow === "ellipsis" };
+    });
+    expect(geometry.right).toBeLessThanOrEqual(360);
+    expect(geometry.descriptionTop).toBeGreaterThanOrEqual(geometry.nameBottom);
+    expect(geometry.nameOverflow && geometry.descriptionOverflow && geometry.ellipsis).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(menu.getByRole("option", { selected: true })).toHaveCount(1);
+    await input.press("ArrowDown");
+    const selectedText = await menu.getByRole("option", { selected: true }).locator("strong").innerText();
+    await input.press("Enter");
+    await expect(input.locator(".chat-reference")).toHaveText(`$${selectedText}`);
+    expect(sends).toBe(0);
+    await input.fill(`$${prefix}-second`);
+    await expect(menu.getByRole("option")).toHaveCount(1);
+    await input.press("Tab");
+    await expect(input.locator(".chat-reference")).toHaveText(`$${second.name}`);
+    await input.fill(`$${prefix}-second`);
+    await expect(menu.getByRole("option")).toHaveCount(1);
+    await menu.getByRole("option").click();
+    await expect(input.locator(".chat-reference")).toHaveText(`$${second.name}`);
+    await input.fill(`$${prefix}-other`);
+    await expect(menu).toContainText("没有匹配的候选");
+    await input.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(input).toHaveJSProperty("textContent", `$${prefix}-other`);
+    await input.fill(`$${prefix}-second`);
+    await expect(menu.getByRole("option")).toHaveCount(1);
+    await input.dispatchEvent("compositionstart", { data: "中文" });
+    await input.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    await expect(input.locator(".chat-reference")).toHaveCount(0);
+    await expect(menu).toBeVisible();
+    expect(sends).toBe(0);
+    await input.dispatchEvent("compositionend", { data: "中文" });
+  });
+}
+
+test("Skill candidate search errors remain visible without menu chrome", async ({ page, request }) => {
+  await openMain(page, request);
+  await page.route("**/candidates?kind=skill&*", route => route.fulfill({ status: 500, json: { message: "failed" } }));
+  await page.getByRole("textbox", { name: "输入消息" }).fill("$failure");
+  const menu = page.getByRole("listbox", { name: "输入候选" });
+  await expect(menu).toHaveText("候选搜索不可用");
+  await expect(menu.locator(".chat-candidates-title")).toHaveCount(0);
 });
 
 test("inline file and Skill references survive reload and send together", async ({ page, request }) => {

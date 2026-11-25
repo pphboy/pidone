@@ -18,6 +18,7 @@ const config = serverConfig(
   resolve(process.env.PIDONE_TEST_DATA ?? ".pidone/demo"),
   port,
 );
+config.globalSkillsDir = join(config.dataDir, "global-skills");
 await loadSettings(config);
 const store = new Store(join(config.dataDir, "pidone.sqlite"));
 const runtime = new Runtime(

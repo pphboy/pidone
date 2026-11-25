@@ -1,10 +1,9 @@
 import { expect, it } from "vitest";
 import { createServer } from "node:net";
 import { buildServer } from "../src/server/app.js";
-import { serverConfig } from "../src/server/config.js";
 import { Store, now } from "../src/server/store.js";
 import type { Execution } from "../src/shared/contracts.js";
-import { tempDir } from "./helpers.js";
+import { tempDir, testConfig as serverConfig } from "./helpers.js";
 
 it("tracks executing identities and only signals live public output", () => {
   const store = new Store(":memory:");

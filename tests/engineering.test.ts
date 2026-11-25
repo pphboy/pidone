@@ -10,8 +10,7 @@ import {
   exists,
 } from "../src/server/engineering.js";
 import { Store, newId, now } from "../src/server/store.js";
-import { serverConfig } from "../src/server/config.js";
-import { exec, gitProject, taskFixture, tempDir, testConfig, writeFixturePlan } from "./helpers.js";
+import { exec, gitProject, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 import { Runtime } from "../src/server/runtime.js";
 import { applyToBranch } from "../src/server/git-fast-forward.js";

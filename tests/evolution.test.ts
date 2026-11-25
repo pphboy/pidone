@@ -3,11 +3,10 @@ import { rm } from "node:fs/promises";
 import { CommandRunner } from "../src/server/engineering.js";
 import { readEvolution } from "../src/server/evolution.js";
 import { Store } from "../src/server/store.js";
-import { serverConfig } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
-import { exec, gitProject, taskFixture, tempDir } from "./helpers.js";
+import { exec, gitProject, taskFixture, tempDir, testConfig as serverConfig } from "./helpers.js";
 import { evolutionFixture } from "./evolution-fixture.js";
 
 it("reconstructs parallel contributions after fast-forward, deduplicates shared starts, and is read-only", async () => {

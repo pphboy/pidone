@@ -1046,11 +1046,11 @@ Chat SHALL 在既有浮动模式之外支持左侧嵌入模式，用户通过 Ch
 
 ### Requirement: Project Skills and Agent settings have independent ownership
 
-设置 SHALL 分别提供 Skills 与 Agent 两个项目级分类，不因模型未配置而阻止查看或维护资源。Skills 页 SHALL 管理项目目录库；Agent 页 SHALL 采用用户确认的 C 布局，平行呈现 Main、TaskLead、Worker，配置内容仅为所选 Skills 与“角色指令”，AGENTS.md 作为辅助文件名。所有 Worker SHALL 共用 Worker 一列。正式界面 MUST NOT 包含 Package 管理、Worker 预设、方案切换、演示数据或原型调试控件。
+设置 SHALL 分别提供 Skills 与 Agent 两个分类，不因模型未配置而阻止查看或维护资源。Skills 页 SHALL 管理同一系统用户共享的 PiDone 全局目录库并说明范围；Agent 页 SHALL 采用用户确认的 C 布局，平行呈现 Main、TaskLead、Worker，配置内容仅为所选 Skills 与“角色指令”，AGENTS.md 作为辅助文件名。所有 Worker SHALL 共用 Worker 一列。正式界面 MUST NOT 包含 Package 管理、Worker 预设、方案切换、演示数据或原型调试控件。
 
 #### Scenario: Manage a Skill without selecting a role
 - **WHEN** 用户直接进入设置的 Skills 分类
-- **THEN** 可以新建、导入及管理项目 Skill 目录，无需先选择 Agent，操作不自动分配角色
+- **THEN** 可以新建、导入及管理全局 Skill 目录，无需先选择 Agent，操作不自动分配角色
 
 #### Scenario: Inspect the three role configurations
 - **WHEN** 用户进入 Agent 分类
@@ -1058,15 +1058,15 @@ Chat SHALL 在既有浮动模式之外支持左侧嵌入模式，用户通过 Ch
 
 ### Requirement: The Skill explorer keeps file actions in their owning directory
 
-Skills 页 SHALL 以目录树和当前文件内容呈现资源，将根 SKILL.md 标为主说明、references 标为参考资料，同时保留实际路径可识别性。新增文件入口 SHALL 位于对应 Skill 或子目录旁，并在该位置就地输入名称；子目录入口 SHALL 自动确定目标目录。新建和导入整个 Skill SHALL 位于项目库层级，导入 SHALL 直接打开系统文件夹选择器。内容区 SHALL 聚焦文件查看、编辑和保存，来源、使用者等次要信息按需查看，不再在右上角提供脱离目录的新增文件动作。
+Skills 页 SHALL 以目录树和当前文件内容呈现资源，将根 SKILL.md 标为主说明、references 标为参考资料，同时保留实际路径可识别性。新增文件入口 SHALL 位于对应 Skill 或子目录旁，并在该位置就地输入名称；子目录入口 SHALL 自动确定目标目录。新建和导入整个 Skill SHALL 位于全局库层级，导入 SHALL 直接打开系统文件夹选择器。编辑和新增文件前 SHALL 清楚说明改动会影响共享安装的项目。内容区 SHALL 聚焦文件查看、编辑和保存，来源、使用者等次要信息按需查看，不再在右上角提供脱离目录的新增文件动作。
 
 #### Scenario: Add a reference from its folder
 - **WHEN** 用户在参考资料目录旁点击新增并输入 notes.md
 - **THEN** 文件在该目录下创建，输入在目录内完成，随后可以继续编辑同一新文件
 
 #### Scenario: Import through folder selection
-- **WHEN** 用户从项目库点击导入目录并在系统选择器中选定一个有效 Skill 文件夹
-- **THEN** 完整目录进入项目库并可展开，不要求手填服务器路径，也不要求逐文件导入
+- **WHEN** 用户从全局库点击导入目录并在系统选择器中选定一个有效 Skill 文件夹
+- **THEN** 完整目录进入全局库并可展开，不要求手填服务器路径，也不要求逐文件导入
 
 #### Scenario: Switch file drafts without mixing them
 - **WHEN** 用户修改两个文件，在文件和设置分类之间切换
@@ -1074,7 +1074,7 @@ Skills 页 SHALL 以目录树和当前文件内容呈现资源，将根 SKILL.md
 
 ### Requirement: Agent Skill selection reuses the project library
 
-角色 Skills 选择 SHALL 只提供已有项目 Skill 的选择与预览，引用整个 Skill 目录，不在 Agent 页创建、导入、编辑或删除项目资源。取消选择 SHALL 只解除该角色引用。角色指令 SHALL 可单独编辑、保存或清空，保存后仍属于该角色。普通资源维护 MUST NOT 创建 Task、触发模型调用或自动发送用户草稿。
+角色 Skills 选择 SHALL 只提供全局库中已安装的 Skill 的选择与预览，引用整个 Skill 目录，不在 Agent 页创建、导入、编辑或删除全局资源。取消选择 SHALL 只解除该角色引用。角色指令 SHALL 可单独编辑、保存或清空，保存后仍属于该角色。普通资源维护 MUST NOT 创建 Task、触发模型调用或自动发送用户草稿。
 
 #### Scenario: Unselect for Worker while retaining the resource
 - **WHEN** 用户取消 Worker 对某个共享 Skill 的选择
@@ -1086,7 +1086,7 @@ Skills 页 SHALL 以目录树和当前文件内容呈现资源，将根 SKILL.md
 
 ### Requirement: Resource deletion is contextual and explicit
 
-项目 Skill、支持文件和子目录 SHALL 在对象旁的操作菜单提供删除，主说明不提供单独删除。确认框 SHALL 说明具体对象、永久删除的项目范围、实际使用该 Skill 的角色，以及目标内已有的未保存修改；整项删除 SHALL 说明导入来源保留。用户取消或 Escape SHALL 保持原数据，确认后以服务端最终事实更新，失败及结果未知不得当作完整成功或自动重发。
+全局 Skill、支持文件和子目录 SHALL 在对象旁的操作菜单提供删除，主说明不提供单独删除。确认框 SHALL 说明具体对象、永久删除的全局范围、当前项目中选择该 Skill 的角色（如有），以及目标内已有的未保存修改；整项删除 SHALL 说明导入来源保留。用户取消或 Escape SHALL 保持原数据，确认后以服务端最终事实更新，失败及结果未知不得当作完整成功或自动重发。
 
 删除当前文件后 SHALL 回到仍存在的主说明，删除当前 Skill 后 SHALL 选中相邻项；删空后 SHALL 保留新建与导入入口。删除整项导致 Agent 原有预览失效时 SHALL 返回可用选择或概览，不显示另一项的内容冒充原目标。操作结束或取消后 SHALL 恢复合理键盘焦点。
 
@@ -1095,7 +1095,7 @@ Skills 页 SHALL 以目录树和当前文件内容呈现资源，将根 SKILL.md
 - **THEN** 确认框明确列出这两个角色；取消不改变数据，成功后从库和两者选择中同时移除
 
 #### Scenario: Remove the final Skill and continue managing the library
-- **WHEN** 最后一个项目 Skill 被成功删除
+- **WHEN** 最后一个全局 Skill 被成功删除
 - **THEN** 页面呈现真实空态，新建与导入仍可操作，Agent 选择页也能处理空库
 
 ### Requirement: Resource views remain accessible on narrow screens
@@ -1352,6 +1352,8 @@ Main 与 Task Chat SHALL 在发起 Agent 的消息内使用同一种内嵌交互
 
 Main 和 Task 的可编辑 Chat SHALL 共用输入框候选菜单。`/` 在草稿开头匹配工作台命令，`@`、`$` 在光标处的独立标记分别搜索文件和 Skills。候选 SHALL 随当前会话和查询更新，展示文件名及相对路径或 Skill 名称及描述。菜单 SHALL 支持方向键、点击、Tab 和 Enter，并提供可读的高亮项和无匹配反馈。Esc SHALL 关闭菜单并保留草稿。
 
+`$` 菜单 SHALL 仅展示候选列表及必要的搜索反馈，不显示标题、范围切换或底栏。候选 SHALL 按当前会话角色的有效项目 Skill 清单过滤（Main 或 TaskLead），每项第一行显示名称、第二行显示简介；长文本不得撑宽列表。选中 Skill SHALL 仅插入草稿，不发送消息。
+
 #### Scenario: Filter candidates while editing the middle of a draft
 - **WHEN** 用户在任意已有正文之间键入独立的 `@cha` 或 `$rev`，继续输入并用方向键移动高亮
 - **THEN** 候选按当前标记、输入和会话更新，用户能够区分同名文件
@@ -1364,6 +1366,10 @@ Main 和 Task 的可编辑 Chat SHALL 共用输入框候选菜单。`/` 在草�
 #### Scenario: Use suggestions in the existing layouts
 - **WHEN** 用户在可编辑的浮动收起、浮动展开或左侧 Chat 中打开候选，包括 360px 宽视口
 - **THEN** 菜单就近于输入框显示，可用键盘和指针操作，视口内保留输入和发送入口
+
+#### Scenario: Open the compact Skill list in either chat
+- **WHEN** 用户在 Main 或 Task Chat 输入 `$` 或继续输入查询
+- **THEN** 只展示对应角色有效清单中匹配的候选，当前候选高亮，名称和简介分占两行；无结果或失败时只显示相应反馈
 
 ### Requirement: Chat slash commands reuse existing workbench actions
 
@@ -1556,3 +1562,22 @@ Chat 内嵌与独立窗口 SHALL 对 Agent 生成的内容使用相同的权限�
 - **THEN** 该头像原位轻弹，不调序
 - **WHEN** 未可见 Worker 产生新公开输出且有头像位
 - **THEN** 它滑到首位再轻弹，末位让出，而总数不变；减少动态效果时直接换位
+
+### Requirement: Sent chat image attachments open in a workbench modal
+Main 和 Task 聊天历史中已发送图片的缩略图 SHALL 通过点击或键盘激活，在当前页面打开仅显示所选图片的弹窗，不另开窗口或标签页。弹窗 SHALL 显示文件名和完整、等比适应可用视口的图片，加载失败时就地提示。焦点 SHALL 留在弹窗内，关闭后回到触发入口，不改变聊天滚动位置、草稿或当前会话。该行为 MUST NOT 改变附件接口或权限。
+
+#### Scenario: Preview from Main or Task history
+- **WHEN** 用户点击或通过键盘激活 Main 或 Task 历史消息中的已发送图片缩略图
+- **THEN** 当前工作台显示以文件名标识的弹窗，完整图片在桌面和窄屏视口内等比显示，不新开窗口或标签页
+
+#### Scenario: Dismiss without losing chat context
+- **WHEN** 用户操作弹窗内的关闭按钮、按 Esc 或点击遮罩
+- **THEN** 弹窗关闭，焦点回到原缩略图，聊天滚动位置、草稿和当前会话保持不变
+
+#### Scenario: Image fails to load
+- **WHEN** 所选图片无法加载
+- **THEN** 弹窗内显示加载失败提示，仍可正常关闭
+
+#### Scenario: Other attachment and preview entry points are unchanged
+- **WHEN** 用户操作待发送附件、目标卡参考材料、已发送文本或代码文件，或 Main 发布的图片和 HTML 原型
+- **THEN** 入口维持原有行为，不使用聊天附件图片弹窗

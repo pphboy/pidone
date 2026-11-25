@@ -574,6 +574,52 @@ function DraftPreview({
     </div>
   );
 }
+function ImageAttachmentDialog({ file, trigger, onClose }: {
+  file: Attachment;
+  trigger: HTMLButtonElement | null;
+  onClose(): void;
+}) {
+  const { t } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [failed, setFailed] = useState(false);
+
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+    closeButton.current?.focus({ preventScroll: true });
+  }, []);
+
+  const close = () => {
+    dialog.current?.close();
+    onClose();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  };
+
+  return <dialog
+    ref={dialog}
+    className="image-attachment-dialog"
+    aria-label={file.name}
+    onCancel={(event) => {
+      event.preventDefault();
+      close();
+    }}
+    onClick={(event) => {
+      if (event.target !== event.currentTarget) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+        close();
+      }
+    }}
+  >
+    <header className="image-attachment-header">
+      <h2 title={file.name}>{file.name}</h2>
+      <button ref={closeButton} type="button" aria-label={t(uiMessages, "closeImagePreview")} title={t(uiMessages, "closeImagePreview")} onClick={close}><X size={20} aria-hidden="true" /></button>
+    </header>
+    <div className="image-attachment-body">
+      {failed ? <p role="alert">{t(uiMessages, "imagePreviewFailed")}</p> : <img src={fileUrl(file)} alt={file.name} onError={() => setFailed(true)} />}
+    </div>
+  </dialog>;
+}
 function Attachments({
   files,
   compact = false,
@@ -582,6 +628,7 @@ function Attachments({
   compact?: boolean;
 }) {
   const { t, locale } = useI18n();
+  const [preview, setPreview] = useState<{ file: Attachment; trigger: HTMLButtonElement } | null>(null);
   if (!files.length) return null;
   return (
     <div
@@ -590,29 +637,12 @@ function Attachments({
     >
       {files.map((file) => {
         const image = imageMimeTypes.includes(file.mimeType);
-        return (
-          <a
-            key={file.id}
-            className={cn("sent-file", image && !compact && "sent-image")}
-            href={fileUrl(file)}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`${image ? t(uiMessages, "uiViewImage") : t(uiMessages, "uiDownloadAttachment")} ${file.name}`}
-          >
-            {image && !compact ? (
-              <img src={fileUrl(file)} alt={file.name} loading="lazy" />
-            ) : (
-              <FileText size={17} aria-hidden="true" />
-            )}
-            <span className="file-info">
-              <strong title={file.name}>{file.name}</strong>
-              <small>
-                {image ? t(uiMessages, "uiImage") : t(uiMessages, "uiTextCode")} · {sizeLabel(file.size, locale)}
-              </small>
-            </span>
-          </a>
-        );
+        const info = <span className="file-info"><strong title={file.name}>{file.name}</strong><small>{image ? t(uiMessages, "uiImage") : t(uiMessages, "uiTextCode")} · {sizeLabel(file.size, locale)}</small></span>;
+        return image && !compact ? <button key={file.id} type="button" className="sent-file sent-image" aria-label={`${t(uiMessages, "uiViewImage")} ${file.name}`} onClick={(event) => setPreview({ file, trigger: event.currentTarget })}>
+          <img src={fileUrl(file)} alt={file.name} loading="lazy" />{info}</button> :
+          <a key={file.id} className="sent-file" href={fileUrl(file)} target="_blank" rel="noreferrer" aria-label={`${t(uiMessages, image ? "uiViewImage" : "uiDownloadAttachment")} ${file.name}`}><FileText size={17} aria-hidden="true" />{info}</a>;
       })}
+      {preview && <ImageAttachmentDialog file={preview.file} trigger={preview.trigger} onClose={() => setPreview(null)} />}
     </div>
   );
 }
