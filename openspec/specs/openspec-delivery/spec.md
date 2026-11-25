@@ -15,7 +15,7 @@
 #### Scenario: Queued tasks have their own registered worktrees
 - **WHEN** Task A 正在执行，用户确认创建 Task B
 - **THEN** B 的卡片出现时，B 在项目的 `.pidone/worktrees/<B 的 TaskID>` 下已有可通过 Git 查询的独立 Worktree，且与 A 的工作区不同
-- **AND** B 按现有队列等待 TaskLead 启动。即使另行指定项目数据目录，B 的工作区仍在所绑定的项目下
+- **AND** A 仍在运行时，B 的 TaskLead 在 B 的工作区开始规划。即使另行指定项目数据目录，B 的工作区仍在所绑定的项目下
 
 #### Scenario: A failed confirmation can be retried from the same proposal
 - **WHEN** 用户确认创建新 Task，Worktree 无法创建或验证
@@ -117,6 +117,22 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 - **AND** 回退绕过用户配置的 Git 过滤器，使用检出前的工作区字节恢复可安全撤回的文件。保留并报告并发编辑及来源无法确认的文件
 - **AND** 确认项目已合入后，若仅 Task 同步工具中断，工具和卡片保留项目已更新的事实，Task 的同步结果待续接核对
 
+### Requirement: Concurrent deliveries integrate sequentially into the same target branch
+
+同一项目内向同一目标分支交付的 Task MUST 依次整合。每个 Task SHALL 在轮到自己时读取最新目标提交，基于该提交准备或核对候选版本，并在写入前重核目标分支、目标提交和已验证的来源提交。等待合入仅影响本次整合请求。各 Task SHALL 针对自己实际合入的版本分别完成后续验证。
+
+#### Scenario: Compatible concurrent deliveries preserve both changes
+
+- **WHEN** 两个 Task 从同一目标提交出发，各自验证了互不冲突的修改，并同时请求合入同一目标分支
+- **THEN** 两项整合均可在这次请求中完成，后一项基于前一项合入后的目标提交整合，最终分支包含两项修改
+- **AND** 每个 Task 的合入记录、工作区同步和随后产生的验证证据均对应其自己的整合版本
+
+#### Scenario: A stopped task abandons its pending integration
+
+- **WHEN** A 正在整合，B 等待整合同一分支，用户暂停 B
+- **THEN** B 的等待可随暂停结束，无需等待 A 完成。即使随后轮到 B，这次已停止的请求也不会写入目标分支
+- **AND** A 的整合和其他有效的整合请求可以继续
+
 ### Requirement: Integration blockers stop automatic delivery retries
 
 正式整合工具 SHALL 记录每次未确认成功的交付尝试，包括预览停止失败、未知工程异常及单次工具中断。系统 SHALL 保留已确认的应用状态和诊断。Task 的暂停、删除和服务关闭遵循各自的生命周期。TaskLead SHALL 说明原因、拟采取的做法及预期结果，并在确认范围内处理。需要用户取舍时，AI SHALL 用产品语言给出选项和推荐，接手用户选定后的工程操作。对状态未变的整合阻塞，系统 MUST 停止重复自动调用及同一整合尝试。既有用户回答、Worker 修复和交付验证规则 SHALL 继续生效。
@@ -124,20 +140,20 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 #### Scenario: A confirmed blocker remains at the end of a lead turn
 
 - **WHEN** 整合工具确认无法安全应用，当前 TaskLead 回合结束，且没有正在处理该问题的分工或待处理的用户回答
-- **THEN** 同一阻塞下重复调用返回已有结果，系统保留原因、下一步及交付记录，通知 Main 一次并释放调度槽
+- **THEN** 同一阻塞下重复调用返回已有结果，系统保留原因、下一步及交付记录，通知发起该 Task 的 Main 一次并停止该 Task 的自动续跑。其他 Task 仍可执行和交付
 - **AND** 普通输出和重复汇报不会启动同一阻塞的下一次尝试
 
 #### Scenario: A product decision is needed to continue delivery
 
 - **WHEN** 两个有效方案会产生不同的产品行为，当前目标无法确定取舍
 - **THEN** AI 提出一个说明具体影响、推荐做法及后续操作的产品问题
-- **AND** 等待期间没有 TaskLead 自动续跑，有效回答交给同一任务处理一次，由 AI 继续完成适用的工程操作和验证
+- **AND** 等待期间该 TaskLead 停止自动续跑，有效回答交给同一任务处理一次，由 AI 继续完成适用的工程操作和验证
 
 #### Scenario: A Task waits for a decision from Main before integration
 
 - **WHEN** 受调度的 TaskLead 在调用 `integrate` 前通过 `ask_main` 将阻碍当前工作的决定交给发起 Main
-- **THEN** Runtime SHALL 允许已派 Worker 收尾，在回合结束时记录等待事项，只通知 Main 一次，停止自动续跑并让下一项排队任务取得调度槽
-- **AND** 用户作出对应决定或明确要求继续后，Main 可续接同一 Task 一次。仅重读状态或汇报相同等待时，任务再次让出调度槽
+- **THEN** Runtime SHALL 允许已派 Worker 收尾，在回合结束时记录等待事项，只通知 Main 一次，停止该 Task 的自动续跑。其他 Task 可以同时推进
+- **AND** 用户作出对应决定或明确要求继续后，Main 可续接同一 Task 一次。仅重读状态或汇报相同等待时，该 Task 再次进入等待
 - **AND** 同一目标和提交上重复已有的成功检查，不能凭新的记录编号或时间开启自动续跑。确实补齐验证后可以再推进一轮，若随后只汇报原等待则再次停下
 - **AND** TaskLead 显式标记为仅转告时，当前已授权工作继续按既有规则推进
 
@@ -175,7 +191,7 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 
 测试和浏览器两类必需检查 SHALL 分别采用当前目标及实际整合版本的最新结果，只有两者均成功才允许完成。系统 MUST NOT 在选择有效结果前过滤失败记录；较新的失败 MUST 覆盖旧成功，后续复测成功 SHALL 允许继续完成。其他目标或版本的记录 SHALL 不参与本次判断，历史记录 MUST 保留。
 
-Task 完成后 SHALL 保持既有 `completed` 终态、成果引用与历史记录，退出该 Task 的自动执行并释放调度占用，允许后续排队任务执行。既有“已完成”卡片和 Main 交付消息 SHALL 反映同一结果，不新增待用户处理的状态或完成确认步骤，也不因本次收尾停止已交付的运行入口。
+Task 完成后 SHALL 保持既有 `completed` 终态、成果引用与历史记录，退出该 Task 的自动执行。其他 Task 继续各自的执行。既有“已完成”卡片和 Main 交付消息 SHALL 反映同一结果，不新增待用户处理的状态或完成确认步骤，也不因本次收尾停止已交付的运行入口。
 
 #### Scenario: Main reports a real completed delivery
 - **WHEN** 所有交付条件成立
@@ -213,8 +229,8 @@ Task 完成后 SHALL 保持既有 `completed` 终态、成果引用与历史记�
 - **AND** 显式完成及自动收尾均不得越过尚未交接的回答；答案处理后才按当前目标判断完成
 
 #### Scenario: A completed task releases its execution slot
-- **WHEN** 当前 Task 已完成收尾，另一个 Task 正在排队
-- **THEN** 当前 Task 不再自动执行，后续 Task 可以按既有调度顺序启动，用户无需清理或再次确认
+- **WHEN** 两个 Task 并行执行，其中一个完成了收尾
+- **THEN** 已完成 Task 释放自身的后台执行，另一个 Task 持续推进，用户无需清理或再次确认
 - **AND** 已完成 Task 保留真实进度、交付历史与有效运行入口
 
 #### Scenario: Explicit and automatic completion publish one delivery

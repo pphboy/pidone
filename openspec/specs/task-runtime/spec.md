@@ -80,6 +80,28 @@ Main SHALL 根据用户要求区分启动与重启：普通启动可以复用已
 - **WHEN** 项目已有暂停或完成的 Task，用户在 Main 中明确要求启动当前项目或重新运行已有成果
 - **THEN** Main 直接处理该次运行操作，原 Task 保持原状态、目标和交付依据，不创建关联实施任务或恢复旧团队执行
 
+### Requirement: Tasks execute independently in parallel
+
+每个新 Task 确认创建成功或已有 Task 获准继续后，Runtime MUST 立即调度该 Task 的后台执行。每个 Task SHALL 在自身工作区准备就绪后启动其 TaskLead，无论已有多少其他 Task 正在运行。同一 Task 同一时间 MUST 至多有一轮后台执行。提问、等待 Main、暂停、删除、目标更新、失败和完成 SHALL 各自按所属 Task 处理，其他 Task 可继续执行。
+
+#### Scenario: A third confirmed task starts while two leads are still working
+
+- **WHEN** A、B 的 TaskLead 都在执行，用户确认创建 C
+- **THEN** 在 A、B 仍在执行期间，C 的 TaskLead 已在 C 的 Worktree 开始工作
+- **AND** 再次调度已在执行的 C 时，原有执行继续，C 仍只有一个后台执行负责人和一轮在途执行
+
+#### Scenario: Answer one task and pause another while a third makes progress
+
+- **WHEN** A、B、C 同时执行，A 的 TaskLead 提问等待，用户暂停 B，并通过 A 的会话回答 A 的问题
+- **THEN** C 在 A 等待和 B 停止期间仍能产生新的执行进展
+- **AND** A 的回答交给 A 的 TaskLead 恰好一次，B 在其所属活动停止后保持暂停
+
+#### Scenario: Explicit continuation immediately resumes the original task
+
+- **WHEN** 用户明确继续已暂停且满足续接条件的 B，此时 A、C 仍在执行
+- **THEN** B 在同一 Scope 和已有 Worktree 恢复后台执行，A、C 可以持续推进
+- **AND** 即使续接请求或调度触发重叠，B 同时也只有一轮后台执行
+
 ### Requirement: Shared scope results preserve role responsibility
 
 同一 Scope 内的 Workers SHALL 按需读取其他成员提交的结果摘要及产物引用，各 Agent SHALL 保留独立上下文。默认 TaskLead SHALL 负责拆解、组织 AgentTeam、委派、协调、复核与交付控制，亲自制定并维护当前目标的规划工件，按可读回的计划将实现、测试执行和修复工作分配给 Workers；发现不满足目标的结果后 SHALL 继续委派修复。任务规模 SHALL 决定实际人数与分工，简单任务也由 Worker 完成具体工作。TaskLead SHALL 能读取成果、核对证据及调用正式检查和交付工具，其管理复核不替代 Worker 产出。职责 MUST NOT 转化为基础工具权限等级。Worker 自述 MUST NOT 直接将 Task 标为完成。

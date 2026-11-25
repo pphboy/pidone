@@ -15,7 +15,7 @@ pnpm test
 pnpm build
 ```
 
-`typecheck` 运行 TypeScript 检查，`test` 运行 Vitest，`build` 构建前端和 Server 并复制 Harness 资源至 `dist/harness/`。命令以 [package.json](../package.json) 为准。
+`typecheck` 运行 TypeScript 检查，`test` 运行 Vitest，`build` 构建前端和 Server 并复制 Harness 资源至 `dist/harness/`。Vitest 为测试进程设置 `OPENSPEC_TELEMETRY=0`，让实际调用 OpenSpec CLI 的用例能在本地完成验证。命令以 [package.json](../package.json) 为准。
 
 局部改动可用 `pnpm exec vitest run <测试文件>` 运行相关已有用例。纯文档改动核对内容、命令、路径和链接；不需要为了文档重排重新执行全部应用测试或真实模型交付。调整角色方法时，受控 SDK 测试用于验证接线及生命周期，适用的真实模型验收用于验证角色行为。
 

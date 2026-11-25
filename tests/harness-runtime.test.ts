@@ -8,7 +8,7 @@ import { exists } from "../src/server/engineering.js";
 import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 
-it("keeps bare confirmation in dialogue and provisions a separate worktree for a queued Task", async () => {
+it("starts three confirmed TaskLeads in separate worktrees while earlier leads are still running", async () => {
   const config = testConfig(await gitProject(), await tempDir(), 4310);
   await loadSettings(config);
   const store = new Store(":memory:");
@@ -35,30 +35,39 @@ it("keeps bare confirmation in dialogue and provisions a separate worktree for a
     await expect(runtime.confirm(main.id, id)).rejects.toThrow("摘要已变化");
     expect(store.listTasks()).toHaveLength(1);
 
-    const next = runtime.proposal(main.id, { title: "Queued", goal: "Another change", criteria: ["Works"] });
-    const confirmation = runtime.confirm(main.id, next.proposalId);
-    await expect(runtime.confirm(main.id, next.proposalId)).rejects.toMatchObject({ code: "TASK_CONFIRMATION_IN_PROGRESS" });
-    await confirmation;
-    expect(store.listTasks()).toHaveLength(2);
-    const queued = store.listTasks().find(item => item.id !== task.id)!;
-    const worktree = join(config.project, ".pidone/worktrees", queued.id);
-    expect(queued).toMatchObject({ status: "queued", worktree, changeRoot: null });
-    expect(task.worktree).not.toBe(worktree);
+    const tasks = [task];
+    const starts = () => controlled.runs.filter(run => run.input.role === "taskLead");
+    for (const title of ["B", "C"]) {
+      const next = runtime.proposal(main.id, { title, goal: title, criteria: ["Works"] });
+      const confirmation = runtime.confirm(main.id, next.proposalId);
+      await expect(runtime.confirm(main.id, next.proposalId)).rejects.toMatchObject({ code: "TASK_CONFIRMATION_IN_PROGRESS" });
+      await confirmation;
+      const created = store.listTasks().find(item => item.title === title)!;
+      tasks.push(created);
+      await waitFor(() => starts().some(run => run.input.taskId === created.id), 15_000);
+      expect(store.session(main.id).pendingProposal).toBeNull();
+      expect(store.sessions().filter(session => session.taskId === created.id)).toHaveLength(1);
+      expect(store.messages(main.id).filter(message => message.role === "system" && message.taskId === created.id)).toHaveLength(1);
+    }
+    expect(store.listTasks()).toHaveLength(3);
+    expect(store.listTasks().every(item => item.status === "running")).toBe(true);
     expect(await exists(join(config.dataDir, "worktrees"))).toBe(false);
     const registered = await exec("git", ["worktree", "list", "--porcelain"], { cwd: config.project });
-    expect(registered.stdout).toContain(`worktree ${worktree}\n`);
-    expect(store.session(main.id).pendingProposal).toBeNull();
-    expect(store.sessions().filter(session => session.taskId === queued.id)).toHaveLength(1);
-    expect(store.messages(main.id).filter(message => message.role === "system" && message.taskId === queued.id)).toHaveLength(1);
-    expect(controlled.runs.some(run => run.input.taskId === queued.id)).toBe(false);
+    for (const created of tasks) {
+      const worktree = join(config.project, ".pidone/worktrees", created.id);
+      const changeRoot = join(worktree, "openspec/changes", created.changeName);
+      const started = starts().find(run => run.input.taskId === created.id)!;
+      expect(registered.stdout).toContain(`worktree ${worktree}\n`);
+      expect(started.input.cwd).toBe(worktree);
+      expect(JSON.parse(started.text)).toMatchObject({ event: "task_start", scope: { task: { worktree, changeRoot } } });
+      expect(await exists(join(changeRoot, ".openspec.yaml"))).toBe(true);
+    }
 
-    await runtime.pause(task.id);
-    await waitFor(() => controlled.runs.some(run => run.input.taskId === queued.id), 15_000);
-    const started = controlled.runs.find(run => run.input.taskId === queued.id)!;
-    const changeRoot = join(worktree, "openspec/changes", queued.changeName);
-    expect(started.input.cwd).toBe(worktree);
-    expect(JSON.parse(started.text)).toMatchObject({ scope: { task: { worktree, changeRoot } } });
-    expect(await exists(join(changeRoot, ".openspec.yaml"))).toBe(true);
+    // Pausing B triggers another scheduling pass while A and C keep working.
+    const thirdJob = runtime.scope(tasks[2]!.id).job;
+    await runtime.pause(tasks[1]!.id);
+    expect(runtime.scope(tasks[2]!.id).job).toBe(thirdJob);
+    expect(starts().map(run => run.input.taskId)).toEqual(tasks.map(item => item.id));
   } finally { await runtime.close(); store.close(); }
 });
 

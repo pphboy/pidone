@@ -318,16 +318,23 @@ async function checkedIntegration({ updatesReadme = false } = {}) {
       runner,
     ),
     signal = new AbortController().signal;
+  const verified = await prepareCheckedTask(store, runner, engineering, signal, { updatesReadme });
+  return { project, store, runner, engineering, ...verified, data, signal };
+}
+
+async function prepareCheckedTask(store: Store, runner: CommandRunner, engineering: Engineering,
+  signal: AbortSignal, { capability = "validation-page", filename = "page.txt", updatesReadme = false } = {}) {
   let task = store.insertTask(taskFixture(store, { status: "running" }));
   task = await engineering.prepare(task, signal);
   const root = task.changeRoot!;
-  await mkdir(join(root, "specs", "validation-page"), { recursive: true });
+  await mkdir(join(root, "specs", capability), { recursive: true });
   await writeFile(
     join(root, "proposal.md"),
-    "# Proposal\n\n## Why\nCreate a test page.\n\n## What Changes\n- Adds a page.\n\n## Capabilities\n### New Capabilities\n- `validation-page`: test page\n### Modified Capabilities\nNone.\n\n## Impact\nLocal files.\n",
+    "# Proposal\n\n## Why\nCreate a test page.\n\n## What Changes\n- Adds a page.\n\n## Capabilities\n" +
+    `### New Capabilities\n- \`${capability}\`: test page\n### Modified Capabilities\nNone.\n\n## Impact\nLocal files.\n`,
   );
   await writeFile(
-    join(root, "specs", "validation-page", "spec.md"),
+    join(root, "specs", capability, "spec.md"),
     "# Spec Delta\n\n## Purpose\nProvide a simple validation page so that the integration test can exercise actual specification synchronization and archival.\n\n## ADDED Requirements\n\n### Requirement: A validation page is available\nThe system SHALL expose a validation page to its local user.\n\n#### Scenario: Open the page\n- **WHEN** the user opens the page\n- **THEN** the page is available\n",
   );
   await writeFile(join(root, "design.md"), "# Design\nUse a local file.\n");
@@ -335,7 +342,7 @@ async function checkedIntegration({ updatesReadme = false } = {}) {
     join(root, "tasks.md"),
     "# Tasks\n\n- [x] 1.1 Write and verify the page\n",
   );
-  await writeFile(join(task.worktree!, "page.txt"), "validation page\n");
+  await writeFile(join(task.worktree!, filename), "validation page\n");
   if (updatesReadme) await writeFile(join(task.worktree!, "README.md"), "task version\n");
   task = await engineering.refresh(task.id, signal);
   const sha = await engineering.checkpoint(
@@ -359,8 +366,61 @@ async function checkedIntegration({ updatesReadme = false } = {}) {
     output: check.output,
     createdAt: now(),
   });
-  return { project, store, runner, engineering, task, root, sha, data, signal };
+  return { task, root, sha };
 }
+
+it("serializes compatible deliveries on the latest target and cancels a waiting request independently", async () => {
+  const { project, store, runner, engineering, task: a, signal } = await checkedIntegration();
+  let releaseA!: () => void;
+  const gate = new Promise<void>(resolve => { releaseA = resolve; });
+  const pending: Promise<unknown>[] = [];
+  try {
+    const { task: b } = await prepareCheckedTask(store, runner, engineering, signal, { capability: "second-page", filename: "second.txt" });
+    expect(a.baseSha).toBe(b.baseSha);
+    const apply = runner.applyBranch.bind(runner);
+    const writes = vi.spyOn(runner, "applyBranch").mockImplementation(async (...args) => {
+      if (args[0] === a.id && args[1] === project) await gate;
+      return apply(...args);
+    });
+    const turns = vi.spyOn(engineering as unknown as {
+      acquireIntegrationTurn(branch: string, signal: AbortSignal): Promise<() => void>;
+    }, "acquireIntegrationTurn");
+    const first = engineering.integrate(a.id, signal);
+    pending.push(first);
+    await waitFor(() => writes.mock.calls.some(([id, cwd]) => id === a.id && cwd === project), 25_000);
+
+    const stop = new AbortController();
+    const cancelled = engineering.integrate(b.id, stop.signal);
+    pending.push(cancelled);
+    await waitFor(() => turns.mock.calls.some(([, s]) => s === stop.signal), 25_000);
+    stop.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect(store.latestIntegration(b.id, b.goalRevision)).toBeUndefined();
+
+    const second = engineering.integrate(b.id, signal);
+    pending.push(second);
+    await waitFor(() => turns.mock.calls.length === 3, 25_000);
+    releaseA();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(writes.mock.calls.filter(([, cwd]) => cwd === project).map(([id]) => id)).toEqual([a.id, b.id]);
+    const firstCandidate = store.latestIntegration(a.id, a.goalRevision)!.candidate;
+    const secondCandidate = store.latestIntegration(b.id, b.goalRevision)!.candidate;
+    expect(firstCandidate).toMatchObject({ targetSha: a.baseSha, mergeSha: firstResult.mergeSha });
+    expect(secondCandidate).toMatchObject({ targetSha: firstResult.mergeSha, mergeSha: secondResult.mergeSha });
+    const ref = async (cwd: string, name = "HEAD") => (await exec("git", ["rev-parse", name], { cwd })).stdout.trim();
+    expect(await ref(project)).toBe(secondResult.mergeSha);
+    expect(await ref(project, "HEAD^1")).toBe(firstResult.mergeSha);
+    expect(await ref(a.worktree!)).toBe(firstResult.mergeSha);
+    expect(await ref(b.worktree!)).toBe(secondResult.mergeSha);
+    for (const file of ["page.txt", "second.txt"])
+      expect(await readFile(join(project, file), "utf8")).toBe("validation page\n");
+  } finally {
+    releaseA();
+    await Promise.allSettled(pending);
+    await runner.close();
+    store.close();
+  }
+}, 120_000);
 
 it("refuses a foreign Task checkout before a check or first delivery can stage its draft", async () => {
   const { project, task, store, runner, engineering, data, signal, sha } = await checkedIntegration();
