@@ -10,6 +10,7 @@ import { fileCandidates, referencePrompt, skillCandidates } from "./chat-candida
 import {
   CommandRunner,
   Engineering,
+  IntegrationBlocked,
   exists,
   existingWithin,
   within,
@@ -39,6 +40,7 @@ import {
   type AnswerInput,
   type AttachmentInput,
   type ChatReference,
+  type Check,
   thinkingLevelSchema,
   type BrowserStep,
   type Goal,
@@ -51,10 +53,34 @@ import {
   type ThinkingLevel,
 } from "../shared/contracts.js";
 
+function deliveryBlock(error: unknown, step: string): IntegrationBlocked {
+  if (error instanceof IntegrationBlocked) return error;
+  if (error instanceof AppError) {
+    if (error.code === "CHECK_REQUIRED")
+      return new IntegrationBlocked(error.code, errorText(error), "验证当前任务提交，再继续整合");
+    if (error.code === "TODOS_UNFINISHED" || error.code === "PLAN_NOT_READY")
+      return new IntegrationBlocked(error.code, errorText(error), "核对任务计划和检查项，完成后验证当前提交");
+  }
+  const diagnostic = error instanceof AppError ? `${error.code} · ${errorText(error)}` : errorText(error);
+  return new IntegrationBlocked("INTEGRATION_UNCONFIRMED", `${step}时发生错误，交付结果待核对`,
+    "保留已有成果，核对失败原因、项目版本和已记录的候选提交，再续办剩余步骤", diagnostic.slice(0, 3000));
+}
+
 interface GoalControl {
   signal: AbortSignal;
   goal: Goal;
   attachments: ReturnType<typeof materialReferences>;
+}
+const mainDecisionPhase = "等待 Main 决定";
+const mainDecisionReceivedPhase = "Main 决定已交回，等待任务推进";
+const integrationBlockedPhase = "交付受阻";
+interface MainWait {
+  requests: Set<string>;
+  goalRevision: number;
+  notified: boolean;
+  rechecking?: "continued" | "answered";
+  advanced?: boolean;
+  decision?: string;
 }
 interface Scope {
   taskId: string;
@@ -64,6 +90,17 @@ interface Scope {
   workerJobs: Set<Promise<unknown>>;
   job?: Promise<void>;
   stopping: boolean;
+  mainWait?: MainWait;
+  integrationBlock?: {
+    error: IntegrationBlocked;
+    sourceSha: string | null;
+    goalRevision: number;
+    retry?: "once" | "after-repair";
+    verifiedRepairSha?: string;
+    notified?: boolean;
+    questionId?: string;
+    plan?: string;
+  };
   control?: GoalControl;
   leadPromise?: Promise<Actor>;
   leadSlot?: ActorSlot;
@@ -219,11 +256,17 @@ export class Runtime {
   }
   readScope(taskId: string) {
     const task = this.store.task(taskId);
-    const control = this.taskLayer.scopes.get(taskId)?.control;
+    const scope = this.taskLayer.scopes.get(taskId);
+    const control = scope?.control;
+    const block = scope?.integrationBlock;
     return {
       task,
       control: control ? {
         kind: "goal_update", goal: control.goal, attachments: control.attachments,
+      } : undefined,
+      integrationBlock: block ? {
+        code: block.error.code, reason: block.error.message, nextStep: block.plan ?? block.error.nextStep,
+        ...(block.retry ? { canRecheck: true } : {}),
       } : undefined,
       attachments: materialReferences(
         this.config.dataDir,
@@ -513,7 +556,7 @@ export class Runtime {
       tool(
         "resume_task",
         "根据用户明确指令继续暂停或失败的任务；已完成任务不能重开",
-        taskRef,
+        taskRef.extend({ decision: z.string().trim().min(1).max(4000).optional().describe("用户对本任务转交事项给出的决定") }),
         (args) => {
           const task = this.store.task(args.taskId);
           const user = this.store
@@ -525,7 +568,9 @@ export class Runtime {
               "USER_INPUT_REQUIRED",
               "暂停后需要用户明确继续，不可根据后台通知自动恢复",
             );
-          return this.resume(args.taskId);
+          if (args.decision && task.originMainSessionId !== sessionId)
+            throw new AppError(409, "DECISION_SESSION_MISMATCH", "请在发起此 Task 的 Main 会话交回决定");
+          return this.resume(args.taskId, args.decision);
         },
       ),
       tool(
@@ -1217,6 +1262,11 @@ export class Runtime {
       JSON.stringify({ event, scope: this.readScope(taskId), ...details }),
     );
   }
+  private forwardMainRequest(taskId: string, wait: MainWait) {
+    if (wait.notified) return;
+    wait.notified = true;
+    this.notify(taskId, "lead_request", { message: [...wait.requests].join("\n") });
+  }
   private requireRunning(taskId: string) {
     const task = this.store.task(taskId),
       scope = this.scope(taskId);
@@ -1239,11 +1289,40 @@ export class Runtime {
       throw new AppError(409, "CONTROL_NOT_ACTIVE", "目标更新控制已结束");
     return { task: this.store.task(taskId), scope };
   }
+  private addsPassingEvidence(check: Check) {
+    if (check.exitCode !== 0) return false;
+    const checks = this.store.checks(check.taskId).filter(previous =>
+      previous.goalRevision === check.goalRevision && previous.codeSha === check.codeSha && previous.kind === check.kind);
+    if (checks.pop()?.id !== check.id) return false;
+    return checks.at(-1)?.exitCode !== 0 || checks.findLast(previous => previous.command === check.command)?.exitCode !== 0;
+  }
   private leadTools(
     sessionId: string,
     taskId: string,
     control?: GoalControl,
   ) {
+    // New work can justify a follow-up turn. Keep the handoff until delivery
+    // actually advances so a subsequent idle turn can still settle.
+    const rememberBlock = (error: IntegrationBlocked) => {
+      const { task, scope } = this.requireRunning(taskId);
+      const block = { error, sourceSha: task.commitSha, goalRevision: task.goalRevision };
+      scope.integrationBlock = block;
+      return block;
+    };
+    const work = async <T>(action: () => Promise<T>, succeeded?: (result: T) => boolean) => {
+      const scope = this.scope(taskId), wait = scope.mainWait;
+      let result: T;
+      try { result = await action(); }
+      catch (error) {
+        // A source-ownership refusal can occur in run_check before integrate.
+        if (error instanceof IntegrationBlocked && (!scope.integrationBlock || scope.integrationBlock.retry))
+          rememberBlock(error);
+        throw error;
+      }
+      if (wait?.rechecking && scope.mainWait === wait && (!succeeded || succeeded(result)))
+        wait.advanced = true;
+      return result;
+    };
     const contextTools = [
       tool(
         "read_scope",
@@ -1253,9 +1332,22 @@ export class Runtime {
       ),
       tool(
         "ask_main",
-        "把目标变更或超范围决策交给发起 Main 会话",
-        z.object({ message: z.string().min(1) }),
+        "把待决定事项交给发起 Main，回合结束后等待。仅转告且可继续当前工作时将 waitForDecision 设为 false",
+        z.object({ message: z.string().min(1), waitForDecision: z.boolean().optional() }),
         (args) => {
+          const scope = this.scope(taskId);
+          if (!control && args.waitForDecision !== false && this.activeTask === taskId &&
+              scope.lead?.record.sessionId === sessionId && !scope.stopping && this.store.task(taskId).status === "running") {
+            const request = redactText(args.message);
+            const wait = scope.mainWait;
+            if (!wait || (wait.notified && !wait.requests.has(request))) {
+              scope.mainWait = { requests: new Set([request]), notified: false, goalRevision: this.store.task(taskId).goalRevision };
+            } else {
+              wait.requests.add(request);
+              wait.rechecking = undefined;
+            }
+            return { awaitingMain: true, request };
+          }
           this.notify(taskId, "lead_request", { message: args.message });
           return { forwarded: true };
         },
@@ -1264,7 +1356,12 @@ export class Runtime {
         "ask_user",
         "在当前 Task 会话发布一个结构化问题并结束本轮；用户回答后会收到 question_answer 事实",
         questionInputSchema,
-        (args) => this.publishQuestion(sessionId, taskId, control, args),
+        (args) => {
+          const question = this.publishQuestion(sessionId, taskId, control, args);
+          const block = control ? undefined : this.scope(taskId).integrationBlock;
+          if (block?.error.repair) block.questionId = question.questionId;
+          return question;
+        },
       ),
     ];
     const planningTools = [
@@ -1274,7 +1371,8 @@ export class Runtime {
         "发布真实公开进展摘要，不传私有推理",
         z.object({ summary: z.string().min(1).max(1000) }),
         (args) => {
-          this.requireWork(taskId, control);
+          const { scope } = this.requireWork(taskId, control);
+          if (!control && scope.integrationBlock && !scope.integrationBlock.retry) scope.integrationBlock.plan = args.summary;
           this.store.patchTask(taskId, { phase: args.summary });
           return { recorded: true };
         },
@@ -1294,20 +1392,20 @@ export class Runtime {
           ),
         }).strict(),
         (args, signal) =>
-          this.delegate(
+          work(() => this.delegate(
             taskId,
             args.name,
             args.assignment,
             args.thinkingLevel,
             signal,
-          ),
+          )),
       ),
       tool(
         "run_check",
         "真实运行测试命令；自动提交当前工作快照并关联目标/代码版本",
         commandInput,
         (args, signal) =>
-          this.runCheck(taskId, args.name, args.command, signal),
+          work(() => this.runCheck(taskId, args.name, args.command, signal), check => this.addsPassingEvidence(check)),
       ),
       tool(
         "integrate",
@@ -1315,21 +1413,41 @@ export class Runtime {
         z.object({}),
         async (_args, signal) => {
           const { scope } = this.requireRunning(taskId);
-          await this.previews.stop(taskId);
-          return this.engineering.integrate(
-            taskId,
-            AbortSignal.any([
-              scope.controller.signal,
-              ...(signal ? [signal] : []),
-            ]),
-          );
+          const taskSignal = scope.controller.signal;
+          const combined = AbortSignal.any([taskSignal, ...(signal ? [signal] : [])]);
+          let block = scope.integrationBlock;
+          if (!block || block.retry) {
+            if (block) block.retry = undefined;
+            let step = "停止成果预览";
+            try {
+              combined.throwIfAborted();
+              await this.previews.stop(taskId);
+              combined.throwIfAborted();
+              step = "整合任务成果";
+              const result = await this.engineering.integrate(taskId, combined, taskSignal);
+              taskSignal.throwIfAborted();
+              scope.integrationBlock = undefined;
+              if (scope.mainWait?.rechecking) scope.mainWait = undefined;
+              return result;
+            } catch (error) {
+              // A paused or deleted Task has its own owner. A failed tool in a
+              // still-running Task must settle even if the error is unfamiliar.
+              taskSignal.throwIfAborted();
+              block = rememberBlock(deliveryBlock(error, step));
+            }
+          }
+          const { error, plan } = block;
+          return {
+            blocked: true, code: error.code, reason: error.message,
+            nextStep: plan ?? error.nextStep, diagnostic: error.diagnostic,
+          };
         },
       ),
       tool(
         "start_preview",
         "启动前台成果命令，使用环境变量 PORT/HOST；返回真实运行入口",
         z.object({ command: z.string().min(1).max(4000) }),
-        async (args, signal) => {
+        (args, signal) => work(async () => {
           const { task, scope } = this.requireRunning(taskId);
           if (!task.mergeSha)
             throw new AppError(409, "INTEGRATION_REQUIRED", "请先完成本地整合");
@@ -1354,7 +1472,7 @@ export class Runtime {
               ...(signal ? [signal] : []),
             ]),
           );
-        },
+        }),
       ),
       tool(
         "inspect_preview",
@@ -1376,7 +1494,7 @@ export class Runtime {
         "在实际成果上执行交互及真实断言，每次使用独立浏览器上下文",
         browserInput,
         (args, signal) =>
-          this.browserCheck(taskId, args.name, args.steps, signal),
+          work(() => this.browserCheck(taskId, args.name, args.steps, signal), check => this.addsPassingEvidence(check)),
       ),
       tool(
         "finish_task",
@@ -1478,7 +1596,9 @@ export class Runtime {
       }
       scope.leadSlot = undefined;
       scope.leadResources = undefined;
-      let input = JSON.stringify({ event: "task_start", scope: this.readScope(taskId) });
+      const handoff = scope.mainWait;
+      const mainDecision = handoff?.rechecking ? { request: [...handoff.requests].join("\n"), decision: handoff.decision } : undefined;
+      let input = JSON.stringify({ event: "task_start", scope: this.readScope(taskId), mainDecision });
       while (
         !scope.controller.signal.aborted &&
         this.store.task(taskId).status === "running"
@@ -1489,6 +1609,7 @@ export class Runtime {
           scope.controller.signal.throwIfAborted();
           lead = await this.startLead(lease.slot, task);
           scope.controller.signal.throwIfAborted();
+          if (handoff) handoff.decision = undefined;
           await lead.run(input);
         } finally { lease.release(); }
         if (this.store.task(taskId).status !== "running") break;
@@ -1496,15 +1617,54 @@ export class Runtime {
           lead.record.sessionId,
           scope.controller.signal,
         );
-        if (!answer) {
-          try {
-            await this.finish(taskId, `已完成已确认目标：${this.store.task(taskId).title}。工程验证、整合和运行行为检查均已通过。`);
+        if (answer) {
+          const block = scope.integrationBlock;
+          if (block?.questionId && block.questionId === answer.answer.replyToQuestionId) {
+            block.questionId = undefined;
+            block.retry = "once";
+          }
+        } else {
+          if (scope.integrationBlock || scope.mainWait) {
+            await Promise.allSettled([...scope.workerJobs]);
+            scope.controller.signal.throwIfAborted();
+            if (this.store.task(taskId).status !== "running") break;
+          }
+          const block = scope.integrationBlock;
+          if (scope.mainWait?.rechecking && block && !block.retry) scope.mainWait = undefined;
+          if (!block && (!scope.mainWait || scope.mainWait.rechecking)) {
+            try {
+              await this.finish(taskId, `已完成已确认目标：${this.store.task(taskId).title}。工程验证、整合和运行行为检查均已通过。`);
+              break;
+            } catch (error) {
+              if (!(error instanceof AppError) ||
+                !["DELIVERY_NOT_READY", "WORKERS_ACTIVE"].includes(error.code)) throw error;
+            }
+          }
+          const wait = scope.mainWait;
+          if (wait?.rechecking && ((wait.advanced && !block) || block?.retry === "after-repair")) {
+            wait.advanced = false;
+          } else if (wait) {
+            const request = [...wait.requests].join("\n");
+            this.store.patchTask(taskId, {
+              status: "failed",
+              phase: wait.rechecking === "answered" ? mainDecisionReceivedPhase : mainDecisionPhase,
+              pauseReason: block ? `${block.error.message}\n下一步：${request}` : request,
+            });
+            this.forwardMainRequest(taskId, wait);
+            if (block) block.notified = true;
             break;
-          } catch (error) {
-            // A verified goal needs no extra model request just to finish it.
-            // Incomplete evidence and active Workers still follow normal work.
-            if (!(error instanceof AppError) ||
-              !["DELIVERY_NOT_READY", "WORKERS_ACTIVE"].includes(error.code)) throw error;
+          }
+          if (block?.retry === "after-repair") {
+            block.retry = "once";
+          } else if (block) {
+            const nextStep = block.plan ?? block.error.nextStep;
+            const pauseReason = nextStep ? `${block.error.message}\n下一步：${nextStep}` : block.error.message;
+            this.store.patchTask(taskId, { status: "failed", phase: integrationBlockedPhase, pauseReason });
+            if (!block.notified) {
+              block.notified = true;
+              this.notify(taskId, "task_failed", { error: block.error.message, nextStep });
+            }
+            break;
           }
         }
         input = answer
@@ -1522,10 +1682,8 @@ export class Runtime {
           phase: "执行需要处理",
           pauseReason: errorText(error),
         });
-        this.notify(
-          taskId,
-          "task_failed", { error: errorText(error) },
-        );
+        if (scope.mainWait && !scope.mainWait.notified) this.forwardMainRequest(taskId, scope.mainWait);
+        else this.notify(taskId, "task_failed", { error: errorText(error) });
       }
     } finally {
       // A run that ends unexpectedly must not leave an owner-only waiter
@@ -1668,7 +1826,7 @@ export class Runtime {
       actor: scope.lead?.record,
     });
     const [currentSha, dirty] = await Promise.all([
-      this.engineering.git(taskId, task.worktree!, ["rev-parse", "HEAD"], combined),
+      this.engineering.taskTip(task, combined),
       this.engineering.git(taskId, task.worktree!, ["status", "--porcelain"], combined),
     ]);
     if (
@@ -1684,7 +1842,7 @@ export class Runtime {
     this.ensureNotRemoving(taskId);
     if (this.store.task(taskId).deletedAt)
       throw new AppError(409, "TASK_DELETED", "Task 已移入回收站，结果未记录");
-    return this.store.check({
+    const evidence = this.store.check({
       id: newId("check"),
       taskId,
       name,
@@ -1696,6 +1854,27 @@ export class Runtime {
       output: result.output.slice(-32_000),
       createdAt: now(),
     });
+    const block = scope.integrationBlock;
+    if (evidence.exitCode === 0 && block) {
+      let resolved = block.error.code === "CHECK_REQUIRED" || block.error.code === "TASK_SOURCE_CHANGED" ||
+        (block.error.repair === "task-source" && codeSha !== block.sourceSha);
+      if (block.error.code === "TODOS_UNFINISHED" || block.error.code === "PLAN_NOT_READY") {
+        try {
+          await this.engineering.checkIntegrationPlan(this.store.task(taskId), combined);
+          resolved = true;
+        } catch {
+          // The successful test remains evidence even when the plan is still unreadable.
+          combined.throwIfAborted();
+        }
+      }
+      // The plan itself may have become valid even if this test has run
+      // before. Grant one follow-up for that verified repair at this version.
+      if (resolved && scope.integrationBlock === block && block.verifiedRepairSha !== codeSha) {
+        block.verifiedRepairSha = codeSha;
+        block.retry = "after-repair";
+      }
+    }
+    return evidence;
   }
   private async browserCheck(
     taskId: string,
@@ -1758,6 +1937,8 @@ export class Runtime {
   }
   async finish(taskId: string, summary: string) {
     const { task, scope } = this.requireRunning(taskId);
+    if (scope.mainWait && !scope.mainWait.rechecking)
+      throw new AppError(409, "DELIVERY_NOT_READY", "任务正在等待 Main 对齐决定");
     if (scope.workers.size || scope.workerJobs.size)
       throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 未结束");
     const notReady = new AppError(
@@ -1790,6 +1971,7 @@ export class Runtime {
     const current = this.requireRunning(taskId).task;
     if (scope.workers.size || scope.workerJobs.size)
       throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 未结束");
+    if (scope.mainWait && !scope.mainWait.rechecking) throw notReady;
     // Select only after the asynchronous reads so a newer failure is visible.
     const currentChecks = this.store
       .checks(taskId)
@@ -1827,6 +2009,7 @@ export class Runtime {
     if (this.store.task(taskId).deletedAt)
       throw new AppError(409, "TASK_DELETED", "Task 已移入回收站，交付未记录");
     this.store.completeTask(taskId, result);
+    scope.mainWait = undefined;
     this.store.event({
       taskId,
       sessionId: task.originMainSessionId,
@@ -2043,13 +2226,33 @@ export class Runtime {
     await this.mutations.get(taskId)?.done.catch(() => {});
     await this.actorPreparations.get(`lead:${taskId}`);
   }
-  async resume(taskId: string) {
+  async resume(taskId: string, decision?: string) {
     if (this.mutations.has(taskId))
       throw new AppError(
         409, "GOAL_UPDATE_IN_PROGRESS", "目标工件正在更新，完成后将按新目标继续执行",
       );
     const task = this.store.task(taskId);
     this.assertResumable(task);
+    const scope = this.scope(taskId);
+    const wait = scope.mainWait?.goalRevision === task.goalRevision ? scope.mainWait : undefined;
+    const wasWaiting = task.phase === mainDecisionPhase || task.phase === mainDecisionReceivedPhase;
+    const requests = wait?.requests ?? (wasWaiting && task.pauseReason ? new Set([task.pauseReason]) : undefined);
+    if (decision && !requests)
+      throw new AppError(409, "NO_MAIN_REQUEST", "此 Task 当前没有等待交回的 Main 决定");
+    const pendingDecision = decision ? redactText(decision) : wait?.decision;
+    scope.mainWait = requests ? {
+      requests, decision: pendingDecision, goalRevision: task.goalRevision, notified: wait?.notified ?? true,
+      rechecking: pendingDecision || wait?.rechecking === "answered" || task.phase === mainDecisionReceivedPhase ? "answered" : "continued",
+    } : undefined;
+    if (scope.integrationBlock?.goalRevision === task.goalRevision) {
+      scope.integrationBlock.retry = "once";
+    } else if (task.phase === integrationBlockedPhase && task.pauseReason) {
+      // Existing stopped cards retain the human-readable reason across a server restart.
+      scope.integrationBlock = {
+        error: new IntegrationBlocked("INTEGRATION_UNCONFIRMED", task.pauseReason, ""),
+        sourceSha: task.commitSha, goalRevision: task.goalRevision, notified: true, retry: "once",
+      };
+    }
     if (task.deletedAt) this.store.setTaskDeleted(taskId, null);
     return this.queueTask(taskId);
   }
@@ -2077,6 +2280,9 @@ export class Runtime {
         "Task 在回收站中，恢复后才能继续执行",
       );
     this.assertResumable(task);
+    const scope = this.scope(taskId);
+    if (scope.mainWait?.goalRevision !== task.goalRevision) scope.mainWait = undefined;
+    if (scope.integrationBlock?.goalRevision !== task.goalRevision) scope.integrationBlock = undefined;
     this.store.patchTask(taskId, {
       status: "queued",
       phase: "等待继续执行",

@@ -20,6 +20,13 @@ import type {
   ThinkingLevel,
 } from "../shared/contracts.js";
 
+export interface IntegrationRecord {
+  goalRevision: number;
+  verifiedSha: string;
+  sourceSha: string;
+  candidate: { targetSha: string; mergeSha: string; archiveName?: string };
+}
+
 const tasks = sqliteTable("tasks", {
   id: text().primaryKey(),
   title: text().notNull(),
@@ -386,6 +393,12 @@ export class Store {
       "SELECT json_extract(data, '$.task.mergeSha') AS id FROM events WHERE taskId = ? AND kind = 'task' AND json_type(data, '$.task.mergeSha') = 'text' GROUP BY id ORDER BY MIN(seq)",
     ).all(taskId) as { id: string }[];
     return rows.map(row => row.id);
+  }
+  latestIntegration(taskId: string, goalRevision: number): IntegrationRecord | undefined {
+    const row = this.raw.prepare(
+      "SELECT json_extract(data, '$.integration') AS record FROM events WHERE taskId = ? AND kind = 'system' AND json_extract(data, '$.integration.goalRevision') = ? ORDER BY seq DESC LIMIT 1",
+    ).get(taskId, goalRevision) as { record: string } | undefined;
+    return row ? JSON.parse(row.record) as IntegrationRecord : undefined;
   }
   task(id: string): Task {
     const row = this.db.select().from(tasks).where(eq(tasks.id, id)).get();

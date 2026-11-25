@@ -2,11 +2,12 @@ import { it, expect, vi } from "vitest";
 import { join } from "node:path";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
-import { Store, newId, now } from "../src/server/store.js";
+import { IntegrationBlocked } from "../src/server/engineering.js";
+import { AppError, Store, newId, now } from "../src/server/store.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, writeFixturePlan } from "./helpers.js";
+import { exec, fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, writeFixturePlan } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,
@@ -31,6 +32,15 @@ async function completionFixture(behavior: Behavior = async () => "没有后续�
   const git = vi.spyOn(runtime.engineering, "git").mockImplementation(
     async (_id, _cwd, args) => args[0] === "rev-parse" ? "current" : "",
   );
+  vi.spyOn(runtime.engineering, "taskTip").mockImplementation((task, signal) =>
+    runtime.engineering.git(task.id, task.worktree!, ["rev-parse", "HEAD"], signal));
+  vi.spyOn(runtime.engineering, "checkpoint").mockImplementation(async (task, _message, signal) => {
+    const sha = await runtime.engineering.taskTip(task, signal);
+    store.patchTask(task.id, { commitSha: sha });
+    return sha;
+  });
+  vi.spyOn(runtime.engineering, "taskTip").mockImplementation((task, signal) =>
+    runtime.engineering.git(task.id, task.worktree!, ["rev-parse", "HEAD"], signal));
   const todos = vi.spyOn(runtime.engineering, "todos").mockResolvedValue([
     { id: "1", text: "The page works", done: true },
   ]);
@@ -49,6 +59,588 @@ async function completionFixture(behavior: Behavior = async () => "没有后续�
     close: async () => { await runtime.close(); store.close(); },
   };
 }
+
+function localFileBlock() {
+  return new IntegrationBlocked(
+    "INTEGRATION_APPLY_BLOCKED", "交付会触及用户正在编辑的文件",
+    "在任务工作区准备兼容方案", "Please commit or stash your changes", "task-source",
+  );
+}
+
+it("settles a rejected Task source check even when the lead never calls integrate", async () => {
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected continuation on the foreign branch");
+    await expect(invoke(input, "run_check", { name: "Sources", command: "exit 0" }, signal))
+      .rejects.toMatchObject({ code: "TASK_SOURCE_CHANGED" });
+    await invoke(input, "report_progress", { summary: "等待核对任务的来源分支" }, signal);
+    return "等待分支核对";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const checkpoint = vi.spyOn(f.runtime.engineering, "checkpoint")
+    .mockRejectedValue(new IntegrationBlocked("TASK_SOURCE_CHANGED", "任务工作区的来源已变化", "核对分支"));
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(checkpoint).toHaveBeenCalledTimes(1);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: "交付受阻" });
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+it.each(["resume", "decision"])("settles a Main decision request without integrating and gives %s one recheck", async handoff => {
+  const request = "请确认是否授权替换项目现有内容";
+  let starts = 0, nextId = "";
+  const f = await completionFixture(async (input, text, signal) => {
+    if (input.taskId === nextId) {
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return "";
+    }
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected task_continue while waiting for Main");
+    if (++starts === 1) {
+      await invoke(input, "ask_main", { message: request }, signal);
+      await invoke(input, "ask_main", { message: request }, signal);
+    } else {
+      await invoke(input, "read_scope", {}, signal);
+    }
+    await invoke(input, "report_progress", { summary: "仍在等待授权" }, signal);
+    return "等待 Main 决定";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate");
+  const mainEvents = () => f.controlled.runs.filter(run => run.input.role === "main")
+    .map(run => JSON.parse(run.text)).filter(event => event.scope.task.id === f.task.id);
+  const leadEvents = () => f.controlled.runs.filter(run => run.input.role === "taskLead" && run.input.taskId === f.task.id)
+    .map(run => JSON.parse(run.text).event);
+  try {
+    const next = taskFixture(f.store, { worktree: f.config.project, changeRoot: join(f.config.project, "next") });
+    nextId = next.id;
+    const start = f.runtime.resume(f.task.id);
+    f.store.insertTask(next);
+    await start;
+    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === nextId) && mainEvents().length > 0);
+    expect(leadEvents()).toEqual(["task_start"]);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: expect.stringContaining(request) });
+    expect(mainEvents().map(event => [event.event, event.message])).toEqual([["lead_request", request]]);
+
+    if (handoff === "decision") {
+      const main = f.controlled.inputs.find(input => input.role === "main")!;
+      await waitFor(() => now() > f.store.task(f.task.id).updatedAt);
+      const decision = "先保留本地改动，按兼容方案继续";
+      f.store.message(f.task.originMainSessionId, "user", decision);
+      await invoke(main, "resume_task", { taskId: f.task.id, decision });
+    } else await f.runtime.resume(f.task.id);
+    expect(f.store.task(f.task.id).status).toBe("queued");
+    await f.runtime.pause(nextId);
+    await waitFor(() => f.store.task(f.task.id).status === "failed");
+    await f.runtime.scope(f.task.id).job;
+    expect(leadEvents()).toEqual(["task_start", "task_start"]);
+    expect(mainEvents().map(event => event.event)).toEqual(["lead_request"]);
+    expect(f.store.task(f.task.id).pauseReason).toContain(request);
+    expect(integrate).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it("settles a resumed sync blocker after a read-only recheck and releases the execution slot", async () => {
+  let starts = 0, nextId = "";
+  let resumedFacts = "";
+  const f = await completionFixture(async (input, text, signal) => {
+    if (input.taskId === nextId) {
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return "";
+    }
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic retry of the same blocker");
+    if (++starts === 1) await invoke(input, "integrate", {}, signal);
+    else {
+      const scope = await invoke(input, "read_scope", {}, signal);
+      resumedFacts = text + JSON.stringify(scope.content);
+    }
+    await invoke(input, "report_progress", { summary: "仍在等待 Git 索引锁释放" }, signal);
+    return "等待外部操作";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockRejectedValue(
+    new IntegrationBlocked("INTEGRATION_SYNC_BLOCKED", "项目已更新，Task 的 Git 索引锁仍在使用", "等待锁释放后续接"),
+  );
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    const before = f.store.task(f.task.id);
+    expect(before).toMatchObject({ status: "failed", pauseReason: expect.stringContaining("索引锁") });
+
+    const next = taskFixture(f.store, { worktree: f.config.project, changeRoot: join(f.config.project, "next") });
+    nextId = next.id;
+    const resumed = f.runtime.resume(f.task.id);
+    f.store.insertTask(next);
+    await resumed;
+    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === nextId));
+    const leadEvents = f.controlled.runs.filter(run => run.input.role === "taskLead" && run.input.taskId === f.task.id);
+    expect(leadEvents.map(run => JSON.parse(run.text).event)).toEqual(["task_start", "task_start"]);
+    expect(resumedFacts).toContain("索引锁");
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: before.phase, pauseReason: expect.stringContaining("索引锁") });
+    expect(integrate).toHaveBeenCalledTimes(1);
+  } finally { await f.close(); }
+});
+
+it("keeps a Main wait after explicitly repeating the same successful check on the same revision", async () => {
+  const request = "请 Main 确认替换范围", command = "git diff --quiet --exit-code";
+  let starts = 0;
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unchanged evidence triggered task_continue");
+    await invoke(input, "run_check", { name: "核对文件状态", command }, signal);
+    if (++starts === 1) await invoke(input, "ask_main", { message: request }, signal);
+    await invoke(input, "report_progress", { summary: "仍在等待原决定" }, signal);
+    return "等待决定";
+  });
+  await exec("git", ["init", "--quiet"], { cwd: f.config.project });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockResolvedValue("current");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate");
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: request });
+
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    const checks = f.store.checks(f.task.id).filter(check => check.command === command);
+    expect(checks.map(({ goalRevision, codeSha, exitCode }) => [goalRevision, codeSha, exitCode]))
+      .toEqual([[1, "current", 0], [1, "current", 0]]);
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead").map(run => JSON.parse(run.text).event))
+      .toEqual(["task_start", "task_start"]);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: request });
+    expect(integrate).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it("gives a resumed Main wait one follow-up for new evidence and stops after a progress-only turn", async () => {
+  const request = "等待 Main 确认修改范围";
+  let starts = 0, followups = 0;
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event === "task_start") {
+      if (++starts === 1) await invoke(input, "ask_main", { message: request }, signal);
+      else await invoke(input, "run_check", { name: "新增的环境验证", command: "test -d ." }, signal);
+    } else if (++followups > 1) throw new Error("A progress report started another turn");
+    await invoke(input, "report_progress", { summary: "仍在等原决定" }, signal);
+    return "已核对当前环境";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockResolvedValue("current");
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.checks(f.task.id).filter(check => check.command === "test -d ."))
+      .toEqual([expect.objectContaining({ goalRevision: 1, codeSha: "current", exitCode: 0 })]);
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead").map(run => JSON.parse(run.text).event))
+      .toEqual(["task_start", "task_start", "task_continue"]);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: request });
+  } finally { await f.close(); }
+});
+
+it("recovers a saved integration wait when a fresh runtime only reads its status on resume", async () => {
+  const reason = "项目已合入，Task 的索引锁占用中\n下一步：待 Git 释放锁后同步";
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected retry of the saved blocker");
+    const scope = await invoke(input, "read_scope", {}, signal);
+    expect(text + JSON.stringify(scope.content)).toContain("索引锁占用中");
+    return "仍在等待";
+  });
+  f.store.patchTask(f.task.id, { status: "failed", phase: "交付受阻", pauseReason: reason, mergeSha: null });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate");
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.controlled.runs.map(run => run.input.role)).toEqual(["taskLead"]);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: "交付受阻", pauseReason: reason });
+    expect(integrate).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it("continues authorized work after an informational Main request", async () => {
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event === "task_start") {
+      await invoke(input, "ask_main", { message: "建议后续另开 Task 支持导出", waitForDecision: false }, signal);
+    } else {
+      await invoke(input, "integrate", {}, signal);
+    }
+    return "已完成当前可推进的工作";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockImplementation(async id =>
+    f.store.patchTask(id, { mergeSha: "current" }));
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.task(f.task.id).status).toBe("completed");
+    expect(integrate).toHaveBeenCalledTimes(1);
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead").map(run => JSON.parse(run.text).event))
+      .toEqual(["task_start", "task_continue"]);
+  } finally { await f.close(); }
+});
+
+it.each(["decision", "worker"])("continues the waiting Task after a %s handoff", async handoff => {
+  const request = "请决定如何处理现有文件";
+  const decision = "保留现有文件并采用兼容实现";
+  let starts = 0;
+  const f = await completionFixture(async (input, text, signal) => {
+    if (input.role === "worker") return "已完成授权的兼容性核对";
+    const event = JSON.parse(text);
+    if (event.event === "task_start") {
+      if (++starts === 1) await invoke(input, "ask_main", { message: request }, signal);
+      else if (handoff === "decision") {
+        expect(event.mainDecision).toMatchObject({ request, decision });
+        await invoke(input, "run_check", { name: "验证已选行为", command: "exit 0" }, signal);
+      }
+      else await invoke(input, "delegate_worker", {
+        name: "Review", assignment: "核对已获授权的兼容实现", thinkingLevel: "low",
+      }, signal);
+    } else {
+      if (starts < 2) throw new Error("Unexpected continuation before resume");
+      expect(event.mainDecision).toBeUndefined();
+      await invoke(input, "integrate", {}, signal);
+    }
+    return "已记录实际进度";
+  });
+  vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockResolvedValue("current");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockImplementation(async id =>
+    f.store.patchTask(id, { mergeSha: "current" }));
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: expect.stringContaining(request) });
+    if (handoff === "decision") {
+      await waitFor(() => f.controlled.inputs.some(input => input.role === "main"));
+      const main = f.controlled.inputs.find(input => input.role === "main")!;
+      const reply = { taskId: f.task.id, decision };
+      await expect(invoke(main, "resume_task", reply)).rejects.toMatchObject({ code: "USER_INPUT_REQUIRED" });
+      await waitFor(() => now() > f.store.task(f.task.id).updatedAt);
+      f.store.message(f.task.originMainSessionId, "user", decision);
+      await invoke(main, "resume_task", reply);
+    } else await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.task(f.task.id).status).toBe("completed");
+    expect(integrate).toHaveBeenCalledTimes(1);
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead").map(run => JSON.parse(run.text).event))
+      .toEqual(["task_start", "task_start", "task_continue"]);
+  } finally { await f.close(); }
+});
+
+it("drains a Worker already doing authorized work before settling a Main decision request", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = await completionFixture(async (input, text, signal) => {
+    if (input.role === "worker") { await gate; return "已核对现有状态，仍需授权"; }
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic retry");
+    void invoke(input, "delegate_worker", {
+      name: "Review", assignment: "在已授权范围内核对当前文件", thinkingLevel: "low",
+    }, signal).catch(() => {});
+    await waitFor(() => f.controlled.runs.some(run => run.input.role === "worker"));
+    await invoke(input, "ask_main", { message: "请确认后续的替换授权" }, signal);
+    return "已提交授权请求";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.store.executions(f.task.id).some(e => e.role === "taskLead" && e.status === "completed") ||
+      f.store.task(f.task.id).status === "failed");
+    expect(f.store.task(f.task.id).status).toBe("running");
+    release();
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.executions(f.task.id)).toContainEqual(expect.objectContaining({
+      role: "worker", result: "已核对现有状态，仍需授权", status: "completed",
+    }));
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: expect.stringContaining("替换授权") });
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+  } finally { release(); await f.close(); }
+});
+
+it.each([false, true])("reports a block once and settles without another attempt (lead forwarded: %s)", async forwarded => {
+  const f = await completionFixture(async (input, _text, signal) => {
+    const first = await invoke(input, "integrate", {}, signal);
+    const repeated = await invoke(input, "integrate", {}, signal);
+    expect(first).toEqual(repeated);
+    expect(first.content[0]).toMatchObject({ text: expect.stringContaining("INTEGRATION_APPLY_BLOCKED") });
+    await invoke(input, "report_progress", { summary: "我会在任务工作区验证兼容版本" }, signal);
+    if (forwarded) {
+      for (let i = 0; i < 2; i++)
+        await invoke(input, "ask_main", { message: "我会在任务工作区验证兼容版本" }, signal);
+    }
+    return "交付受阻";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockRejectedValue(localFileBlock());
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.store.task(f.task.id).status === "failed");
+    await f.runtime.scope(f.task.id).job;
+    expect(integrate).toHaveBeenCalledTimes(1);
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+    expect(f.store.task(f.task.id)).toMatchObject({
+      phase: forwarded ? "等待 Main 决定" : "交付受阻", pauseReason: expect.stringContaining("我会在任务工作区验证兼容版本"),
+      mergeSha: null, result: null,
+    });
+    expect(f.store.task(f.task.id).pauseReason).not.toContain("commit or stash");
+    await waitFor(() => f.controlled.runs.some(run => run.input.role === "main"));
+    expect(f.controlled.runs.filter(run => run.input.role === "main").map(run => JSON.parse(run.text).event))
+      .toEqual([forwarded ? "lead_request" : "task_failed"]);
+  } finally { await f.close(); }
+});
+
+it.each(["preview", "integrate"])("settles an unexpected %s failure once and runs the next queued task", async stage => {
+  let nextId = "";
+  const replies: unknown[] = [];
+  const f = await completionFixture(async (input, text, signal) => {
+    if (input.taskId === nextId) {
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return "";
+    }
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
+    // The SDK also lets the lead finish its turn after a tool throws.
+    const attempt = () => invoke(input, "integrate", {}, signal).then(
+      reply => reply.content[0], (error: Error) => ({ error: error.message }));
+    replies.push(await attempt(), await attempt());
+    return "交付结果待核对";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const stop = vi.spyOn(f.runtime.previews, "stop");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate");
+  const error = new Error("unrecognized failure");
+  if (stage === "preview") stop.mockRejectedValue(error);
+  else integrate.mockRejectedValue(error);
+  try {
+    const next = taskFixture(f.store, { worktree: f.config.project, changeRoot: join(f.config.project, "next") });
+    nextId = next.id;
+    const start = f.runtime.resume(f.task.id);
+    f.store.insertTask(next);
+    await start;
+    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === nextId) &&
+      f.controlled.runs.some(run => run.input.role === "main"));
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: "交付受阻", result: null });
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(integrate).toHaveBeenCalledTimes(stage === "preview" ? 0 : 1);
+    expect(replies[0]).toMatchObject({ text: expect.stringContaining("INTEGRATION_UNCONFIRMED") });
+    expect(replies[0]).toMatchObject({ text: expect.stringContaining("unrecognized failure") });
+    expect(replies[1]).toEqual(replies[0]);
+    expect(f.controlled.runs.filter(run => run.input.taskId === f.task.id && run.input.role === "taskLead")
+      .map(run => JSON.parse(run.text).event)).toEqual(["task_start"]);
+    expect(f.controlled.runs.filter(run => run.input.role === "main").map(run => JSON.parse(run.text).event)).toEqual(["task_failed"]);
+  } finally { stop.mockRestore(); await f.close(); }
+});
+
+it.each(["sync", "unknown"])("keeps the %s block after unrelated code passes a check", async cause => {
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
+    const block = await invoke(input, "integrate", {}, signal);
+    await invoke(input, "run_check", { name: "Unrelated change", command: "exit 0" }, signal);
+    expect(await invoke(input, "integrate", {}, signal)).toEqual(block);
+    return "已报告交付阻塞";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockResolvedValue("unrelated");
+  f.git.mockImplementation(async (_id, _cwd, args) => args[0] === "rev-parse" ? "unrelated" : "");
+  const failure = cause === "sync" ? new IntegrationBlocked("INTEGRATION_SYNC_BLOCKED", "项目已更新", "等待同步") : new Error("unexpected");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockRejectedValue(failure);
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.checks(f.task.id)).toContainEqual(expect.objectContaining({ codeSha: "unrelated", exitCode: 0 }));
+    expect(integrate).toHaveBeenCalledTimes(1);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: "交付受阻" });
+  } finally { await f.close(); }
+});
+
+it("accepts missing test evidence for the same SHA only after a successful check", async () => {
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
+    const blocked = await invoke(input, "integrate", {}, signal);
+    expect(blocked.content[0]).toMatchObject({ text: expect.stringContaining("CHECK_REQUIRED") });
+    await invoke(input, "run_check", { name: "Failing check", command: "exit 1" }, signal);
+    expect(await invoke(input, "integrate", {}, signal)).toEqual(blocked);
+    await invoke(input, "run_check", { name: "Passing check", command: "exit 0" }, signal);
+    await invoke(input, "integrate", {}, signal);
+    return "已补齐验证";
+  });
+  f.store.patchTask(f.task.id, { commitSha: "needs-test", mergeSha: null });
+  f.git.mockImplementation(async (_id, _cwd, args) => args[0] === "rev-parse" ? "needs-test" : "");
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockResolvedValue("needs-test");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate")
+    .mockRejectedValueOnce(new AppError(409, "CHECK_REQUIRED", "缺少测试证据"))
+    .mockImplementation(async id => {
+      expect(f.store.checks(id).filter(check => check.codeSha === "needs-test").map(check => check.exitCode)).toEqual([1, 0]);
+      return f.store.patchTask(id, { status: "paused", phase: "已续接" });
+    });
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(integrate).toHaveBeenCalledTimes(2);
+    expect(f.store.task(f.task.id).phase).toBe("已续接");
+  } finally { await f.close(); }
+});
+
+it("keeps a TODO block until the full integration plan passes after a successful check", async () => {
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
+    const blocked = await invoke(input, "integrate", {}, signal);
+    await invoke(input, "run_check", { name: "Tests pass while tracking is incomplete", command: "exit 0" }, signal);
+    expect(await invoke(input, "integrate", {}, signal)).toEqual(blocked);
+    await invoke(input, "run_check", { name: "Verify corrected plan", command: "exit 0" }, signal);
+    await invoke(input, "integrate", {}, signal);
+    return "已补齐计划";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockResolvedValue("current");
+  const unfinished = new AppError(409, "TODOS_UNFINISHED", "追踪文件仍有未完成的检查项");
+  // The visible TODO list already looks complete; OpenSpec also counts
+  // checkboxes without descriptions in its full tracking result.
+  const plan = vi.spyOn(f.runtime.engineering, "checkIntegrationPlan")
+    .mockRejectedValueOnce(unfinished)
+    .mockImplementation(async task => ({ task, shouldArchive: true }));
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate")
+    .mockRejectedValueOnce(unfinished)
+    .mockImplementation(async id => f.store.patchTask(id, { status: "paused", phase: "已续接" }));
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(integrate).toHaveBeenCalledTimes(2);
+    expect(f.store.task(f.task.id).phase).toBe("已续接");
+  } finally { await f.close(); }
+});
+
+it.each(["tool", "task"])("distinguishes %s cancellation during active integration", async source => {
+  const toolController = new AbortController();
+  const f = await completionFixture(async (input, text) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
+    await invoke(input, "integrate", {}, toolController.signal);
+    return "工具调用已结束";
+  });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockImplementation(async (_id, signal) =>
+    new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })));
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => integrate.mock.calls.length === 1);
+    if (source === "tool") toolController.abort();
+    else await f.runtime.pause(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    if (source === "tool") expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: "交付受阻" });
+    else {
+      expect(f.store.task(f.task.id).status).toBe("paused");
+      expect(f.runtime.readScope(f.task.id).integrationBlock).toBeUndefined();
+    }
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+it("keeps a paused integration's late cancellation out of a resumed Task", async () => {
+  let release!: () => void, resolveCancelled!: (error: unknown) => void;
+  const finishCancelled = new Promise<void>(resolve => { release = resolve; });
+  const cancelledResult = new Promise<unknown>(resolve => { resolveCancelled = resolve; });
+  let starts = 0;
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
+    if (++starts === 1) {
+      resolveCancelled(await invoke(input, "integrate", {}, signal).then(() => undefined, error => error));
+    } else {
+      release();
+      await cancelledResult;
+      await invoke(input, "integrate", {}, signal);
+    }
+    return "已核对本轮交付";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const confirmedBlock = new IntegrationBlocked("INTEGRATION_SYNC_BLOCKED", "项目已更新，任务工作区仍有本地改动", "核对保留的文件");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate")
+    .mockImplementationOnce(async (_id, signal) => {
+      await finishCancelled;
+      signal.throwIfAborted();
+      throw new Error("Expected the paused integration to be cancelled");
+    })
+    .mockRejectedValue(confirmedBlock);
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => integrate.mock.calls.length === 1);
+    await f.runtime.pause(f.task.id);
+    expect(f.store.task(f.task.id).status).toBe("paused");
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.store.task(f.task.id).status === "failed");
+    expect(await cancelledResult).toMatchObject({ name: "AbortError" });
+    expect(integrate).toHaveBeenCalledTimes(2);
+    expect(f.store.task(f.task.id).pauseReason).toContain(confirmedBlock.message);
+  } finally { release(); await f.close(); }
+});
+
+it.each(["conflict", "workspace-conflict", "lock"])("hands a product decision to the same Task once during a %s block", async cause => {
+  const f = await completionFixture(async (input, text, signal) => {
+    if (JSON.parse(text).event === "task_start") {
+      await invoke(input, "integrate", {}, signal);
+      await invoke(input, "ask_user", {
+        question: "输入框为空时，要灰显还是隐藏发送按钮？",
+        kind: "single",
+        options: [{ id: "disabled", label: "灰显", recommended: true }, { id: "hidden", label: "隐藏" }],
+      }, signal);
+    } else {
+      expect(JSON.parse(text)).toMatchObject({ event: "question_answer", answer: { content: "灰显" } });
+      await invoke(input, "integrate", {}, signal);
+    }
+    return "已说明方案";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const error = cause === "conflict" ? localFileBlock() :
+    new IntegrationBlocked("INTEGRATION_SYNC_BLOCKED", "项目已更新，Task 工作区尚未同步", "等待同步",
+      undefined, cause === "workspace-conflict" ? "workspace-conflict" : undefined);
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockRejectedValueOnce(error)
+    .mockImplementation(async id => f.store.patchTask(id, { mergeSha: "current" }));
+  const session = f.store.createSession(f.task.title, f.task.id);
+  try {
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => !!f.store.session(session.id).pendingQuestionId);
+    await waitFor(() => f.store.executions(f.task.id).some(e => e.role === "taskLead" && e.status === "completed"));
+    expect(f.store.task(f.task.id).status).toBe("running");
+    expect(f.controlled.runs.filter(run => run.input.role === "taskLead")).toHaveLength(1);
+    const questionId = f.store.session(session.id).pendingQuestionId!;
+    await f.runtime.answer(session.id, { questionId, optionIds: ["disabled"], text: "" });
+    await waitFor(() => ["completed", "failed"].includes(f.store.task(f.task.id).status));
+    expect(f.store.task(f.task.id).status).toBe(cause === "lock" ? "failed" : "completed");
+    if (cause === "lock") expect(f.store.task(f.task.id).phase).toBe("交付受阻");
+    expect(integrate).toHaveBeenCalledTimes(cause === "lock" ? 1 : 2);
+    const leadRuns = f.controlled.runs.filter(run => run.input.role === "taskLead");
+    expect(leadRuns.map(run => [run.input.taskId, JSON.parse(run.text).event])).toEqual([
+      [f.task.id, "task_start"], [f.task.id, "question_answer"],
+    ]);
+  } finally { await f.close(); }
+});
+
+it("allows integration after a new compatible task revision passes verification", async () => {
+  let head = "current";
+  const f = await completionFixture(async (input, _text, signal) => {
+    const block = await invoke(input, "integrate", {}, signal);
+    expect(block.content[0]).toMatchObject({ text: expect.stringContaining("INTEGRATION_APPLY_BLOCKED") });
+    head = "repaired";
+    await invoke(input, "run_check", { name: "兼容行为回归", command: "exit 0" }, signal);
+    await invoke(input, "integrate", {}, signal);
+    return "已验证兼容方案";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  f.git.mockImplementation(async (_id, _cwd, args) => args[0] === "rev-parse" ? head : "");
+  vi.spyOn(f.runtime.engineering, "checkpoint").mockImplementation(async task => {
+    f.store.patchTask(task.id, { commitSha: head });
+    return head;
+  });
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockRejectedValueOnce(localFileBlock())
+    .mockImplementation(async id => {
+      expect(f.store.checks(id)).toContainEqual(expect.objectContaining({ codeSha: "repaired", exitCode: 0 }));
+      return f.store.patchTask(id, { status: "paused", phase: "Fixture complete" });
+    });
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(integrate).toHaveBeenCalledTimes(2);
+  } finally { await f.close(); }
+});
 
 it.each(["empty plan", "unfinished plan", "old checks", "old preview", "dirty workspace", "changed code"] as const)(
   "does not complete a goal with %s",
@@ -1603,15 +2195,17 @@ it("does not record passing evidence when a real command changes its verificatio
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
   const runtime = new Runtime(config, store),
-    task = store.insertTask(taskFixture(store, { status: "running", worktree: root }));
+    worktree = join(config.dataDir, "verification-worktree"),
+    task = store.insertTask(taskFixture(store, { status: "running", worktree }));
   try {
+    await exec("git", ["worktree", "add", "-qb", `pidone/${task.id.toLowerCase()}`, worktree, "HEAD"], { cwd: root });
     await expect(runtime.runCheck(task.id, "Changing input", `node -e "require('node:fs').appendFileSync('README.md','changed')"`))
       .rejects.toThrow("验证期间代码或目标发生变化");
     expect(store.checks(task.id)).toEqual([]);
     expect(store.eventList(task.id).some((event) => event.data.exitCode === 0)).toBe(true);
     const checked = await runtime.runCheck(task.id, "Stable input", `node -e "console.log('verified')"`);
     expect(checked.exitCode).toBe(0);
-    expect(checked.codeSha).toBe(await runtime.engineering.git(task.id, root, ["rev-parse", "HEAD"]));
+    expect(checked.codeSha).toBe(await runtime.engineering.git(task.id, worktree, ["rev-parse", "HEAD"]));
   } finally { await runtime.close(); store.close(); }
 });
 

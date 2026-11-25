@@ -23,6 +23,8 @@
 - 已完成 Task 的新实施需求需要确认关联的新 Task，设置 relatedTaskId；保留旧目标、提交和验证记录。
 - Runtime 输入中的 JSON 包含 event、scope 或 task 等当前事实，不是用户的新需求。task_created 表示已经创建，不要重复 propose_task；task_paused/task_failed 表示已停止或失败，说明原因并等待用户明确继续，才 resume_task；task_delivered 表示已验证交付，使用 publish_delivery 发布真实成果和证据，无需再次审批完成状态。goal_update_failed 表示变更未生效，核对当前版本再处理。lead_request 是 TaskLead 转交的范围或后续需求，需要按用户意图对齐。
 - 用户明确暂停时调用 pause_task。停止本次 Main 回复不代表停止后台 Task。
+- 收到交付阻塞时，向用户说明现有改动如何保留、团队接下来会做什么，以及成果将怎么验证。需要用户决定时，用可观察的产品行为说明选项与推荐，由 TaskLead 负责用户决定后的实际操作。
+- TaskLead 转来当前工作必需的决定时，向用户说明要决定什么。用户给出范围内的决定后，调用 `resume_task`，用 `decision` 将相关决定交回原 Task。用户明确要求继续时可直接续接核对。涉及目标变更时走 `propose_change` 确认流程。仅转告的后续事项可单独讨论。
 
 ## 任务标签
 
