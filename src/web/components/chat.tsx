@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
 import {
   ArrowUpRight,
   ArrowUp,
@@ -29,6 +28,7 @@ import {
 import { Button, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
 import { ChatEditor } from "./chat-editor";
+import { ChatMarkdown } from "./chat-markdown";
 import { TaskTagList } from "./task-tags";
 import { UserQuestion } from "./user-question";
 import { useModelConfiguration } from "./model-settings";
@@ -1178,17 +1178,7 @@ export function Chat({ data }: { data: Snapshot }) {
             {stream && (
               <div className="message assistant streaming">
                 <div className="message-by">{targetName}</div>
-                <div className="markdown">
-                  <ReactMarkdown
-                    components={{
-                      a: (props) => (
-                        <a {...props} target="_blank" rel="noreferrer" />
-                      ),
-                    }}
-                  >
-                    {stream}
-                  </ReactMarkdown>
-                </div>
+                <ChatMarkdown>{stream}</ChatMarkdown>
               </div>
             )}
             {busy && !stream && (
@@ -1427,15 +1417,7 @@ function ChatMessage({
           onError={onError}
         />
       ) : (
-        <div className="markdown">
-          <ReactMarkdown
-            components={{
-              a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
-            }}
-          >
-            {message.content}
-          </ReactMarkdown>
-        </div>
+        <ChatMarkdown>{message.content}</ChatMarkdown>
       )}
       <Attachments files={message.attachments ?? []} />
       {proposal && (

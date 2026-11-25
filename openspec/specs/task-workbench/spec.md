@@ -564,6 +564,26 @@ Main 和 Task Chat SHALL 在现有输入区提供本地文件选择入口，支�
 - **THEN** 该消息仍展示已发送附件，图片可查看，文本和代码文件可打开或下载
 - **AND** 其他会话不会自动出现该消息
 
+### Requirement: Chat message bodies render Markdown pipe tables
+
+Main 和 Task Chat 的普通消息正文 SHALL 将符合 GFM 竖线表格语法的内容呈现为带表头和单元格的表格。流式回复与已保存的消息 SHALL 对相同正文使用一致的表格语义。
+
+#### Scenario: Read a pipe table in conversation history
+
+- **WHEN** 用户打开包含两列表格的聊天消息，表头为“项目”和“状态”，数据行为“构建”和“通过”
+- **THEN** 用户能读到一张两列的表格，“构建”位于“项目”列，“通过”位于“状态”列，分隔行不显示为数据
+
+#### Scenario: Read a table across streamed fragments and reload
+
+- **WHEN** 表头、匹配的分隔行和数据行分多次到达，流式回复仍在生成
+- **THEN** 已构成合法表格的内容在当前回复中显示为表格，后续数据行按顺序出现在对应列中
+- **AND** 回复结束后刷新会话，表头及各单元格内容与流式回复完成时一致
+
+#### Scenario: Read literal pipes in prose and code
+
+- **WHEN** 消息含有普通段落“输入 A | B”以及围栏代码块中的竖线表格示例
+- **THEN** 段落保留字面竖线，代码块保留示例原文，两处均不生成表格
+
 ### Requirement: Floating Chat keeps reading and composition usable
 
 Chat SHALL 在现有悬浮窗口中清晰区分会话身份、消息正文、待发送附件、文字输入与操作工具栏，并保留完整区域的既有功能。收起和展开状态 SHALL 均提供拖动入口及展开/收起对话的入口；展开态 SHALL 保留顶部调高、最大化/还原、会话列表及新建 Main。完整历史 SHALL 保留角色、时间、消息类型、Markdown、已发送附件、目标/目标变更确认卡和交付卡及其既有操作，并继续提供流式回复、消息读取/失败重试及真实操作错误反馈。输入框 SHALL 随文字增长至有限高度后在内部滚动；附件区和长消息 MUST NOT 将窗口头部、发送、停止生成或暂停任务控件挤出可操作区域。桌面和窄屏布局 SHALL 保持可读的文字、可见的键盘焦点以及具有可访问名称的附件和设置控件。窗口移动和尺寸调整 SHALL 受可用视口约束；多行编辑展开 MUST 与整个对话窗口的展开保持独立。
