@@ -654,15 +654,23 @@ export function Chat({ data }: { data: Snapshot }) {
   const setError = (value: string, id = sessionId, code?: string) => ui.chatError(id, value, code);
   useLayoutEffect(() => setInputExpanded(false), [sessionId]);
   useLayoutEffect(() => {
-    if (input.current) {
-      input.current.style.height = "0px";
-      const maximum = Math.min(
-        inputExpanded ? 144 : 48,
-        Math.max(24, viewport.height - 200),
-      );
-      const minimum = Math.min(inputExpanded ? 96 : 24, maximum);
-      input.current.style.height = `${Math.min(maximum, Math.max(minimum, input.current.scrollHeight))}px`;
-    }
+    const editor = input.current;
+    if (!editor) return;
+    const measure = () => {
+      editor.style.height = "0px";
+      editor.style.height = `${Math.max(inputExpanded ? 96 : 24, editor.scrollHeight)}px`;
+    };
+    measure();
+    let width = editor.getBoundingClientRect().width;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = editor.getBoundingClientRect().width;
+      if (nextWidth !== width) {
+        width = nextWidth;
+        measure();
+      }
+    });
+    observer.observe(editor);
+    return () => observer.disconnect();
   }, [draft, inputExpanded, sessionId, viewport.height]);
   useLayoutEffect(() => {
     if (messageList.current)
@@ -1207,6 +1215,7 @@ export function Chat({ data }: { data: Snapshot }) {
       )}
       <form
         className={cn("composer", inputExpanded && "input-expanded")}
+        style={compact ? { maxHeight: Math.max(80, viewport.height - 80 + Math.min(0, ui.offset.y)) } : undefined}
         onPointerDown={(event) => {
           if (event.button !== 0 || !(event.target instanceof Element) ||
               input.current?.contains(event.target) ||

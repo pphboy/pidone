@@ -1224,6 +1224,8 @@ for (const width of [1280, 360]) {
     const content =
       "第一行：调整任务列\n第二行：保留任务\n第三行：保持输入\n第四行：展开编辑";
     await input.fill(content);
+    const automaticHeight = await input.evaluate((element) => element.clientHeight);
+    expect(automaticHeight).toBeGreaterThan(48);
     await choose(page, [file("draft.md"), file("draft.ts")]);
     const writes: string[] = [];
     page.on("request", (event) => {
@@ -1254,9 +1256,8 @@ for (const width of [1280, 360]) {
       .getByRole("button", { name: "收起多行输入", exact: true })
       .click();
     await expect(input).toHaveJSProperty("innerText", content);
-    expect(
-      await input.evaluate((element) => element.clientHeight),
-    ).toBeLessThanOrEqual(48);
+    await expect.poll(() => input.evaluate((element) => element.clientHeight)).toBe(automaticHeight);
+    expect(await input.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
     await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
     await page
       .getByRole("button", { name: "展开多行输入", exact: true })
@@ -2128,6 +2129,125 @@ test("multiline typing preserves the caret and supports a reference on the next 
   await expect(input.locator(".chat-reference")).toHaveCount(1);
   const draft = await page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id);
   expect(draft).toBe("first\nsecond @README.md");
+});
+
+test("auto-growing floating Main composer follows wrapping, paste, deletion and send", async ({ page, request }) => {
+  await openMain(page, request);
+  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  const height = () => input.evaluate(element => element.getBoundingClientRect().height);
+  const empty = await height();
+  await input.fill("短句");
+  expect(await height()).toBeCloseTo(empty, 0);
+  await input.fill("自然折行内容".repeat(35));
+  await expect.poll(height).toBeGreaterThan(empty * 2);
+  await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+  await input.fill("");
+  await input.click();
+  await input.evaluate(element => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "粘贴第一行\n第二行\n第三行\n第四行");
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(height).toBeGreaterThan(empty * 2);
+  await input.fill("短");
+  await expect.poll(height).toBeCloseTo(empty, 0);
+  await input.press("Shift+Enter");
+  await input.pressSequentially("第二行");
+  await expect.poll(height).toBeGreaterThan(empty);
+  await page.getByRole("button", { name: "展开多行输入", exact: true }).click();
+  await expect(input).toHaveJSProperty("textContent", "短\n第二行");
+  await page.getByRole("button", { name: "收起多行输入", exact: true }).click();
+  await input.press("Enter");
+  await expect(input).toHaveJSProperty("textContent", "");
+  await expect.poll(height).toBeCloseTo(empty, 0);
+});
+
+test("auto-growing narrow floating Main keeps scrolling and stop controls usable", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await openMain(page, request);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("fixture:chat:slow");
+  await input.press("Enter");
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
+  await input.fill("长文内容\n".repeat(100));
+  await expect.poll(() => input.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await input.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => input.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  for (const name of ["选择文件", "展开多行输入", "停止生成", "发送消息"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeEnabled();
+    const box = (await button.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
+  }
+  await page.getByRole("button", { name: "停止生成", exact: true }).click();
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toHaveCount(0);
+  await expect(input).toContainText("长文内容");
+});
+
+test("auto-growing Task sidebar reflows on resize and keeps narrow toolbar usable", async ({ page, request }) => {
+  const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+  await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({
+    state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0,
+  })), setup.session.id);
+  await page.goto("/");
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  const height = () => input.evaluate(element => element.getBoundingClientRect().height);
+  await input.fill("自然折行重排".repeat(25));
+  const narrow = await height();
+  const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await divider.focus();
+  for (let i = 0; i < 8; i++) await divider.press("ArrowRight");
+  await expect.poll(height).toBeLessThan(narrow);
+  await page.setViewportSize({ width: 360, height: 720 });
+  await input.fill("长文内容\n".repeat(100));
+  await expect.poll(() => input.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  const metrics = await input.evaluate(element => ({ before: element.scrollTop, max: element.scrollHeight - element.clientHeight }));
+  expect(metrics.max).toBeGreaterThan(0);
+  await input.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => input.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  for (const name of ["选择文件", "展开多行输入", "发送消息"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toBeEnabled();
+    const box = (await button.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
+  }
+  await choose(page, [file("narrow.txt")]);
+  await expect(page.getByRole("button", { name: "移除附件 narrow.txt" })).toBeVisible();
+  await input.fill("短");
+  await expect.poll(() => input.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
+});
+
+test("narrow running Task sidebar keeps pause usable with a long draft", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  const { task } = await (await request.post("/__test/live/setup")).json();
+  const session = await (await request.post("/api/sessions", { data: { taskId: task.id } })).json();
+  await openStoredSession(page, session);
+  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  const draft = "正在执行的任务补充内容\n".repeat(100);
+  await input.fill(draft);
+  await expect.poll(() => input.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await choose(page, [file("running-task.txt")]);
+  const pause = page.getByRole("button", { name: "暂停任务", exact: true });
+  await expect(pause).toBeEnabled();
+  const box = (await pause.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(720);
+  await expect(input).toContainText("正在执行的任务补充内容");
+  await expect(page.getByRole("button", { name: "移除附件 running-task.txt" })).toBeVisible();
+  await pause.click();
+  await expect.poll(async () => (await (await request.get(`/api/tasks/${task.id}`)).json()).status).toBe("paused");
 });
 
 test("pasting multiline text leaves the caret after its final newline", async ({ page, request }) => {

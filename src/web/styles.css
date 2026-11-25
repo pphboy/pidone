@@ -723,7 +723,7 @@ textarea {
   gap: 5px;
   padding: 9px 11px;
   min-height: 0;
-  max-height: min(300px, calc(100dvh - 160px));
+  max-height: calc(100dvh - 160px);
   flex-shrink: 1;
 }
 .composer .chat-editor {
@@ -732,15 +732,11 @@ textarea {
   line-height: 1.55;
   font-size: 14px;
   color: #34363c;
-  max-height: 48px;
   min-height: 24px;
   flex-shrink: 1;
   overflow-y: auto;
   padding: 1px 2px;
   min-width: 0;
-}
-.composer.input-expanded .chat-editor {
-  max-height: 144px;
 }
 .composer .chat-editor:focus-visible {
   outline: none;
@@ -914,6 +910,10 @@ textarea {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+.chat-body:has(.session-picker) {
+  min-height: 180px;
+  flex-shrink: 0;
 }
 .messages {
   flex: 1;
