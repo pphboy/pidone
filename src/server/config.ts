@@ -52,6 +52,7 @@ export interface ServerConfig {
   settingsFile: string;
   piDir: string;
   globalModelSettingsFile: string;
+  globalSkillsDir?: string;
 }
 export function serverConfig(
   project: string,
@@ -66,6 +67,7 @@ export function serverConfig(
     settingsFile: join(resolve(dataDir), "config.json"),
     piDir: join(homedir(), ".pi", "agent"),
     globalModelSettingsFile: join(homedir(), ".pidone", "model-settings.sqlite"),
+    globalSkillsDir: join(homedir(), ".pidone", "agent-resources"),
   };
 }
 export async function loadSettings(config: ServerConfig): Promise<Settings> {

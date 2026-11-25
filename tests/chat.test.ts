@@ -9,9 +9,9 @@ import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
-import { loadSettings, serverConfig } from "../src/server/config.js";
+import { loadSettings } from "../src/server/config.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { exec, tempDir, taskFixture, testConfig, writeFixturePlan } from "./helpers.js";
+import { exec, tempDir, taskFixture, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
 import { anthropicTextResponse } from "./model-http.js";
 
 const png =

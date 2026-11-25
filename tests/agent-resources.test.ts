@@ -121,7 +121,7 @@ it("scopes file paths, rejects stale saves and keeps the skill identity", async 
     resources.createFile(skill.id, "references/child.txt/inside.md", "conflict"),
   ).rejects.toThrow(/上级路径/);
 
-  const root = join(resources.root, "skills", skill.id, "content", "review-method");
+  const root = join(resources.config.globalSkillsDir!, "skills", skill.id, "content", "review-method");
   const outside = join(resources.root, "outside.txt");
   await writeFile(outside, "outside");
   await symlink(outside, join(root, "escape.txt"));

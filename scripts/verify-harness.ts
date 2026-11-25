@@ -34,6 +34,7 @@ const address = reserve.address();
 if (!address || typeof address === "string") throw new Error("Missing address");
 await new Promise<void>(resolve => reserve.close(() => resolve()));
 const config = serverConfig(project, join(folder, "data"), address.port);
+config.globalSkillsDir = join(folder, "global-skills");
 const userModelLibrary = config.globalModelSettingsFile;
 config.globalModelSettingsFile = join(folder, "global-models.sqlite");
 await loadSettings(config);

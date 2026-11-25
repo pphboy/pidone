@@ -129,7 +129,7 @@ function ModelSettingsDialog() {
         if (target?.isConnected && target.getClientRects().length) target.focus();
         else document.querySelector<HTMLButtonElement>("[data-model-settings-trigger]")?.focus();
       }}>
-      <header className="model-settings-heading"><div><Dialog.Title>设置</Dialog.Title><Dialog.Description className="sr-only">模型、项目 Skills、Agent 角色资源、任务提醒与回收站设置，按 Escape 关闭。</Dialog.Description></div>
+      <header className="model-settings-heading"><div><Dialog.Title>设置</Dialog.Title><Dialog.Description className="sr-only">模型、全局 Skills、Agent 角色资源、任务提醒与回收站设置，按 Escape 关闭。</Dialog.Description></div>
         <Dialog.Close asChild><Button type="button" disabled={saving} aria-label="关闭设置" title="关闭"><X size={18} /></Button></Dialog.Close></header>
       <div className="settings-body">
         <nav className="settings-nav" role="tablist" aria-label="设置分类" aria-orientation={vertical ? "vertical" : "horizontal"}>

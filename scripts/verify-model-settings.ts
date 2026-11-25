@@ -31,6 +31,7 @@ await new Promise<void>((done) => reservation.close(() => done()));
 const project = await prepareDemo(join(folder, "project-a"));
 const otherProject = await prepareDemo(join(folder, "project-b"));
 const config = serverConfig(project, join(folder, "data-a"), address.port);
+config.globalSkillsDir = join(folder, "global-skills");
 config.piDir = join(folder, "pi-a"); config.globalModelSettingsFile = join(folder, "global", "models.sqlite");
 await loadSettings(config);
 let stage = "setup";
@@ -68,7 +69,7 @@ const create: typeof createAgentSession = async (options) => {
 const store = new Store(join(config.dataDir, "history.sqlite"));
 const runtime = new Runtime(config, store, new AgentFactory(config, store, create));
 const peerConfig = { ...serverConfig(otherProject, join(folder, "data-b"), address.port),
-  piDir: join(folder, "pi-b"), globalModelSettingsFile: config.globalModelSettingsFile };
+  piDir: join(folder, "pi-b"), globalSkillsDir: config.globalSkillsDir, globalModelSettingsFile: config.globalModelSettingsFile };
 await loadSettings(peerConfig);
 const peerStore = new Store(join(peerConfig.dataDir, "history.sqlite"));
 const peer = new Runtime(peerConfig, peerStore, new AgentFactory(peerConfig, peerStore, create));

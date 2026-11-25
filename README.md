@@ -40,7 +40,7 @@ pnpm start --project /absolute/path/to/your/git-project --data-dir /absolute/pat
 ## 数据与当前范围
 
 - **用户级配置**：模型库、默认模型及三个角色的模型覆盖保存在 `~/.pidone/model-settings.sqlite`，由同一机器、同一用户的项目共用。Key 由本地 Server 保存与使用，读取接口不返回已保存明文。
-- **项目数据**：任务、会话、已接受附件、角色配置与项目 Skills 保存在指定数据目录。确认创建 Task 时先在目标项目的 `.pidone/worktrees/<TaskID>` 建立独立工作区，再发布卡片。需求和检查项归 OpenSpec 工件，浏览器的 Chat 布局与任务提醒偏好独立保存。详细位置见 [数据与配置](docs/usage.md#数据与配置)。
+- **项目数据**：任务、会话、已接受附件、角色配置保存在指定数据目录；Skills 库由同一系统用户的 PiDone 项目共享。确认创建 Task 时先在目标项目的 `.pidone/worktrees/<TaskID>` 建立独立工作区，再发布卡片。需求和检查项归 OpenSpec 工件，浏览器的 Chat 布局与任务提醒偏好独立保存。详细位置见 [数据与配置](docs/usage.md#数据与配置)。
 - **附件范围**：支持 PNG、JPEG、WebP 图片和 UTF-8 文本 / 代码文件，图片还取决于模型能力；暂不支持 PDF、Office 或压缩包。[格式、大小与保存规则](docs/usage.md#chat-输入与参考材料)见使用指南。
 - **运行恢复**：正常关闭服务会停止受管理的成果进程，代码与报告保留；当前不提供完整的 Server 崩溃自动续跑，重启时中断任务如实显示为待处理。
 

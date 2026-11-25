@@ -128,10 +128,10 @@ function SkillInfo({ skill, detail }: { skill: ProjectSkillSummary; detail?: Pro
       <p>{skill.description}</p>
       <dl>
         <dt>来源</dt>
-        <dd>{skill.sourceDirectory ? `导入目录：${skill.sourceDirectory}` : "本项目新建"}</dd>
+        <dd>{skill.sourceDirectory ? `导入目录：${skill.sourceDirectory}` : "全局库中新建"}</dd>
         <dt>文件</dt>
         <dd>{detail ? detail.fileCount : skill.fileCount} 个</dd>
-        <dt>使用者</dt>
+        <dt>使用者（仅当前项目）</dt>
         <dd>{roleNames(skill.roles)}</dd>
       </dl>
     </div>
@@ -298,7 +298,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       await refresh();
       setSelectedId(created.id);
       setAdding(false); setName(""); setDescription("");
-      setMessage(`${created.name} 已加入项目 Skills`);
+      setMessage(`${created.name} 已加入全局 Skills`);
     } catch (failure) { setError(errorText(failure)); }
   };
   const chooseDirectory = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -380,21 +380,23 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   };
   if (library.error)
     return <div className="ar-state error" role="alert">
-      项目 Skills 读取失败：{library.error.message}
+      全局 Skills 读取失败：{library.error.message}
       <button type="button" onClick={() => void library.refetch()}>重新读取</button>
     </div>;
-  if (!library.data) return <p className="ar-state" role="status">正在读取项目 Skills…</p>;
+  if (!library.data) return <p className="ar-state" role="status">正在读取全局 Skills…</p>;
   return <div className={cn("ar-project-skills", (mobileFile || adding) && "ar-mobile-file-open")}>
     <input ref={picker} type="file" multiple hidden style={{ display: "none" }}
       {...{ webkitdirectory: "", directory: "" }} aria-label="Skill 目录选择器" onChange={chooseDirectory} />
     <header className="ar-page-toolbar">
-      <h3>项目 Skills</h3>
+      <h3>全局 Skills</h3>
       <span>{skills.length} 个 Skill</span>
     </header>
+    <p>此库由同一系统用户的 PiDone 项目共享；新建或导入不会自动分配。新增文件或编辑内容会影响所有使用此 Skill 的项目。</p>
+    {library.data.migrationWarnings?.map((warning) => <p role="alert" key={warning}>{warning}</p>)}
     <div className="ar-project-library">
       <aside className="ar-explorer">
         <label className="ar-search"><Search size={14} />
-          <input aria-label="搜索项目 Skills" placeholder="搜索 Skills" value={search}
+          <input aria-label="搜索全局 Skills" placeholder="搜索 Skills" value={search}
             onChange={(event) => setSearch(event.target.value)} />
         </label>
         <div className="ar-explorer-list">
@@ -445,7 +447,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
             </div>;
           })}
           {!visible.length && <p className="ar-explorer-empty">
-            {skills.length ? "没有匹配的 Skill。" : "项目中还没有 Skills，可从下方新建或导入目录。"}
+            {skills.length ? "没有匹配的 Skill。" : "全局库中还没有 Skills，可从下方新建或导入目录。"}
           </p>}
         </div>
         {error && !deleting && (adding || importing || !selected) &&
@@ -502,7 +504,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       </section>
       : <div className="ar-empty-library">
         <Folder size={26} />
-        <h3>项目中还没有 Skills</h3>
+        <h3>全局库中还没有 Skills</h3>
         <p>从左侧新建一个最小 Skill，或导入已有目录。资源维护不需要先配置模型。</p>
       </div>}
     </div>
@@ -547,14 +549,14 @@ function DeleteConfirmation({ target, onClose, onConfirm, restoreFocus }: {
         <Dialog.Description asChild>
           <div className="ar-delete-description">
             {isSkill ? <>
-              <p>将永久删除当前项目中的此 Skill 及其中的全部文件。</p>
-              <p>{roleNames(target.roles)} 将取消使用这个 Skill。</p>
+              <p>将从全局库永久删除此 Skill 及全部文件，所有项目都将无法列出或使用它；重新导入也不会恢复旧分配。</p>
+              <p>当前项目的使用者：{roleNames(target.roles)}。其他项目的使用者未在此列出。</p>
               {target.sourceDirectory && <p className="ar-delete-source">导入来源目录会保留。</p>}
             </> : <>
               <p className="ar-delete-path">{target.skillName}/{target.path}</p>
-              <p>{target.kind === "folder" ? "将永久删除该目录及其中的全部文件。" : "将从项目 Skill 中永久删除这个文件。"}</p>
+              <p>{target.kind === "folder" ? "将永久删除该目录及其中的全部文件。" : "将从全局 Skill 中永久删除这个文件。"}</p>
             </>}
-            <p>删除后无法从工作台恢复。</p>
+            <p>删除影响所有项目，删除后无法从工作台恢复。</p>
             {target.dirty && <p>包含未保存的修改。</p>}
           </div>
         </Dialog.Description>
@@ -591,6 +593,8 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
       <h3>Agent</h3>
       <button type="button" aria-label="查看项目通用指令" onClick={() => setProjectOpen(true)}>项目指令</button>
     </header>
+    <p>Skill 选择和角色指令仅保存在当前项目，各角色分别配置。</p>
+    {library.data.migrationWarnings?.map((warning) => <p role="alert" key={warning}>{warning}</p>)}
     {error && <p className="ar-import-error" role="alert">{error}</p>}
     <div className="ar-team-columns">
       {roleList.map((entry) => <section className="ar-team-role" key={entry.id}>
@@ -672,7 +676,7 @@ function SkillSelection({ role, roles, library, onClose, onSaved }: {
       <Dialog.Overlay className="ar-delete-overlay" />
       <Dialog.Content className="ar-selection-dialog" aria-label={`${roleList.find((item) => item.id === role)!.name} Skills`}>
         <Dialog.Title>{roleList.find((item) => item.id === role)!.name} · Skills</Dialog.Title>
-        <Dialog.Description>选择整个项目 Skill；取消选择不会删除项目目录。</Dialog.Description>
+        <Dialog.Description>为当前项目的角色选择整个全局 Skill；取消选择不会删除全局目录。</Dialog.Description>
         <label className="ar-search"><Search size={14} />
           <input aria-label="搜索可选 Skills" placeholder="搜索 Skills" value={search}
             onChange={(event) => setSearch(event.target.value)} />
@@ -713,7 +717,7 @@ function SkillPreview({ skillId, onClose }: { skillId: string; onClose(): void }
         <span>该 Skill 已不可用</span>
       </header>
       <div className="ar-state error" role="alert">
-        该项目 Skill 已被删除或无法读取，请返回选择列表。
+        该全局 Skill 已被删除或无法读取，请返回选择列表。
         <button type="button" onClick={onClose}>返回选择</button>
       </div>
     </div>;

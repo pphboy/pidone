@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   lstat,
+  cp,
   mkdir,
   readFile,
   readdir,
@@ -9,6 +10,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import Database from "better-sqlite3";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 
 import type { ServerConfig } from "./config.js";
@@ -45,6 +48,7 @@ export interface RoleResources {
   key: string;
   skillIds: string[];
   skillDirs: string[];
+  skillVersions?: string[];
   instruction: string;
   instructionVersion: string;
 }
@@ -129,8 +133,8 @@ function decodeFiles(input: SkillImportInput) {
 }
 
 /**
- * Project-owned native Skill directories plus role references and role
- * instructions. All file reads and writes stay inside `dataDir/agent-resources`.
+ * Global native Skill directories with project-owned role references and
+ * instructions.
  */
 export class AgentResources {
   readonly root: string;
@@ -139,23 +143,137 @@ export class AgentResources {
   private readonly stagingRoot: string;
   private readonly removedRoot: string;
   private tail: Promise<void> = Promise.resolve();
-  private usage = new Map<string, number>();
+  private readonly selectionsPath: string;
+  private db?: Database.Database;
+  private selections: Record<string, { roles: Record<Role, boolean>; version: number }> = {};
+  private migrationWarnings: string[] = [];
 
   constructor(readonly config: ServerConfig) {
     this.root = join(config.dataDir, "agent-resources");
-    this.skillsRoot = join(this.root, "skills");
+    const globalRoot = config.globalSkillsDir ?? join(homedir(), ".pidone", "agent-resources");
+    this.skillsRoot = join(globalRoot, "skills");
     this.instructionsRoot = join(this.root, "instructions");
-    this.stagingRoot = join(this.root, ".staging");
-    this.removedRoot = join(this.root, ".removed");
+    this.stagingRoot = join(globalRoot, ".staging");
+    this.removedRoot = join(globalRoot, ".removed");
+    this.selectionsPath = join(this.root, "skill-selections.json");
   }
 
   private locked<T>(action: () => Promise<T>): Promise<T> {
-    const run = this.tail.then(action, action);
+    const run = this.tail.then(() => this.coordinated(action), () => this.coordinated(action));
     this.tail = run.then(
       () => {},
       () => {},
     );
     return run;
+  }
+  private async coordinated<T>(action: () => Promise<T>): Promise<T> {
+    await this.ensureRoot();
+    if (!this.db) {
+      this.db = new Database(join(dirname(this.skillsRoot), "coordination.sqlite"));
+      this.db.pragma("busy_timeout = 0");
+    }
+    const db = this.db;
+    for (;;) {
+      try { db.exec("BEGIN IMMEDIATE"); break; }
+      catch (error) {
+        if ((error as { code?: string }).code !== "SQLITE_BUSY") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    }
+    try {
+      db.exec("CREATE TABLE IF NOT EXISTS leases (token TEXT PRIMARY KEY, pid INTEGER NOT NULL, skill_id TEXT NOT NULL)");
+      await this.loadSelections();
+      const result = await action();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  private async loadSelections() {
+    try {
+      const data = JSON.parse(await readFile(this.selectionsPath, "utf8"));
+      this.selections = data.selections;
+      this.migrationWarnings = data.warnings;
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    this.selections = {};
+    this.migrationWarnings = [];
+    const legacyRoot = join(this.root, "skills");
+    let entries: string[];
+    try { entries = await readdir(legacyRoot); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      entries = [];
+    }
+    for (const id of entries.filter((item) => skillIdPattern.test(item))) {
+      const legacyPath = join(legacyRoot, id);
+      try {
+        for (const path of [legacyRoot, legacyPath, join(legacyPath, recordName), join(legacyPath, "content")]) {
+          if ((await lstat(path)).isSymbolicLink()) throw new Error("不支持符号链接");
+        }
+        const record = JSON.parse(await readFile(join(legacyPath, recordName), "utf8")) as SkillRecord;
+        if (!record || record.id !== id || typeof record.name !== "string" ||
+            !skillNameSchema.safeParse(record.name).success || skillNameSchema.parse(record.name) !== record.name ||
+            typeof record.sourceDirectory !== "string" || !Number.isSafeInteger(record.version) || record.version < 0 ||
+            !record.roles || agentResourceRoles.some((role) => typeof record.roles[role] !== "boolean"))
+          throw new Error("元数据无效");
+        const legacyContent = join(legacyPath, "content", record.name);
+        await this.validateLegacyContent(legacyContent, record.name);
+        const existing = (await this.records()).find((item) => item.name === record.name);
+        if (existing && await this.directoryVersion(legacyContent) !== await this.directoryVersion(this.contentRoot(existing))) {
+          this.migrationWarnings.push(`Skill ${record.name} 与全局内容冲突，旧文件和选择保留在 ${legacyPath}`);
+          continue;
+        }
+        let target = existing;
+        if (!target) {
+          target = { ...record, id: newId("S"), roles: emptyRoles(), version: 0 };
+          const staging = join(this.stagingRoot, `migration-${randomUUID()}`);
+          try {
+            await mkdir(join(staging, "content"), { recursive: true, mode: 0o700 });
+            await cp(legacyContent, join(staging, "content", record.name), { recursive: true, errorOnExist: true });
+            await writeFile(join(staging, recordName), JSON.stringify(target) + "\n", { mode: 0o600 });
+            await rename(staging, this.skillRoot(target.id));
+          } finally { await rm(staging, { recursive: true, force: true }); }
+        }
+        this.selections[target.id] = { roles: { ...emptyRoles(), ...record.roles }, version: record.version };
+      } catch {
+        this.migrationWarnings.push(`Skill ${id} 无法迁移，旧文件和选择保留在 ${legacyPath}`);
+      }
+    }
+    await this.saveSelections();
+  }
+  private async validateLegacyContent(root: string, name: string) {
+    let count = 0;
+    let total = 0;
+    const visit = async (path: string, relative: string): Promise<void> => {
+      const info = await lstat(path);
+      if (info.isSymbolicLink()) throw new Error("不支持符号链接");
+      if (info.isDirectory()) {
+        for (const entry of await readdir(path)) {
+          const child = relative ? `${relative}/${entry}` : entry;
+          resourcePathSchema.parse(child);
+          await visit(join(path, entry), child);
+        }
+      } else if (info.isFile()) {
+        count++;
+        total += info.size;
+        if (count > resourceLimits.importFiles || info.size > resourceLimits.fileBytes || total > resourceLimits.importBytes)
+          throw new Error("文件超过导入限制");
+      } else throw new Error("不支持的文件类型");
+    };
+    await visit(root, "");
+    const result = loadSkillsFromDir({ dir: root, source: "project" });
+    const skill = result.skills.find((item) => resolve(item.filePath) === resolve(join(root, "SKILL.md")));
+    if (!skill || skill.name !== name || !skillDescriptionSchema.safeParse(skill.description).success)
+      throw new Error("主说明无效");
+  }
+  private async saveSelections() {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    await this.atomicWrite(this.selectionsPath, JSON.stringify({ selections: this.selections, warnings: this.migrationWarnings }, null, 2) + "\n");
   }
   private async ensureRoot() {
     await Promise.all(
@@ -166,7 +284,7 @@ export class AgentResources {
   }
   private skillRoot(id: string) {
     if (!skillIdPattern.test(id))
-      throw new AppError(404, "SKILL_NOT_FOUND", "找不到该项目 Skill");
+      throw new AppError(404, "SKILL_NOT_FOUND", "找不到该全局 Skill");
     return join(this.skillsRoot, id);
   }
   private recordPath(id: string) {
@@ -185,12 +303,13 @@ export class AgentResources {
         !value.roles
       )
         throw new Error("invalid record");
-      return { ...value, roles: { ...emptyRoles(), ...value.roles } };
+      const selection = this.selections[id];
+      return { ...value, roles: { ...emptyRoles(), ...selection?.roles }, version: selection?.version ?? 0 };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        throw new AppError(404, "SKILL_NOT_FOUND", "找不到该项目 Skill");
+        throw new AppError(404, "SKILL_NOT_FOUND", "找不到该全局 Skill");
       if (error instanceof AppError) throw error;
-      throw new AppError(409, "SKILL_RECORD_INVALID", "Skill 元数据无法读取，请检查项目资源目录");
+      throw new AppError(409, "SKILL_RECORD_INVALID", "Skill 元数据无法读取，请检查全局资源目录");
     }
   }
   private async records(): Promise<SkillRecord[]> {
@@ -219,8 +338,7 @@ export class AgentResources {
     );
   }
   private async atomicWrite(path: string, data: string | Buffer) {
-    await mkdir(this.stagingRoot, { recursive: true, mode: 0o700 });
-    const temporary = join(this.stagingRoot, `write-${randomUUID()}`);
+    const temporary = join(dirname(path), `.write-${randomUUID()}`);
     try {
       await writeFile(temporary, data, { mode: 0o600 });
       await rename(temporary, path);
@@ -246,7 +364,7 @@ export class AgentResources {
     }
     const target = resolve(contentRoot, relative);
     if (target !== contentRoot && !target.startsWith(contentRoot + sep))
-      throw new AppError(400, "UNSAFE_PATH", "文件路径越出该项目 Skill");
+      throw new AppError(400, "UNSAFE_PATH", "文件路径越出该 Skill");
     return target;
   }
   private async skillMeta(record: SkillRecord) {
@@ -346,7 +464,14 @@ export class AgentResources {
     return join(this.instructionsRoot, role, instructionName);
   }
   private assertNotInUse(skillId: string) {
-    if ((this.usage.get(skillId) ?? 0) > 0)
+    const rows = this.db!.prepare("SELECT token, pid FROM leases WHERE skill_id = ?").all(skillId) as { token: string; pid: number }[];
+    for (const row of rows) {
+      try { process.kill(row.pid, 0); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") this.db!.prepare("DELETE FROM leases WHERE token = ?").run(row.token);
+      }
+    }
+    if (this.db!.prepare("SELECT 1 FROM leases WHERE skill_id = ? LIMIT 1").get(skillId))
       throw new AppError(
         409,
         "SKILL_IN_USE",
@@ -412,6 +537,7 @@ export class AgentResources {
         skills: summaries,
         roles,
         projectInstructions: await this.projectInstructionsLocked(),
+        migrationWarnings: this.migrationWarnings,
       };
     });
   }
@@ -434,7 +560,7 @@ export class AgentResources {
       const description = skillDescriptionSchema.parse(input.description);
       await this.ensureRoot();
       if (await this.nameInUse(name))
-        throw new AppError(409, "SKILL_NAME_CONFLICT", `项目中已有名为 ${name} 的 Skill`);
+        throw new AppError(409, "SKILL_NAME_CONFLICT", `全局库中已有名为 ${name} 的 Skill`);
       const id = newId("S");
       const staging = join(this.stagingRoot, `new-${randomUUID()}`);
       const content = join(staging, "content", name);
@@ -487,7 +613,7 @@ export class AgentResources {
         const name = skillNameSchema.parse(skill.name);
         const description = skillDescriptionSchema.parse(skill.description);
         if (await this.nameInUse(name))
-          throw new AppError(409, "SKILL_NAME_CONFLICT", `项目中已有名为 ${name} 的 Skill`);
+          throw new AppError(409, "SKILL_NAME_CONFLICT", `全局库中已有名为 ${name} 的 Skill`);
         await rename(content, join(staging, "content", name));
         const record: SkillRecord = {
           id,
@@ -652,7 +778,8 @@ export class AgentResources {
         );
       record.roles[role] = selected;
       record.version += 1;
-      await this.writeRecord(record);
+      this.selections[skillId] = { roles: record.roles, version: record.version };
+      await this.saveSelections();
       return this.roleView(role);
     });
   }
@@ -714,7 +841,8 @@ export class AgentResources {
     for (const record of records) {
       const dir = this.contentRoot(record);
       try {
-        const version = await this.fileVersion(join(dir, "SKILL.md"));
+        await this.fileVersion(join(dir, "SKILL.md"));
+        const version = await this.directoryVersion(dir);
         selected.push({ id: record.id, name: record.name, version, dir });
       } catch {
         // A skill whose content is missing is not loaded for the call.
@@ -732,29 +860,39 @@ export class AgentResources {
       ),
       skillIds: selected.map((skill) => skill.id),
       skillDirs: selected.map((skill) => skill.dir),
+      skillVersions: selected.map((skill) => skill.version),
       instruction: instruction.content,
       instructionVersion: instruction.version,
     };
   }
-  /** Protect a previously snapshotted resource set for the lifetime of a call. */
-  use(skillIds: string[]): () => void {
-    for (const id of skillIds) this.usage.set(id, (this.usage.get(id) ?? 0) + 1);
+  private async reserve(resources: RoleResources): Promise<() => void> {
+    const tokens: string[] = [];
+    for (let index = 0; index < resources.skillIds.length; index++) {
+      const id = resources.skillIds[index]!;
+      const record = await this.readRecord(id);
+      if (resources.skillVersions && await this.directoryVersion(this.contentRoot(record)) !== resources.skillVersions[index])
+        throw new AppError(409, "RESOURCE_VERSION_CONFLICT", "Skill 已更新，请重新发起调用");
+      const token = randomUUID();
+      this.db!.prepare("INSERT INTO leases VALUES (?, ?, ?)").run(token, process.pid, id);
+      tokens.push(token);
+    }
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      for (const id of skillIds) {
-        const count = (this.usage.get(id) ?? 0) - 1;
-        if (count > 0) this.usage.set(id, count);
-        else this.usage.delete(id);
-      }
+      void this.locked(async () => {
+        for (const token of tokens) this.db!.prepare("DELETE FROM leases WHERE token = ?").run(token);
+      }).catch((error) => console.error("Failed to release skill lease", error));
     };
+  }
+  use(resources: RoleResources): Promise<() => void> {
+    return this.locked(() => this.reserve(resources));
   }
   /** Snapshot and reserve resources in one serialized step. */
   acquire(role: Role): Promise<RoleResourcesLease> {
     return this.locked(async () => {
       const resources = await this.snapshotLocked(role);
-      const release = this.use(resources.skillIds);
+      const release = await this.reserve(resources);
       return { ...resources, release };
     });
   }

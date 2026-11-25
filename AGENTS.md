@@ -35,9 +35,9 @@ pnpm build
 ## 工程边界
 
 - 默认角色职责、协作和沟通方法由各自 Harness package 维护；Runtime 上下文提供事实，参数、状态、目标版本和交付证据由代码校验。维护行为时避免在 Runtime 再并行维护另一份角色 Prompt。依据见 [agent-harness](openspec/specs/agent-harness/spec.md)。
-- 保留各角色的完整原生工具能力。可用 Skills 来自该角色明确选择的项目资源，发现范围不等同于对文件工具的安全隔离。依据见 [项目资源与加载](docs/harness.md#项目-skill-资源)。
+- 保留各角色的完整原生工具能力。可用 Skills 来自当前项目中该角色明确选择的全局资源，发现范围不等同于对文件工具的安全隔离。依据见 [项目资源与加载](docs/harness.md#项目-skill-资源)。
 - 模型请求、已保存 Key 和工程命令留在本地 Server；前端表单只临时承接用户输入的 Key，不读取已保存明文、不持久化到浏览器。保留现有 Host / Origin、输入与归属校验。依据见 [task-workbench](openspec/specs/task-workbench/spec.md)。
-- 全局模型库属于系统用户，项目任务、会话、Skills 和角色补充属于指定数据目录，浏览器偏好有自己的保存范围；具体位置见 [数据与配置](docs/usage.md#数据与配置)。保留 `.gitignore` 中运行数据、SQLite、凭据与测试输出的忽略范围。
+- 全局模型库和 Skills 库属于系统用户，项目任务、会话、Skill 选择和角色补充属于指定数据目录，浏览器偏好有自己的保存范围；具体位置见 [数据与配置](docs/usage.md#数据与配置)。保留 `.gitignore` 中运行数据、SQLite、凭据与测试输出的忽略范围。
 
 ## 文档维护
 
