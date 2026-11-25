@@ -2514,3 +2514,5 @@ button.sent-image:focus-visible {
 .chat-candidates button { display: flex; flex-direction: column; width: 100%; text-align: left; padding: 6px 8px; border-radius: 5px; }
 .chat-candidates button[aria-selected="true"], .chat-candidates button:hover { background: #eaf2f8; }
 .chat-candidates small { color: #687888; overflow-wrap: anywhere; }
+.chat-candidates-skills button { min-width: 0; gap: 2px; }
+.chat-candidates-skills strong, .chat-candidates-skills small { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
