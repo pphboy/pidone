@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { GitBranch, Maximize2, Minus, Plus } from "lucide-react";
 import type { EvolutionTask, Snapshot, Task } from "../../shared/contracts";
 import { useEvolution } from "../api";
-import { evolutionColor, evolutionStatus, layoutEvolution } from "../evolution";
+import { EVOLUTION_CARD_HEIGHT, EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, layoutEvolution } from "../evolution";
 import { useUI } from "../state";
 import { Button, Sheet } from "./ui";
 
@@ -19,7 +19,7 @@ function EvolutionCard({ task, history, open, style }: {
     className="tree-task evolution-task"
     data-task-id={task.id}
     data-status={task.status}
-    aria-label={`查看任务 ${task.title}`}
+    aria-label={`查看任务 ${task.title}，${evolutionStatus(task)}${history?.historyUnavailable ? "，历史暂不可用" : ""}`} title={task.title}
     aria-haspopup="dialog"
     style={{ ...style, "--evolution-color": evolutionColor(task) } as React.CSSProperties}
     onClick={() => open(task)}
@@ -47,9 +47,12 @@ export function Evolution({ data }: { data: Snapshot }) {
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const layout = useMemo(() => layoutEvolution(data.tasks, history.data ?? { projectTipId: null, updates: [], tasks: [] }), [data.tasks, history.data, history.isError]);
   const records = new Map(history.data?.tasks.map(row => [row.taskId, row]));
+  // Keep labels near the main line, but omit ones that would collide with
+  // another label. Offset left of the point to clear departing branches.
   const timeMarkers = layout.updates.filter(node => node.project && (
     node.id === history.data?.projectTipId || history.data?.tasks.some(row => row.baseId === node.id || row.integrationId === node.id)
-  ));
+  )).sort((a, b) => a.x - b.x).filter((node, index, nodes) => !index || node.x - nodes[index - 1]!.x >= 48);
+  const projectNodes = layout.updates.filter(node => node.project);
   const open = ui.tree && !ui.selectedTask;
   zoomRef.current = zoom;
   const rememberPosition = () => {
@@ -107,9 +110,15 @@ export function Evolution({ data }: { data: Snapshot }) {
   useLayoutEffect(() => {
     if (!open || !history.data || !size.width || !size.height || initialFit.current) return;
     initialFit.current = true;
-    const value = Math.min(1, (size.width - 30) / layout.width, (size.height - 24) / layout.height);
+    // On wider canvases show as much as possible without shrinking labels too far.
+    // Narrow screens retain a readable starting point; full fit remains available.
+    const fitted = Math.min(1, (size.width - 30) / layout.width, (size.height - 24) / layout.height);
+    const value = size.width > 600 ? Math.max(.82, fitted) : 1;
     setZoom(value);
-    saved.current = { left: size.width / 2 + layout.width * value / 2, top: size.height / 2 + layout.height * value / 2 };
+    saved.current = {
+      left: layout.width * value <= size.width - 30 ? size.width / 2 + layout.width * value / 2 : size.width,
+      top: layout.height * value <= size.height - 24 ? size.height / 2 + layout.height * value / 2 : size.height - 12,
+    };
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   }, [open, history.data, size.width, size.height, layout.width, layout.height]);
   const fit = () => {
@@ -119,7 +128,7 @@ export function Evolution({ data }: { data: Snapshot }) {
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   };
 
-  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title="任务演进" wide className="evolution-sheet"
+  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title="任务演进" wide className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}`}
     onCloseAutoFocus={event => { if (useUI.getState().selectedTask) event.preventDefault(); }}
     onOpenAutoFocus={event => {
       if (!restoreTask.current) return;
@@ -139,6 +148,7 @@ export function Evolution({ data }: { data: Snapshot }) {
         {history.isPending && <p className="evolution-notice" role="status">正在读取演进记录…</p>}
         {history.isError && <p className="evolution-notice" role="alert">演进记录暂时无法读取，仍可查看任务详情。重新打开后会再次读取。</p>}
         {!!layout.updates.length && <div className="evolution-stage">
+          {layout.updates.some(node => node.project) && <span className="evolution-project-caption">项目成果</span>}
           <div className="evolution-canvas" ref={setCanvas} tabIndex={0} aria-label="任务演进画布"
             onScroll={rememberPosition}
             onPointerDown={event => {
@@ -158,17 +168,18 @@ export function Evolution({ data }: { data: Snapshot }) {
             <div className="evolution-space" style={{ width: size.width * 2 + layout.width * zoom, height: size.height * 2 + layout.height * zoom }}>
               <div className="evolution-world" style={{ width: layout.width, height: layout.height, left: size.width, top: size.height, transform: `scale(${zoom})` }}>
                 <svg className="evolution-lines" width={layout.width} height={layout.height} aria-hidden="true">
-                  {layout.edges.map(edge => <path key={`${edge.from}:${edge.to}`} data-from={edge.from} data-to={edge.to} d={edge.path} stroke={edge.color} />)}
-                  {layout.cards.map(card => <g key={card.task.id} stroke={evolutionColor(card.task)}>
-                    {!!card.history.updateIds.length && <path className="evolution-card-stem" d={`M${card.anchorX} ${card.y + 72}V${card.laneY}`} />}
-                    {!card.history.updateIds.length && <path strokeDasharray="5 5" d={`M${layout.updates.find(node => node.id === card.history.baseId)!.x} ${layout.projectY}C${card.anchorX} ${layout.projectY} ${card.anchorX} ${card.y - 55} ${card.anchorX} ${card.y}`} />}
-                  </g>)}
+                  {projectNodes.length === 1 && <path className="evolution-project-line evolution-project-anchor" d={`M${projectNodes[0]!.x - 28} ${layout.projectY}h56`} stroke="#344255" />}
+                  {layout.edges.map(edge => <path key={`${edge.from}:${edge.to}`} data-from={edge.from} data-to={edge.to} className={layout.updates.find(node => node.id === edge.from)?.project && layout.updates.find(node => node.id === edge.to)?.project ? "evolution-project-line" : undefined} d={edge.path} stroke={edge.color} />)}
+                  {layout.cards.map(card => {
+                    const first = layout.updates.find(node => card.history.updateIds.includes(node.id) && node.parentIds.includes(card.history.baseId!) && node.x >= card.x + 20);
+                    return first && <path key={`stem:${card.task.id}`} d={`M${card.x + 20} ${card.laneY}V${card.y < card.laneY ? card.y + EVOLUTION_CARD_HEIGHT : card.y}`} stroke={evolutionColor(card.task)} />;
+                  })}
                 </svg>
                 {timeMarkers.map(node => <span className="evolution-time" key={node.id}
-                  data-time-id={node.id} style={{ left: node.x, top: node.y }}>
+                  data-time-id={node.id} style={{ left: node.x - 24, top: layout.projectY + 10 }}>
                   <i aria-hidden="true" /><time dateTime={node.createdAt}>{updateTime(node.createdAt)}</time>
                 </span>)}
-                {layout.cards.map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} style={{ position: "absolute", left: card.x, top: card.y }} />)}
+                {layout.cards.map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} style={{ position: "absolute", left: card.x, top: card.y, width: EVOLUTION_CARD_WIDTH, height: EVOLUTION_CARD_HEIGHT }} />)}
               </div>
             </div>
           </div>
