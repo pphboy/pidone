@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { parse as parseYaml } from "yaml";
 import { spawn } from "node:child_process";
-import { copyFile, glob, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
+import { access, appendFile, constants, copyFile, glob, lstat, mkdir, mkdtemp, open,
+  readFile, readdir, realpath, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
 import { resolve, relative, isAbsolute, join, dirname, basename, sep } from "node:path";
 import { AppError, errorText, newId, redactText, Store } from "./store.js";
 import type { IntegrationRecord } from "./store.js";
@@ -19,7 +20,7 @@ export interface CommandResult {
 export class IntegrationBlocked extends AppError {
   constructor(
     code: "TARGET_CHANGED" | "TASK_SOURCE_CHANGED" | "INTEGRATION_CONFLICT" | "INTEGRATION_APPLY_BLOCKED" | "INTEGRATION_SYNC_BLOCKED"
-      | "INTEGRATION_UNCONFIRMED" | "CHECK_REQUIRED" | "TODOS_UNFINISHED" | "PLAN_NOT_READY",
+      | "INTEGRATION_UNCONFIRMED" | "CHECK_REQUIRED" | "TODOS_UNFINISHED" | "PLAN_NOT_READY" | "PROJECT_ROOT",
     message: string,
     readonly nextStep: string,
     readonly diagnostic?: string,
@@ -55,6 +56,22 @@ export async function existingWithin(root: string, target: string) {
   const path = within(root, target);
   within(await realpath(root), await realpath(path));
   return path;
+}
+
+async function requireOpenSpecConfig(root: string) {
+  const file = join(root, "openspec", "config.yaml");
+  try {
+    if ((await stat(file)).isFile()) {
+      await access(file, constants.R_OK);
+      return;
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES" && code !== "EPERM")
+      throw error;
+  }
+  throw new AppError(400, "OPENSPEC_NOT_INITIALIZED",
+    `找不到可读的 OpenSpec 配置 ${file}，请核对后重试`);
 }
 
 export class CommandRunner {
@@ -223,11 +240,11 @@ export class CommandRunner {
     }
   }
   async applyBranch(taskId: string, worktree: string, privateGitDir: string, branch: string,
-    expected: string, candidate: string, signal: AbortSignal) {
+    expected: string, candidate: string, signal: AbortSignal, env?: NodeJS.ProcessEnv) {
     const stop = new AbortController();
     // Persist recovery details before abort() can acknowledge the stop.
     const done = applyToBranch(worktree, privateGitDir, branch, expected, candidate,
-      AbortSignal.any([signal, stop.signal])).catch((error: unknown) => {
+      AbortSignal.any([signal, stop.signal]), env).catch((error: unknown) => {
       if (error instanceof CheckoutRetainedPaths) {
         this.store.event({
           taskId, kind: "system", summary: `检出回退后保留了 ${redactText(branch)} 分支工作区的文件`,
@@ -281,6 +298,12 @@ type WorkflowSchema = {
   artifacts: { id: string; generates: string; instruction?: string }[];
   apply?: { tracks?: string | null };
 };
+type ProjectGit = (args: string[], allowedExitCode?: number, signal?: AbortSignal) => Promise<string>;
+interface ProjectRepository {
+  root: string;
+  env: NodeJS.ProcessEnv;
+  git: ProjectGit;
+}
 
 // OpenSpec 2 expresses conditional creation in the artifact instruction. Look
 // for an instruction about creating the design itself, not conditions on its contents.
@@ -365,14 +388,69 @@ export class Engineering {
     readonly store: Store,
     readonly runner: CommandRunner,
   ) {}
-  async git(taskId: string, cwd: string, args: string[], signal?: AbortSignal, env?: NodeJS.ProcessEnv) {
+  async git(taskId: string, cwd: string, args: string[], signal?: AbortSignal, env?: NodeJS.ProcessEnv, allowedExitCode?: number) {
     const result = await this.runner.exec(taskId, cwd, "git", args, {
       signal, env,
       silent: true,
     });
-    if (result.exitCode)
-      throw new AppError(409, "GIT_FAILED", result.output || "Git 命令未成功");
+    if (result.exitCode) {
+      if (result.exitCode === allowedExitCode) return "";
+      throw new AppError(409, "GIT_FAILED", redactText(result.output) || `Git 命令未成功（退出 ${result.exitCode}）`);
+    }
     return result.output;
+  }
+  private async projectRepository(taskId: string, signal: AbortSignal): Promise<ProjectRepository> {
+    try {
+      const root = await realpath(this.config.project);
+      const marker = join(root, ".git");
+      const gitDir = await realpath(await this.git(taskId, root,
+        ["rev-parse", "--resolve-git-dir", marker], signal));
+      const backLink = join(gitDir, "gitdir");
+      const linkedMarker = gitDir !== marker && await exists(backLink)
+        ? await realpath(resolve(gitDir, (await readFile(backLink, "utf8")).trim()))
+        : undefined;
+      if (linkedMarker && linkedMarker !== marker)
+        throw new Error("Git 元数据未指回绑定项目的 .git 文件");
+      const env = { GIT_DIR: gitDir, GIT_WORK_TREE: root };
+      const git: ProjectGit = (args, allowedExitCode, commandSignal = signal) =>
+        this.git(taskId, root, args, commandSignal, env, allowedExitCode);
+
+      const discovery = await this.git(taskId, root,
+        ["rev-parse", "--show-toplevel", "--absolute-git-dir"], signal).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (!(error instanceof AppError) || error.code !== "GIT_FAILED") throw error;
+        return error;
+      });
+      let reportedRoot: string | undefined;
+      if (typeof discovery === "string") {
+        const [foundRoot, foundDir] = discovery.split("\n");
+        if (!foundDir || await realpath(foundDir) !== gitDir)
+          throw new Error("Git 返回的元数据与项目目录中的 .git 不一致");
+        if (foundRoot && await exists(foundRoot)) {
+          if (await realpath(foundRoot) === root) return { root, env, git };
+          throw new Error(`Git 工作目录指向另一个可用路径 ${foundRoot}`);
+        }
+        reportedRoot = foundRoot;
+      }
+
+      // Recover only a stale configured path with independent evidence of
+      // ownership. A linked worktree's Git metadata links back to its .git file.
+      const configuredRoot = await git(["config", "--get", "core.worktree"]).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (discovery instanceof AppError) throw discovery;
+        throw new Error(`无法核实 Git 报告的工作目录 ${reportedRoot ?? root}`, { cause: error });
+      });
+      const staleRoot = resolve(gitDir, configuredRoot);
+      if ((reportedRoot && resolve(reportedRoot) !== staleRoot) || await exists(staleRoot))
+        throw new Error(`无法确认 Git 工作目录 ${staleRoot} 已失效`);
+      if (gitDir !== marker && !linkedMarker)
+        throw new Error("Git 元数据未指回绑定项目的 .git 文件");
+      return { root, env, git };
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new AppError(400, "PROJECT_ROOT",
+        `无法核对绑定项目 ${this.config.project} 的 Git 工作目录。请确认或修正 --project 指定的仓库根目录。\n${errorText(error)}`);
+    }
   }
   async cli(taskId: string, cwd: string, args: string[], signal?: AbortSignal, silent = false) {
     const result = await this.runner.exec(taskId, cwd, "openspec", args, {
@@ -384,60 +462,127 @@ export class Engineering {
       throw new AppError(409, "OPENSPEC_FAILED", result.output);
     return result.output;
   }
-  async prepare(task: Task, signal: AbortSignal) {
-    const root = await realpath(this.config.project);
-    const gitRoot = await this.git(
-      task.id,
-      root,
-      ["rev-parse", "--show-toplevel"],
-      signal,
-    );
-    if ((await realpath(gitRoot)) !== root)
-      throw new AppError(400, "PROJECT_ROOT", "请绑定 Git 仓库根目录");
-    const baseSha = await this.git(
-      task.id,
-      root,
-      ["rev-parse", "HEAD"],
-      signal,
-    );
-    const baseBranch = await this.git(
-      task.id,
-      root,
-      ["symbolic-ref", "--short", "HEAD"],
-      signal,
-    );
-    if (!(await exists(join(root, "openspec", "config.yaml"))))
-      throw new AppError(
-        400,
-        "OPENSPEC_NOT_INITIALIZED",
-        "目标项目尚未配置 OpenSpec；请先完成项目准备",
-      );
-    const worktree = join(this.config.dataDir, "worktrees", task.id);
-    await mkdir(dirname(worktree), { recursive: true });
-    try {
-      await stat(worktree);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      await this.git(
-        task.id,
-        root,
-        [
-          "worktree",
-          "add",
-          "-b",
-          taskBranch(task.id),
-          worktree,
-          baseSha,
-        ],
-        signal,
-      );
+  private async ignoreTaskWorktrees(git: ProjectGit) {
+    const pattern = "/.pidone/worktrees/";
+    const check = ["check-ignore", "--", pattern.slice(1)];
+    if (await git(check, 1)) return;
+
+    const exclude = await git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
+    const info = dirname(exclude);
+    await mkdir(info, { recursive: true });
+    const file = await lstat(exclude).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (await realpath(info) !== info || (file && !file.isFile()))
+      throw new AppError(409, "WORKTREE_PATH", `无法在仓库本地的 ${exclude} 添加工作区忽略规则`);
+    await appendFile(exclude, `\n${pattern}\n`, "utf8");
+    if (!await git(check, 1))
+      throw new AppError(409, "WORKTREE_PATH", "现有 Git 规则未能忽略 .pidone/worktrees/，请核对项目的忽略规则后重试");
+  }
+  async prepareWorkspace(taskId: string, signal: AbortSignal, legacyWorktree?: string) {
+    const { root, git } = await this.projectRepository(taskId, signal);
+    const baseBranch = await git(["symbolic-ref", "--short", "HEAD"]);
+    const baseSha = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
+    await requireOpenSpecConfig(root);
+    const pidone = join(root, ".pidone");
+    const worktrees = join(pidone, "worktrees");
+    const worktree = legacyWorktree ?? within(worktrees, taskId);
+    const branch = taskBranch(taskId);
+    const ref = `refs/heads/${branch}`;
+    const workspace = { worktree, baseSha, baseBranch };
+    const metadata = await realpath(await git(["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+    const conflicting = () => new AppError(409, "WORKTREE_PATH",
+      `无法确认任务工作区 ${worktree} 与分支 ${branch} 的归属或起点，请核对后重试`);
+    const registration = async (commandSignal = signal) => {
+      const list = await git(["worktree", "list", "--porcelain", "-z"], undefined, commandSignal);
+      return list.split("\0\0").find(entry => entry.startsWith(`worktree ${worktree}\0`))?.split("\0");
+    };
+    const expected = (entry: string[] | undefined) =>
+      entry?.includes(`branch ${ref}`) && (legacyWorktree !== undefined || entry.includes(`HEAD ${baseSha}`));
+    const verifyDirectory = async (commandSignal: AbortSignal) => {
+      if (await realpath(worktree) !== worktree) throw conflicting();
+      const [actualRoot, actualMetadata, actualRef] = (await this.git(taskId, worktree,
+        ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"],
+        commandSignal)).split("\n");
+      if (actualRoot !== worktree || !actualMetadata || await realpath(actualMetadata) !== metadata || actualRef !== ref)
+        throw conflicting();
+    };
+    const verify = async () => {
+      if (!expected(await registration())) throw conflicting();
+      await verifyDirectory(signal);
+      await requireOpenSpecConfig(worktree);
+    };
+
+    if (legacyWorktree !== undefined) {
+      await verify();
+      const recoveredBase = await git(["merge-base", baseSha, ref], 1);
+      if (!recoveredBase) throw conflicting();
+      return { workspace: { ...workspace, baseSha: recoveredBase } };
     }
-    if (!(await exists(join(worktree, "openspec", "config.yaml"))))
-      throw new AppError(
-        400,
-        "OPENSPEC_NOT_INITIALIZED",
-        "目标项目尚未配置 OpenSpec；请先完成项目准备",
-      );
+
+    for (const directory of [pidone, worktrees]) {
+      await mkdir(directory, { recursive: true });
+      if (await realpath(directory) !== directory) throw conflicting();
+    }
+    await this.ignoreTaskWorktrees(git);
+    const existingRef = await git(["rev-parse", "--verify", "--quiet", ref], 1);
+    if (await exists(worktree)) {
+      if (existingRef !== baseSha) throw conflicting();
+      await verify();
+      return { workspace };
+    }
+    if (existingRef && existingRef !== baseSha) throw conflicting();
+
+    const discard = async () => {
+      const cleanupSignal = new AbortController().signal;
+      const entry = await registration(cleanupSignal);
+      if (entry) {
+        if (!expected(entry)) throw conflicting();
+        if (await exists(worktree)) {
+          await verifyDirectory(cleanupSignal);
+          // Git worktree remove protects ordinary untracked files, but ignores
+          // ignored files. Use both when deciding if our checkout is disposable.
+          if (await this.git(taskId, worktree, ["status", "--porcelain", "--ignored", "--untracked-files=all"], cleanupSignal))
+            throw new AppError(409, "WORKTREE_DIRTY", `工作区 ${worktree} 已有文件改动，已保留，请核对后重试`);
+        }
+        await git(["worktree", "remove", "--", worktree], undefined, cleanupSignal);
+      } else if (await exists(worktree)) {
+        throw conflicting();
+      }
+      if (!existingRef && await git(["rev-parse", "--verify", "--quiet", ref], 1, cleanupSignal) === baseSha)
+        await git(["branch", "-d", "--", branch], undefined, cleanupSignal);
+    };
+    try {
+      await git(existingRef
+        ? ["worktree", "add", worktree, branch]
+        : ["worktree", "add", "-b", branch, worktree, baseSha]);
+      await verify();
+    } catch (error) {
+      // Git may have written the branch or checkout before returning an error.
+      try {
+        await discard();
+      } catch (cleanupError) {
+        throw new AppError(409, "WORKTREE_PREPARE_FAILED",
+          `无法准备任务工作区 ${worktree}。请核对目录和 Git 分支后重试。\n${errorText(error)}\n${errorText(cleanupError)}`);
+      }
+      throw error;
+    }
+    return { workspace, discard };
+  }
+  async prepare(task: Task, signal: AbortSignal) {
+    let worktree = task.worktree;
+    if (!worktree) {
+      const oldPath = within(join(this.config.dataDir, "worktrees"), task.id);
+      const legacyWorktree = await exists(oldPath)
+        ? within(join(await realpath(this.config.dataDir), "worktrees"), task.id)
+        : undefined;
+      const { workspace } = await this.prepareWorkspace(task.id, signal, legacyWorktree);
+      this.store.patchTask(task.id, workspace);
+      worktree = workspace.worktree;
+    } else {
+      await requireOpenSpecConfig(worktree);
+    }
     const context = parseJson(
       await this.cli(task.id, worktree, ["context", "--json"], signal),
     ) as { root?: { path: string } };
@@ -458,7 +603,6 @@ export class Engineering {
         ["new", "change", task.changeName],
         signal,
       );
-    this.store.patchTask(task.id, { worktree, baseSha, baseBranch });
     return this.refresh(task.id, signal);
   }
   async refresh(taskId: string, signal?: AbortSignal, check: "inspect" | "ready" | "complete" = "inspect") {
@@ -638,7 +782,8 @@ export class Engineering {
         if (staged) {
           if (await this.git(task.id, worktree, ["rev-parse", "--shared-index-path"], signal, env))
             await this.git(task.id, worktree, ["-c", "core.splitIndex=false", "update-index", "--no-split-index"], signal, env);
-          sha = await this.withIntegrationWorkspace(task, source, signal, async workspace => {
+          const project = await this.projectRepository(task.id, signal);
+          sha = await this.withIntegrationWorkspace(task, project.git, source, async workspace => {
             const detached = await this.git(task.id, workspace, ["rev-parse", "--absolute-git-dir"], signal);
             const commitEnv = { ...env, GIT_DIR: detached, GIT_WORK_TREE: worktree };
             await this.commitStaged(task.id, worktree, message, signal, commitEnv);
@@ -692,10 +837,17 @@ export class Engineering {
     const current = this.store.task(taskId);
     if (!current.worktree)
       throw new AppError(409, "WORKSPACE_NOT_READY", "工作区尚未就绪");
+    const project = await this.projectRepository(taskId, signal);
+    const commonDirArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    const projectMetadata = await realpath(await project.git(commonDirArgs));
+    const taskMetadata = await realpath(await this.git(taskId, current.worktree, commonDirArgs, signal));
+    if (projectMetadata !== taskMetadata)
+      throw new AppError(409, "PROJECT_ROOT",
+        "任务工作区与绑定项目的 Git 仓库不一致，请确认原项目路径后再整合");
     const previous = this.store.latestIntegration(taskId, current.goalRevision);
     if (previous && current.mergeSha !== previous.candidate.mergeSha && current.baseBranch &&
-        await this.isAncestor(current, previous.candidate.mergeSha, `refs/heads/${current.baseBranch}`, signal))
-      return this.syncIntegratedTask(current, previous, signal, taskSignal);
+        await this.isAncestor(current, project, previous.candidate.mergeSha, `refs/heads/${current.baseBranch}`, signal))
+      return this.syncIntegratedTask(current, project, previous, signal, taskSignal);
     await this.taskTip(current, signal);
     const { task, shouldArchive } = await this.checkIntegrationPlan(current, signal);
     const sha = await this.checkpoint(task, "Complete confirmed task work", signal);
@@ -705,22 +857,22 @@ export class Engineering {
     if (evidence?.exitCode !== 0)
       throw new AppError(409, "CHECK_REQUIRED", "请先通过 run_check 验证当前提交，再请求整合");
 
-    const targetSha = await this.integrationTarget(task, signal);
+    const targetSha = await this.integrationTarget(task, project.git);
     const integration = previous?.verifiedSha === sha && previous.candidate.targetSha === targetSha
       ? previous
-      : await this.prepareIntegration(task, targetSha, sha, shouldArchive, signal);
+      : await this.prepareIntegration(task, project.git, targetSha, sha, shouldArchive, signal);
     const { mergeSha } = integration.candidate;
     this.store.event({
       taskId, kind: "system", summary: "已准备整合版本，正在核对目标工作区",
       data: { integration },
     });
-    if (await this.integrationTarget(task, signal) !== targetSha) throw targetChanged();
+    if (await this.integrationTarget(task, project.git) !== targetSha) throw targetChanged();
     let diagnostic = "";
     let localConflict = false;
     try {
       await this.withTaskSource(task, signal, async (_worktree, source) => {
         if (source !== sha) throw sourceChanged(task.id);
-        await this.fastForward(task, this.config.project, task.baseBranch!, targetSha, mergeSha, signal);
+        await this.fastForward(task, project, project.root, task.baseBranch!, targetSha, mergeSha, signal);
       });
     } catch (error) {
       if (signal.aborted && error instanceof CheckoutRetainedPaths) {
@@ -736,8 +888,8 @@ export class Engineering {
     // The recorded candidate lets a subsequent call check the target ref if
     // cancellation interrupts the apply or the following worktree sync.
     signal.throwIfAborted();
-    if (!await this.isAncestor(task, mergeSha, `refs/heads/${task.baseBranch}`, signal)) {
-      if (await this.integrationTarget(task, signal) !== targetSha) throw targetChanged();
+    if (!await this.isAncestor(task, project, mergeSha, `refs/heads/${task.baseBranch}`, signal)) {
+      if (await this.integrationTarget(task, project.git) !== targetSha) throw targetChanged();
       throw new IntegrationBlocked(
         "INTEGRATION_APPLY_BLOCKED",
         "本次成果尚未确认应用到项目",
@@ -746,19 +898,19 @@ export class Engineering {
         localConflict ? "task-source" : undefined,
       );
     }
-    return this.syncIntegratedTask(task, integration, signal, taskSignal);
+    return this.syncIntegratedTask(task, project, integration, signal, taskSignal);
   }
 
-  private async integrationTarget(task: Task, signal: AbortSignal) {
-    const target = await this.git(task.id, this.config.project, ["rev-parse", "HEAD"], signal);
-    const branch = await this.git(task.id, this.config.project, ["rev-parse", "--symbolic-full-name", "HEAD"], signal);
+  private async integrationTarget(task: Task, git: ProjectGit) {
+    const target = await git(["rev-parse", "HEAD"]);
+    const branch = await git(["rev-parse", "--symbolic-full-name", "HEAD"]);
     if (!task.baseBranch || branch !== `refs/heads/${task.baseBranch}`) throw targetChanged();
     return target;
   }
 
-  private async isAncestor(task: Task, ancestor: string, ref: string, signal: AbortSignal) {
-    const result = await this.runner.exec(task.id, this.config.project, "git",
-      ["merge-base", "--is-ancestor", ancestor, ref], { signal, silent: true });
+  private async isAncestor(task: Task, project: ProjectRepository, ancestor: string, ref: string, signal: AbortSignal) {
+    const result = await this.runner.exec(task.id, project.root, "git",
+      ["merge-base", "--is-ancestor", ancestor, ref], { signal, env: project.env, silent: true });
     signal.throwIfAborted();
     if (result.exitCode > 1) throw new AppError(409, "GIT_FAILED", result.output || "无法核对整合版本");
     return result.exitCode === 0;
@@ -780,9 +932,9 @@ export class Engineering {
   }
 
   private async prepareIntegration(
-    task: Task, targetSha: string, verifiedSha: string, shouldArchive: boolean, signal: AbortSignal,
+    task: Task, git: ProjectGit, targetSha: string, verifiedSha: string, shouldArchive: boolean, signal: AbortSignal,
   ): Promise<IntegrationRecord> {
-    return this.withIntegrationWorkspace(task, shouldArchive ? verifiedSha : targetSha, signal, async workspace => {
+    return this.withIntegrationWorkspace(task, git, shouldArchive ? verifiedSha : targetSha, async workspace => {
       let sourceSha = verifiedSha;
       let archiveName: string | undefined;
       if (shouldArchive) {
@@ -811,19 +963,18 @@ export class Engineering {
     });
   }
 
-  private async withIntegrationWorkspace<T>(task: Task, start: string, signal: AbortSignal,
+  private async withIntegrationWorkspace<T>(task: Task, git: ProjectGit, start: string,
     use: (workspace: string) => Promise<T>, checkout = true) {
     const directory = await mkdtemp(join(this.config.dataDir, "integration-"));
     const workspace = join(directory, "worktree");
     try {
-      await this.git(task.id, this.config.project,
-        ["worktree", "add", "--detach", ...(checkout ? [] : ["--no-checkout"]), workspace, start], signal);
+      await git(["worktree", "add", "--detach", ...(checkout ? [] : ["--no-checkout"]), workspace, start]);
       return await use(workspace);
     } finally {
       // Remove only the disposable directory allocated for this attempt.
       try {
         if (await exists(workspace))
-          await this.git(task.id, this.config.project, ["worktree", "remove", "--force", workspace]);
+          await git(["worktree", "remove", "--force", workspace], undefined, new AbortController().signal);
         await rmdir(directory);
       } catch (error) {
         this.store.event({ taskId: task.id, kind: "error", summary: "临时整合工作区清理未完成",
@@ -832,14 +983,17 @@ export class Engineering {
     }
   }
 
-  private fastForward(task: Task, worktree: string, branch: string, from: string, to: string, signal: AbortSignal) {
-    return this.withIntegrationWorkspace(task, from, signal, async workspace => {
+  private fastForward(task: Task, project: ProjectRepository, worktree: string, branch: string,
+    from: string, to: string, signal: AbortSignal) {
+    return this.withIntegrationWorkspace(task, project.git, from, async workspace => {
       const gitDir = await this.git(task.id, workspace, ["rev-parse", "--absolute-git-dir"], signal);
-      await this.runner.applyBranch(task.id, worktree, gitDir, branch, from, to, signal);
+      const env = worktree === project.root ? project.env : undefined;
+      await this.runner.applyBranch(task.id, worktree, gitDir, branch, from, to, signal, env);
     }, false);
   }
 
-  private async syncIntegratedTask(task: Task, integration: IntegrationRecord, signal: AbortSignal, taskSignal: AbortSignal) {
+  private async syncIntegratedTask(task: Task, project: ProjectRepository, integration: IntegrationRecord,
+    signal: AbortSignal, taskSignal: AbortSignal) {
     const { mergeSha, archiveName } = integration.candidate;
     const worktree = task.worktree!;
     const branch = taskBranch(task.id);
@@ -849,7 +1003,7 @@ export class Engineering {
         if (head !== integration.verifiedSha)
           throw new Error(`任务工作区版本已变化：当前为 ${head}，预期来源为 ${integration.verifiedSha}`);
         try {
-          await this.fastForward(task, worktree, branch, integration.verifiedSha, mergeSha, signal);
+          await this.fastForward(task, project, worktree, branch, integration.verifiedSha, mergeSha, signal);
         } catch (error) {
           if (signal.aborted && error instanceof CheckoutRetainedPaths) throw error;
           signal.throwIfAborted();

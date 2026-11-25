@@ -111,11 +111,11 @@ async function gitOutput(cwd: string, args: string[], env: NodeJS.ProcessEnv, si
   } finally { await managed.release(); }
 }
 
-function pathCommands(signal?: AbortSignal, options: string[] = []) {
+function pathCommands(signal?: AbortSignal, options: string[] = [], gitEnv = process.env) {
   return async (cwd: string, index: string, args: string[], input?: string[] | Buffer, env?: NodeJS.ProcessEnv) => {
     const data = Array.isArray(input) ? Buffer.from(input.join("\0") + "\0", "latin1") : input;
     // Keep Git's NUL-separated names byte-exact for use in literal pathspecs.
-    const output = await gitOutput(cwd, [...options, ...args], { ...process.env, GIT_INDEX_FILE: index, ...env }, signal, data);
+    const output = await gitOutput(cwd, [...options, ...args], { ...gitEnv, GIT_INDEX_FILE: index, ...env }, signal, data);
     const stdout = output.toString("latin1");
     return stdout ? stdout.replace(/\0$/, "").split("\0") : [];
   };
@@ -341,9 +341,9 @@ async function locallyChangedPaths(cwd: string, index: string, changed: string[]
  * user entry that already matched the delivery also survives a failed publish. */
 async function undoCheckout(
   cwd: string, originalIndex: string, checkoutIndex: string, filtered: FilteredUpdate[],
-  restored: Set<string>, recovery: Awaited<ReturnType<typeof prepareRecovery>>,
+  restored: Set<string>, recovery: Awaited<ReturnType<typeof prepareRecovery>>, gitEnv: NodeJS.ProcessEnv,
 ) {
-  const paths = pathCommands(undefined, recovery.options);
+  const paths = pathCommands(undefined, recovery.options, gitEnv);
   const git = (index: string, args: string[]) => paths(cwd, index, args);
   const tree = async (index: string) => (await git(index, ["write-tree"]))[0]!.trim();
   const original = await tree(originalIndex);
@@ -395,10 +395,12 @@ async function undoCheckout(
  * detached HEAD for checkout, so the only real branch write is the CAS below. */
 export async function applyToBranch(
   cwd: string, privateGitDir: string, branch: string, oldSha: string, newSha: string, signal: AbortSignal,
+  env?: NodeJS.ProcessEnv,
 ) {
+  const gitEnv = { ...process.env, ...env };
   let prepareSignal: AbortSignal | undefined = signal;
-  const preparePaths = pathCommands(signal);
-  const git = async (args: string[], env = process.env) =>
+  const preparePaths = pathCommands(signal, [], gitEnv);
+  const git = async (args: string[], env = gitEnv) =>
     (await gitOutput(cwd, args, env, prepareSignal)).toString().trim();
   if (![oldSha, newSha].every(oid => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)))
     throw new Error("交付版本无效");
@@ -412,7 +414,7 @@ export async function applyToBranch(
   const owned = await open(lock, "wx");
   const nextIndex = index + ".pidone-" + randomUUID();
   const originalIndex = nextIndex + ".original";
-  const checkoutEnv = { ...process.env, GIT_INDEX_FILE: nextIndex };
+  const checkoutEnv = { ...gitEnv, GIT_INDEX_FILE: nextIndex };
   let filtered: Awaited<ReturnType<typeof filteredReplacements>>;
   let recovery: Awaited<ReturnType<typeof prepareRecovery>> | undefined;
   try {
@@ -429,7 +431,8 @@ export async function applyToBranch(
     }
     signal.throwIfAborted();
     const grouped = process.platform !== "win32";
-    const tx = spawn("git", ["update-ref", "-m", "PiDone: apply verified delivery", "--stdin"], { cwd, detached: grouped });
+    const tx = spawn("git", ["update-ref", "-m", "PiDone: apply verified delivery", "--stdin"],
+      { cwd, env: gitEnv, detached: grouped });
     const output = createInterface({ input: tx.stdout })[Symbol.asyncIterator]();
     let diagnostic = "";
     tx.stderr.on("data", data => { diagnostic = (diagnostic + data).slice(-3000); });
@@ -508,7 +511,7 @@ export async function applyToBranch(
             await git(["read-tree", "-i", "-m", oldSha, newSha], checkoutEnv);
             await git([...recovery.options, "update-index", "-q", "--refresh"], checkoutEnv);
           }
-          const preserved = await undoCheckout(cwd, originalIndex, nextIndex, filtered?.updates ?? [], restored, recovery);
+          const preserved = await undoCheckout(cwd, originalIndex, nextIndex, filtered?.updates ?? [], restored, recovery, gitEnv);
           if (preserved.length) throw new CheckoutRetainedPaths(preserved, error);
         }
         throw error;

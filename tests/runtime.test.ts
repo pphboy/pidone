@@ -13,6 +13,16 @@ import {
   saveAttachmentFiles,
 } from "../src/server/attachments.js";
 
+function stubTaskPreparation(runtime: Runtime) {
+  const worktree = runtime.config.project;
+  vi.spyOn(runtime.engineering, "prepareWorkspace").mockResolvedValue({
+    workspace: { worktree, baseSha: "base", baseBranch: "main" },
+  });
+  return vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    runtime.store.patchTask(task.id, { changeRoot: join(worktree, "change") }),
+  );
+}
+
 async function completionFixture(behavior: Behavior = async () => "没有后续工作") {
   const root = await tempDir(), store = new Store(":memory:"),
     config = testConfig(root, await tempDir(), 4310);
@@ -387,6 +397,29 @@ it.each([false, true])("reports a block once and settles without another attempt
     await waitFor(() => f.controlled.runs.some(run => run.input.role === "main"));
     expect(f.controlled.runs.filter(run => run.input.role === "main").map(run => JSON.parse(run.text).event))
       .toEqual([forwarded ? "lead_request" : "task_failed"]);
+  } finally { await f.close(); }
+});
+
+it("reports a project binding blocker in the origin Main once and ends the TaskLead turn", async () => {
+  const f = await completionFixture(async (input, _text, signal) => {
+    const result = await invoke(input, "integrate", {}, signal);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("PROJECT_ROOT") });
+    expect(await invoke(input, "integrate", {}, signal)).toEqual(result);
+    return "等待核对项目路径";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const reason = "请确认项目路径";
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate")
+    .mockRejectedValue(new AppError(400, "PROJECT_ROOT", reason));
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(integrate).toHaveBeenCalledTimes(1);
+    expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: expect.stringContaining(reason) });
+    const messages = f.store.messages(f.task.originMainSessionId)
+      .filter(message => message.role === "system" && message.taskId === f.task.id);
+    expect(messages).toEqual([expect.objectContaining({ content: expect.stringContaining(reason) })]);
+    expect(f.controlled.runs.map(run => run.input.role)).toEqual(["taskLead"]);
   } finally { await f.close(); }
 });
 
@@ -992,14 +1025,7 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   );
   runtime = new Runtime(config, store, controlled.factory);
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
-    store.patchTask(task.id, {
-      worktree: root,
-      changeRoot: join(root, "change"),
-      baseSha: "base",
-      baseBranch: "main",
-    }),
-  );
+  stubTaskPreparation(runtime);
   const a = store.sessions()[0]!,
     b = store.createSession("Main B");
   const goal = { title: "Goal", goal: "Build a page", criteria: ["Works"] };
@@ -1191,12 +1217,7 @@ it("waits a running TaskLead for exactly one answer while Workers finish", async
   );
   const runtime = new Runtime(config, store, controlled.factory);
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
-    store.patchTask(task.id, {
-      worktree: root,
-      changeRoot: join(root, "change"),
-    }),
-  );
+  stubTaskPreparation(runtime);
   const main = store.sessions()[0]!;
   runtime.proposal(main.id, {
     title: "Question task",
@@ -1279,12 +1300,7 @@ it("pause ends a pending question wait and a later answer does not resume the Ta
     },
   );
   const runtime = new Runtime(config, store, controlled.factory);
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
-    store.patchTask(task.id, {
-      worktree: root,
-      changeRoot: join(root, "change"),
-    }),
-  );
+  stubTaskPreparation(runtime);
   const main = store.sessions()[0]!;
   runtime.proposal(main.id, {
     title: "Pause task",
@@ -1937,12 +1953,7 @@ it("keeps proposed tags in the proposal until confirmation and persists them on 
   await loadSettings(config);
   const controlled = controlledFactory(config, store, async () => "Response"),
     runtime = new Runtime(config, store, controlled.factory);
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
-    store.patchTask(task.id, {
-      worktree: root,
-      changeRoot: join(root, "change"),
-    }),
-  );
+  stubTaskPreparation(runtime);
   vi.spyOn(runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
   const main = store.sessions()[0]!,
     existing = store.insertTask(
@@ -2320,7 +2331,7 @@ it("does not accept self-reports or stale evidence and retains completed deliver
     criteria: ["Improved"],
     relatedTaskId: task.id,
   });
-  vi.spyOn(runtime.engineering, "prepare").mockRejectedValue(
+  stubTaskPreparation(runtime).mockRejectedValue(
     new Error("Controlled iteration setup"),
   );
   await runtime.confirm(
@@ -2386,12 +2397,7 @@ it("allows complete workers to collaborate and share results without write modes
   );
   const runtime = new Runtime(config, store, controlled.factory);
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
-    store.patchTask(task.id, {
-      worktree: root,
-      changeRoot: join(root, "change"),
-    }),
-  );
+  stubTaskPreparation(runtime);
   const session = store.sessions()[0]!;
   runtime.proposal(session.id, {
     title: "Shared",
@@ -2485,12 +2491,7 @@ it("ignores former execution allowances and still stops all work on user pause",
   );
   const runtime = new Runtime(config, store, controlled.factory);
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
-  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
-    store.patchTask(task.id, {
-      worktree: root,
-      changeRoot: join(root, "change"),
-    }),
-  );
+  stubTaskPreparation(runtime);
   const main = store.sessions()[0]!;
   runtime.proposal(main.id, {
     title: "Continuous",

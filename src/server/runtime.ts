@@ -60,6 +60,8 @@ function deliveryBlock(error: unknown, step: string): IntegrationBlocked {
   if (error instanceof AppError) {
     if (error.code === "CHECK_REQUIRED")
       return new IntegrationBlocked(error.code, errorText(error), "验证当前任务提交，再继续整合");
+    if (error.code === "PROJECT_ROOT")
+      return new IntegrationBlocked(error.code, errorText(error), "核对 --project 指向的 Git 仓库根目录后继续");
     if (error.code === "TODOS_UNFINISHED" || error.code === "PLAN_NOT_READY")
       return new IntegrationBlocked(error.code, errorText(error), "核对任务计划和检查项，完成后验证当前提交");
   }
@@ -181,6 +183,7 @@ export class Runtime {
   readonly previews: Previews;
   private activeTask: string | null = null;
   private closed = false;
+  private taskConfirmations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private mutations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private conversations = new Map<string, Set<ConversationCall>>();
   private actorPreparations = new Map<string, Promise<void>>();
@@ -363,6 +366,8 @@ export class Runtime {
         "PROPOSAL_CHANGED",
         "当前目标摘要已变化，请刷新后确认",
       );
+    if (this.closed)
+      throw new AppError(409, "TASK_CONFIRMATION_CANCELLED", "工作台正在关闭，请稍后重试");
     // A rejection only records the user's decision and hands the discussion
     // back to Main; it creates no Task and leaves the confirmed goal intact.
     if (action === "reject") {
@@ -385,38 +390,59 @@ export class Runtime {
       return { rejected: true, accepted: true };
     }
     this.goalMaterials(sessionId, proposal, proposal.taskId);
-    const accept = async (signal?: AbortSignal) => {
-      const checkModels = () => Promise.all([
-        this.factory.resolveModel("taskLead"), this.factory.resolveModel("worker"),
-      ]);
-      if (signal && proposal.taskId) {
+    const checkModels = () => Promise.all([
+      this.factory.resolveModel("taskLead"), this.factory.resolveModel("worker"),
+    ]);
+    if (proposal.taskId && proposal.baseRevision) {
+      const taskId = proposal.taskId;
+      const accept = async (signal: AbortSignal) => {
         try {
-          await this.selectGoalModels(proposal.taskId, signal, checkModels);
+          await this.selectGoalModels(taskId, signal, checkModels);
           signal.throwIfAborted();
         } catch (error) {
           if (signal.aborted) throw new AppError(409, "GOAL_CONFIRMATION_CANCELLED", "本次目标变更确认已取消");
           throw error;
         }
-      } else await checkModels();
-      if (this.store.session(sessionId).pendingProposal?.id !== proposalId)
-        throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
-      this.store.message(sessionId, "user", "确认目标并执行", { proposal });
-      this.store.patchSession(sessionId, { pendingProposal: null });
-    };
-    if (proposal.taskId && proposal.baseRevision) {
-      const update = this.startGoalUpdate(sessionId, proposal.taskId, proposal.baseRevision, proposal, accept);
+        if (this.store.session(sessionId).pendingProposal?.id !== proposalId)
+          throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+        this.store.message(sessionId, "user", "确认目标并执行", { proposal });
+        this.store.patchSession(sessionId, { pendingProposal: null });
+      };
+      const update = this.startGoalUpdate(sessionId, taskId, proposal.baseRevision, proposal, accept);
       await update.authorization;
       void update.done.catch((error) => {
         this.tellMain(
           sessionId,
-          JSON.stringify({ event: "goal_update_failed", proposal, error: errorText(error), scope: this.readScope(proposal.taskId!) }),
+          JSON.stringify({ event: "goal_update_failed", proposal, error: errorText(error), scope: this.readScope(taskId) }),
         );
       });
-      return { taskId: proposal.taskId, accepted: true };
+      return { taskId, accepted: true };
     }
-    await accept();
-    const stamp = now(),
-      id = newId("T");
+    if (this.taskConfirmations.has(proposalId))
+      throw new AppError(409, "TASK_CONFIRMATION_IN_PROGRESS", "正在为该目标准备工作区，请等待确认结果");
+    const controller = new AbortController();
+    const { signal } = controller;
+    const done = checkModels().then(() => {
+      signal.throwIfAborted();
+      if (this.store.session(sessionId).pendingProposal?.id !== proposalId)
+        throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+      return this.createConfirmedTask(sessionId, proposal, signal);
+    });
+    this.taskConfirmations.set(proposalId, { controller, done });
+    try {
+      return await done;
+    } finally {
+      this.taskConfirmations.delete(proposalId);
+    }
+  }
+  private async createConfirmedTask(sessionId: string, proposal: Proposal, signal: AbortSignal) {
+    // Retrying a pending proposal must target the same branch and checkout.
+    const id = `T-${proposal.id.slice(2)}`;
+    const prepared = await this.engineering.prepareWorkspace(id, signal).catch((error: unknown) => {
+      if (error instanceof AppError) throw error;
+      throw new AppError(409, "WORKTREE_PREPARE_FAILED", `无法准备任务工作区。\n${errorText(error)}`);
+    });
+    const stamp = now();
     const task: Task = {
       id,
       title: proposal.title,
@@ -431,12 +457,10 @@ export class Runtime {
       status: "queued",
       phase: "目标已确认，等待启动",
       pauseReason: null,
-      worktree: null,
+      ...prepared.workspace,
       changeName: `task-${id.slice(2)}`,
       changeRoot: null,
       artifacts: {},
-      baseSha: null,
-      baseBranch: null,
       commitSha: null,
       mergeSha: null,
       result: null,
@@ -444,15 +468,20 @@ export class Runtime {
       updatedAt: stamp,
       deletedAt: null,
     };
-    this.store.insertTask(task);
-    this.store.createSession(task.title, task.id);
+    try {
+      signal.throwIfAborted();
+      this.store.insertConfirmedTask(task, proposal);
+    } catch (error) {
+      try {
+        if (prepared.discard && !this.store.listTasks().some(saved => saved.id === task.id))
+          await prepared.discard();
+      } catch (cleanupError) {
+        throw new AppError(409, "WORKTREE_PREPARE_FAILED",
+          `工作区 ${task.worktree} 需要核对。\n${errorText(error)}\n${errorText(cleanupError)}`);
+      }
+      throw error;
+    }
     this.scope(task.id);
-    this.store.message(
-      sessionId,
-      "system",
-      `已创建 ${task.id} · ${task.title}，TaskLead 将自动推进。`,
-      { taskId: id },
-    );
     this.tellMain(
       sessionId,
       JSON.stringify({ event: "task_created", scope: this.readScope(task.id) }),
@@ -1315,7 +1344,9 @@ export class Runtime {
     // actually advances so a subsequent idle turn can still settle.
     const rememberBlock = (error: IntegrationBlocked) => {
       const { task, scope } = this.requireRunning(taskId);
-      const block = { error, sourceSha: task.commitSha, goalRevision: task.goalRevision };
+      const block: NonNullable<Scope["integrationBlock"]> = {
+        error, sourceSha: task.commitSha, goalRevision: task.goalRevision,
+      };
       scope.integrationBlock = block;
       return block;
     };
@@ -1422,7 +1453,7 @@ export class Runtime {
         "验证 Spec 检查项与当前测试后归档并本地整合；随后必须再验证整合版本",
         z.object({}),
         async (_args, signal) => {
-          const { scope } = this.requireRunning(taskId);
+          const { task, scope } = this.requireRunning(taskId);
           const taskSignal = scope.controller.signal;
           const combined = AbortSignal.any([taskSignal, ...(signal ? [signal] : [])]);
           let block = scope.integrationBlock;
@@ -1444,6 +1475,11 @@ export class Runtime {
               // still-running Task must settle even if the error is unfamiliar.
               taskSignal.throwIfAborted();
               block = rememberBlock(deliveryBlock(error, step));
+              if (block.error.code === "PROJECT_ROOT" && !combined.aborted) {
+                this.store.message(task.originMainSessionId, "system",
+                  `「${task.title}」无法整合。 ${block.error.message}`, { taskId });
+                block.notified = true;
+              }
             }
           }
           const { error, plan } = block;
@@ -2567,6 +2603,7 @@ export class Runtime {
   }
   async close() {
     this.closed = true;
+    for (const confirmation of this.taskConfirmations.values()) confirmation.controller.abort();
     for (const mutation of this.mutations.values()) mutation.controller.abort();
     for (const questionId of [...this.questionWaiters.keys()])
       this.resolveQuestionWait(questionId, null);
@@ -2599,6 +2636,7 @@ export class Runtime {
       [...calls].map((call) => call.done),
     ));
     await Promise.allSettled([...this.mutations.values()].map(mutation => mutation.done));
+    await Promise.allSettled([...this.taskConfirmations.values()].map(confirmation => confirmation.done));
     await Promise.allSettled([...this.actorPreparations.values()]);
     await this.runner.close();
     await this.previews.close();
