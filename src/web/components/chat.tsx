@@ -556,6 +556,51 @@ function DraftPreview({
     </div>
   );
 }
+function ImageAttachmentDialog({ file, trigger, onClose }: {
+  file: Attachment;
+  trigger: HTMLButtonElement | null;
+  onClose(): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [failed, setFailed] = useState(false);
+
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+    closeButton.current?.focus({ preventScroll: true });
+  }, []);
+
+  const close = () => {
+    dialog.current?.close();
+    onClose();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  };
+
+  return <dialog
+    ref={dialog}
+    className="image-attachment-dialog"
+    aria-label={file.name}
+    onCancel={(event) => {
+      event.preventDefault();
+      close();
+    }}
+    onClick={(event) => {
+      if (event.target !== event.currentTarget) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+        close();
+      }
+    }}
+  >
+    <header className="image-attachment-header">
+      <h2 title={file.name}>{file.name}</h2>
+      <button ref={closeButton} type="button" aria-label="关闭图片预览" title="关闭图片预览" onClick={close}><X size={20} aria-hidden="true" /></button>
+    </header>
+    <div className="image-attachment-body">
+      {failed ? <p role="alert">图片加载失败，请关闭预览后重试。</p> : <img src={fileUrl(file)} alt={file.name} onError={() => setFailed(true)} />}
+    </div>
+  </dialog>;
+}
 function Attachments({
   files,
   compact = false,
@@ -563,6 +608,7 @@ function Attachments({
   files: Attachment[];
   compact?: boolean;
 }) {
+  const [preview, setPreview] = useState<{ file: Attachment; trigger: HTMLButtonElement } | null>(null);
   if (!files.length) return null;
   return (
     <div
@@ -571,29 +617,23 @@ function Attachments({
     >
       {files.map((file) => {
         const image = imageMimeTypes.includes(file.mimeType);
-        return (
-          <a
-            key={file.id}
-            className={cn("sent-file", image && !compact && "sent-image")}
-            href={fileUrl(file)}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`${image ? "查看图片" : "下载附件"} ${file.name}`}
-          >
-            {image && !compact ? (
-              <img src={fileUrl(file)} alt={file.name} loading="lazy" />
-            ) : (
-              <FileText size={17} aria-hidden="true" />
-            )}
-            <span className="file-info">
-              <strong title={file.name}>{file.name}</strong>
-              <small>
-                {image ? "图片" : "文本 / 代码"} · {sizeLabel(file.size)}
-              </small>
-            </span>
+        const info = <span className="file-info">
+          <strong title={file.name}>{file.name}</strong>
+          <small>{image ? "图片" : "文本 / 代码"} · {sizeLabel(file.size)}</small>
+        </span>;
+        return image && !compact ? (
+          <button key={file.id} type="button" className="sent-file sent-image" aria-label={`查看图片 ${file.name}`} onClick={(event) => setPreview({ file, trigger: event.currentTarget })}>
+            <img src={fileUrl(file)} alt={file.name} loading="lazy" />
+            {info}
+          </button>
+        ) : (
+          <a key={file.id} className="sent-file" href={fileUrl(file)} target="_blank" rel="noreferrer" aria-label={`${image ? "查看图片" : "下载附件"} ${file.name}`}>
+            <FileText size={17} aria-hidden="true" />
+            {info}
           </a>
         );
       })}
+      {preview && <ImageAttachmentDialog file={preview.file} trigger={preview.trigger} onClose={() => setPreview(null)} />}
     </div>
   );
 }
