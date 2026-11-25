@@ -81,6 +81,7 @@ for(const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>{server.close(()
 async function openWorkbench(project: string, label: string) {
   const config = serverConfig(project, join(folder, label), await freePort());
   config.piDir = join(folder, "pi");
+  config.globalSkillsDir = join(folder, label, "global-skills");
   config.globalModelSettingsFile = join(folder, label, "model-settings.sqlite");
   await loadSettings(config);
   const store = new Store(join(config.dataDir, "pidone.sqlite"));

@@ -3,9 +3,9 @@ import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
-import { loadSettings, serverConfig } from "../src/server/config.js";
+import { loadSettings } from "../src/server/config.js";
 import { controlledFactory } from "./fakes.js";
-import { taskFixture, tempDir } from "./helpers.js";
+import { taskFixture, tempDir, testConfig as serverConfig } from "./helpers.js";
 import { now } from "../src/server/store.js";
 
 const headers = { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" };

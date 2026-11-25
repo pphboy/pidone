@@ -10,7 +10,7 @@ const profile = await ccProfile();
 const root = await mkdtemp(join(tmpdir(), "pidone-agent-probe-"));
 const store = new Store(":memory:");
 const session = store.createSession("Real SDK probe");
-const config = { ...serverConfig(process.cwd(), root, 4310), globalModelSettingsFile: join(root, "models.sqlite") };
+const config = { ...serverConfig(process.cwd(), root, 4310), globalModelSettingsFile: join(root, "models.sqlite"), globalSkillsDir: join(root, "global-skills") };
 const factory = new AgentFactory(
   config,
   store,

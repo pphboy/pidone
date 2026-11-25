@@ -1,8 +1,7 @@
 import { it, expect } from "vitest";
 import { buildServer } from "../src/server/app.js";
-import { serverConfig } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
-import { tempDir } from "./helpers.js";
+import { tempDir, testConfig as serverConfig } from "./helpers.js";
 
 it("serves actual empty state and rejects untrusted browser origins and invalid cursors", async () => {
   const root = await tempDir(),
