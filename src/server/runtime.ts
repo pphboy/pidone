@@ -1,3 +1,4 @@
+import { publishPreviewSchema } from "../shared/visual-preview.js";
 import { basename } from "node:path";
 import { aborted } from "node:util";
 import { realpath, rename } from "node:fs/promises";
@@ -37,6 +38,7 @@ import {
   normalizeTagList,
   tagListSchema,
   questionInputSchema,
+  mainQuestionInputSchema,
   type AnswerInput,
   type AttachmentInput,
   type ChatReference,
@@ -486,9 +488,15 @@ export class Runtime {
         (args) => this.proposal(sessionId, args),
       ),
       tool(
+        "publish_preview",
+        "在当前 Main 会话发布自包含 HTML 原型或图像。每项含 id、label、format 和 content（HTML/SVG 源文或位图 base64）。修订传原 messageId，返回摘要。",
+        publishPreviewSchema,
+        (args, signal) => this.store.publishPreview(sessionId, args, signal),
+      ),
+      tool(
         "ask_user",
         "在当前 Main 会话发布一个结构化问题并结束本轮；用户回答后会收到 question_answer 事实",
-        questionInputSchema,
+        mainQuestionInputSchema,
         (args) => this.publishQuestion(sessionId, null, undefined, args),
       ),
       tool(
@@ -907,6 +915,7 @@ export class Runtime {
       input.question,
       {
         kind: input.kind,
+        ...(input.previewMessageId ? { previewMessageId: input.previewMessageId } : {}),
         ...(input.description ? { description: input.description } : {}),
         ...(input.options?.length ? { options: input.options } : {}),
       },
@@ -1044,6 +1053,7 @@ export class Runtime {
             id: question.id,
             content: question.content,
             kind: question.question?.kind,
+            previewMessageId: question.question?.previewMessageId,
           }
         : { id: answer.replyToQuestionId },
       answer: { content: answer.content },

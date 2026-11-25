@@ -31,6 +31,7 @@ import type {
   TaskView,
   ThinkingLevel,
 } from "../shared/contracts";
+import { PreviewWindow } from "./components/visual-preview";
 import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
@@ -653,10 +654,20 @@ function TaskDetails() {
   );
 }
 
+// Resolve the viewer's conversation link after loading this tab's current
+// preferences, so a detached window never writes an older composer draft.
+const chatLink = new URLSearchParams(location.search).get("chat");
+if (location.pathname === "/" && chatLink && /^S-[a-zA-Z0-9-]+$/.test(chatLink)) {
+  useUI.getState().set({ sessionId: chatLink, expanded: true });
+  const url = new URL(location.href);
+  url.searchParams.delete("chat");
+  history.replaceState(null, "", url);
+}
+
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={client}>
-      <ModelSettingsProvider><App /></ModelSettingsProvider>
+      {location.pathname === "/preview" ? <PreviewWindow /> : <ModelSettingsProvider><App /></ModelSettingsProvider>}
     </QueryClientProvider>
   </React.StrictMode>,
 );

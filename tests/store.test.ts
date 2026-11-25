@@ -5,6 +5,7 @@ import {
   Store,
   newId,
   now,
+  registerSecret,
   type ExecutionMonitorSnapshot,
 } from "../src/server/store.js";
 import { taskFixture, tempDir } from "./helpers.js";
@@ -639,5 +640,130 @@ it("migrates existing tasks without mistaking historical planning Workers for im
       expect(upgraded.task(integrated.id).implementationStarted).toBe(true);
       expect(upgraded.insertTask(taskFixture(upgraded)).implementationStarted).toBe(false);
     } finally { upgraded.close(); }
+  }
+});
+
+it("validates visual preview replacements atomically and reopens only the latest body", async () => {
+  const file = join(await tempDir(), "previews.sqlite");
+  let store = new Store(file);
+  try {
+    const session = store.createSession("Design");
+    store.message(session.id, "user", "讨论界面");
+    const variant = {
+      id: "a",
+      label: "抽屉",
+      format: "html" as const,
+      content: "<p>original</p>",
+    };
+    const published = await store.publishPreview(session.id, {
+      title: "比较",
+      variants: [variant],
+    });
+    const messageId = published.messageId;
+    await expect(
+      store.publishPreview(session.id, {
+        title: "bad",
+        messageId,
+        variants: [variant, variant],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      store.publishPreview(session.id, {
+        title: "bad",
+        messageId,
+        variants: [{ ...variant, content: "https://example.com/foo" }],
+      }),
+    ).rejects.toThrow();
+    expect(store.visualPreview(session.id, messageId).variants[0]).toEqual(
+      variant,
+    );
+    await expect(
+      store.publishPreview(session.id, {
+        title: "bad xml",
+        messageId,
+        variants: [
+          {
+            ...variant,
+            format: "svg",
+            content: '<svg xmlns="http://www.w3.org/2000/svg"><g></svg>',
+          },
+        ],
+      }),
+    ).rejects.toThrow(/SVG/);
+    await expect(
+      store.publishPreview(session.id, {
+        title: "bad bitmap",
+        messageId,
+        variants: [{ ...variant, format: "png", content: "cG5n" }],
+      }),
+    ).rejects.toThrow();
+    expect(store.visualPreview(session.id, messageId).revision).toBe(1);
+    const revised = { ...variant, content: "<p>revised</p>" };
+    await store.publishPreview(session.id, {
+      messageId,
+      title: "更新",
+      variants: [revised],
+    });
+    store.close();
+    store = new Store(file);
+    expect(store.visualPreview(session.id, messageId)).toMatchObject({
+      revision: 2,
+      variants: [revised],
+    });
+    expect(store.messages(session.id)).toHaveLength(2);
+    expect(store.messages(session.id)[0]?.preview).toBeFalsy();
+    expect(
+      JSON.stringify(store.messages(session.id)) +
+        JSON.stringify(store.eventList()),
+    ).not.toContain(revised.content);
+  } finally {
+    store.close();
+  }
+});
+
+it("rejects previews containing a registered credential before publishing anything", async () => {
+  const store = new Store(":memory:");
+  const credential = "synthetic-preview-credential-031";
+  registerSecret(credential);
+  try {
+    const session = store.createSession("Design");
+    const variant = {
+      id: "a",
+      label: "抽屉",
+      format: "html" as const,
+      content: "<p>original</p>",
+    };
+    const input = { title: "比较", variants: [variant] };
+    const error = { status: 400, code: "PREVIEW_CONTAINS_SECRET" };
+    await expect(store.publishPreview(session.id, { ...input, title: credential }))
+      .rejects.toMatchObject(error);
+    expect(store.messages(session.id)).toHaveLength(0);
+
+    const { messageId } = await store.publishPreview(session.id, input);
+    const question = store.askQuestion(session.id, "采用哪种方案？", {
+      kind: "single", previewMessageId: messageId, options: [{ id: variant.id, label: variant.label }],
+    }, { type: "attention", taskId: null });
+    const lastSeq = store.lastSeq;
+    for (const patch of [
+      { id: credential },
+      { label: credential },
+      { description: credential },
+      { content: `<p>${credential}</p>` },
+    ]) {
+      await expect(store.publishPreview(session.id, {
+        ...input,
+        messageId,
+        variants: [{ ...variant, ...patch }],
+      })).rejects.toMatchObject(error);
+    }
+    expect(store.visualPreview(session.id, messageId)).toMatchObject({
+      revision: 1,
+      variants: [variant],
+    });
+    expect(store.session(session.id).pendingQuestionId).toBe(question.id);
+    expect(store.lastSeq).toBe(lastSeq);
+    expect(JSON.stringify(store.messages(session.id))).not.toContain(credential);
+  } finally {
+    store.close();
   }
 });

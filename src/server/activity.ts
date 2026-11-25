@@ -97,6 +97,7 @@ export function toolAction(name: string, args: Record<string, unknown>) {
     return `${actions[name]} ${path}${args.pattern ? ` · ${args.pattern}` : ""}`.trim();
   if (name === "bash" || name === "run_check")
     return `执行 ${args.command ?? name}`;
+  if (name === "publish_preview") return "发布或修订会话预览";
   if (name === "delegate_worker") return `委派 ${args.name ?? "Worker"}`;
   return `${name} · ${JSON.stringify(args).slice(0, 600)}`;
 }

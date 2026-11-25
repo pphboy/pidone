@@ -91,6 +91,9 @@ it("loads each default Harness before its first real SDK model request without r
       expect(system.match(/# PiDone \w+ Harness/g)).toHaveLength(1);
       expect(system).toContain("expert coding assistant");
       if (role === "main") {
+        expect(system).toContain("publish_preview");
+        expect(system).toContain("piPreview.setView");
+        expect(system).toContain("避免依赖原生表单的 submit 事件");
         expect(system).toContain("## 任务标签");
         expect(system).toContain("通常 2–3 个");
         expect(system).toContain("set_task_tags");

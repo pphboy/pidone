@@ -71,6 +71,14 @@ PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.
 
 `serve-cc.ts` 沿用正常用户级模型库路径，独立 `PIDONE_TEST_DATA` 不会隔离全局模型设置；已保存的全局默认模型仍优先于其 ccProfile 回退。需要验证全局模型设置时，使用下文自行覆盖模型库位置的专用验收脚本，不把此启动器当作隔离全局设置的方式。
 
+### Main 可视预览
+
+从 Main Chat 发送单张流程图需求，再在另一会话请求两个有可点日志页的任务详情原型。在 Chat 试用第二个方案，打开新窗口核对页签，关闭后向关联单选卡提交第一个方案和修改意见。核对原消息 ID、内容标记、回答数和 Task 数。浏览器受控夹具可用下列命令复验，先执行 `pnpm build`。
+
+```sh
+pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'Main previews hand off|a single picture'
+```
+
 ### 首次完整交付
 
 在独立、尚无 Task 的验证实例中运行。默认目录为 `.demo/project` 和 `.pidone/demo`；已有 Task 时选择新的空验证仓库及独立数据目录，不把旧交付当作首次交付重跑。
@@ -180,3 +188,12 @@ Vitest 和工作台 Playwright 另有受控 SDK 边界测试，用于验证路�
 ### 模型与统一设置
 
 见 [模型设置验收记录](model-settings-validation.md)，对应 2026-11-11（Asia/Shanghai）的 `add-global-model-settings` 变更与追加验收。该文档中的测试数量、界面方案代号和当时的提醒默认值均属于历史记录；当前操作以 [使用指南](usage.md) 为准。
+
+### 2026-11-25 · Main 会话可视预览
+
+- **真实模型。** 隔离 Git 项目、Pi 目录和数据目录，以只读方式取得本机已配置的 Main 连接，在内存中使用 `gpt-6.2-sol`。自然语言分别请求“需求登记、人工审核、上线”的单图和两种任务详情布局。正式 Chat 显示可解码的单图，无需回答；在第二种布局点击任务及「查看日志」，打开的独立窗口同样显示「测试已通过」。悬浮菜单首次展开，可按 Esc 收起。
+- **真实反馈。** 选择「右侧抽屉」并要求默认打开日志。一次用户回答后，原消息 `msg-4b1f6a38b092` 更新至修订 2。再次点击任务直接可见日志，原型卡仍为一张，Task 数为 0。本机验收证据在 `.pidone/main-visual-acceptance/run-QKgM8D/` 的 `evidence.json`、`diagram.png`、`detached.png`、`menu-expanded.png` 和 `revised.png`。此前尝试的 ccProfile 上游返回订阅权限错误，该轮未计入成功证据。
+- **受控检查。** Store、Chat 和 Harness 用例覆盖归属、原位更新、持久化、过期与重复回答、默认角色方法。Playwright 通过正式入口验证 HTML 试用与状态交接、被动图片、宿主隔离、桌面与窄屏全视口、悬浮菜单键盘操作和返回 Chat 后保留草稿。受控输出仅用于验证接线与浏览器行为。
+- **回归命令。** `pnpm typecheck` 和 `pnpm build` 通过；`OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 pnpm test --maxWorkers=2` 通过 31 个文件的 268 项测试。以 `PIDONE_E2E_PORT=4436` 运行完整 `tests/browser/z-chat.spec.ts`，66 项通过。另用 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness"` 验证构建包，4 项通过。
+- **归档前修复复验。** 合成凭据用例验证拒绝首次发布与修订，旧预览和待答问题可继续使用。Chat 用例覆盖改标题、改默认方案后仍可作答，以及改方案正文后拒绝旧答案。再次运行类型检查、构建、全量 Vitest、完整 Chat 浏览器用例和构建包 Harness 检查。Vitest 269 项、Chat 66 项、构建包 Harness 4 项通过。
+- **真实 TODO 复验。** 用构建后的默认 Main Harness 和本机已配置的 `gpt-6.2-sol` 在隔离项目中发送一条 TODO 原型需求。两种方案的新增按钮和回车均生效，新窗口中的回车也通过，Task 数为 0。证据位于 `.pidone/main-visual-acceptance/todo-fix-3953YR/`。

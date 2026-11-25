@@ -1,3 +1,5 @@
+import type { PreviewInput, PreviewSummary, VisualPreview, PreviewVariant } from "../shared/visual-preview.js";
+import { prepareVisualPreview } from "./visual-preview.js";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
@@ -77,10 +79,15 @@ const messages = sqliteTable("messages", {
   content: text().notNull(),
   proposal: text({ mode: "json" }).$type<Proposal>(),
   question: text({ mode: "json" }).$type<Question>(),
+  preview: text({ mode: "json" }).$type<PreviewSummary>(),
   replyToQuestionId: text(),
   delivery: text({ mode: "json" }).$type<Delivery>(),
   taskId: text(),
   createdAt: text().notNull(),
+});
+const visualPreviews = sqliteTable("visual_previews", {
+  messageId: text().primaryKey().references(() => messages.id),
+  variants: text({ mode: "json" }).$type<PreviewVariant[]>().notNull(),
 });
 const attachments = sqliteTable("attachments", {
   id: text().primaryKey(),
@@ -259,6 +266,11 @@ export class Store {
       this.raw.exec("ALTER TABLE messages ADD COLUMN question TEXT");
     if (!messageColumns.some((column) => column.name === "replyToQuestionId"))
       this.raw.exec("ALTER TABLE messages ADD COLUMN replyToQuestionId TEXT");
+    if (!messageColumns.some((column) => column.name === "preview"))
+      this.raw.exec("ALTER TABLE messages ADD COLUMN preview TEXT");
+    this.raw.exec(
+      "CREATE TABLE IF NOT EXISTS visual_previews (messageId TEXT PRIMARY KEY REFERENCES messages(id), variants TEXT NOT NULL)",
+    );
     const sessionColumns = this.raw.pragma("table_info(sessions)") as {
       name: string;
     }[];
@@ -697,6 +709,129 @@ export class Store {
     this.publish(event!);
     return message;
   }
+  private previewSummary(sessionId: string, messageId: string) {
+    const row = this.db.select({ preview: messages.preview }).from(messages)
+      .where(and(eq(messages.sessionId, sessionId), eq(messages.id, messageId), eq(messages.role, "assistant"))).get();
+    if (!row?.preview)
+      throw new AppError(404, "PREVIEW_NOT_FOUND", "该会话的预览不可用");
+    return row.preview;
+  }
+
+  visualPreview(sessionId: string, messageId: string): VisualPreview {
+    const row = this.db
+      .select({ summary: messages.preview, variants: visualPreviews.variants })
+      .from(visualPreviews)
+      .innerJoin(messages, eq(messages.id, visualPreviews.messageId))
+      .where(and(eq(messages.id, messageId), eq(messages.sessionId, sessionId)))
+      .get();
+    if (!row?.summary)
+      throw new AppError(404, "PREVIEW_NOT_FOUND", "该会话的预览不可用");
+    return { ...row.summary, variants: row.variants };
+  }
+
+  async publishPreview(
+    sessionId: string,
+    input: PreviewInput,
+    signal?: AbortSignal,
+  ) {
+    if (this.session(sessionId).target !== "main")
+      throw new AppError(403, "MAIN_ONLY", "仅 Main 会话可以发布讨论预览");
+    const { title, variants, messageId, defaultVariantId } =
+      await prepareVisualPreview(input);
+    signal?.throwIfAborted();
+    if (
+      hasRegisteredSecret(title) ||
+      variants.some(({ id, label, description, content }) =>
+        [id, label, description ?? "", content].some(hasRegisteredSecret),
+      )
+    )
+      throw new AppError(
+        400,
+        "PREVIEW_CONTAINS_SECRET",
+        "预览包含已登记的凭据，请移除后重试",
+      );
+    const id = messageId ?? newId("msg");
+    const { event, summary } = this.db.transaction(() => {
+      const session = this.session(sessionId);
+      const old = messageId ? this.visualPreview(sessionId, messageId) : null;
+      const summary: PreviewSummary = {
+        title,
+        revision: (old?.revision ?? 0) + 1,
+        defaultVariantId: defaultVariantId ?? variants[0]!.id,
+        variants: variants.map(({ content: _body, ...meta }) => meta),
+      };
+      let event: TaskEvent;
+      if (old) {
+        const variantsChanged =
+          JSON.stringify(old.variants) !== JSON.stringify(variants);
+        if (
+          old.title === title &&
+          old.defaultVariantId === summary.defaultVariantId &&
+          !variantsChanged
+        )
+          return {
+            event: null,
+            summary: { ...summary, revision: old.revision },
+          };
+        this.db
+          .update(messages)
+          .set({ content: title, preview: summary })
+          .where(eq(messages.id, id))
+          .run();
+        if (variantsChanged && session.pendingQuestionId) {
+          const pending = this.db
+            .select({ question: messages.question })
+            .from(messages)
+            .where(eq(messages.id, session.pendingQuestionId))
+            .get();
+          if (pending?.question?.previewMessageId === id)
+            this.db
+              .update(sessions)
+              .set({ pendingQuestionId: null })
+              .where(eq(sessions.id, sessionId))
+              .run();
+        }
+        event = this.insertEvent({
+          sessionId,
+          kind: "message",
+          summary: "预览已更新",
+          data: { previewUpdated: id },
+        });
+      } else {
+        event = this.writeMessage(
+          {
+            id,
+            sessionId,
+            role: "assistant",
+            type: "normal",
+            content: title,
+            preview: summary,
+            proposal: null,
+            question: null,
+            replyToQuestionId: null,
+            delivery: null,
+            taskId: null,
+            attachments: [],
+            createdAt: now(),
+          },
+          session.name,
+          { role: "main" },
+        );
+      }
+      this.db
+        .insert(visualPreviews)
+        .values({ messageId: id, variants })
+        .onConflictDoUpdate({
+          target: visualPreviews.messageId,
+          set: { variants },
+        })
+        .run();
+      return { event, summary };
+    });
+    if (event) this.publish(event);
+    return { messageId: id, ...summary };
+  }
+
   // Publishing a question makes it the only submittable question in the
   // session; unanswered history stays readable but no longer accepts answers.
   askQuestion(
@@ -723,6 +858,28 @@ export class Store {
     };
     let event: TaskEvent;
     this.db.transaction(() => {
+      if (question.previewMessageId) {
+        const preview = this.previewSummary(
+          sessionId,
+          question.previewMessageId,
+        );
+        const options = question.options ?? [];
+        if (
+          session.target !== "main" ||
+          question.kind !== "single" ||
+          options.length !== preview.variants.length ||
+          !options.every((option) =>
+            preview.variants.some(
+              (v) => v.id === option.id && v.label === option.label,
+            ),
+          )
+        )
+          throw new AppError(
+            400,
+            "INVALID_PREVIEW_OPTIONS",
+            "单选项必须与本预览的方案标识和名称一致",
+          );
+      }
       event = this.writeMessage(message, session.name, activity, {
         pendingQuestionId: message.id,
       });
@@ -998,6 +1155,12 @@ export class AppError extends Error {
 const privateValues = new Set<string>();
 export function registerSecret(value: string) {
   if (value) privateValues.add(value);
+}
+function hasRegisteredSecret(value: string) {
+  for (const secret of privateValues) {
+    if (value.includes(secret)) return true;
+  }
+  return false;
 }
 export function redactText(value: string) {
   for (const secret of privateValues)

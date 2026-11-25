@@ -63,6 +63,73 @@ const fixture = controlledFactory(
         return "";
       }
       if (text.includes("只讨论B")) return "这是 B 的独立讨论。";
+      if (
+        text.includes('"event":"question_answer"') &&
+        text.includes('"previewMessageId"')
+      ) {
+        const { question } = JSON.parse(text);
+        const current = store.visualPreview(
+          input.sessionId,
+          question.previewMessageId,
+        );
+        await invoke(
+          input,
+          "publish_preview",
+          {
+            title: "已调整的详情",
+            messageId: question.previewMessageId,
+            defaultVariantId: "a",
+            variants: current.variants,
+          },
+          signal,
+        );
+        return "已在原预览更新。";
+      }
+      if (text.includes("fixture:visual-preview")) {
+        const single = text.includes(":image");
+        const sample = `<main><button id="logs">查看日志</button><p id="view"></p></main><script>
+          function show(tab) {document.getElementById("view").textContent=tab==="logs"?"测试已通过":"任务概览"}
+          show(piPreview.view.tab);document.getElementById("logs").onclick=()=>{show("logs");piPreview.setView({tab:"logs"})};
+          </script>`;
+        const variants = single
+          ? [
+              {
+                id: "flow",
+                label: "流程图",
+                format: "svg",
+                content:
+                  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120"><text x="20" y="55">提交 → 审核 → 上线</text></svg>',
+              },
+            ]
+          : ["a", "b"].map((id, i) => ({
+              id,
+              label: i ? "独立页面" : "右侧抽屉",
+              format: "html",
+              content: sample,
+            }));
+        const result = await invoke(
+          input,
+          "publish_preview",
+          { title: single ? "流程图" : "任务详情原型", variants },
+          signal,
+        );
+        const preview = JSON.parse(
+          (result.content[0] as { text: string }).text,
+        );
+        if (!single)
+          await invoke(
+            input,
+            "ask_user",
+            {
+              previewMessageId: preview.messageId,
+              kind: "single",
+              question: "采用哪种布局？",
+              options: variants.map(({ id, label }) => ({ id, label })),
+            },
+            signal,
+          );
+        return "";
+      }
       if (text.includes('"event":"question_answer"'))
         return "已收到回答，继续按最新事实推进。";
       if (text.includes('"event":"proposal_rejected"'))
