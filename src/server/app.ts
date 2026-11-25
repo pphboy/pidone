@@ -112,6 +112,10 @@ export async function buildServer(
       "X-Accel-Buffering": "no",
     });
     let last = after;
+    const sendActiveWorkers = (event: import("../shared/contracts.js").ActiveWorkersEvent) =>
+      res.write(`event: active-workers\ndata: ${JSON.stringify(event)}\n\n`);
+    const offActiveWorkers = store.onActiveWorkers(sendActiveWorkers);
+    sendActiveWorkers({ workers: store.currentActiveWorkers() });
     const off = store.onEvent((event) => {
       if (event.seq > last) {
         last = event.seq;
@@ -134,6 +138,7 @@ export async function buildServer(
       clearInterval(heartbeat);
       off();
       offDelta();
+      offActiveWorkers();
       streams.delete(close);
       res.end();
     };

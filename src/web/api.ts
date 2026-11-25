@@ -6,6 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import type {
+  ActiveWorkersEvent,
   ChatSession,
   Execution,
   Message,
@@ -348,6 +349,10 @@ export function useEvents(after: number | undefined) {
     if (after === undefined) return;
     setAlertCursor(after);
     const events = new EventSource(`/api/events?after=${after}`);
+    events.addEventListener("active-workers", (message) => {
+      useUI.getState().set({ activeWorkers: JSON.parse(message.data) as ActiveWorkersEvent });
+    });
+    events.onerror = () => useUI.getState().set({ activeWorkers: null });
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
       if (applyMonitorEvent(query, event) === "monitor-only") return;
@@ -400,6 +405,6 @@ export function useEvents(after: number | undefined) {
         refetchType: "active",
       });
     };
-    return () => events.close();
+    return () => { events.close(); useUI.getState().set({ activeWorkers: null }); };
   }, [after === undefined, query]);
 }

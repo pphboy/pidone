@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Folder, GitBranch, Search, X } from "lucide-react";
 import type { Task } from "../../shared/contracts";
 import { useUI } from "../state";
-import { Button, cn } from "./ui";
+import { Avatar, Button, cn } from "./ui";
 import { ModelSettingsButton } from "./model-settings";
 
 export function WorkspaceHeader({ project }: { project: string }) {
@@ -19,6 +19,70 @@ export function WorkspaceHeader({ project }: { project: string }) {
       </div>
     </header>
   );
+}
+
+function ActiveWorkers() {
+  const update = useUI(state => state.activeWorkers);
+  const crew = useRef<HTMLDivElement>(null);
+  const faces = useRef<HTMLDivElement>(null);
+  const count = useRef<HTMLSpanElement>(null);
+  const [capacity, setCapacity] = useState(0);
+  const [order, setOrder] = useState<string[]>([]);
+  const pending = useRef<{ id: string; positions: Map<string, number>; right: number } | null>(null);
+  const lastUpdate = useRef(update);
+
+  useLayoutEffect(() => {
+    const element = crew.current;
+    if (!element) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.columnGap) - (count.current?.getBoundingClientRect().width ?? 0);
+      setCapacity(Math.max(0, Math.floor((room + 2) / 22)));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (count.current) observer.observe(count.current);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const ids = update?.workers.map(worker => worker.id) ?? [];
+    const current = order.filter(id => ids.includes(id));
+    for (const id of ids) if (!current.includes(id)) current.push(id);
+    const target = update !== lastUpdate.current ? update?.outputWorkerId : undefined;
+    lastUpdate.current = update;
+    if (target && current.includes(target) && capacity > 0) {
+      const nodes = Array.from(faces.current?.querySelectorAll<HTMLElement>("[data-worker-id]") ?? []);
+      pending.current = { id: target, positions: new Map(nodes.map(node => [node.dataset.workerId!, node.getBoundingClientRect().left])), right: faces.current?.getBoundingClientRect().right ?? 0 };
+      if (!current.slice(0, capacity).includes(target)) current.unshift(...current.splice(current.indexOf(target), 1));
+    }
+    setOrder(current);
+  }, [update, capacity]);
+
+  useLayoutEffect(() => {
+    const animation = pending.current;
+    pending.current = null;
+    if (!animation || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const nodes = Array.from(faces.current?.querySelectorAll<HTMLElement>("[data-worker-id]") ?? []);
+    const target = nodes.find(node => node.dataset.workerId === animation.id);
+    if (!target) return;
+    const moved = !animation.positions.has(animation.id);
+    if (moved) for (const node of nodes) {
+      const old = animation.positions.get(node.dataset.workerId!);
+      node.animate([{ transform: `translateX(${(old ?? animation.right) - node.getBoundingClientRect().left}px)`, opacity: old === undefined ? .4 : 1 }, { transform: "translateX(0)", opacity: 1 }], { duration: 220, easing: "ease-out" });
+    }
+    target.animate([{ transform: "scale(1)" }, { transform: "translateY(-2px) scale(1.2)", offset: .4 }, { transform: "scale(1)" }], { duration: 260, delay: moved ? 220 : 0, easing: "ease-out" });
+  }, [order]);
+
+  const description = update ? `${update.workers.length} 个 Worker 正在工作` : "Worker 状态不可用";
+  const byId = new Map(update?.workers.map(worker => [worker.id, worker]) ?? []);
+  return <div className="active-workers" ref={crew} role="group" tabIndex={0} aria-label={description} title={description} data-testid="active-workers">
+    <div className="active-worker-faces" ref={faces} aria-hidden="true">
+      {order.slice(0, capacity).map(id => byId.has(id) && <span className="active-worker-face" data-worker-id={id} title={byId.get(id)?.name} key={id}><Avatar seed={id} small /></span>)}
+    </div>
+    <span className="active-worker-count" ref={count} aria-hidden="true">{update ? update.workers.length : "—"}</span>
+  </div>;
 }
 
 export function TaskToolbar({
@@ -68,11 +132,11 @@ export function TaskToolbar({
       <div className="task-toolbar" ref={toolbar}>
         <div className="task-toolbar-heading">
           <h1>任务看板</h1>
-          <div className="task-counts" aria-label="任务统计">
+          <div className="task-toolbar-status"><div className="task-counts" aria-label="任务统计">
             <span><b>{tasks.length}</b>全部</span>
             <span className="running-count"><i /><b>{tasks.filter(task => task.status === "running").length}</b>执行中</span>
             <span><b>{tasks.filter(task => task.status === "completed").length}</b>已完成</span>
-          </div>
+          </div><ActiveWorkers /></div>
         </div>
         <div className="task-toolbar-actions">
           <label className={cn("task-search", searchOpen && "search-open")}>
