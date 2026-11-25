@@ -5,6 +5,8 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { X } from "lucide-react";
+import { useI18n } from "../i18n";
+import { workspaceMessages as m } from "../i18n/workspace.messages";
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 const styles = cva("btn", {
   variants: {
@@ -52,6 +54,7 @@ export function Sheet({
   onCloseAutoFocus?: DialogPrimitive.DialogContentProps["onCloseAutoFocus"];
   onOpenAutoFocus?: DialogPrimitive.DialogContentProps["onOpenAutoFocus"];
 }) {
+  const { t } = useI18n();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -65,10 +68,10 @@ export function Sheet({
             {title}
           </DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">
-            {title}，按 Escape 关闭。
+            {t(m, "sheetDescription", { title })}
           </DialogPrimitive.Description>
           <DialogPrimitive.Close asChild>
-            <Button className="sheet-close" aria-label="关闭详情" title="关闭">
+            <Button className="sheet-close" aria-label={t(m, "closeDetails")} title={t(m, "close")}>
               <X size={18} />
             </Button>
           </DialogPrimitive.Close>
@@ -86,6 +89,7 @@ export function Avatar({
   seed: string;
   small?: boolean;
 }) {
+  const { t } = useI18n();
   const color =
     palettes[
       [...seed].reduce((n, c) => n + c.charCodeAt(0), 0) % palettes.length
@@ -94,7 +98,7 @@ export function Avatar({
     <span
       className={cn("pixel-avatar", small && "pixel-small")}
       style={{ color }}
-      aria-label="像素 Agent 头像"
+      aria-label={t(m, "avatar")}
     >
       <svg viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
         <path

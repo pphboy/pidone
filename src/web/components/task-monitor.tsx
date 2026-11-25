@@ -9,13 +9,16 @@ import type {
 } from "../../shared/contracts";
 import { useTaskMonitor } from "../api";
 import { formatToken } from "../tokens";
+import { useI18n } from "../i18n";
+import { monitorMessages as m } from "../i18n/monitor.messages";
+import { presentError } from "../presentation";
 import { Avatar } from "./ui";
 import "./task-monitor.css";
 
-const exact = (value: number) => value.toLocaleString("en-US");
 function TokenValue({ value }: { value: number }) {
-  const compact = formatToken(value)!;
-  const full = exact(value);
+  const { locale } = useI18n();
+  const compact = formatToken(value, locale)!;
+  const full = value.toLocaleString(locale);
   return (
     <span
       className="task-monitor-token"
@@ -28,35 +31,26 @@ function TokenValue({ value }: { value: number }) {
     </span>
   );
 }
-const rate = (value: number | null | undefined) =>
-  value == null ? "不可计算" : `${value.toFixed(1)}%`;
-const statusText: Record<MonitorExecution["status"], string> = {
-  running: "执行中",
-  completed: "已完成",
-  paused: "已暂停",
-  failed: "需处理",
-};
-const duration = (value: number) => {
+const rate = (value: number | null | undefined, locale: string, unknown: string) =>
+  value == null ? unknown : `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+const duration = (value: number, locale: string, t: ReturnType<typeof useI18n>["t"]) => {
   const seconds = Math.max(0, Math.floor(value / 1000));
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
-  if (hours) return `${hours} 小时 ${minutes % 60} 分`;
-  if (minutes) return `${minutes} 分 ${seconds % 60} 秒`;
-  return `${seconds} 秒`;
+  const n = (v: number) => v.toLocaleString(locale);
+  if (hours) return t(m, "durationHours", { hours: n(hours), minutes: n(minutes % 60) });
+  if (minutes) return t(m, "durationMinutes", { minutes: n(minutes), seconds: n(seconds % 60) });
+  return t(m, "durationSeconds", { seconds: n(seconds) });
 };
-const clock = (value: string) =>
-  new Date(value).toLocaleTimeString("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+const clock = (value: string, locale: string) =>
+  new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
 function Status({ value }: { value: MonitorExecution["status"] }) {
+  const { t } = useI18n();
   return (
     <span className={`task-monitor-status ${value}`}>
       <i aria-hidden="true" />
-      {statusText[value]}
+      {t(m, value)}
     </span>
   );
 }
@@ -75,35 +69,36 @@ function AgentIdentity({ row }: { row: MonitorExecution }) {
   );
 }
 function UsageValues({ usage }: { usage: TokenUsage }) {
+  const { t, locale } = useI18n();
   return (
     <dl className="task-monitor-values">
       <div>
-        <dt>输入（含缓存）</dt>
+        <dt>{t(m, "input")}</dt>
         <dd data-field="input">
           <TokenValue value={usage.inputTotal} />
         </dd>
       </div>
       <div>
-        <dt>输出（含推理）</dt>
+        <dt>{t(m, "output")}</dt>
         <dd data-field="output">
           <TokenValue value={usage.output} />
         </dd>
       </div>
       <div>
-        <dt>缓存读取</dt>
+        <dt>{t(m, "cacheRead")}</dt>
         <dd data-field="read">
           <TokenValue value={usage.cacheRead} />
         </dd>
       </div>
       <div>
-        <dt>缓存写入</dt>
+        <dt>{t(m, "cacheWrite")}</dt>
         <dd data-field="write">
           <TokenValue value={usage.cacheWrite} />
         </dd>
       </div>
       <div>
-        <dt>命中率</dt>
-        <dd data-field="rate">{rate(usage.hitRate)}</dd>
+        <dt>{t(m, "hitRate")}</dt>
+        <dd data-field="rate">{rate(usage.hitRate, locale, t(m, "notCalculable"))}</dd>
       </div>
     </dl>
   );
@@ -115,20 +110,21 @@ function MissingState({
   title: string;
   data: TaskMonitorView;
 }) {
+  const { t, locale } = useI18n();
   const copy =
     data.state === "not_started"
       ? {
-          title: "尚未产生用量",
-          body: "Task 开始执行后，模型回传的 Token 用量会显示在这里。",
+          title: t(m, "noUsage"),
+          body: t(m, "noUsageBody"),
         }
       : data.state === "waiting"
         ? {
-            title: "等待用量回传",
-            body: "已开始采集，首次模型用量回传后显示，不预估增长。",
+            title: t(m, "waitingUsage"),
+            body: t(m, "waitingBody"),
           }
         : {
-            title: "用量未记录",
-            body: "此 Task 未保存 Token 与缓存数据；已知参与成员仍保留。",
+            title: t(m, "usageMissing"),
+            body: t(m, "missingBody"),
           };
   return (
     <div className="task-monitor-empty" data-state={data.state}>
@@ -139,10 +135,10 @@ function MissingState({
       {!!data.executions.length && (
         <section
           className="task-monitor-empty-members"
-          aria-label="参与 Agent"
+          aria-label={t(m, "participants")}
         >
           <h3>
-            参与 Agent <span>{data.executions.length}</span>
+            {t(m, "participants")} <span>{data.executions.length.toLocaleString(locale)}</span>
           </h3>
           <div>
             {data.executions.map((row) => (
@@ -158,6 +154,7 @@ function MissingState({
   );
 }
 function Ledger({ data }: { data: TaskMonitorView }) {
+  const { t, locale } = useI18n();
   const usage = data.usage!;
   const rows = [...data.executions].sort(
     (a, b) => (b.usage?.total ?? -1) - (a.usage?.total ?? -1),
@@ -169,49 +166,49 @@ function Ledger({ data }: { data: TaskMonitorView }) {
       {data.state === "partial" && (
         <p className="task-monitor-coverage-note">
           {incomplete > 0 &&
-            `${incomplete} 个执行采样不完整，已保留最后成功记录；`}
-          已记录 {data.coverage.recorded} / {data.coverage.total} 位成员，合计与命中率只覆盖已记录部分。
+            t(m, "incomplete", { count: incomplete.toLocaleString(locale) })}
+          {t(m, "coverage", { recorded: data.coverage.recorded.toLocaleString(locale), total: data.coverage.total.toLocaleString(locale) })}
         </p>
       )}
       <div className="task-monitor-ledger-grid">
-        <aside className="task-monitor-task" aria-label="任务合计">
-          <span>{data.state === "partial" ? "已记录部分" : "整个 Task"}</span>
+        <aside className="task-monitor-task" aria-label={t(m, "taskTotal")}>
+          <span>{data.state === "partial" ? t(m, "recordedPart") : t(m, "wholeTask")}</span>
           <strong data-total={usage.total}>
             <TokenValue value={usage.total} />
             <small>Token</small>
           </strong>
           <dl>
             <div>
-              <dt>输入（含缓存）</dt>
+              <dt>{t(m, "input")}</dt>
               <dd>
                 <TokenValue value={usage.inputTotal} />
               </dd>
             </div>
             <div>
-              <dt>输出（含推理）</dt>
+              <dt>{t(m, "output")}</dt>
               <dd>
                 <TokenValue value={usage.output} />
               </dd>
             </div>
             <div className="task-monitor-cache">
-              <dt>缓存命中率</dt>
-              <dd>{rate(usage.hitRate)}</dd>
+              <dt>{t(m, "cacheHitRate")}</dt>
+              <dd>{rate(usage.hitRate, locale, t(m, "notCalculable"))}</dd>
             </div>
             <div>
-              <dt>缓存读取</dt>
+              <dt>{t(m, "cacheRead")}</dt>
               <dd>
                 <TokenValue value={usage.cacheRead} />
               </dd>
             </div>
             <div>
-              <dt>缓存写入</dt>
+              <dt>{t(m, "cacheWrite")}</dt>
               <dd>
                 <TokenValue value={usage.cacheWrite} />
               </dd>
             </div>
           </dl>
         </aside>
-        <div className="task-monitor-agents" aria-label="各 Agent 用量">
+        <div className="task-monitor-agents" aria-label={t(m, "agentUsage")}>
           {rows.map((row) => (
             <article
               className="task-monitor-agent"
@@ -224,7 +221,7 @@ function Ledger({ data }: { data: TaskMonitorView }) {
                   {row.usage ? (
                     <TokenValue value={row.usage.total} />
                   ) : (
-                    "未记录"
+                    t(m, "notRecorded")
                   )}
                   {row.usage && <small>Token</small>}
                 </strong>
@@ -234,7 +231,7 @@ function Ledger({ data }: { data: TaskMonitorView }) {
                   <div
                     className="task-monitor-track"
                     role="img"
-                    aria-label={`${row.name} 总 Token ${row.usage.total}`}
+                    aria-label={t(m, "agentTotal", { name: row.name, total: row.usage.total.toLocaleString(locale) })}
                   >
                     <span
                       style={{ width: `${(row.usage.total / max) * 100}%` }}
@@ -245,7 +242,7 @@ function Ledger({ data }: { data: TaskMonitorView }) {
               )}
               {!row.usage && (
                 <p className="task-monitor-missing-row">
-                  {row.usageStatus === "waiting" ? "等待回传" : "用量未记录"}
+                  {row.usageStatus === "waiting" ? t(m, "waiting") : t(m, "usageMissing")}
                 </p>
               )}
             </article>
@@ -255,25 +252,36 @@ function Ledger({ data }: { data: TaskMonitorView }) {
     </div>
   );
 }
+function fileNotes(note: string, t: ReturnType<typeof useI18n>["t"]): string {
+  return note.split("；").map((part) => {
+    const integration = /^无法确认整合 (\S+) 的文件边界$/.exec(part);
+    if (integration) return t(m, "integrationBoundary", { sha: integration[1]! });
+    if (part === "工作区不可用，整合后的新变更无法确认") return t(m, "workspaceUnavailable");
+    if (part === "工作区或任务起点不可用，无法确认文件变更") return t(m, "baselineUnavailable");
+    if (part === "无法读取任务工作区，文件清单不可提供") return t(m, "workspaceUnreadable");
+    return part;
+  }).join(t(m, "noteSeparator"));
+}
 function DetailSections({ data }: { data: TaskMonitorView }) {
+  const { t, locale } = useI18n();
   const { delivery } = data;
   return (
     <details className="task-monitor-secondary" data-group="details">
       <summary>
-        执行与交付
-        <small>上下文、Reasoning、步骤、文件与验收</small>
+        {t(m, "executionDelivery")}
+        <small>{t(m, "detailsSubtitle")}</small>
       </summary>
       <div className="task-monitor-secondary-content">
         <p className="task-monitor-convention">
-          统计当前 Task 的全部 TaskLead 与 Workers，含已完成成员。输入含缓存读写，Reasoning 已含于输出。命中率 = Σ缓存读取 / Σ输入。
+          {t(m, "convention")}
         </p>
         <section aria-labelledby="task-monitor-context-title">
           <div className="task-monitor-detail-heading">
-            <h3 id="task-monitor-context-title">上下文与执行</h3>
+            <h3 id="task-monitor-context-title">{t(m, "contextExecution")}</h3>
             <span>
-              采样 {clock(data.sampledAt)}
+              {t(m, "sampled", { time: clock(data.sampledAt, locale) })}
               <i aria-hidden="true" />
-              经过时间含等待与暂停
+              {t(m, "elapsedNote")}
             </span>
           </div>
           {data.executions.some((row) => row.usage || row.context) ? (
@@ -282,9 +290,9 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
                 <tr>
                   <th>Agent</th>
                   <th>Reasoning</th>
-                  <th>上下文占用</th>
-                  <th>压缩</th>
-                  <th>当前步骤 / 经过时间</th>
+                  <th>{t(m, "contextUsage")}</th>
+                  <th>{t(m, "compactions")}</th>
+                  <th>{t(m, "stepElapsed")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -295,12 +303,12 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
                       <td data-label="Agent">{row.name}</td>
                       <td data-label="Reasoning">
                         {row.usage?.reasoning == null ? (
-                          "未提供"
+                          t(m, "notProvided")
                         ) : (
                           <TokenValue value={row.usage.reasoning} />
                         )}
                       </td>
-                      <td data-label="上下文占用">
+                      <td data-label={t(m, "contextUsage")}>
                         <div
                           className={`task-monitor-context ${percent != null && percent >= 85 ? "high" : ""}`}
                         >
@@ -308,9 +316,9 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
                             <strong>
                               {percent == null
                                 ? row.context
-                                  ? "占用未知"
-                                  : "未记录"
-                                : `${percent.toFixed(0)}%`}
+                                  ? t(m, "usageUnknown")
+                                  : t(m, "notRecorded")
+                                : `${percent.toLocaleString(locale, { maximumFractionDigits: 0 })}%`}
                             </strong>
                             {row.context?.tokens != null && (
                               <span>
@@ -326,16 +334,16 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
                           )}
                         </div>
                       </td>
-                      <td data-label="压缩">
+                      <td data-label={t(m, "compactions")}>
                         {row.compactions == null
-                          ? "未记录"
-                          : `${row.compactions} 次`}
+                          ? t(m, "notRecorded")
+                          : t(m, "compactionCount", { count: row.compactions.toLocaleString(locale) })}
                       </td>
-                      <td data-label="当前步骤 / 经过时间">
-                        <p>{row.currentStep ?? "未记录"}</p>
+                      <td data-label={t(m, "stepElapsed")}>
+                        <p>{row.currentStep ?? t(m, "notRecorded")}</p>
                         <small>
-                          {duration(row.elapsedMs)}
-                          {row.finishedAt ? "，最后记录" : "，进行中"}
+                          {duration(row.elapsedMs, locale, t)}
+                          {row.finishedAt ? t(m, "lastRecorded") : t(m, "inProgress")}
                         </small>
                       </td>
                     </tr>
@@ -346,31 +354,31 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
           ) : (
             <p className="task-monitor-missing">
               {data.state === "not_started"
-                ? "尚未产生上下文用量。"
-                : "暂无上下文用量记录。"}
+                ? t(m, "noContextYet")
+                : t(m, "noContext")}
             </p>
           )}
           <p className="task-monitor-note">
-            上下文为各 Agent 当前或最后记录的窗口占用；Reasoning 未提供或覆盖不完整时保持未知。各 Agent 的比例不相加为 Task 比例。
+            {t(m, "contextNote")}
           </p>
         </section>
         <section className="task-monitor-delivery">
           <div className="task-monitor-detail-heading">
-            <h3>交付</h3>
+            <h3>{t(m, "delivery")}</h3>
             <span
               className={`task-monitor-delivery-status ${delivery.status === "completed" ? "complete" : ""}`}
             >
               {delivery.status === "completed"
-                ? "已验收"
+                ? t(m, "accepted")
                 : delivery.status === "queued"
-                  ? "尚未开始"
-                  : "待验收"}
+                  ? t(m, "notStarted")
+                  : t(m, "awaitingAcceptance")}
             </span>
           </div>
           <div className="task-monitor-delivery-columns">
             <div>
               <h4>
-                修改文件 <span>{delivery.files.length} 个</span>
+                {t(m, "changedFiles")} <span>{t(m, "fileCount", { count: delivery.files.length.toLocaleString(locale) })}</span>
               </h4>
               {delivery.files.length ? (
                 <ul className="task-monitor-files">
@@ -384,19 +392,19 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
               ) : (
                 <p className="task-monitor-missing">
                   {delivery.filesComplete
-                    ? "暂无已确认的文件变更。"
-                    : delivery.filesNote ?? "文件清单不可提供。"}
+                    ? t(m, "noFiles")
+                    : delivery.filesNote ? fileNotes(delivery.filesNote, t) : t(m, "filesUnavailable")}
                 </p>
               )}
               {!!delivery.files.length && !delivery.filesComplete && (
                 <p className="task-monitor-note">
-                  {delivery.filesNote}
+                  {delivery.filesNote && fileNotes(delivery.filesNote, t)}
                 </p>
               )}
             </div>
             <div>
               <h4>
-                测试与验收 <span>{delivery.checks.length} 项</span>
+                {t(m, "testsAcceptance")} <span>{t(m, "checkCount", { count: delivery.checks.length.toLocaleString(locale) })}</span>
               </h4>
               {delivery.checks.length ? (
                 <ul className="task-monitor-checks">
@@ -417,13 +425,13 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
                         )}
                         <span>
                           {check.name} ·{" "}
-                          {check.exitCode === 0 ? "通过" : "失败"}
+                          {check.exitCode === 0 ? t(m, "passed") : t(m, "failedCheck")}
                           <small>
                             {current
-                              ? "当前记录版本"
+                              ? t(m, "currentVersion")
                               : check.codeSha == null
-                                ? "版本未记录"
-                                : `历史版本 · ${check.codeSha.slice(0, 10)}`}
+                                ? t(m, "versionMissing")
+                                : t(m, "historicalVersion", { sha: check.codeSha.slice(0, 10) })}
                           </small>
                         </span>
                       </li>
@@ -431,16 +439,16 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
                   })}
                 </ul>
               ) : (
-                <p className="task-monitor-missing">尚无检查记录。</p>
+                <p className="task-monitor-missing">{t(m, "noChecks")}</p>
               )}
               {delivery.result && (
                 <p className="task-monitor-result">
-                  交付摘要：{delivery.result.summary}
+                  {t(m, "deliverySummary")} {delivery.result.summary}
                 </p>
               )}
               {!delivery.result && (
                 <p className="task-monitor-note">
-                  验收状态沿用 Task 原有交付规则，此处只读展示。
+                  {t(m, "deliveryNote")}
                 </p>
               )}
             </div>
@@ -465,6 +473,7 @@ function DialogBody({ data }: { data: TaskMonitorView }) {
 }
 
 export function TaskMonitor({ task }: { task: TaskView }) {
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const query = useTaskMonitor(task.id, open);
   return (
@@ -474,11 +483,11 @@ export function TaskMonitor({ task }: { task: TaskView }) {
           <button
             type="button"
             className="section-toggle"
-            aria-label="Token 与运行数据"
+            aria-label={t(m, "title")}
           >
-            Token 与运行数据
+            {t(m, "title")}
             <span>
-              展开查看 <Maximize2 size={13} aria-hidden="true" />
+              {t(m, "expand")} <Maximize2 size={13} aria-hidden="true" />
             </span>
           </button>
         </Dialog.Trigger>
@@ -491,16 +500,16 @@ export function TaskMonitor({ task }: { task: TaskView }) {
             >
               <header className="task-monitor-dialog-header">
                 <div className="task-monitor-dialog-titles">
-                  <Dialog.Title>Token 与运行数据</Dialog.Title>
+                  <Dialog.Title>{t(m, "title")}</Dialog.Title>
                   <Dialog.Description id="task-monitor-description">
-                    {task.title} · 当前 Task 全部 TaskLead 与 Workers
+                    {task.title} · {t(m, "dialogDescription")}
                   </Dialog.Description>
                 </div>
                 <Dialog.Close asChild>
                   <button
                     type="button"
                     className="task-monitor-close"
-                    aria-label="关闭 Token 与运行数据"
+                    aria-label={t(m, "close")}
                   >
                     <X size={20} aria-hidden="true" />
                   </button>
@@ -508,10 +517,10 @@ export function TaskMonitor({ task }: { task: TaskView }) {
               </header>
               <div className="task-monitor-scroll">
                 {query.isPending ? (
-                  <p className="task-monitor-loading">正在读取用量…</p>
+                  <p className="task-monitor-loading">{t(m, "loading")}</p>
                 ) : query.error ? (
                   <p className="task-monitor-error">
-                    读取失败：{query.error.message}
+                    {t(m, "loadFailed")} {presentError(locale, query.error)}
                   </p>
                 ) : query.data ? (
                   <DialogBody data={query.data} />

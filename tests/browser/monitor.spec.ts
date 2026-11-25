@@ -406,6 +406,7 @@ test("stays readable on a 360px viewport without horizontal overflow", async ({
   const monitor = await openMonitor(page);
   await expect(monitor).toBeVisible();
   await expect(monitor.locator(".task-monitor-close")).toBeVisible();
+  await expect(monitor.locator(".task-monitor-values dt").first()).toBeVisible();
   const layout = await page.evaluate(() => {
     const dialog = document.querySelector<HTMLElement>(".task-monitor-dialog")!;
     const scroll = document.querySelector<HTMLElement>(".task-monitor-scroll")!;
@@ -432,4 +433,21 @@ test("stays readable on a 360px viewport without horizontal overflow", async ({
   await expect(monitor).toHaveCount(0);
   await expect(detail).toBeVisible();
   await expect(page.locator(".task-monitor-entry").getByRole("button")).toBeFocused();
+});
+
+
+test("monitor is usable in English", async ({ page, request }) => {
+  const { task } = await setup(request, "partial");
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.goto("/");
+  await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
+  await page.getByRole("button", { name: "Token and runtime data" }).click();
+  const monitor = page.getByRole("dialog", { name: "Token and runtime data" });
+  await expect(monitor).toBeVisible();
+  await expect(monitor.getByText("Recorded portion")).toBeVisible();
+  await expect(monitor.getByText(/Recorded .* members/)).toBeVisible();
+  await monitor.locator("summary").click();
+  await expect(monitor.getByRole("heading", { name: "Context and execution" })).toBeVisible();
+  await expect(monitor.getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
+  await expect(monitor.getByText("Input (incl. cache)").first()).toBeVisible();
 });

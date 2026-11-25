@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, MessageSquareText } from "lucide-react";
 import type { Message, Question } from "../../shared/contracts";
 import { api, ApiError } from "../api";
+import { useI18n } from "../i18n";
+import { chatMessages as m } from "../i18n/chat.messages";
 import { useUI } from "../state";
 import { Button, cn } from "./ui";
 
@@ -22,6 +24,7 @@ export function UserQuestion({
   senderName: string;
   onError(value: string, code?: string): void;
 }) {
+  const { t, locale } = useI18n();
   const query = useQueryClient(),
     ui = useUI(),
     key = `${message.sessionId}:${message.id}`,
@@ -50,7 +53,7 @@ export function UserQuestion({
         onError(
           known
             ? error.message
-            : "发送状态未确认，请先核对会话记录，再决定是否重发。",
+            : t(m, "ambiguous"),
           error instanceof ApiError ? error.code : undefined,
         );
         // An ambiguous result is reconciled by reading the stored history; the
@@ -90,7 +93,7 @@ export function UserQuestion({
     return (
       <div
         className={cn("question-card", answered ? "answered" : "inactive")}
-        aria-label={answered ? "已回答的问题" : "已更新的问题"}
+        aria-label={answered ? t(m, "answered") : t(m, "updated")}
         data-question-id={message.id}
       >
         <div className="question-body">
@@ -101,8 +104,8 @@ export function UserQuestion({
             <div className="question-title">{message.content}</div>
             <div className="answered-summary">
               {answered
-                ? `已回答，回复已发送给 ${senderName}`
-                : "问题已更新，不能再提交"}
+                ? t(m, "answeredTo", { name: senderName })
+                : t(m, "updatedNoSubmit")}
             </div>
           </div>
         </div>
@@ -113,13 +116,13 @@ export function UserQuestion({
     kind === "text" ? (
       <div className="answer-field">
         <label className="sr-only" htmlFor={`question-${message.id}`}>
-          你的回答
+          {t(m, "yourAnswer")}
         </label>
         <textarea
           id={`question-${message.id}`}
           rows={3}
           value={draft.text}
-          placeholder="输入你的回答"
+          placeholder={t(m, "enterAnswer")}
           onChange={(event) =>
             ui.questionDraft(key, { text: event.target.value })
           }
@@ -153,7 +156,7 @@ export function UserQuestion({
                   <span className="choice-title">
                     {option.label}
                     {option.recommended && (
-                      <span className="recommend">推荐</span>
+                      <span className="recommend">{t(m, "recommended")}</span>
                     )}
                   </span>
                   {option.description && (
@@ -169,13 +172,13 @@ export function UserQuestion({
         <div className="supplement">
           <MessageSquareText size={13} aria-hidden="true" />
           <label className="sr-only" htmlFor={`question-${message.id}`}>
-            补充说明或文字回答
+            {t(m, "supplement")}
           </label>
           <textarea
             id={`question-${message.id}`}
             rows={1}
             value={draft.text}
-            placeholder="补充说明，或直接输入你的回答"
+            placeholder={t(m, "supplementPlaceholder")}
             onChange={(event) =>
               ui.questionDraft(key, { text: event.target.value })
             }
@@ -197,7 +200,7 @@ export function UserQuestion({
   return (
     <div
       className="question-card"
-      aria-label="待回答的问题"
+      aria-label={t(m, "pendingQuestion")}
       data-question-id={message.id}
     >
       <div className="question-body">
@@ -212,12 +215,12 @@ export function UserQuestion({
       <div className={cn("question-footer", directActions && "action-footer")}>
         <span className="selection-hint">
           {directActions
-            ? `回复给 ${senderName}`
+            ? t(m, "replyTo", { name: senderName })
             : draft.optionIds.length
-              ? `已选 ${draft.optionIds.length} 项，发送给 ${senderName}`
+              ? t(m, "selectedTo", { count: draft.optionIds.length.toLocaleString(locale), name: senderName })
               : draft.text.trim()
-                ? "文字回答已就绪"
-                : `发送给 ${senderName}`}
+                ? t(m, "textReady")
+                : t(m, "sendTo", { name: senderName })}
         </span>
         {directActions ? (
           <div className="action-group">
@@ -254,7 +257,7 @@ export function UserQuestion({
             disabled={!valid || busy}
             onClick={sendDraft}
           >
-            确认发送
+            {t(m, "confirmSend")}
           </Button>
         )}
       </div>

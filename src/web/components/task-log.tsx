@@ -9,11 +9,13 @@ import { Terminal } from "lucide-react";
 import { Avatar, cn } from "./ui";
 import {
   outputPreview,
-  resolveLogIdentity,
+  resolveLogIdentity, logIdentityName,
   summaryPreview,
   type LogIdentity,
 } from "../logs";
 import type { Message, TaskEvent, TaskView } from "../../shared/contracts";
+import { useI18n } from "../i18n";
+import { workspaceMessages as m } from "../i18n/workspace.messages";
 
 const short = (id: string) => id.slice(0, 10);
 const tags: Record<TaskEvent["kind"], string> = {
@@ -28,6 +30,7 @@ const tags: Record<TaskEvent["kind"], string> = {
 };
 
 export function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
+  const { t } = useI18n();
   if (identity.kind === "agent")
     return <Avatar seed={identity.seed} small />;
   if (identity.kind === "runtime")
@@ -35,22 +38,22 @@ export function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
       <span
         className="log-avatar log-avatar-runtime"
         role="img"
-        aria-label="Runtime 系统图标"
+        aria-label={t(m, "runtimeIcon")}
       >
         <Terminal size={12} />
       </span>
     );
   if (identity.kind === "user")
     return (
-      <span className="log-avatar log-avatar-user" role="img" aria-label="用户">
-        你
+      <span className="log-avatar log-avatar-user" role="img" aria-label={t(m, "user")}>
+        {t(m, "you")}
       </span>
     );
   return (
     <span
       className="log-avatar log-avatar-unknown"
       role="img"
-      aria-label="未知执行者"
+      aria-label={t(m, "unknownActor")}
     >
       ?
     </span>
@@ -74,6 +77,7 @@ export function TaskLog({
   filter: string;
   setFilter(value: string): void;
 }) {
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(true);
   // Only the current TaskLog view keeps this set: it is dropped with the
   // component on close/task switch and pruned when the data window evicts a
@@ -172,9 +176,9 @@ export function TaskLog({
     const newest = events.at(-1);
     if (!newest || newest.seq !== taskLatestSeq) return;
     setAnnouncement(
-      `${resolveLogIdentity(task, newest).name}：${summaryPreview(newest.summary)}`,
+      `${logIdentityName(resolveLogIdentity(task, newest), locale)}：${summaryPreview(newest.summary)}`,
     );
-  }, [taskLatestSeq, events, task]);
+  }, [taskLatestSeq, events, task, locale]);
 
   // Opening, re-expanding the section, switching members or receiving a newer
   // matching event aligns the tail. Plain scrolling and unrelated renders do
@@ -272,16 +276,16 @@ export function TaskLog({
         aria-controls={`logs-${task.id}`}
         onClick={() => setOpen(!open)}
       >
-        执行日志 <span>{events.length}</span>
+        {t(m, "executionLog")} <span>{events.length}</span>
       </button>
       {open && (
         <>
           <select
-            aria-label="筛选执行成员"
+            aria-label={t(m, "filterActors")}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           >
-            <option value="all">全部执行者</option>
+            <option value="all">{t(m, "allActors")}</option>
             {task.executions.map((execution) => (
               <option key={execution.id} value={execution.id}>
                 {execution.name} · {short(execution.id)}
@@ -294,7 +298,7 @@ export function TaskLog({
             className="log-stream"
             role="log"
             tabIndex={0}
-            aria-label="Task 执行日志"
+            aria-label={t(m, "taskLog")}
             aria-live="off"
             onScroll={(event) => trackBottom(event.currentTarget)}
             onFocus={(event) => focusEntry(event.target)}
@@ -305,7 +309,7 @@ export function TaskLog({
             }}
           >
             {!events.length && (
-              <div className="detail-empty">暂无执行记录</div>
+              <div className="detail-empty">{t(m, "noRecords")}</div>
             )}
             <div
               className="log-content"
@@ -340,10 +344,10 @@ export function TaskLog({
                   >
                     <div className="log-meta">
                       <LogIdentityAvatar identity={identity} />
-                      <strong className="log-actor">{identity.name}</strong>
+                      <strong className="log-actor">{logIdentityName(identity, locale)}</strong>
                       <span className="log-tag">{tags[event.kind]}</span>
                       <time dateTime={event.createdAt}>
-                        {new Date(event.createdAt).toLocaleTimeString("zh-CN", {
+                        {new Date(event.createdAt).toLocaleTimeString(locale, {
                           hour12: false,
                         })}
                       </time>
@@ -363,7 +367,7 @@ export function TaskLog({
                         setExpandedFor(event.seq, toggle.currentTarget.open)
                       }
                     >
-                      <summary>执行详情</summary>
+                      <summary>{t(m, "executionDetails")}</summary>
                       {/* The full public body mounts only while expanded, so a
                           collapsed record carries no command/message/output
                           nodes. */}

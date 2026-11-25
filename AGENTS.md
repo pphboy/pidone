@@ -39,6 +39,10 @@ pnpm build
 - 模型请求、已保存 Key 和工程命令留在本地 Server；前端表单只临时承接用户输入的 Key，不读取已保存明文、不持久化到浏览器。保留现有 Host / Origin、输入与归属校验。依据见 [task-workbench](openspec/specs/task-workbench/spec.md)。
 - 全局模型库和 Skills 库属于系统用户，项目任务、会话、Skill 选择和角色补充属于指定数据目录，浏览器偏好有自己的保存范围；具体位置见 [数据与配置](docs/usage.md#数据与配置)。保留 `.gitignore` 中运行数据、SQLite、凭据与测试输出的忽略范围。
 
+## 界面翻译
+
+产品固定文案统一通过 `src/web/i18n/` 的 `defineMessages` 与 `useI18n` 提供；新增或修改文案须同时提供简体中文和英文资源，并运行 `pnpm exec vitest run tests/i18n.test.ts` 检查资源键一致性。用户和 Agent 内容、附件、原始日志及第三方诊断保持原文。
+
 ## 文档维护
 
 - [README](README.md) 维护上手步骤、数据与限制摘要、阅读入口。

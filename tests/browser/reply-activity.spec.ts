@@ -53,6 +53,12 @@ test("Main activity follows SDK events, preserves scroll and terminal history", 
   await expect(page.locator("body")).not.toContainText("SECRET_OUTPUT");
   await page.reload();
   await expect(page.locator('.reply-activity[data-status="completed"]')).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
+  await page.reload();
+  const translated = page.locator('.reply-activity[data-status="completed"]');
+  await expect(translated).toContainText("Reply completed");
+  await translated.locator("button").click();
+  await expect(translated.getByRole("list", { name: "Public activity for this reply" })).toContainText("Command");
 });
 
 test("narrow TaskLead failure remains isolated from Main and can be reopened", async ({ page, request }, testInfo) => {

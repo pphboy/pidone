@@ -4,16 +4,19 @@ import type { Task } from "../../shared/contracts";
 import { useUI } from "../state";
 import { Avatar, Button, cn } from "./ui";
 import { ModelSettingsButton } from "./model-settings";
+import { useI18n } from "../i18n";
+import { workspaceMessages as m } from "../i18n/workspace.messages";
 
 export function WorkspaceHeader({ project }: { project: string }) {
+  const { t } = useI18n();
   return (
     <header className="project-header">
       <div className="project-header-inner">
         <div className="project-identity">
           <div className="brand"><span className="brand-logo">P</span><span>PiDone</span></div>
           <span className="project-slash" aria-hidden="true">/</span>
-          <span className="current-project" title={`当前项目：${project}`}><Folder size={13} /><span>{project}</span></span>
-          <span className="local-status" title="本地工作台"><i /><span>本地</span></span>
+          <span className="current-project" title={t(m, "project", { project })}><Folder size={13} /><span>{project}</span></span>
+          <span className="local-status" title={t(m, "localWorkbench")}><i /><span>{t(m, "local")}</span></span>
         </div>
         <ModelSettingsButton />
       </div>
@@ -22,6 +25,7 @@ export function WorkspaceHeader({ project }: { project: string }) {
 }
 
 function ActiveWorkers() {
+  const { t } = useI18n();
   const update = useUI(state => state.activeWorkers);
   const crew = useRef<HTMLDivElement>(null);
   const faces = useRef<HTMLDivElement>(null);
@@ -75,7 +79,7 @@ function ActiveWorkers() {
     target.animate([{ transform: "scale(1)" }, { transform: "translateY(-2px) scale(1.2)", offset: .4 }, { transform: "scale(1)" }], { duration: 260, delay: moved ? 220 : 0, easing: "ease-out" });
   }, [order]);
 
-  const description = update ? `${update.workers.length} 个 Worker 正在工作` : "Worker 状态不可用";
+  const description = update ? t(m, "workers", { count: update.workers.length }) : t(m, "workersUnavailable");
   const byId = new Map(update?.workers.map(worker => [worker.id, worker]) ?? []);
   return <div className="active-workers" ref={crew} role="group" tabIndex={0} aria-label={description} title={description} data-testid="active-workers">
     <div className="active-worker-faces" ref={faces} aria-hidden="true">
@@ -103,6 +107,7 @@ export function TaskToolbar({
   onClearAll(): void;
 }) {
   const ui = useUI();
+  const { t } = useI18n();
   const [searchOpen, setSearchOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null), trigger = useRef<HTMLButtonElement>(null), toolbar = useRef<HTMLDivElement>(null);
   const focusSearch = () => requestAnimationFrame(() => {
@@ -131,42 +136,42 @@ export function TaskToolbar({
     <>
       <div className="task-toolbar" ref={toolbar}>
         <div className="task-toolbar-heading">
-          <h1>任务看板</h1>
-          <div className="task-toolbar-status"><div className="task-counts" aria-label="任务统计">
-            <span><b>{tasks.length}</b>全部</span>
-            <span className="running-count"><i /><b>{tasks.filter(task => task.status === "running").length}</b>执行中</span>
-            <span><b>{tasks.filter(task => task.status === "completed").length}</b>已完成</span>
+          <h1>{t(m, "board")}</h1>
+          <div className="task-toolbar-status"><div className="task-counts" aria-label={t(m, "statistics")}>
+            <span><b>{tasks.length}</b>{t(m, "all")}</span>
+            <span className="running-count"><i /><b>{tasks.filter(task => task.status === "running").length}</b>{t(m, "running")}</span>
+            <span><b>{tasks.filter(task => task.status === "completed").length}</b>{t(m, "completed")}</span>
           </div><ActiveWorkers /></div>
         </div>
         <div className="task-toolbar-actions">
           <label className={cn("task-search", searchOpen && "search-open")}>
             <Search size={14} />
-            <input ref={input} type="search" aria-label="搜索任务" placeholder="搜索标题、ID 或标签" value={search} onChange={event => onSearch(event.target.value)}
+            <input ref={input} type="search" aria-label={t(m, "searchTasks")} placeholder={t(m, "searchPlaceholder")} value={search} onChange={event => onSearch(event.target.value)}
               onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); closeSearch(); } }} />
-            {search ? <button aria-label="清空搜索" onClick={() => { onSearch(""); input.current?.focus(); }}><X size={13} /></button> : <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>}
-            <button className="close-task-search" aria-label="收起搜索" onClick={closeSearch}><X size={14} /></button>
+            {search ? <button aria-label={t(m, "clearSearch")} onClick={() => { onSearch(""); input.current?.focus(); }}><X size={13} /></button> : <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>}
+            <button className="close-task-search" aria-label={t(m, "collapseSearch")} onClick={closeSearch}><X size={14} /></button>
           </label>
-          <button ref={trigger} className="btn btn-ghost btn-icon task-search-trigger" aria-label="展开任务搜索" aria-expanded={searchOpen} onClick={openSearch}><Search size={17} /></button>
-          <Button className="task-evolution" aria-label="任务演进" title="任务演进" onClick={() => ui.set({ tree: true })}><GitBranch size={15} /><span>任务演进</span></Button>
+          <button ref={trigger} className="btn btn-ghost btn-icon task-search-trigger" aria-label={t(m, "expandSearch")} aria-expanded={searchOpen} onClick={openSearch}><Search size={17} /></button>
+          <Button className="task-evolution" aria-label={t(m, "evolution")} title={t(m, "evolution")} onClick={() => ui.set({ tree: true })}><GitBranch size={15} /><span>{t(m, "evolution")}</span></Button>
         </div>
       </div>
       {hasFilter && (
         <div className="task-filterbar">
           <span className="task-filter-count" role="status" aria-live="polite">
-            <b>{visibleCount}</b> / {tasks.length} 个任务
-            {!visibleCount && <em>没有符合条件的任务</em>}
+            {t(m, "taskCount", { visible: visibleCount, total: tasks.length })}
+            {!visibleCount && <em>{t(m, "noMatches")}</em>}
           </span>
           {selectedTag && (
-            <button className="task-filter-chip" aria-label={`移除标签筛选：${selectedTag}`} onClick={() => { onClearTag(); focusSearch(); }}>
-              <span>标签 · {selectedTag}</span><X size={11} />
+            <button className="task-filter-chip" aria-label={t(m, "removeTag", { tag: selectedTag })} onClick={() => { onClearTag(); focusSearch(); }}>
+              <span>{t(m, "tag", { tag: selectedTag })}</span><X size={11} />
             </button>
           )}
           {!!search.trim() && (
-            <button className="task-filter-chip" aria-label="清除搜索文字" onClick={() => { onSearch(""); focusSearch(); }}>
-              <span>搜索 · {search.trim()}</span><X size={11} />
+            <button className="task-filter-chip" aria-label={t(m, "clearSearchText")} onClick={() => { onSearch(""); focusSearch(); }}>
+              <span>{t(m, "search", { search: search.trim() })}</span><X size={11} />
             </button>
           )}
-          <button className="task-filter-clear" onClick={() => { onClearAll(); focusSearch(); }}>清除全部</button>
+          <button className="task-filter-clear" onClick={() => { onClearAll(); focusSearch(); }}>{t(m, "clearAll")}</button>
         </div>
       )}
     </>

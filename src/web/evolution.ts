@@ -1,8 +1,10 @@
 import type { EvolutionTask, EvolutionUpdate, EvolutionView, Task } from "../shared/contracts";
 import { taskCardStatusText } from "./task-status";
+import { translate, type Locale } from "./i18n";
+import { workspaceMessages } from "./i18n/workspace.messages";
 
-export const evolutionStatus = (task: Task) =>
-  task.status === "completed" && task.result ? "已交付" : taskCardStatusText(task);
+export const evolutionStatus = (task: Task, locale: Locale = "zh-CN") =>
+  task.status === "completed" && task.result ? translate(locale, workspaceMessages, "delivered") : taskCardStatusText(task, locale);
 export const evolutionColor = (task: Task) => ({
   queued: "#8e9cac", running: "#557bc6", pausing: "#557bc6", paused: "#b28236", failed: "#b77979", completed: "#3d927b",
 })[task.status];

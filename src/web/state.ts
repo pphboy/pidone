@@ -9,6 +9,7 @@ export interface QuestionDraft {
   optionIds: string[];
   text: string;
 }
+export type ChatError = { kind: "raw"; value: unknown } | { kind: "ambiguous"; value: string } | { kind: "fileRead"; value: string } | { kind: "key"; value: "uiThisCommandMustBeRun" | "uiTheCurrentModelCannotAdjust" } | { kind: "files"; value: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> };
 interface UIState {
   chatPlacement: "floating" | "left";
   sidebarWidth: number;
@@ -17,7 +18,7 @@ interface UIState {
   references: Record<string, ChatReference[]>;
   questionDrafts: Record<string, QuestionDraft>;
   files: Record<string, DraftFile[]>;
-  chatErrors: Record<string, { message: string; code?: string }>;
+  chatErrors: Record<string, { message: string | ChatError; code?: string }>;
   expanded: boolean;
   height: number;
   offset: { x: number; y: number };
@@ -39,7 +40,7 @@ interface UIState {
   addFiles(id: string, files: DraftFile[]): void;
   removeFile(id: string, fileId: string): void;
   sent(id: string, content: string, fileIds: string[], references?: ChatReference[]): void;
-  chatError(id: string, message: string, code?: string): void;
+  chatError(id: string, message: string | ChatError, code?: string): void;
   delta(id: string, value: string): void;
   clearStream(id: string): void;
 }

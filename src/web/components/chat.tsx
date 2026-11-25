@@ -43,6 +43,10 @@ import {
 } from "../api";
 import { useUI, type DraftFile } from "../state";
 import { messageTypeLabel } from "../alerts";
+import { useI18n } from "../i18n";
+import { chatUiMessages as uiMessages } from "../i18n/chat-ui.messages";
+import { chatMessages as m } from "../i18n/chat.messages";
+import { presentError } from "../presentation";
 import {
   attachmentKind,
   attachmentLimits,
@@ -61,12 +65,12 @@ import type {
   ThinkingLevel,
 } from "../../shared/contracts";
 const short = (id: string) => id.slice(0, 10);
-const sizeLabel = (bytes: number) =>
+const sizeLabel = (bytes: number, locale: string) =>
   bytes < 1024
-    ? `${bytes} B`
+    ? `${bytes.toLocaleString(locale)} B`
     : bytes < 1024 * 1024
-      ? `${Math.ceil(bytes / 1024)} KiB`
-      : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+      ? `${Math.ceil(bytes / 1024).toLocaleString(locale)} KiB`
+      : `${(bytes / 1024 / 1024).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MiB`;
 const fileUrl = (file: Attachment) =>
   `/api/sessions/${file.sessionId}/attachments/${file.id}`;
 const isModelConfigurationError = (code?: string) => [
@@ -75,15 +79,6 @@ const isModelConfigurationError = (code?: string) => [
   "MODEL_SETTINGS_UNAVAILABLE",
   "INVALID_MODEL_REFERENCE",
 ].includes(code ?? "");
-const thinkingLabels: Record<ThinkingLevel, string> = {
-  off: "关闭",
-  minimal: "极简",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "更高",
-  max: "最高",
-};
 type PopoverPosition = {
   left: number;
   top?: number;
@@ -104,8 +99,19 @@ function ThinkingMenu({
   onChange(level: ThinkingLevel): void;
   onOpen(): void;
 }) {
+  const { t, locale } = useI18n();
+  const thinkingLabels: Record<ThinkingLevel, string> = {
+  off: t(uiMessages, "uiOff"),
+  minimal: t(uiMessages, "uiMinimal"),
+  low: t(uiMessages, "uiLow"),
+  medium: t(uiMessages, "uiMedium"),
+  high: t(uiMessages, "uiHigh"),
+  xhigh: t(uiMessages, "uiExtraHigh"),
+  max: t(uiMessages, "uiMaximum"),
+};
   const trigger = useRef<HTMLButtonElement>(null),
-    menu = useRef<HTMLDivElement>(null);
+    menu = useRef<HTMLDivElement>(null),
+    restoreFocusFrame = useRef<number | undefined>(undefined);
   const [open, setOpen] = useState(false),
     [position, setPosition] = useState<PopoverPosition>();
   const levels = settings?.availableThinkingLevels ?? [],
@@ -139,15 +145,19 @@ function ThinkingMenu({
   };
   const close = (restoreFocus: boolean) => {
     setOpen(false);
-    if (restoreFocus)
-      requestAnimationFrame(() => trigger.current?.focus());
+    if (restoreFocus) {
+      cancelAnimationFrame(restoreFocusFrame.current ?? 0);
+      restoreFocusFrame.current = requestAnimationFrame(() => trigger.current?.focus());
+    }
   };
   const openMenu = () => {
     if (open || disabled || busy) return;
+    cancelAnimationFrame(restoreFocusFrame.current ?? 0);
     place();
     setOpen(true);
     onOpen();
   };
+  useEffect(() => () => cancelAnimationFrame(restoreFocusFrame.current ?? 0), []);
   useEffect(() => {
     if (!open) return;
     const focus = requestAnimationFrame(() => {
@@ -229,7 +239,7 @@ function ThinkingMenu({
         ref={trigger}
         type="button"
         className={cn("thinking-control", open && "open")}
-        aria-label={`Main 思考强度：${current ? thinkingLabels[current] : "读取中"}`}
+        aria-label={`${t(uiMessages, "uiMainThinkingLevel")}：${current ? thinkingLabels[current] : t(uiMessages, "uiLoading")}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? "main-thinking-menu" : undefined}
@@ -239,7 +249,11 @@ function ThinkingMenu({
         disabled={disabled}
         onClick={() => (open ? close(true) : openMenu())}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (event.key === "Escape" && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            close(true);
+          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             openMenu();
           }
@@ -247,12 +261,12 @@ function ThinkingMenu({
       >
         <ChartNoAxesColumnIncreasing size={14} aria-hidden="true" />
         <span className="thinking-value">
-          {settings ? thinkingLabels[settings.effectiveThinkingLevel] : "读取中"}
+          {settings ? thinkingLabels[settings.effectiveThinkingLevel] : t(uiMessages, "uiLoading")}
         </span>
         <ChevronDown size={11} className="thinking-chevron" aria-hidden="true" />
       </button>
       <span id="main-thinking-description" className="sr-only">
-        所有 Main 共用；后续新调用生效，当前回复保持原档位。
+        {t(uiMessages, "uiSharedByAllMainSessions") }
       </span>
       {open &&
         position &&
@@ -261,7 +275,7 @@ function ThinkingMenu({
             ref={menu}
             id="main-thinking-menu"
             role="menu"
-            aria-label="Main 思考强度"
+            aria-label={t(uiMessages, "uiMainThinkingLevel")}
             className="thinking-popover"
             style={{
               left: position.left,
@@ -278,7 +292,7 @@ function ThinkingMenu({
             }}
           >
             <span className="thinking-popover-title" role="none">
-              思考强度
+              {t(uiMessages, "uiThinkingLevel") }
             </span>
             {levels.map((level) => (
               <button
@@ -296,7 +310,7 @@ function ThinkingMenu({
               </button>
             ))}
             <p className="thinking-popover-note" role="none">
-              所有 Main 共用 · 后续新调用生效；当前回复保持原档位。
+              {t(uiMessages, "uiSharedByAllMainSessions10") }
             </p>
           </div>,
           document.body,
@@ -305,8 +319,8 @@ function ThinkingMenu({
   );
 }
 
-const sessionTime = (value: string) =>
-  new Date(value).toLocaleTimeString("zh-CN", {
+const sessionTime = (value: string, locale: string) =>
+  new Date(value).toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
@@ -328,6 +342,7 @@ function SessionPicker({
   onCreate(): void;
   onSelect(id: string): void;
 }) {
+  const { t, locale } = useI18n();
   const [category, setCategory] = useState<ChatSession["target"]>(
       session.target,
     ),
@@ -340,27 +355,27 @@ function SessionPicker({
     rows = sessions
       .filter((row) => row.target === category && matches(row))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    categoryLabel = category === "main" ? "Main 讨论" : "Task 会话";
+    categoryLabel = category === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions");
   return (
     <aside
       id="chat-sessions"
       className="session-picker"
-      aria-label="会话列表"
+      aria-label={t(uiMessages, "uiSessionList")}
     >
       <header className="session-picker-head">
-        <h2>会话</h2>
+        <h2>{t(uiMessages, "uiSessions")}</h2>
         <div>
           <Button
-            aria-label="新建 Main 会话"
-            title="新建 Main 会话"
+            aria-label={t(uiMessages, "uiNewMainSession")}
+            title={t(uiMessages, "uiNewMainSession")}
             disabled={creatingMain}
             onClick={onCreate}
           >
             <Plus size={16} />
           </Button>
           <Button
-            aria-label="关闭会话列表"
-            title="返回当前对话"
+            aria-label={t(uiMessages, "uiCloseSessionList")}
+            title={t(uiMessages, "uiReturnToConversation")}
             onClick={onClose}
           >
             <X size={14} />
@@ -370,17 +385,17 @@ function SessionPicker({
       <div className="session-search">
         <Search size={14} aria-hidden="true" />
         <input
-          aria-label="搜索会话"
+          aria-label={t(uiMessages, "uiSearchSessions")}
           type="search"
           value={search}
-          placeholder="搜索会话名称或任务 ID"
+          placeholder={t(uiMessages, "uiSearchSessionNameOrTask")}
           onChange={(event) => setSearch(event.target.value)}
         />
         {search && (
           <button
             type="button"
-            aria-label="清空搜索"
-            title="清空搜索"
+            aria-label={t(uiMessages, "uiClearSearch")}
+            title={t(uiMessages, "uiClearSearch")}
             onClick={() => setSearch("")}
           >
             <X size={13} />
@@ -390,7 +405,7 @@ function SessionPicker({
       <div
         className="session-categories"
         role="tablist"
-        aria-label="会话分类"
+        aria-label={t(uiMessages, "uiSessionCategories")}
       >
         {(["main", "task"] as const).map((target) => (
           <button
@@ -418,7 +433,7 @@ function SessionPicker({
               document.getElementById(`session-tab-${next}`)?.focus();
             }}
           >
-            {target === "main" ? "Main 讨论" : "Task 会话"}
+            {target === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions")}
           </button>
         ))}
       </div>
@@ -448,20 +463,20 @@ function SessionPicker({
                 <i
                   className="thinking-dot"
                   role="img"
-                  aria-label="回复中"
+                  aria-label={t(uiMessages, "uiResponding")}
                 />
               )}
               {row.id === session.id ? (
                 <span className="session-current">
                   <Check size={14} aria-hidden="true" />
-                  <span className="sr-only">当前会话</span>
+                  <span className="sr-only">{t(uiMessages, "uiCurrentSession")}</span>
                 </span>
               ) : (
                 <time
                   dateTime={row.updatedAt}
-                  title={new Date(row.updatedAt).toLocaleString("zh-CN")}
+                  title={new Date(row.updatedAt).toLocaleString(locale)}
                 >
-                  {sessionTime(row.updatedAt)}
+                  {sessionTime(row.updatedAt, locale)}
                 </time>
               )}
             </span>
@@ -470,11 +485,11 @@ function SessionPicker({
         {!rows.length && (
           <p className="session-empty" role="status">
             {query
-              ? "没有匹配的会话。可清空搜索或切换分类继续查找。"
-              : `暂无 ${categoryLabel}。`}
+              ? t(uiMessages, "uiNoMatchingSessionsClearThe")
+              : t(uiMessages, "noSessions", { category: categoryLabel })}
             {query && (
               <button type="button" onClick={() => setSearch("")}>
-                清空搜索
+                {t(uiMessages, "uiClearSearch") }
               </button>
             )}
           </p>
@@ -503,17 +518,19 @@ function placeChat(placement: "floating" | "left") {
   focusChat();
 }
 function PlacementButton() {
+  const { t, locale } = useI18n();
   const docked = useUI(state => state.chatPlacement === "left");
-  return <Button type="button" className="chat-placement-button" aria-label={docked ? "切回浮动" : "嵌入左侧"} title={docked ? "切回浮动" : "嵌入左侧"} onClick={() => placeChat(docked ? "floating" : "left")}>
+  return <Button type="button" className="chat-placement-button" aria-label={docked ? t(uiMessages, "uiSwitchToFloating") : t(uiMessages, "uiDockLeft")} title={docked ? t(uiMessages, "uiSwitchToFloating") : t(uiMessages, "uiDockLeft")} onClick={() => placeChat(docked ? "floating" : "left")}>
     {docked ? <PanelsTopLeft size={15} /> : <PanelLeftOpen size={15} />}
   </Button>;
 }
+class FileReadError extends Error {}
 function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
     reader.onerror = () =>
-      reject(new Error(`${file.name}：读取失败，请重新选择文件`));
+      reject(new FileReadError(file.name));
     reader.readAsDataURL(file);
   });
 }
@@ -524,6 +541,7 @@ function DraftPreview({
   item: DraftFile;
   onRemove(): void;
 }) {
+  const { t, locale } = useI18n();
   const [url, setUrl] = useState<string>();
   const image = attachmentKind(item.file.name, item.file.type) === "image";
   useEffect(() => {
@@ -542,14 +560,14 @@ function DraftPreview({
       <div className="file-info">
         <strong title={item.file.name}>{item.file.name}</strong>
         <small>
-          {image ? "图片" : item.file.name.split(".").at(-1)?.toUpperCase()} ·{" "}
-          {sizeLabel(item.file.size)}
+          {image ? t(uiMessages, "uiImage") : item.file.name.split(".").at(-1)?.toUpperCase()} ·{" "}
+          {sizeLabel(item.file.size, locale)}
         </small>
       </div>
       <Button
         type="button"
-        aria-label={`移除附件 ${item.file.name}`}
-        title="移除附件"
+        aria-label={`${t(uiMessages, "uiRemoveAttachment")} ${item.file.name}`}
+        title={t(uiMessages, "uiRemoveAttachment")}
         onClick={onRemove}
       >
         <X size={14} />
@@ -562,6 +580,7 @@ function ImageAttachmentDialog({ file, trigger, onClose }: {
   trigger: HTMLButtonElement | null;
   onClose(): void;
 }) {
+  const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
@@ -595,10 +614,10 @@ function ImageAttachmentDialog({ file, trigger, onClose }: {
   >
     <header className="image-attachment-header">
       <h2 title={file.name}>{file.name}</h2>
-      <button ref={closeButton} type="button" aria-label="关闭图片预览" title="关闭图片预览" onClick={close}><X size={20} aria-hidden="true" /></button>
+      <button ref={closeButton} type="button" aria-label={t(uiMessages, "closeImagePreview")} title={t(uiMessages, "closeImagePreview")} onClick={close}><X size={20} aria-hidden="true" /></button>
     </header>
     <div className="image-attachment-body">
-      {failed ? <p role="alert">图片加载失败，请关闭预览后重试。</p> : <img src={fileUrl(file)} alt={file.name} onError={() => setFailed(true)} />}
+      {failed ? <p role="alert">{t(uiMessages, "imagePreviewFailed")}</p> : <img src={fileUrl(file)} alt={file.name} onError={() => setFailed(true)} />}
     </div>
   </dialog>;
 }
@@ -609,30 +628,20 @@ function Attachments({
   files: Attachment[];
   compact?: boolean;
 }) {
+  const { t, locale } = useI18n();
   const [preview, setPreview] = useState<{ file: Attachment; trigger: HTMLButtonElement } | null>(null);
   if (!files.length) return null;
   return (
     <div
       className={cn("sent-attachments", compact && "compact")}
-      aria-label={compact ? "目标参考材料" : "消息附件"}
+      aria-label={compact ? t(uiMessages, "uiGoalReferences") : t(uiMessages, "uiMessageAttachments")}
     >
       {files.map((file) => {
         const image = imageMimeTypes.includes(file.mimeType);
-        const info = <span className="file-info">
-          <strong title={file.name}>{file.name}</strong>
-          <small>{image ? "图片" : "文本 / 代码"} · {sizeLabel(file.size)}</small>
-        </span>;
-        return image && !compact ? (
-          <button key={file.id} type="button" className="sent-file sent-image" aria-label={`查看图片 ${file.name}`} onClick={(event) => setPreview({ file, trigger: event.currentTarget })}>
-            <img src={fileUrl(file)} alt={file.name} loading="lazy" />
-            {info}
-          </button>
-        ) : (
-          <a key={file.id} className="sent-file" href={fileUrl(file)} target="_blank" rel="noreferrer" aria-label={`${image ? "查看图片" : "下载附件"} ${file.name}`}>
-            <FileText size={17} aria-hidden="true" />
-            {info}
-          </a>
-        );
+        const info = <span className="file-info"><strong title={file.name}>{file.name}</strong><small>{image ? t(uiMessages, "uiImage") : t(uiMessages, "uiTextCode")} · {sizeLabel(file.size, locale)}</small></span>;
+        return image && !compact ? <button key={file.id} type="button" className="sent-file sent-image" aria-label={`${t(uiMessages, "uiViewImage")} ${file.name}`} onClick={(event) => setPreview({ file, trigger: event.currentTarget })}>
+          <img src={fileUrl(file)} alt={file.name} loading="lazy" />{info}</button> :
+          <a key={file.id} className="sent-file" href={fileUrl(file)} target="_blank" rel="noreferrer" aria-label={`${t(uiMessages, image ? "uiViewImage" : "uiDownloadAttachment")} ${file.name}`}><FileText size={17} aria-hidden="true" />{info}</a>;
       })}
       {preview && <ImageAttachmentDialog file={preview.file} trigger={preview.trigger} onClose={() => setPreview(null)} />}
     </div>
@@ -640,6 +649,7 @@ function Attachments({
 }
 
 export function Chat({ data }: { data: Snapshot }) {
+  const { t, locale } = useI18n();
   const ui = useUI(),
     query = useQueryClient();
   const models = useModelConfiguration();
@@ -692,7 +702,7 @@ export function Chat({ data }: { data: Snapshot }) {
     references = ui.references[sessionId] ?? [],
     files = ui.files[sessionId] ?? [];
   const error = ui.chatErrors[sessionId];
-  const setError = (value: string, id = sessionId, code?: string) => ui.chatError(id, value, code);
+  const setError = (value: string | import("../state").ChatError, id = sessionId, code?: string) => ui.chatError(id, value, code);
   useLayoutEffect(() => setInputExpanded(false), [sessionId]);
   useLayoutEffect(() => {
     const editor = input.current;
@@ -798,6 +808,7 @@ export function Chat({ data }: { data: Snapshot }) {
     inputExpanded,
     ui.files[sessionId],
     error,
+    locale,
     settings.isPending,
     settings.error,
     settings.data?.reason,
@@ -836,12 +847,12 @@ export function Chat({ data }: { data: Snapshot }) {
     },
     onError: (error, value) => {
       const configurationError = error instanceof ApiError && isModelConfigurationError(error.code);
-      const message =
+      const message: import("../state").ChatError =
         configurationError || (error instanceof ApiError && error.status < 500)
-          ? error.message
-          : error.message.includes("读取失败")
-            ? error.message
-            : "发送状态未确认，请先核对会话记录，再决定是否重发。";
+          ? { kind: "raw", value: error }
+          : error instanceof FileReadError
+            ? { kind: "fileRead", value: error.message }
+            : { kind: "ambiguous", value: error.message };
       setError(message, value.sessionId);
       if (configurationError) { models.openSettings(); void models.query.refetch(); }
       void query.invalidateQueries({ queryKey: ["messages", value.sessionId] });
@@ -858,7 +869,7 @@ export function Chat({ data }: { data: Snapshot }) {
       query.setQueryData(["main-settings"], value);
       setError("", variables.sessionId);
     },
-    onError: (error, value) => setError(error.message, value.sessionId),
+    onError: (error, value) => setError({ kind: "raw", value: error }, value.sessionId),
   });
   if (!session) return null;
   const stream = ui.streams[session.id] ?? "",
@@ -868,14 +879,14 @@ export function Chat({ data }: { data: Snapshot }) {
     targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
   const addFiles = (selected: File[]) => {
     const accepted: DraftFile[] = [],
-      errors: string[] = [];
+      errors: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> = [];
     const current = useUI.getState().files[session.id] ?? [];
     let total = current.reduce((sum, item) => sum + item.file.size, 0);
     for (const file of selected) {
       const kind = attachmentKind(file.name, file.type);
-      let reason = !kind ? "仅支持图片、UTF-8 文本和代码文件" : "";
+      let reason: typeof errors[number]["reason"] | null = !kind ? "uiOnlyImagesUTF8Text" : null;
       if (current.length + accepted.length >= attachmentLimits.count)
-        reason = "每条消息最多 5 个附件";
+        reason = "uiAtMost5AttachmentsPer";
       else if (
         file.size >
         (kind === "image"
@@ -883,11 +894,11 @@ export function Chat({ data }: { data: Snapshot }) {
           : attachmentLimits.textBytes)
       )
         reason =
-          kind === "image" ? "图片不能超过 5 MiB" : "文本文件不能超过 1 MiB";
+          kind === "image" ? "uiImagesMustNotExceed5" : "uiTextFilesMustNotExceed";
       else if (total + file.size > attachmentLimits.totalBytes)
-        reason = "附件总大小不能超过 10 MiB";
+        reason = "uiTotalAttachmentSizeMustNot";
       if (reason) {
-        errors.push(`${file.name}：${reason}`);
+        errors.push({ name: file.name, reason });
         continue;
       }
       total += file.size;
@@ -897,7 +908,7 @@ export function Chat({ data }: { data: Snapshot }) {
       ui.addFiles(session.id, accepted);
       ui.set({ expanded: true });
     }
-    setError(errors.join("；"));
+    setError(errors.length ? { kind: "files", value: errors } : "");
   };
   const submit = () => {
     const state = useUI.getState(),
@@ -933,7 +944,7 @@ export function Chat({ data }: { data: Snapshot }) {
       } else await api(`/api/sessions/${session.id}/stop`, {});
       ui.clearStream(session.id);
     } catch (error) {
-      setError((error as Error).message);
+      setError({ kind: "raw", value: error });
     }
   };
   const makeMain = async (commandDraft?: { sessionId: string; content: string }) => {
@@ -951,7 +962,7 @@ export function Chat({ data }: { data: Snapshot }) {
       await query.invalidateQueries({ queryKey: ["snapshot"] });
       focusChat();
     } catch (error) {
-      setError((error as Error).message);
+      setError({ kind: "raw", value: error });
     } finally {
       setCreatingMain(false);
     }
@@ -960,12 +971,12 @@ export function Chat({ data }: { data: Snapshot }) {
     const state = useUI.getState();
     const content = state.drafts[session.id] ?? "";
     if (!/^\/[a-z]+$/.test(content.trim()) || (state.references[session.id] ?? []).length || (state.files[session.id] ?? []).length) {
-      setError("该命令需要单独执行，请先移除其他内容和附件。");
+      setError({ kind: "key", value: "uiThisCommandMustBeRun" });
       return;
     }
     if (command === "thinking") {
       const control = deck.current?.querySelector<HTMLButtonElement>(".thinking-control");
-      if (!control || control.disabled || control.getAttribute("aria-disabled") === "true") { setError("当前模型无法调整思考强度。"); return; }
+      if (!control || control.disabled || control.getAttribute("aria-disabled") === "true") { setError({ kind: "key", value: "uiTheCurrentModelCannotAdjust" }); return; }
       control.click();
     } else if (command === "resume") ui.set({ expanded: true, showSessions: true });
     else if (command === "model") models.openSettings(input.current ?? undefined);
@@ -1011,18 +1022,18 @@ export function Chat({ data }: { data: Snapshot }) {
   };
   const collapse = () => {
     ui.set({ expanded: false, showSessions: false });
-    if (docked) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.chat-rail button[aria-label="展开左侧对话"]')?.focus());
+    if (docked) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.chat-rail button')?.focus());
   };
   const mainSettings = settings.data;
-  const sessionControl = compact ? (<Button type="button" className="session-toggle" aria-label="会话列表"
-                aria-description={`当前会话：${session.name}`} title={`切换会话 · ${session.name}`}
+  const sessionControl = compact ? (<Button type="button" className="session-toggle" aria-label={t(uiMessages, "uiSessionList")}
+                aria-description={t(uiMessages, "currentSession", { name: session.name })} title={t(uiMessages, "switchSession", { name: session.name })}
                 aria-expanded={ui.showSessions} aria-controls="chat-sessions"
                 onClick={() => ui.set({ expanded: true, showSessions: true })}>
                 <SessionAvatar session={session} /><span>{task ? "TaskLead" : "Main"}</span><ChevronDown size={11} />
               </Button>) : null;
-  const historyControl = (<Button type="button" className="history-toggle" aria-label="查看对话" title="展开完整对话"
+  const historyControl = (<Button type="button" className="history-toggle" aria-label={t(uiMessages, "uiViewConversation")} title={t(uiMessages, "uiExpandFullConversation")}
                 aria-expanded={false} onClick={() => ui.set({ expanded: true })}>
-                <MessageSquare size={15} /><span><span className="desktop-word">查看</span>对话</span>
+                <MessageSquare size={15} /><span>{t(uiMessages, "uiViewConversation")}</span>
               </Button>);
   const attachmentControl = <><input
               ref={fileInput}
@@ -1030,7 +1041,7 @@ export function Chat({ data }: { data: Snapshot }) {
               multiple
               className="sr-only"
               tabIndex={-1}
-              aria-label="选择附件"
+              aria-label={t(uiMessages, "uiSelectAttachments")}
               onChange={(event) => {
                 addFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -1038,8 +1049,8 @@ export function Chat({ data }: { data: Snapshot }) {
             /><Button
               type="button"
               className="attach-button"
-              aria-label="选择文件"
-              title="最多 5 个附件；图片 5 MiB，文本 1 MiB，总计 10 MiB"
+              aria-label={t(uiMessages, "uiChooseFiles")}
+              title={t(uiMessages, "uiUpTo5AttachmentsImages")}
               disabled={creatingMain}
               onClick={() => fileInput.current?.click()}
             >
@@ -1059,7 +1070,7 @@ export function Chat({ data }: { data: Snapshot }) {
                     preference.mutate({ level, sessionId: session.id });
                 }}
               />) : null;
-  const moveControl = <Button type="button" className="chat-move" aria-label="移动聊天窗口" title="拖动聊天窗口；聚焦后可用方向键微调" onPointerDown={beginDrag} onKeyDown={nudgeWindow}>{ui.expanded ? <GripVertical size={15} /> : <GripHorizontal size={16} />}</Button>;
+  const moveControl = <Button type="button" className="chat-move" aria-label={t(uiMessages, "uiMoveChatWindow")} title={t(uiMessages, "uiDragTheChatWindowUse")} onPointerDown={beginDrag} onKeyDown={nudgeWindow}>{ui.expanded ? <GripVertical size={15} /> : <GripHorizontal size={16} />}</Button>;
   return (
     <section
       ref={deck}
@@ -1071,7 +1082,7 @@ export function Chat({ data }: { data: Snapshot }) {
         compact && "compact-chat",
         movingWindow && "moving-window",
       )}
-      aria-label="聊天指挥台"
+      aria-label={t(uiMessages, "uiChatConsole")}
       style={{
         transform: docked ? undefined : `translate(calc(-50% + ${ui.offset.x}px), ${ui.offset.y}px)`,
         height: !docked && ui.expanded ? deckHeight : undefined,
@@ -1106,7 +1117,7 @@ export function Chat({ data }: { data: Snapshot }) {
       {ui.expanded && !docked && (
         <div
           className="deck-resize"
-          title="调整聊天窗口高度"
+          title={t(uiMessages, "uiAdjustChatHeight")}
           onPointerDown={(event) => {
             event.preventDefault();
             resize.current = { y: event.clientY, height: ui.height };
@@ -1116,7 +1127,7 @@ export function Chat({ data }: { data: Snapshot }) {
         </div>
       )}
       {ui.expanded && <div className="deck-head">
-        <div className={cn("deck-identity", !docked && "chat-title-drag")} onPointerDown={!docked ? beginTitleDrag : undefined} title={!docked ? "拖动标题区域移动窗口" : undefined}>
+        <div className={cn("deck-identity", !docked && "chat-title-drag")} onPointerDown={!docked ? beginTitleDrag : undefined} title={!docked ? t(uiMessages, "uiDragTitleToMoveWindow") : undefined}>
           {!docked && moveControl}
           <SessionAvatar session={session} />
           <div className="deck-context">
@@ -1126,15 +1137,15 @@ export function Chat({ data }: { data: Snapshot }) {
           {busy && (
             <span className="deck-activity">
               <i className="thinking-dot" />
-              回复中
+              {t(uiMessages, "uiResponding") }
             </span>
           )}
         </div>
         <div className="deck-controls">
           <PlacementButton />
           <Button
-            aria-label="会话列表"
-            title="会话列表"
+            aria-label={t(uiMessages, "uiSessionList")}
+            title={t(uiMessages, "uiSessionList")}
             aria-expanded={ui.expanded && ui.showSessions}
             aria-controls="chat-sessions"
             onClick={() =>
@@ -1144,16 +1155,16 @@ export function Chat({ data }: { data: Snapshot }) {
             <MessageSquare size={16} />
           </Button>
           <Button
-            aria-label={docked ? "收起左侧对话" : "折叠聊天"}
-            title={docked && viewport.width < 960 ? "返回看板" : docked ? "收起左侧对话" : "折叠聊天"}
+            aria-label={docked ? t(uiMessages, "uiCollapseLeftConversation") : t(uiMessages, "uiCollapseChat")}
+            title={docked && viewport.width < 960 ? t(uiMessages, "uiBackToBoard") : docked ? t(uiMessages, "uiCollapseLeftConversation") : t(uiMessages, "uiCollapseChat")}
             onClick={collapse}
           >
             {docked ? <PanelLeftClose size={17} /> : <ChevronDown size={17} />}
           </Button>
           {ui.expanded && !docked && (
             <Button
-              aria-label="最大化聊天"
-              title="最大化聊天"
+              aria-label={t(uiMessages, "uiMaximizeChat")}
+              title={t(uiMessages, "uiMaximizeChat")}
               onClick={() =>
                 ui.set({
                   height:
@@ -1182,27 +1193,27 @@ export function Chat({ data }: { data: Snapshot }) {
               onSelect={chooseSession}
             />
           ) : (
-          <div ref={messageList} className="messages" aria-label="聊天消息">
+          <div ref={messageList} className="messages" aria-label={t(uiMessages, "uiChatMessages")}>
             {history.isPending ? (
               <p className="chat-notice" role="status">
-                正在读取消息…
+                {t(uiMessages, "uiLoadingMessages")}
               </p>
             ) : history.error ? (
               <p className="chat-notice" role="alert">
-                消息读取失败：{history.error.message}
+                {t(uiMessages, "historyFailed", { error: presentError(locale, history.error) })}
                 <Button size="small" onClick={() => void history.refetch()}>
-                  重新读取
+                  {t(uiMessages, "uiRetry") }
                 </Button>
               </p>
             ) : (
               !messages.length && (
                 <div className="empty-chat">
                   <SessionAvatar session={session} />
-                  <h3>{task ? "与 TaskLead 对话" : "从一个交付目标开始。"}</h3>
+                  <h3>{task ? t(uiMessages, "uiTalkToTaskLead") : t(uiMessages, "uiStartWithADeliveryGoal")}</h3>
                   <p>
                     {task
-                      ? "询问进展、调整执行细节；目标变更会交给 Main。"
-                      : "描述目标，也可以添加截图、文本或代码作为参考。"}
+                      ? t(uiMessages, "uiAskAboutProgressOrAdjust")
+                      : t(uiMessages, "uiDescribeYourGoalAndOptionally")}
                   </p>
                 </div>
               )
@@ -1241,13 +1252,13 @@ export function Chat({ data }: { data: Snapshot }) {
       )}
       {error?.message && (
         <div className="chat-error" role="alert">
-          <span>{error.message}</span>
+          <span>{typeof error.message === "string" ? error.message : error.message.kind === "raw" ? presentError(locale, error.message.value) : error.message.kind === "ambiguous" ? `${t(m, "ambiguous")} ${error.message.value}` : error.message.kind === "fileRead" ? t(uiMessages, "fileReadFailed", { name: error.message.value }) : error.message.kind === "key" ? t(uiMessages, error.message.value) : error.message.value.map((item) => `${item.name}：${t(uiMessages, item.reason)}`).join("；")}</span>
           {isModelConfigurationError(error.code) && (
             <Button type="button" size="small" variant="outline" onClick={(event) => models.openSettings(event.currentTarget)}>
-              配置模型
+              {t(uiMessages, "uiConfigureModel") }
             </Button>
           )}
-          <Button aria-label="关闭错误提示" onClick={() => setError("")}>
+          <Button aria-label={t(uiMessages, "uiDismissError")} onClick={() => setError("")}>
             <X size={14} />
           </Button>
         </div>
@@ -1268,7 +1279,7 @@ export function Chat({ data }: { data: Snapshot }) {
         }}
       >
         {files.length > 0 && (
-          <div className="draft-files" aria-label="待发送附件">
+          <div className="draft-files" aria-label={t(uiMessages, "uiPendingAttachments")}>
             {files.map((item) => (
               <DraftPreview
                 key={item.id}
@@ -1291,8 +1302,8 @@ export function Chat({ data }: { data: Snapshot }) {
             {compact && <>{attachmentControl}{thinkingControl}</>}
             <Button
               type="button"
-              aria-label={inputExpanded ? "收起多行输入" : "展开多行输入"}
-              title={inputExpanded ? "收起多行输入" : "展开多行输入"}
+              aria-label={inputExpanded ? t(uiMessages, "uiCollapseMultilineInput") : t(uiMessages, "uiExpandMultilineInput")}
+              title={inputExpanded ? t(uiMessages, "uiCollapseMultilineInput") : t(uiMessages, "uiExpandMultilineInput")}
               aria-expanded={inputExpanded}
               aria-controls="chat-draft"
               disabled={creatingMain}
@@ -1312,8 +1323,9 @@ export function Chat({ data }: { data: Snapshot }) {
             {(taskRunning || busy) && (
               <Button
                 type="button"
-                aria-label={taskRunning ? "暂停任务" : "停止生成"}
-                title={taskRunning ? "暂停整个任务与 Workers" : "停止当前对话及执行中的工具"}
+                data-composer-stop
+                aria-label={taskRunning ? t(uiMessages, "uiPauseTask") : t(uiMessages, "uiStopGeneration")}
+                title={taskRunning ? t(uiMessages, "uiPauseTheEntireTaskAnd") : t(uiMessages, "uiStopTheCurrentConversationAnd")}
                 onClick={() => void stop()}
                 disabled={task?.status === "pausing"}
               >
@@ -1323,8 +1335,8 @@ export function Chat({ data }: { data: Snapshot }) {
             <Button
               type="submit"
               variant="primary"
-              aria-label="发送消息"
-              title="Enter 发送 · Shift + Enter 换行"
+              aria-label={t(uiMessages, "uiSendMessage")}
+              title={t(uiMessages, "uiEnterToSendShiftEnter")}
               disabled={
                 creatingMain ||
                 sending.has(session.id) ||
@@ -1336,16 +1348,15 @@ export function Chat({ data }: { data: Snapshot }) {
           </div>
         </div>
         <span id="composer-shortcuts" className="sr-only">
-          输入 / 查找命令，@ 查找文件，$ 查找 Skill。Enter 发送，Shift + Enter 换行，Ctrl 或 Cmd + Enter
-          也可发送；输入法确认候选词时不发送。
+          {t(uiMessages, "shortcuts")}
         </span>
         {!task &&
           (settings.isPending || settings.error || mainSettings?.reason) && (
             <div className="settings-note" role="status">
               {settings.isPending
-                ? "正在读取思考设置…"
+                ? t(uiMessages, "uiLoadingThinkingSettings")
                 : settings.error
-                  ? `思考设置读取失败：${settings.error.message}`
+                  ? t(uiMessages, "settingsFailed", { error: presentError(locale, settings.error) })
                   : mainSettings?.reason}
             </div>
           )}
@@ -1353,8 +1364,8 @@ export function Chat({ data }: { data: Snapshot }) {
       {draggingFiles && (
         <div className="file-drop-hint" aria-hidden="true">
           <Paperclip size={26} />
-          <strong>松开以添加参考材料</strong>
-          <span>图片、文本或代码文件</span>
+          <strong>{t(uiMessages, "uiDropToAddReferenceMaterials")}</strong>
+          <span>{t(uiMessages, "uiImagesTextOrCodeFiles")}</span>
         </div>
       )}
     </section>
@@ -1362,6 +1373,7 @@ export function Chat({ data }: { data: Snapshot }) {
 }
 
 export function ChatSidebar({ width, maxWidth }: { width: number; maxWidth: number }) {
+  const { t, locale } = useI18n();
   const ui = useUI();
   const pointer = useRef<number | null>(null);
   const docked = ui.chatPlacement === "left";
@@ -1369,11 +1381,11 @@ export function ChatSidebar({ width, maxWidth }: { width: number; maxWidth: numb
   const setWidth = (value: number) => ui.set({ sidebarWidth: Math.max(320, Math.min(maxWidth, value)) });
   const endResize = () => { pointer.current = null; document.body.classList.remove("chat-resizing"); };
   if (!docked) return null;
-  if (!ui.expanded) return <aside className="chat-rail" aria-label="已收起的左侧对话">
-    <Button aria-label="展开左侧对话" title="展开左侧对话" onClick={() => { ui.set({ expanded: true }); focusChat(); }}><PanelLeftOpen size={18} /></Button>
-    <Button className="rail-floating" aria-label="以浮动方式打开对话" title="以浮动方式打开对话" onClick={() => placeChat("floating")}><PanelsTopLeft size={17} /></Button>
+  if (!ui.expanded) return <aside className="chat-rail" aria-label={t(uiMessages, "uiCollapsedLeftConversation")}>
+    <Button aria-label={t(uiMessages, "uiExpandLeftConversation")} title={t(uiMessages, "uiExpandLeftConversation")} onClick={() => { ui.set({ expanded: true }); focusChat(); }}><PanelLeftOpen size={18} /></Button>
+    <Button className="rail-floating" aria-label={t(uiMessages, "uiOpenConversationAsFloating")} title={t(uiMessages, "uiOpenConversationAsFloating")} onClick={() => placeChat("floating")}><PanelsTopLeft size={17} /></Button>
   </aside>;
-  return <div className="chat-sidebar-resize" role="separator" aria-label="调整左侧 Chat 宽度" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0}
+  return <div className="chat-sidebar-resize" role="separator" aria-label={t(uiMessages, "uiAdjustLeftChatWidth")} aria-orientation="vertical" aria-valuemin={320} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0}
     onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); document.body.classList.add("chat-resizing"); }}
     onPointerMove={event => { if (pointer.current === event.pointerId) setWidth(event.clientX); }}
     onPointerUp={endResize} onPointerCancel={endResize} onLostPointerCapture={endResize}
@@ -1399,8 +1411,9 @@ function ChatMessage({
   replyQuestion?: Message;
   tasks: Task[];
   showDelivery: boolean;
-  onError(value: string, code?: string): void;
+  onError(value: string | import("../state").ChatError, code?: string): void;
 }) {
+  const { t, locale } = useI18n();
   const query = useQueryClient(),
     [confirming, setConfirming] = useState<"confirm" | "reject" | null>(null),
     proposal = message.role === "assistant" ? message.proposal : null,
@@ -1421,7 +1434,7 @@ function ChatMessage({
         query.invalidateQueries({ queryKey: ["messages", message.sessionId] }),
       ]);
     } catch (error) {
-      onError((error as Error).message, error instanceof ApiError ? error.code : undefined);
+      onError({ kind: "raw", value: error }, error instanceof ApiError ? error.code : undefined);
     } finally {
       setConfirming(null);
     }
@@ -1430,24 +1443,24 @@ function ChatMessage({
     <div className={cn("message", message.role)}>
       <div className="message-by">
         {message.role === "user"
-          ? "你"
+          ? t(m, "you")
           : message.role === "system"
-            ? "工作台更新"
+            ? t(m, "update")
             : senderName}
         {typeLabel && (
           <span
             className={cn("message-type", message.type)}
             title={
               message.type === "attention"
-                ? "这条消息需要你的关注或处理"
-                : "这条消息是已验证的交付成果"
+                ? t(m, "attentionHint")
+                : t(m, "completionHint")
             }
           >
             {typeLabel}
           </span>
         )}
         <time>
-          {new Date(message.createdAt).toLocaleTimeString("zh-CN", {
+          {new Date(message.createdAt).toLocaleTimeString(locale, {
             hour: "2-digit",
             minute: "2-digit",
           })}
@@ -1455,7 +1468,7 @@ function ChatMessage({
       </div>
       {message.replyActivity && <ReplyActivityLine activity={message.replyActivity} />}
       {replyQuestion && (
-        <div className="reply-reference">回复：{replyQuestion.content}</div>
+        <div className="reply-reference">{t(m, "reply")}{replyQuestion.content}</div>
       )}
       {message.preview ? <MessagePreview message={message} /> : message.question ? (
         <UserQuestion
@@ -1479,7 +1492,7 @@ function ChatMessage({
             <fieldset>
               <legend className="question-title">{proposal.title}</legend>
               <p className="question-hint">
-                {proposal.taskId ? "目标变更" : "交付目标"}
+                {proposal.taskId ? t(m, "goalChange") : t(m, "deliveryGoal")}
               </p>
               <TaskTagList tags={proposal.tags} className="goal-tags" />
               <div className="task-summary">
@@ -1498,7 +1511,7 @@ function ChatMessage({
           </div>
           <div className="question-footer action-footer">
             <span className="selection-hint">
-              {pending ? "确认后自动执行" : "摘要已处理"}
+              {pending ? t(m, "autoExecute") : t(m, "handled")}
             </span>
             <div className="action-group">
               <Button
@@ -1506,25 +1519,25 @@ function ChatMessage({
                 size="default"
                 className="question-action"
                 variant="outline"
-                aria-label={proposal.taskId ? "暂不修改目标" : "暂不创建任务"}
-                title={proposal.taskId ? "暂不修改目标" : "暂不创建任务"}
+                aria-label={proposal.taskId ? t(m, "deferChange") : t(m, "deferCreate")}
+                title={proposal.taskId ? t(m, "deferChange") : t(m, "deferCreate")}
                 onClick={() => void confirm("reject")}
                 disabled={!pending || confirming !== null}
               >
-                {proposal.taskId ? "暂不修改" : "暂不创建"}
+                {proposal.taskId ? t(m, "deferChangeShort") : t(m, "deferCreateShort")}
               </Button>
               <Button
                 type="button"
                 size="default"
                 className="question-action"
                 variant="primary"
-                aria-label="确认目标并执行"
-                title="确认目标并执行"
+                aria-label={t(m, "confirmGoal")}
+                title={t(m, "confirmGoal")}
                 onClick={() => void confirm("confirm")}
                 disabled={!pending || confirming !== null}
               >
                 <CheckCheck size={16} />
-                {proposal.taskId ? "确认修改" : "确认并创建"}
+                {proposal.taskId ? t(m, "confirmChange") : t(m, "confirmCreate")}
               </Button>
             </div>
           </div>
@@ -1543,12 +1556,13 @@ function DeliveryView({
   delivery: Delivery;
   taskId: string | null;
 }) {
+  const { t, locale } = useI18n();
   return (
     <div className="delivery">
       <div>
         <CheckCheck size={16} />
-        <strong>成果已交付</strong>
-        <span>版本 {delivery.mergeSha.slice(0, 8)}</span>
+        <strong>{t(m, "delivered")}</strong>
+        <span>{t(m, "version", { version: delivery.mergeSha.slice(0, 8) })}</span>
       </div>
       {delivery.previewStatus === "running" ? (
         <a
@@ -1557,16 +1571,16 @@ function DeliveryView({
           rel="noreferrer"
           className="open-delivery"
         >
-          打开运行中的应用 <ArrowUpRight size={15} />
+          {t(m, "openApp")} <ArrowUpRight size={15} />
         </a>
       ) : (
-        <p>应用进程已停止，代码与验证记录仍保留。</p>
+        <p>{t(m, "stoppedApp")}</p>
       )}
-      <small>{delivery.checks.length} 项真实验证记录</small>
+      <small>{t(m, "checks", { count: delivery.checks.length.toLocaleString(locale) })}</small>
       {taskId && (
         <Button
-          title="查看 Task"
-          aria-label="查看交付 Task"
+          title={t(m, "viewTask")}
+          aria-label={t(m, "viewDelivery")}
           onClick={() => useUI.getState().set({ selectedTask: taskId })}
         >
           <List size={14} />

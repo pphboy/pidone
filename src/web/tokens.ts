@@ -10,6 +10,7 @@ const tokenUnits = [
 // 1000K or 1000M. Null stays unknown for the caller's own wording.
 export function formatToken(
   value: number | null | undefined,
+  locale: string = "en-US",
 ): string | null {
   if (value == null) return null;
   const sign = value < 0 ? "-" : "";
@@ -24,7 +25,7 @@ export function formatToken(
     index--;
     rounded = scaled(tokenUnits[index]!);
   }
-  return `${sign}${rounded.toLocaleString("en-US", {
+  return `${sign}${rounded.toLocaleString(locale, {
     maximumFractionDigits: 2,
   })}${tokenUnits[index]!.suffix}`;
 }
