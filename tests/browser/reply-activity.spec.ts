@@ -6,6 +6,7 @@ async function open(page: Page, sessionId: string) {
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 }
 async function start(page: Page, request: APIRequestContext, id: string) {
+  await request.post("/__test/activity/enable", { data: { sessionId: id } });
   await page.getByRole("textbox", { name: "输入消息" }).fill(`fixture:activity:${id}`);
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect.poll(async () => (await (await request.get(`/__test/activity/${id}`)).json()).ready).toBe(true);
@@ -15,7 +16,6 @@ async function event(request: APIRequestContext, id: string, kind: string, tool?
 }
 
 test("Main activity follows SDK events, preserves scroll and terminal history", async ({ page, request }, testInfo) => {
-  await request.post("/__test/activity/enable");
   const session = await (await request.post("/api/sessions", { data: { name: "执行动态验收" } })).json();
   await open(page, session.id);
   await start(page, request, session.id);
@@ -57,7 +57,6 @@ test("Main activity follows SDK events, preserves scroll and terminal history", 
 
 test("narrow TaskLead failure remains isolated from Main and can be reopened", async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 740 });
-  await request.post("/__test/activity/enable");
   const main = await (await request.post("/api/sessions", { data: { name: "隔离 Main" } })).json();
   const { session } = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
   await open(page, session.id);

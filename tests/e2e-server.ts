@@ -362,7 +362,7 @@ const monitorFactory = new AgentFactory(config, store, createAgentSession, {
   model: "fixture",
 });
 // Opt-in SDK event fixture: AgentFactory still owns event sanitization, persistence and SSE.
-let activityFixtureEnabled = false;
+const activityFixtureSessions = new Set<string>();
 const activityControls = new Map<string, { emit: (event: AgentSessionEvent) => void; finish: (mode: string) => void }>();
 const activityCreate: typeof createAgentSession = async (options) => {
   const result = await createAgentSession(options);
@@ -385,7 +385,7 @@ const activityCreate: typeof createAgentSession = async (options) => {
 };
 const activityFactory = new AgentFactory(config, store, activityCreate, { models: monitorModels, provider: "e2e-monitor", model: "fixture" });
 const originalCreateActor = fixture.factory.createActor.bind(fixture.factory);
-fixture.factory.createActor = (input) => activityFixtureEnabled && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
+fixture.factory.createActor = (input) => activityFixtureSessions.has(input.sessionId) && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
 runtime = new Runtime(config, store, fixture.factory);
 const app = await buildServer(config, store, {
   logger: false,
@@ -785,7 +785,8 @@ app.post("/__test/trash/cleanup", async () => {
   return { removed: true };
 });
 // Test-only controls for the real AgentFactory SDK subscription path.
-app.post("/__test/activity/enable", async () => { activityFixtureEnabled = true; return { enabled: true }; });
+app.post<{ Body: { sessionId: string } }>("/__test/activity/enable", async (request) => { activityFixtureSessions.add(request.body.sessionId); return { enabled: true }; });
+app.post<{ Body: { sessionId: string } }>("/__test/activity/disable", async (request) => { activityFixtureSessions.delete(request.body.sessionId); return { enabled: false }; });
 app.get<{ Params: { id: string } }>("/__test/activity/:id", (request) => ({ ready: activityControls.has(request.params.id) }));
 app.post<{ Params: { id: string }; Body: { kind: string; tool?: string } }>("/__test/activity/:id", async (request) => {
   const control = activityControls.get(request.params.id);
@@ -1178,16 +1179,21 @@ app.post<{ Params: { id: string }; Body: { text: string } }>(
     return { accepted: true };
   },
 );
-app.post<{ Params: { id: string }; Body: { type: MessageType; content: string } }>(
+app.post<{ Params: { id: string }; Body: { type: MessageType; content: string; finishStream?: boolean } }>(
   "/__test/messages/:id",
-  async (request) =>
-    store.message(
+  async (request) => {
+    const message = store.message(
       request.params.id,
       "assistant",
       request.body.content,
       { type: request.body.type },
       { role: "main" },
-    ),
+    );
+    if (request.body.finishStream) {
+      store.replyActivity({ id: `fixture-${message.id}`, sessionId: request.params.id, status: "completed", thinkingLevel: null, events: [], message });
+    }
+    return message;
+  },
 );
 app.post<{ Body: { messageId: string } }>(
   "/__test/messages/replay",
