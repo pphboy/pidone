@@ -994,6 +994,16 @@ textarea {
 .markdown p:last-child {
   margin-bottom: 0;
 }
+.markdown-table-scroll {
+  overflow-x: auto;
+  margin-block: 6px;
+  white-space: normal;
+}
+.markdown-table-scroll th,
+.markdown-table-scroll td {
+  border: 1px solid #dce0e6;
+  padding: 3px 8px;
+}
 .markdown ul,
 .markdown ol {
   padding-left: 20px;

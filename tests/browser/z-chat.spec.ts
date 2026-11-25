@@ -133,6 +133,57 @@ async function sendQuestion(
   return pending!;
 }
 
+test("Markdown pipe tables render during streaming and after history reload", async ({ page, request }) => {
+  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events");
+  const session = await openMain(page, request);
+  const messages = `/__test/messages/${session.id}`;
+  const prose = "输入 A | B";
+  const example = "| A | B |\n| - | - |";
+  const intro = `${prose}\n\n\`\`\`md\n${example}\n\`\`\`\n\n| 项目 | 状态 |`;
+  const divider = "\n| --- | --- |";
+  const rows = "\n| 构建 | 通过 |\n| A \\| B | `完成` |";
+  await request.post(messages, { data: { type: "normal", content: "准备读取表格" } });
+  await connected;
+  const stream = page.locator(".message.streaming");
+  const delta = (text: string) => request.post(`${messages}/delta`, { data: { text } });
+  await delta(intro);
+  await expect(stream).toContainText("| 项目 | 状态 |");
+  await expect(stream.getByRole("table")).toHaveCount(0);
+  await delta(divider);
+  await expect(stream.getByRole("columnheader")).toHaveText(["项目", "状态"]);
+  await delta(rows);
+  const cells = ["构建", "通过", "A | B", "完成"];
+  await expect(stream.getByRole("cell")).toHaveText(cells);
+  await request.post(messages, { data: { type: "normal", content: intro + divider + rows } });
+  await expect(stream).toHaveCount(0);
+  await page.reload();
+  const saved = page.locator(".message.assistant").filter({ hasText: prose });
+  await expect(saved.getByRole("table")).toHaveCount(1);
+  await expect(saved.getByRole("columnheader")).toHaveText(["项目", "状态"]);
+  await expect(saved.getByRole("cell")).toHaveText(cells);
+  await expect(saved.locator("pre code")).toHaveText(example);
+  await expect(saved.getByText(prose, { exact: true })).toBeVisible();
+});
+
+test("a wide Markdown pipe table scrolls inside a narrow chat message", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await openMain(page, request);
+  const headers = Array.from({ length: 24 }, (_, i) => `列${i + 1}`);
+  const content = [headers.join(" | "), headers.map(() => "---").join(" | ")].join("\n");
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill(content);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const message = page.locator(".message.user");
+  await expect(message.getByRole("columnheader")).toHaveText(headers);
+  const lastColumn = message.getByRole("columnheader", { name: "列24", exact: true });
+  await lastColumn.scrollIntoViewIfNeeded();
+  await expect(lastColumn).toBeInViewport();
+  expect(await message.locator(".markdown-table-scroll").evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.locator(".messages").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await input.fill("继续讨论");
+  await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeInViewport();
+});
+
 test("a single question selects without sending, submits once and stays answered after reload", async ({
   page,
   request,

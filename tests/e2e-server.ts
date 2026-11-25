@@ -1119,6 +1119,13 @@ app.post<{ Params: { id: string } }>(
     return { accepted: true };
   },
 );
+app.post<{ Params: { id: string }; Body: { text: string } }>(
+  "/__test/messages/:id/delta",
+  (request) => {
+    store.delta({ sessionId: request.params.id, actorId: "M-fixture", text: request.body.text });
+    return { accepted: true };
+  },
+);
 app.post<{ Params: { id: string }; Body: { type: MessageType; content: string } }>(
   "/__test/messages/:id",
   async (request) =>
