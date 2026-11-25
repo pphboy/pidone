@@ -8,7 +8,7 @@
 
 ### Requirement: Roles select their own Harness package
 
-系统 SHALL 为 Main、TaskLead 和 Worker 提供分别对应的默认 Harness package，并允许这三个角色选择各自主 Harness 来源。Harness SHALL 使用原生 Pi package 的本地、npm 和 Git 来源；主 Harness 与通用补充 packages SHALL 保持明确配置归属。所有 Worker SHALL 使用同一 Worker 角色的 Harness 与资源选择，实际分工由任务说明表达。选择一个角色的包 MUST NOT 将其他角色的常驻认知一起注入该 Agent。可用 Skills SHALL 服从该角色在项目库中的明确选择，包来源不自动扩大此清单。
+系统 SHALL 为 Main、TaskLead 和 Worker 提供分别对应的默认 Harness package，并允许这三个角色选择各自主 Harness 来源。Harness SHALL 使用原生 Pi package 的本地、npm 和 Git 来源；主 Harness 与通用补充 packages SHALL 保持明确配置归属。所有 Worker SHALL 使用同一 Worker 角色的 Harness 与资源选择，实际分工由任务说明表达。选择一个角色的包 MUST NOT 将其他角色的常驻认知一起注入该 Agent。可用 Skills SHALL 服从该角色在当前项目对全局库的明确选择，包来源不自动扩大此清单。
 
 #### Scenario: Create agents with different Harness packages
 - **WHEN** Main、TaskLead 和 Worker 分别选择不同的有效 Harness package 并启动
@@ -16,7 +16,7 @@
 - **AND** 任一 Agent 不自动加载其他角色的 Harness 指令
 
 #### Scenario: Keep supplemental resources when replacing a Harness
-- **WHEN** 用户更换某角色的主 Harness，保留其补充 packages 和已选择的项目 Skills
+- **WHEN** 用户更换某角色的主 Harness，保留其补充 packages 和在当前项目已选择的全局 Skills
 - **THEN** 新加载的 Agent 使用新 Harness，原有 extensions、提示模板和项目指令继续可用，Skills 仍限于该角色的项目选择
 - **AND** 被替换的默认角色指令不与新 Harness 同时生效
 
@@ -63,7 +63,7 @@ Main、TaskLead、Worker 的默认职责、需求理解、执行授权判断、�
 
 ### Requirement: Role configuration transitions without silently losing instructions
 
-旧角色配置未声明主 Harness 时 SHALL 使用该角色的默认包，并保留模型、Thinking 与补充 packages 的既有归属。旧 skillPaths 和包内 Skill 声明 SHALL 保留原配置文本，但不绕过新的项目 Skill 选择；用户通过目录导入和角色选择明确启用所需内容。旧的空内联 prompt SHALL 按无补充内容处理；非空内联 prompt MUST 在对应 Agent 执行前明确报告迁移要求并指出配置位置，原配置内容 MUST 保留。迁入 package 后 SHALL 能正常加载，应用不再执行该内联行为入口。
+旧角色配置未声明主 Harness 时 SHALL 使用该角色的默认包，并保留模型、Thinking 与补充 packages 的既有归属。旧 skillPaths 和包内 Skill 声明 SHALL 保留原配置文本，但不绕过新的按项目保存的 Skill 选择；用户通过目录导入和角色选择明确启用所需内容。旧的空内联 prompt SHALL 按无补充内容处理；非空内联 prompt MUST 在对应 Agent 执行前明确报告迁移要求并指出配置位置，原配置内容 MUST 保留。迁入 package 后 SHALL 能正常加载，应用不再执行该内联行为入口。
 
 #### Scenario: Read an existing default role configuration
 - **WHEN** 已有配置未声明 Harness 且内联 prompt 为空
@@ -76,7 +76,7 @@ Main、TaskLead、Worker 的默认职责、需求理解、执行授权判断、�
 
 ### Requirement: Roles expose only their selected project Skills
 
-Main、TaskLead、Worker SHALL 各自维护一份所选项目 Skills，空选择 SHALL 表示没有额外可用 Skills。所有 Worker SHALL 共用 Worker 角色的选择，MUST NOT 按代码编写、审查等分工建立 Worker 预设或在委派时选择另一套资源。未选择的用户、项目和包内 Skills MUST NOT 自动进入可用 Skill 清单。该范围 SHALL 限定资源发现，不将其表述为对完整文件工具的安全隔离。
+Main、TaskLead、Worker SHALL 各自维护一份在当前项目所选的 PiDone 全局 Skills，空选择 SHALL 表示没有额外可用 Skills。所有 Worker SHALL 共用 Worker 角色的选择，MUST NOT 按代码编写、审查等分工建立 Worker 预设或在委派时选择另一套资源。未选择的用户、项目和包内 Skills MUST NOT 自动进入可用 Skill 清单。该范围 SHALL 限定资源发现，不将其表述为对完整文件工具的安全隔离。
 
 #### Scenario: Workers share one selected set across assignments
 - **WHEN** Worker 同时选择 implementation 和 code-review，TaskLead 分别安排编写代码与审查两个分工
@@ -90,7 +90,7 @@ Main、TaskLead、Worker SHALL 各自维护一份所选项目 Skills，空选择
 
 所选 Skills SHALL 复用 Pi 原生的名称、描述、路径与元数据语义。系统 MUST NOT 因选择某 Skill 就把其完整正文或整个 references 目录自动拼入系统提示。未显式调用时，Agent SHALL 在任务需要时通过原生读取能力加载正文及所引用的资料，并相对该 Skill 目录解析路径。系统 MUST NOT 新增任务分类器或按任务类型强制开关 Skill。Worker 与其他角色沿用同一按需机制。
 
-用户在 Chat 显式引用的 Skill SHALL 按实际接收消息的角色清单解析。每个所选 Skill 的主说明及其目录信息 SHALL 进入该消息的模型输入。支持文件 SHALL 继续按需读取，并以同一项目副本中的 Skill 目录为基准。显式调用 SHALL 使用本轮输入，MUST NOT 写入常驻系统提示或修改角色的 Skill 选择。
+用户在 Chat 显式引用的 Skill SHALL 按实际接收消息的角色清单解析。每个所选 Skill 的主说明及其目录信息 SHALL 进入该消息的模型输入。支持文件 SHALL 继续按需读取，并以同一全局副本中的 Skill 目录为基准。显式调用 SHALL 使用本轮输入，MUST NOT 写入常驻系统提示或修改角色的 Skill 选择。
 
 #### Scenario: A coding Worker reads a review Skill when useful
 - **WHEN** code-review 在 Worker 所选清单中，当前编写任务需要自检
@@ -98,7 +98,7 @@ Main、TaskLead、Worker SHALL 各自维护一份所选项目 Skills，空选择
 
 #### Scenario: References stay lazy and relative paths remain valid
 - **WHEN** Agent 仅发现一个所选 Skill，随后任务要求使用其 references/guide.md
-- **THEN** 初始提示仅提供原生 Skill 索引信息，实际读取主说明与参考文件时，路径指向同一项目副本中的相应内容
+- **THEN** 初始提示仅提供原生 Skill 索引信息，实际读取主说明与参考文件时，路径指向同一全局副本中的相应内容
 
 #### Scenario: Explicitly invoke two available Skills in one message
 - **WHEN** 用户在 Main 或 Task 的一条正文中选择该角色启用的两个 Skill
