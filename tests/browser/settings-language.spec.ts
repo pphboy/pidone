@@ -13,7 +13,7 @@ test("settings switch language without losing a model draft", async ({ page }) =
   await page.getByRole("tab", { name: "Trash", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Trash", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "语言 / Language" }).click();
-  await page.getByRole("radio", { name: "简体中文" }).check();
+  await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("zh-CN");
   await page.getByRole("tab", { name: "通知", exact: true }).click();
   await expect(page.getByRole("switch", { name: "任务提醒" })).toBeVisible();
   await page.getByRole("tab", { name: "回收站", exact: true }).click();
@@ -35,7 +35,7 @@ test("an existing model failure follows the selected language and retains its di
   await expect(page.getByRole("alert")).toContainText("Could not read or save model settings");
   await expect(page.getByRole("alert")).toContainText("original diagnostic");
   await page.getByRole("tab", { name: "语言 / Language" }).click();
-  await page.getByRole("radio", { name: "简体中文" }).check();
+  await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("zh-CN");
   await page.getByRole("tab", { name: "模型", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("无法读取或保存模型配置");
   await expect(page.getByRole("alert")).toContainText("original diagnostic");

@@ -19,7 +19,7 @@ test("board and task details display both languages",  async ({ page, request })
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("tab", { name: "语言 / Language" }).click();
-    await page.getByRole("radio", { name: "简体中文" }).check();
+    await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("zh-CN");
     await page.keyboard.press("Escape");
     await expect(card).toHaveAttribute("aria-label", `查看任务 ${task.title}`);
     await card.click();

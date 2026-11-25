@@ -13,7 +13,10 @@ test("detects preferences, persists overrides and preserves a draft", async ({ p
   await page.getByLabel("选择附件", { exact: true }).setInputFiles({ name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("attachment") });
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "语言 / Language" }).click();
-  await page.getByRole("radio", { name: "English", exact: true }).check();
+  const language = page.getByRole("combobox", { name: "语言 / Language" });
+  await expect(language.locator("option")).toHaveCount(3);
+  await language.selectOption("en");
+  await expect(page.getByRole("tab", { name: "语言 / Language" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Enter message", exact: true })).toHaveJSProperty("textContent", "draft 草稿");
@@ -22,7 +25,7 @@ test("detects preferences, persists overrides and preserves a draft", async ({ p
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "语言 / Language" }).click();
-  await page.getByRole("radio", { name: "跟随浏览器 / Follow browser" }).check();
+  await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("auto");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
 });
 
@@ -36,7 +39,11 @@ test("keeps the draft while switching and supports narrow keyboard navigation", 
   await tab.focus();
   await page.keyboard.press("End");
   await expect(page.getByRole("tab", { name: "语言 / Language" })).toBeFocused();
-  await page.getByRole("radio", { name: "简体中文" }).check();
+  const select = page.getByRole("combobox", { name: "语言 / Language" });
+  await select.focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await expect(select).toHaveValue("zh-CN");
   await page.keyboard.press("Escape");
   await expect(draft).toHaveJSProperty("textContent", "unsent draft");
 });
@@ -49,7 +56,7 @@ test("reports blocked storage without preventing a switch", async ({ page }) => 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "语言 / Language" }).click();
   await expect(page.getByRole("status").filter({ hasText: "could not be saved" })).toBeVisible();
-  await page.getByRole("radio", { name: "简体中文" }).check();
+  await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("zh-CN");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
 });
 
