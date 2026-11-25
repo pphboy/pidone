@@ -7,6 +7,8 @@ import type {
 } from "../../shared/visual-preview";
 import type { Message } from "../../shared/contracts";
 import { api } from "../api";
+import { useI18n } from "../i18n";
+import { chatMessages as m } from "../i18n/chat.messages";
 import "./visual-preview.css";
 
 type View = Record<string, string>;
@@ -98,6 +100,7 @@ function PreviewDisplay({
   messageId: string;
   detached?: boolean;
 }) {
+  const { t } = useI18n();
   const params = new URLSearchParams(location.search);
   const sameRevision =
     detached && params.get("revision") === String(preview.revision);
@@ -134,7 +137,7 @@ function PreviewDisplay({
   if (Object.keys(view).length)
     url.hash = encodeURIComponent(JSON.stringify(view));
   const choices = preview.variants.length > 1 && (
-    <div className="vp-choices" role="group" aria-label="预览方案">
+    <div className="vp-choices" role="group" aria-label={t(m, "previewChoices")}>
       {preview.variants.map((v) => (
         <button
           type="button"
@@ -176,7 +179,7 @@ function PreviewDisplay({
     return (
       <main className="vp-window" aria-label={preview.title}>
         <div className="vp-surface">{content}</div>
-        <aside className="vp-tools" aria-label="PiDone 预览工具">
+        <aside className="vp-tools" aria-label={t(m, "previewToolsLabel")}>
           <button
             ref={trigger}
             className="vp-trigger"
@@ -185,7 +188,7 @@ function PreviewDisplay({
             onClick={() => setExpanded(!expanded)}
           >
             <Layers size={16} />
-            预览工具
+            {t(m, "previewTools")}
             <ChevronDown size={14} />
           </button>
           <div id={panelId} hidden={!expanded} className="vp-panel">
@@ -193,7 +196,7 @@ function PreviewDisplay({
             {choices}
             <p>{variant.description || variant.label}</p>
             <a href={`/?chat=${encodeURIComponent(sessionId)}`}>
-              打开原对话
+              {t(m, "originalChat")}
             </a>
           </div>
         </aside>
@@ -204,7 +207,7 @@ function PreviewDisplay({
       <header>
         <strong>{preview.title}</strong>
         <a href={url.href} target="_blank" rel="noopener noreferrer">
-          新窗口打开 <ExternalLink size={13} />
+          {t(m, "newWindow")} <ExternalLink size={13} />
         </a>
       </header>
       <div className="vp-inline">
@@ -227,6 +230,7 @@ function PreviewResource({
   revision?: number;
   detached?: boolean;
 }) {
+  const { t } = useI18n();
   const valid =
     /^S-[a-zA-Z0-9-]+$/.test(sessionId) && /^msg-[a-f0-9]+$/.test(messageId);
   const query = useQuery({
@@ -244,13 +248,13 @@ function PreviewResource({
   if (!valid || query.isError)
     return (
       <p role="status" className="vp-status">
-        此会话的预览不可用。
+        {t(m, "previewUnavailable")}
       </p>
     );
   if (!query.data)
     return (
       <p role="status" className="vp-status">
-        正在读取预览…
+        {t(m, "previewLoading")}
       </p>
     );
   return (

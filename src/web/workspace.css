@@ -191,6 +191,6 @@ body:has(.command-deck.moving-window) { user-select: none; cursor: grabbing; }
   .compact-chat .composer-window-tools .btn { width: 24px; }
 }
 @media (max-width: 380px) {
-  .compact-chat .composer-toolbar:has(button[aria-label="停止生成"], button[aria-label="暂停任务"]) { flex-wrap: wrap; row-gap: 3px; }
-  .compact-chat .composer-toolbar:has(button[aria-label="停止生成"], button[aria-label="暂停任务"]) .composer-actions { flex: 0 0 100%; justify-content: flex-end; }
+  .compact-chat .composer-toolbar:has(button[data-composer-stop]) { flex-wrap: wrap; row-gap: 3px; }
+  .compact-chat .composer-toolbar:has(button[data-composer-stop]) .composer-actions { flex: 0 0 100%; justify-content: flex-end; }
 }

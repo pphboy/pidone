@@ -1,9 +1,15 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bell, Bot, Cpu, ChevronRight, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
+import { Bell, Bot, Cpu, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useModelSettings } from "../api";
 import { Button } from "./ui";
+import { useI18n, type LanguagePreference } from "../i18n";
+import { commonMessages } from "../i18n/common.messages";
+import { settingsMessages } from "../i18n/settings.messages";
+import { modelUiMessages as m } from "../i18n/model-ui.messages";
+import { getLocale } from "../i18n";
+import { presentError } from "../presentation";
 import { NotificationSettings } from "./notification-settings";
 import { TrashSettings } from "./trash-settings";
 import { AgentSettings, SkillsSettings } from "./agent-resources";
@@ -11,19 +17,20 @@ import type { ModelAssignments, ModelConnection, ModelSave, ModelSettings, Model
 import type { Role } from "../../shared/contracts";
 import "./model-settings.css";
 
-const roles: { id: Role; name: string; description: string }[] = [
-  { id: "main", name: "Main", description: "理解需求与确认目标" },
-  { id: "taskLead", name: "TaskLead", description: "拆解任务与组织协作" },
-  { id: "worker", name: "Worker", description: "所有 Worker 共用此设置" },
+const roles: { id: Role; name: string; description: "mainDesc" | "leadDesc" | "workerDesc" }[] = [
+  { id: "main", name: "Main", description: "mainDesc" },
+  { id: "taskLead", name: "TaskLead", description: "leadDesc" },
+  { id: "worker", name: "Worker", description: "workerDesc" },
 ];
 type Editor = { id?: string; target?: Role | "default"; revision: number };
-type Category = "models" | "skills" | "agent" | "notifications" | "trash";
+type Category = "models" | "skills" | "agent" | "notifications" | "trash" | "language";
 const categories = [
   { id: "models", name: "模型", icon: Cpu },
   { id: "skills", name: "Skills", icon: Sparkles },
   { id: "agent", name: "Agent", icon: Bot },
   { id: "notifications", name: "通知", icon: Bell },
   { id: "trash", name: "回收站", icon: Trash2 },
+  { id: "language", name: "语言 / Language", icon: Languages },
 ] as const;
 const Context = createContext<{
   query: ReturnType<typeof useModelSettings>; open: boolean; setOpen(open: boolean): void;
@@ -44,41 +51,56 @@ export function ModelSettingsProvider({ children }: { children: React.ReactNode 
 }
 export function ModelSettingsButton() {
   const { openSettings } = useModelConfiguration();
-  return <button type="button" className="model-settings-trigger" data-model-settings-trigger aria-label="设置" title="设置"
+  const { t } = useI18n();
+  return <button type="button" className="model-settings-trigger" data-model-settings-trigger aria-label={t(settingsMessages, "settings")} title={t(settingsMessages, "settings")}
     onClick={(event) => openSettings(event.currentTarget)}><Settings size={16} /></button>;
 }
 export function ModelSetupNotice() {
   const { query, openSettings } = useModelConfiguration();
+  const { t } = useI18n();
   if (query.isPending || (query.data?.effective.main.configured && !query.error)) return null;
-  return <div className="model-settings-notice" role="status"><Cpu size={15} /><span>{query.error ? `模型配置读取失败：${query.error.message}` : "配置一个默认模型，即可开始对话与任务。"}</span>
-    <button type="button" onClick={(event) => openSettings(event.currentTarget)}>配置模型</button></div>;
+  return <div className="model-settings-notice" role="status"><Cpu size={15} /><span>{query.error ? t(m, "setupError", { error: presentError(getLocale(), query.error) }) : t(m, "setupNotice")}</span>
+    <button type="button" onClick={(event) => openSettings(event.currentTarget)}>{t(m, "configure")}</button></div>;
 }
 
 function ModelPicker({ target, settings, disabled, onChange }: {
   target: Role | "default"; settings: ModelSettings; disabled: boolean;
   onChange(target: Role | "default", value: string): void;
 }) {
+  const { t } = useI18n();
   const value = target === "default" ? settings.defaultModelId ?? "" : settings.roles[target] ?? "";
-  const name = target === "default" ? "默认模型" : roles.find((role) => role.id === target)!.name + " 模型";
+  const name = target === "default" ? t(m, "defaultModel") : t(m, "roleModel", { role: roles.find((role) => role.id === target)!.name });
   const legacy = settings.source === "legacy";
   return <select aria-label={name} value={value} disabled={disabled || !settings.defaultModelId} onChange={(event) => onChange(target, event.target.value)}>
-    {target !== "default" && <option value="">{legacy ? settings.effective[target].model ?? "尚未配置模型" : "使用默认模型"}</option>}
-    {target === "default" && !settings.defaultModelId && <option value="">{legacy ? "沿用既有 Pi 配置" : "尚未配置模型"}</option>}
+    {target !== "default" && <option value="">{legacy ? settings.effective[target].model ?? t(m, "unconfigured") : t(m, "useDefault")}</option>}
+    {target === "default" && !settings.defaultModelId && <option value="">{legacy ? t(m, "legacy") : t(m, "unconfigured")}</option>}
     {settings.models.map((model) => {
       const duplicate = settings.models.some((other) => other.id !== model.id && other.protocol === model.protocol && other.modelId === model.modelId);
       return <option key={model.id} value={model.id}>{model.modelId} · {model.protocol === "anthropic" ? "Anthropic" : "OpenAI"}{duplicate ? ` · ${model.baseUrl}` : ""}</option>;
     })}
-    <option value="__add">添加其他模型…</option>
+    <option value="__add"> {t(m, "addOther")}</option>
   </select>;
 }
 function ModelSettingsDialog() {
+  const { t, preference, setPreference, storageAvailable } = useI18n();
   const { query, open, setOpen, opener } = useModelConfiguration(), client = useQueryClient();
   const [selected, setSelected] = useState<Editor | null>(null), [saving, setSaving] = useState(false),
-    [assigning, setAssigning] = useState(false), [error, setError] = useState("");
+    [assigning, setAssigning] = useState(false), [error, setError] = useState<unknown>(null);
   const library = useRef<HTMLElement>(null);
   const [active, setActive] = useState<Category>("models");
   const [vertical, setVertical] = useState(() => window.matchMedia("(min-width:701px)").matches);
   const categoryButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  useEffect(() => {
+    const capture = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const nested = document.querySelector<HTMLElement>(".ar-delete-dialog, .ar-selection-dialog, .ar-instruction-dialog");
+      if (!nested) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      (nested.querySelector<HTMLButtonElement>(".ar-preview [data-preview-dismiss]") ?? nested.querySelector<HTMLButtonElement>("[data-dialog-dismiss]"))?.click();
+    };
+    document.addEventListener("keydown", capture, true);
+    return () => document.removeEventListener("keydown", capture, true);
+  }, []);
   useEffect(() => {
     const media = window.matchMedia("(min-width:701px)");
     const update = () => setVertical(media.matches);
@@ -104,7 +126,7 @@ function ModelSettingsDialog() {
       : { expectedRevision: settings.revision, roles: { [target]: id || null } };
     try { accept(await api<ModelSettings>("/api/model-settings", patch)); }
     catch (error) {
-      setError((error as Error).message);
+      setError(error);
       if (error instanceof ApiError && error.status === 409) void query.refetch();
     } finally { setAssigning(false); }
   };
@@ -129,10 +151,10 @@ function ModelSettingsDialog() {
         if (target?.isConnected && target.getClientRects().length) target.focus();
         else document.querySelector<HTMLButtonElement>("[data-model-settings-trigger]")?.focus();
       }}>
-      <header className="model-settings-heading"><div><Dialog.Title>设置</Dialog.Title><Dialog.Description className="sr-only">模型、项目 Skills、Agent 角色资源、任务提醒与回收站设置，按 Escape 关闭。</Dialog.Description></div>
-        <Dialog.Close asChild><Button type="button" disabled={saving} aria-label="关闭设置" title="关闭"><X size={18} /></Button></Dialog.Close></header>
+      <header className="model-settings-heading"><div><Dialog.Title>{t(settingsMessages, "settings")}</Dialog.Title><Dialog.Description className="sr-only">{t(settingsMessages, "description")}</Dialog.Description></div>
+        <Dialog.Close asChild><Button type="button" disabled={saving} aria-label={t(settingsMessages, "closeSettings")} title={t(settingsMessages, "close")}><X size={18} /></Button></Dialog.Close></header>
       <div className="settings-body">
-        <nav className="settings-nav" role="tablist" aria-label="设置分类" aria-orientation={vertical ? "vertical" : "horizontal"}>
+        <nav className="settings-nav" role="tablist" aria-label={t(settingsMessages, "categories")} aria-orientation={vertical ? "vertical" : "horizontal"}>
           {categories.map((category, index) => <button type="button" role="tab" key={category.id} id={`settings-tab-${category.id}`}
             aria-controls={`settings-panel-${category.id}`} aria-selected={active === category.id} tabIndex={active === category.id ? 0 : -1}
             ref={(element) => { categoryButtons.current[index] = element; }} onClick={() => setActive(category.id)}
@@ -145,38 +167,38 @@ function ModelSettingsDialog() {
                 : event.key === "End" ? categories.length - 1
                 : (index + (event.key === forward ? 1 : -1) + categories.length) % categories.length;
               setActive(categories[next]!.id); categoryButtons.current[next]?.focus();
-            }}><category.icon size={15} /><span>{category.name}</span></button>)}
+            }}><category.icon size={15} /><span>{category.id === "language" ? t(commonMessages, "language") : t(settingsMessages, category.id)}</span></button>)}
         </nav>
         <div className="settings-content">
           <section role="tabpanel" className="settings-panel" id="settings-panel-models" aria-labelledby="settings-tab-models" hidden={active !== "models"}>
-            <p className="model-settings-scope">此设备上，你的所有 PiDone 项目共用模型配置。</p>
-            {query.error && <div className="model-settings-error" role="alert">读取失败：{query.error.message} <button onClick={() => void query.refetch()}>重新读取</button></div>}
-            {!settings ? <p className="model-settings-loading" role="status">{query.isPending ? "正在读取模型设置…" : "请重新读取模型设置。"}</p> : <div className="model-settings-columns">
-              <section className="model-settings-library" ref={library} aria-label="模型库">
+            <p className="model-settings-scope"> {t(m, "scope")}</p>
+            {query.error && <div className="model-settings-error" role="alert">{t(m, "readFailed")}{presentError(getLocale(), query.error)} <button onClick={() => void query.refetch()}> {t(m, "retry")}</button></div>}
+            {!settings ? <p className="model-settings-loading" role="status">{query.isPending ? t(m, "loading") : t(m, "retrySettings")}</p> : <div className="model-settings-columns">
+              <section className="model-settings-library" ref={library} aria-label={t(m, "library")}>
                 {editor ? <ModelForm key={editor.id ?? `new-${editor.target ?? "library"}`} editor={editor}
                   existing={settings.models.find((model) => model.id === editor.id)} saving={saving} onSave={save}
                   onCancel={settings.defaultModelId ? () => setSelected(null) : undefined} /> : <>
-                  <div className="model-settings-section-title"><h3>已配置模型</h3><span>{settings.models.length}</span></div>
+                  <div className="model-settings-section-title"><h3>{t(m, "configured")}</h3><span>{settings.models.length}</span></div>
                   <div className="model-settings-library-list">{settings.models.map((model) => <button key={model.id} type="button"
                     onClick={() => { setError(""); setSelected({ id: model.id, revision: settings.revision }); }}>
                     <Cpu size={17} /><span><strong>{model.modelId}</strong><small title={model.baseUrl}>{model.protocol === "anthropic" ? "Anthropic" : "OpenAI"} · {model.baseUrl.replace(/^https?:\/\//, "")}</small></span><ChevronRight size={14} />
                   </button>)}</div>
-                  <button type="button" className="model-settings-add" onClick={() => { setError(""); setSelected({ revision: settings.revision }); }}><Plus size={14} />添加模型</button>
+                  <button type="button" className="model-settings-add" onClick={() => { setError(""); setSelected({ revision: settings.revision }); }}><Plus size={14} />{t(m, "add")}</button>
                 </>}
               </section>
               <section className="model-settings-assignment">
                 <fieldset disabled={assigning || !!editor || !!query.error}>
-                  <legend>模型分配</legend>
-                  <p>{settings.source === "legacy" ? "当前沿用既有 Pi 配置；保存默认模型后，所有项目改用全局配置。" : "未单独指定的角色使用默认模型。"}</p>
-                  <div className="model-settings-assignment-row is-default"><strong>默认模型</strong><ModelPicker target="default" settings={settings} disabled={assigning || !!editor || !!query.error} onChange={choose} /></div>
+                  <legend>{t(m, "assignment")}</legend>
+                  <p>{settings.source === "legacy" ? t(m, "legacyInfo") : t(m, "defaultInfo")}</p>
+                  <div className="model-settings-assignment-row is-default"><strong>{t(m, "defaultModel")}</strong><ModelPicker target="default" settings={settings} disabled={assigning || !!editor || !!query.error} onChange={choose} /></div>
                   {roles.map((role) => <div className={`model-settings-assignment-row${settings.roles[role.id] ? " is-overridden" : ""}`} key={role.id}>
-                    <div title={role.description}><strong>{role.name}</strong>{settings.roles[role.id] && <span className="model-settings-override">单独指定</span>}</div>
+                    <div title={t(m, role.description)}><strong>{role.name}</strong>{settings.roles[role.id] && <span className="model-settings-override"> {t(m, "override")}</span>}</div>
                     <ModelPicker target={role.id} settings={settings} disabled={assigning || !!editor || !!query.error} onChange={choose} />
                   </div>)}
                 </fieldset>
-                {error && <p className="model-settings-error" role="alert">{error}</p>}
-                <footer className="model-settings-complete"><small>{assigning ? "正在保存角色选择…" : editor ? "保存或取消模型后可修改分配。" : "角色选择后自动保存；后续新调用生效。"}</small>
-                  {!editor && <Button type="button" variant="primary" size="small" disabled={assigning} onClick={() => setOpen(false)}>完成</Button>}
+                {error != null && error !== "" && <p className="model-settings-error" role="alert">{error instanceof ApiError && error.status === 409 ? t(m, "conflict", { error: presentError(getLocale(), error) }) : presentError(getLocale(), error)}</p>}
+                <footer className="model-settings-complete"><small>{assigning ? t(m, "savingRoles") : editor ? t(m, "finishEdit") : t(m, "autoSave")}</small>
+                  {!editor && <Button type="button" variant="primary" size="small" disabled={assigning} onClick={() => setOpen(false)}> {t(m, "done")}</Button>}
                 </footer>
               </section>
             </div>}
@@ -189,6 +211,18 @@ function ModelSettingsDialog() {
           </section>
           <section role="tabpanel" className="settings-panel settings-notifications" id="settings-panel-notifications" aria-labelledby="settings-tab-notifications" hidden={active !== "notifications"}>
             <NotificationSettings />
+          </section>
+          <section role="tabpanel" className="settings-panel settings-language" id="settings-panel-language" aria-labelledby="settings-tab-language" hidden={active !== "language"}>
+            <div className="language-settings">
+              <h3>{t(commonMessages, "language")}</h3>
+              <p>{t(settingsMessages, "languageScope")}</p>
+              <fieldset>
+                <legend className="sr-only">{t(commonMessages, "language")}</legend>
+                {([ ["auto", "followBrowser"], ["zh-CN", "chinese"], ["en", "english"] ] as const).map(([value, label]) =>
+                  <label key={value}><input type="radio" name="language" value={value} checked={preference === value} onChange={() => setPreference(value as LanguagePreference)} />{t(commonMessages, label)}</label>)}
+              </fieldset>
+              {!storageAvailable && <p role="status" className="language-storage">{t(commonMessages, "storageUnavailable")}</p>}
+            </div>
           </section>
           <section role="tabpanel" className="settings-panel settings-trash" id="settings-panel-trash" aria-labelledby="settings-tab-trash" hidden={active !== "trash"}>
             <TrashSettings enabled={active === "trash"} />
@@ -203,12 +237,13 @@ function ModelForm({ editor, existing, saving, onSave, onCancel }: {
   editor: Editor; existing?: ModelConnection; saving: boolean;
   onSave(input: ModelSave): Promise<void>; onCancel?: () => void;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<ModelTest>(() => existing ? {
     id: existing.id, protocol: existing.protocol, baseUrl: existing.baseUrl, modelId: existing.modelId,
   } : { protocol: "anthropic", baseUrl: "", modelId: "" });
   const [key, setKey] = useState("");
   const revision = useRef(editor.revision), generation = useRef(0), controller = useRef<AbortController | null>(null);
-  const [error, setError] = useState(""), [test, setTest] = useState<{ state: "idle" | "testing" | "success" | "error"; message: string }>({ state: "idle", message: "" });
+  const [error, setError] = useState<unknown>(null), [test, setTest] = useState<{ state: "idle" | "testing" | "success" | "error"; message: string; cause?: unknown }>({ state: "idle", message: "" });
   useEffect(() => () => { generation.current++; controller.current?.abort(); }, []);
   const resetTest = () => { generation.current++; controller.current?.abort(); setTest({ state: "idle", message: "" }); setError(""); };
   const change = (patch: Partial<ModelTest>) => { resetTest(); setDraft((current) => ({ ...current, ...patch })); };
@@ -217,33 +252,32 @@ function ModelForm({ editor, existing, saving, onSave, onCancel }: {
     if (!form.reportValidity()) return;
     resetTest(); const current = ++generation.current;
     const abort = new AbortController(); controller.current = abort;
-    setTest({ state: "testing", message: "正在测试连接…" });
+    setTest({ state: "testing", message: "" });
     try {
       const result = await api<{ success: boolean; message: string }>("/api/models/test", payload(), { signal: abort.signal });
       if (current === generation.current) setTest({ state: result.success ? "success" : "error", message: result.message });
     } catch (error) {
-      if (current === generation.current && !abort.signal.aborted) setTest({ state: "error", message: (error as Error).message });
+      if (current === generation.current && !abort.signal.aborted) setTest({ state: "error", message: "", cause: error });
     }
   };
   return <form className="model-settings-form" onSubmit={async (event) => {
     event.preventDefault(); if (saving || test.state === "testing") return;
     setError("");
     try { await onSave({ ...payload(), expectedRevision: revision.current, assignTo: editor.target }); }
-    catch (error) { setError(error instanceof ApiError && error.status === 409
-      ? `${error.message}。请取消后重新打开模型，以读取最新配置。` : (error as Error).message); }
+    catch (error) { setError(error); }
   }}>
-    <h3>{existing ? "编辑模型" : onCancel ? "添加模型" : "先配置一个默认模型"}</h3>
+    <h3>{existing ? t(m, "edit") : onCancel ? t(m, "add") : t(m, "first")}</h3>
     <fieldset className="model-settings-fields" disabled={saving}>
-      <label>接口类型<select autoFocus aria-label="接口类型" value={draft.protocol} onChange={(event) => change({ protocol: event.target.value as ModelTest["protocol"] })}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
-      <label>API 地址<input aria-label="API 地址" type="url" autoComplete="off" value={draft.baseUrl} onChange={(event) => change({ baseUrl: event.target.value })} placeholder={draft.protocol === "anthropic" ? "https://your-service.example" : "https://your-service.example/v1"} required /><small>填写服务商提供的地址，支持第三方兼容服务。</small></label>
-      <label>API Key<input aria-label="API Key" type="password" autoComplete="off" value={key} onChange={(event) => { resetTest(); setKey(event.target.value); }} placeholder={existing?.hasApiKey ? "已保存，留空保留原 Key" : "填写 API Key"} required={!existing?.hasApiKey} /></label>
-      <label>模型 ID<input aria-label="模型 ID" autoComplete="off" value={draft.modelId} onChange={(event) => change({ modelId: event.target.value })} placeholder="填写服务商提供的模型 ID" required /></label>
+      <label>{t(m, "protocol")}<select autoFocus aria-label={t(m, "protocol")} value={draft.protocol} onChange={(event) => change({ protocol: event.target.value as ModelTest["protocol"] })}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
+      <label>{t(m, "address")}<input aria-label={t(m, "address")} type="url" autoComplete="off" value={draft.baseUrl} onChange={(event) => change({ baseUrl: event.target.value })} placeholder={draft.protocol === "anthropic" ? "https://your-service.example" : "https://your-service.example/v1"} required /><small>{t(m, "addressHelp")}</small></label>
+      <label>API Key<input aria-label="API Key" type="password" autoComplete="off" value={key} onChange={(event) => { resetTest(); setKey(event.target.value); }} placeholder={existing?.hasApiKey ? t(m, "savedKey") : t(m, "enterKey")} required={!existing?.hasApiKey} /></label>
+      <label>{t(m, "modelId")}<input aria-label={t(m, "modelId")} autoComplete="off" value={draft.modelId} onChange={(event) => change({ modelId: event.target.value })} placeholder={t(m, "modelIdHelp")} required /></label>
     </fieldset>
-    {error && <p className="model-settings-error" role="alert">{error}</p>}
-    {test.state !== "idle" && <p className={`model-settings-test-result ${test.state}`} role={test.state === "error" ? "alert" : "status"}>{test.message}</p>}
-    <div className="model-settings-form-actions"><Button variant="outline" size="small" type="button" disabled={saving || test.state === "testing"} onClick={(event) => { if (event.currentTarget.form) void connectionTest(event.currentTarget.form); }}>{test.state === "testing" ? "测试中…" : "测试连接"}</Button>
-      <Button variant="primary" size="small" type="submit" disabled={saving || test.state === "testing"}>{saving ? "保存中…" : onCancel ? "保存模型" : "保存默认模型"}</Button>
-      {onCancel && <button type="button" disabled={saving} onClick={onCancel}>取消</button>}
+    {error != null && error !== "" && <p className="model-settings-error" role="alert">{error instanceof ApiError && error.status === 409 ? t(m, "conflict", { error: presentError(getLocale(), error) }) : presentError(getLocale(), error)}</p>}
+    {test.state !== "idle" && <p className={`model-settings-test-result ${test.state}`} role={test.state === "error" ? "alert" : "status"}>{test.state === "testing" ? t(m, "testingConnection") : test.cause != null ? presentError(getLocale(), test.cause) : test.message}</p>}
+    <div className="model-settings-form-actions"><Button variant="outline" size="small" type="button" disabled={saving || test.state === "testing"} onClick={(event) => { if (event.currentTarget.form) void connectionTest(event.currentTarget.form); }}>{test.state === "testing" ? t(m, "testing") : t(m, "test")}</Button>
+      <Button variant="primary" size="small" type="submit" disabled={saving || test.state === "testing"}>{saving ? t(m, "saving") : onCancel ? t(m, "save") : t(m, "saveDefault")}</Button>
+      {onCancel && <button type="button" disabled={saving} onClick={onCancel}> {t(m, "cancel")}</button>}
     </div>
   </form>;
 }

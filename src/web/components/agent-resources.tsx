@@ -13,12 +13,16 @@ import type {
   AgentResourcesView, ProjectSkillDetail, ProjectSkillSummary,
   ResourceFileNode, RoleResourcesView, SkillFileView,
 } from "../../shared/agent-resources";
+import { useI18n } from "../i18n";
+import { agentResourcesMessages as m } from "../i18n/agent-resources.messages";
+import { getLocale } from "../i18n";
+import { presentError } from "../presentation";
 import "./agent-resources.css";
 
-const roleList: { id: Role; name: string; description: string }[] = [
-  { id: "main", name: "Main", description: "理解需求与确认目标" },
-  { id: "taskLead", name: "TaskLead", description: "拆解任务与组织协作" },
-  { id: "worker", name: "Worker", description: "所有 Worker 共用此设置" },
+const roleList: { id: Role; name: string }[] = [
+  { id: "main", name: "Main" },
+  { id: "taskLead", name: "TaskLead" },
+  { id: "worker", name: "Worker" },
 ];
 type DeleteTarget =
   | { kind: "skill"; skillId: string; name: string; version: string; roles: Role[]; sourceDirectory: string; dirty?: boolean }
@@ -26,8 +30,8 @@ type DeleteTarget =
 type Menu = { target: DeleteTarget; x: number; y: number; trigger: HTMLButtonElement };
 type Drafts = Record<string, string>;
 const draftKey = (skillId: string, path: string) => `${skillId}\u0000${path}`;
-const errorText = (error: unknown) =>
-  error instanceof ApiError ? error.message : (error as Error).message;
+type Notice = { key: "saved" | "created" | "skillAdded" | "imported" | "deleted" | "roleSaved"; name: string } | { raw: string };
+const noticeText = (notice: Notice, t: ReturnType<typeof useI18n>["t"]) => "raw" in notice ? notice.raw : t(m, notice.key, { name: notice.name });
 
 function sortNodes(nodes: ResourceFileNode[]): ResourceFileNode[] {
   return [...nodes].sort((a, b) => {
@@ -37,16 +41,17 @@ function sortNodes(nodes: ResourceFileNode[]): ResourceFileNode[] {
     return a.name.localeCompare(b.name);
   });
 }
-function roleNames(roles: Role[]) {
+function roleNames(roles: Role[], none: string, locale: string) {
   return roles.length
-    ? roles.map((role) => roleList.find((item) => item.id === role)!.name).join("、")
-    : "尚未选择";
+    ? roles.map((role) => roleList.find((item) => item.id === role)!.name).join(locale === "zh-CN" ? "、" : ", ")
+    : none;
 }
 function fileLanguage(path: string) {
   return /\.md$/i.test(path) ? "markdown" : "text";
 }
 
 function SkillContent({ path, file }: { path: string; file: SkillFileView }) {
+  const { t, locale } = useI18n();
   if (file.binary) {
     if (file.mimeType.startsWith("image/") && file.mimeType !== "image/svg+xml")
       return <div className="ar-image-file">
@@ -55,7 +60,7 @@ function SkillContent({ path, file }: { path: string; file: SkillFileView }) {
     return <div className="ar-binary-file">
       <FileText size={26} />
       <strong>{path}</strong>
-      <small>{file.mimeType} · {file.size} 字节 · 二进制文件按原样保存</small>
+      <small>{t(m, "binary", { type: file.mimeType, size: file.size.toLocaleString(locale) })}</small>
     </div>;
   }
   if (fileLanguage(path) === "markdown")
@@ -76,22 +81,23 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
   createFolder?: string | null;
   renderCreate?: (folder: string) => React.ReactNode;
 }) {
+  const { t } = useI18n();
   const branch = (items: ResourceFileNode[]): React.ReactNode => <ul>
     {sortNodes(items).map((node) => node.kind === "directory" ? <li key={node.path}>
       <details open>
         <summary>
           <ChevronRight size={11} />
           <Folder size={13} />
-          <span title={node.path}>{node.path === "references" ? "参考资料" : node.name}</span>
-          {onCreate && <button type="button" className="ar-icon ar-folder-create" aria-label={`在 ${node.path} 新建文件`}
-            title="在此目录新建文件" onClick={(event) => {
+          <span title={node.path}>{node.path === "references" ? t(m, "references") : node.name}</span>
+          {onCreate && <button type="button" className="ar-icon ar-folder-create" aria-label={t(m, "newIn", { name: node.path })}
+            title={t(m, "createFileInThisDirectory") } onClick={(event) => {
               event.preventDefault(); event.stopPropagation();
               const details = event.currentTarget.closest("details");
               if (details) details.open = true;
               onCreate(node.path);
             }}><Plus size={12} /></button>}
           {onMenu && <button type="button" className="ar-icon ar-row-menu" data-skill-menu-trigger
-            aria-label={`操作目录 ${node.path}`} title="更多操作" onClick={(event) => {
+            aria-label={t(m, "folderActions", { name: node.path })} title={t(m, "moreActions") } onClick={(event) => {
               event.preventDefault(); event.stopPropagation();
               onMenu({ kind: "folder", skillId, skillName: "", path: node.path, version: node.version, roles: [] }, event.currentTarget);
             }}><MoreHorizontal size={13} /></button>}
@@ -102,14 +108,14 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
     </li> : <li key={node.path}>
       <div className={cn("ar-tree-file-row", current === node.path && "is-selected")}>
         <button type="button" className="ar-tree-file" aria-pressed={current === node.path}
-          aria-label={`打开 ${node.path}`} title={node.path} onClick={() => onSelect(node.path)}>
+          aria-label={t(m, "openPath", { name: node.path })} title={node.path} onClick={() => onSelect(node.path)}>
           <FileText size={13} />
-          <span>{node.path === "SKILL.md" ? "主说明" : node.name}</span>
+          <span>{node.path === "SKILL.md" ? t(m, "mainInstructions") : node.name}</span>
           {node.path === "SKILL.md" && <small>SKILL.md</small>}
-          {node.path in drafts && <i className="ar-draft-dot" aria-label="未保存" />}
+          {node.path in drafts && <i className="ar-draft-dot" aria-label={t(m, "unsaved") } />}
         </button>
         {node.path !== "SKILL.md" && onMenu && <button type="button" className="ar-icon ar-row-menu"
-          data-skill-menu-trigger aria-label={`操作文件 ${node.path}`} title="更多操作"
+          data-skill-menu-trigger aria-label={t(m, "fileActions", { name: node.path })} title={t(m, "moreActions") }
           onClick={(event) => onMenu(
             { kind: "file", skillId, skillName: "", path: node.path, version: node.version, roles: [] },
             event.currentTarget,
@@ -117,22 +123,23 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
       </div>
     </li>)}
   </ul>;
-  return <nav className="ar-file-tree" aria-label="Skill 文件目录">{branch(nodes)}</nav>;
+  return <nav className="ar-file-tree" aria-label={t(m, "skillFileDirectory") }>{branch(nodes)}</nav>;
 }
 
 function SkillInfo({ skill, detail }: { skill: ProjectSkillSummary; detail?: ProjectSkillDetail }) {
+  const { t, locale } = useI18n();
   return <details className="ar-info">
-    <summary aria-label="Skill 详情" title="Skill 详情"><Info size={15} /></summary>
+    <summary aria-label={t(m, "skillDetails") } title={t(m, "skillDetails") }><Info size={15} /></summary>
     <div>
       <strong>{skill.name}</strong>
       <p>{skill.description}</p>
       <dl>
-        <dt>来源</dt>
-        <dd>{skill.sourceDirectory ? `导入目录：${skill.sourceDirectory}` : "本项目新建"}</dd>
-        <dt>文件</dt>
-        <dd>{detail ? detail.fileCount : skill.fileCount} 个</dd>
-        <dt>使用者</dt>
-        <dd>{roleNames(skill.roles)}</dd>
+        <dt>{t(m, "source")}</dt>
+        <dd>{skill.sourceDirectory ? t(m, "importSource", { name: skill.sourceDirectory }) : t(m, "createdInThisProject")}</dd>
+        <dt>{t(m, "files")}</dt>
+        <dd>{t(m, "fileCount", { count: (detail ? detail.fileCount : skill.fileCount).toLocaleString(locale) })}</dd>
+        <dt>{t(m, "usedBy")}</dt>
+        <dd>{roleNames(skill.roles, t(m, "noneSelected"), locale)}</dd>
       </dl>
     </div>
   </details>;
@@ -143,27 +150,29 @@ function InlineCreate({ folder, onCancel, onCreate }: {
   onCancel(): void;
   onCreate(name: string): Promise<void>;
 }) {
-  const [name, setName] = useState(""), [error, setError] = useState(""), [saving, setSaving] = useState(false);
-  return <form className="ar-inline-create" aria-label={folder ? `在 ${folder} 新建文件` : "新建文件"}
+  const { t } = useI18n();
+  const [name, setName] = useState(""), [error, setError] = useState<unknown>(null), [saving, setSaving] = useState(false);
+  return <form className="ar-inline-create" aria-label={folder ? t(m, "newInFolder", { name: folder }) : t(m, "newFile")}
     onSubmit={async (event) => {
       event.preventDefault();
       setError(""); setSaving(true);
       try { await onCreate(name.trim()); }
-      catch (failure) { setError(errorText(failure)); }
+      catch (failure) { setError(failure); }
       finally { setSaving(false); }
     }}>
     <div>
-      <input autoFocus aria-label="新文件名称" placeholder={folder ? "notes.md" : "references/notes.md"}
-        title="可使用目录/文件名创建子目录" value={name}
+      <input autoFocus aria-label={t(m, "newFileName") } placeholder={folder ? "notes.md" : "references/notes.md"}
+        title={t(m, "useDirectoryFilenameToCreateSubdirectories") } value={name}
         onChange={(event) => { setName(event.target.value); setError(""); }} required />
-      <button type="submit" className="ar-icon" aria-label="创建文件" title="创建" disabled={saving}><Plus size={13} /></button>
-      <button type="button" className="ar-icon" aria-label="取消新建文件" onClick={onCancel}><X size={13} /></button>
+      <button type="submit" className="ar-icon" aria-label={t(m, "createFile") } title={t(m, "create") } disabled={saving}><Plus size={13} /></button>
+      <button type="button" className="ar-icon" aria-label={t(m, "cancelNewFile") } onClick={onCancel}><X size={13} /></button>
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error != null && error !== "" && <p role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
   </form>;
 }
 
 function SkillsSettings({ enabled }: { enabled: boolean }) {
+  const { t, locale } = useI18n();
   const library = useAgentResources(enabled), client = useQueryClient();
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -174,8 +183,8 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState<{ skillId: string; folder: string } | null>(null);
   const [importing, setImporting] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState<Notice | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [mobileFile, setMobileFile] = useState(false);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
@@ -204,7 +213,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   }, [skills, selectedId]);
   useEffect(() => {
     if (!message) return;
-    const timeout = setTimeout(() => setMessage(""), 3200);
+    const timeout = setTimeout(() => setMessage(null), 3200);
     return () => clearTimeout(timeout);
   }, [message]);
   useEffect(() => {
@@ -274,9 +283,9 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       setVersions((current) => ({ ...current, [key]: saved.version }));
       setEditing(false);
       await refresh();
-      setMessage(`${currentPath} 已保存`);
+      setMessage({ key: "saved", name: currentPath });
     } catch (failure) {
-      setError(errorText(failure));
+      setError(failure);
       if (failure instanceof ApiError && failure.status === 409) await refresh();
     }
   };
@@ -287,7 +296,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
     setFile(skillId, path);
     setEditing(true);
     setMobileFile(true);
-    setMessage(`${path} 已创建`);
+    setMessage({ key: "created", name: path });
   };
   const createSkill = async (event: React.FormEvent) => {
     event.preventDefault(); setError("");
@@ -298,8 +307,8 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       await refresh();
       setSelectedId(created.id);
       setAdding(false); setName(""); setDescription("");
-      setMessage(`${created.name} 已加入项目 Skills`);
-    } catch (failure) { setError(errorText(failure)); }
+      setMessage({ key: "skillAdded", name: created.name });
+    } catch (failure) { setError(failure); }
   };
   const chooseDirectory = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget, chosen = Array.from(input.files ?? []);
@@ -309,23 +318,23 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
     try {
       const roots = new Set(chosen.map((file) => file.webkitRelativePath.split("/")[0]));
       if (roots.size !== 1 || chosen.some((file) => !file.webkitRelativePath.includes("/")))
-        throw new Error("请选择一个包含 SKILL.md 的 Skill 文件夹");
+        throw new Error(t(m, "chooseFolder"));
       const files = await Promise.all(chosen.map(async (file) => {
         const data = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
-          reader.onerror = () => reject(new Error(`无法读取 ${file.name}`));
+          reader.onerror = () => reject(new Error(t(m, "readNameFailed", { name: file.name })));
           reader.readAsDataURL(file);
         });
         return { path: file.webkitRelativePath, data };
       }));
       if (!files.some((file) => file.path.endsWith("/SKILL.md")))
-        throw new Error("所选目录的根目录需要包含 SKILL.md");
+        throw new Error(t(m, "rootRequired"));
       const imported = await api<ProjectSkillSummary>("/api/agent-resources/import", { files });
       await refresh();
       setSelectedId(imported.id);
-      setMessage(`${imported.name} 已导入`);
-    } catch (failure) { setError(errorText(failure)); }
+      setMessage({ key: "imported", name: imported.name });
+    } catch (failure) { setError(failure); }
     finally { setImporting(false); }
   };
   const confirmDelete = async () => {
@@ -345,7 +354,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         await refresh();
         setSelectedId(adjacent?.id ?? null);
         setDeleting(null); setMobileFile(false);
-        setMessage(result.cleanup.ok ? `${deleting.name} 已删除` : result.cleanup.message!);
+        setMessage(result.cleanup.ok ? { key: "deleted", name: deleting.name } : { raw: result.cleanup.message! });
       } else {
         const prefix = deleting.kind === "folder" ? `${deleting.path}/` : null;
         const current = files[deleting.skillId];
@@ -363,10 +372,10 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         })));
         await refresh(); setDeleting(null);
         if (removedCurrent) setFile(deleting.skillId, "SKILL.md");
-        setMessage(result.cleanup.ok ? `${deleting.path} 已删除` : result.cleanup.message!);
+        setMessage(result.cleanup.ok ? { key: "deleted", name: deleting.path } : { raw: result.cleanup.message! });
       }
     } catch (failure) {
-      setError(errorText(failure));
+      setError(failure);
       setDeleting(null);
       await refresh();
     }
@@ -380,21 +389,21 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   };
   if (library.error)
     return <div className="ar-state error" role="alert">
-      项目 Skills 读取失败：{library.error.message}
-      <button type="button" onClick={() => void library.refetch()}>重新读取</button>
+      {t(m, "skillsReadError")}{presentError(getLocale(), library.error)}
+      <button type="button" onClick={() => void library.refetch()}>{t(m, "retry")}</button>
     </div>;
-  if (!library.data) return <p className="ar-state" role="status">正在读取项目 Skills…</p>;
+  if (!library.data) return <p className="ar-state" role="status">{t(m, "loadingProjectSkills")}</p>;
   return <div className={cn("ar-project-skills", (mobileFile || adding) && "ar-mobile-file-open")}>
     <input ref={picker} type="file" multiple hidden style={{ display: "none" }}
-      {...{ webkitdirectory: "", directory: "" }} aria-label="Skill 目录选择器" onChange={chooseDirectory} />
+      {...{ webkitdirectory: "", directory: "" }} aria-label={t(m, "skillDirectoryPicker") } onChange={chooseDirectory} />
     <header className="ar-page-toolbar">
-      <h3>项目 Skills</h3>
-      <span>{skills.length} 个 Skill</span>
+      <h3>{t(m, "projectSkills")}</h3>
+      <span>{t(m, "skillCount", { count: skills.length.toLocaleString(locale) })}</span>
     </header>
     <div className="ar-project-library">
       <aside className="ar-explorer">
         <label className="ar-search"><Search size={14} />
-          <input aria-label="搜索项目 Skills" placeholder="搜索 Skills" value={search}
+          <input aria-label={t(m, "searchProjectSkills") } placeholder={t(m, "searchSkills") } value={search}
             onChange={(event) => setSearch(event.target.value)} />
         </label>
         <div className="ar-explorer-list">
@@ -409,15 +418,15 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
                   }}>
                   {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   <Folder size={14} /><span>{skill.name}</span>
-                  {modified && <i className="ar-draft-dot" aria-label="有未保存草稿" />}
+                  {modified && <i className="ar-draft-dot" aria-label={t(m, "unsavedDrafts") } />}
                 </button>
                 <div className="ar-directory-actions">
-                  <button type="button" className="ar-icon" aria-label={`在 ${skill.name} 新建文件`}
-                    title="在此 Skill 新建文件" onClick={() => {
+                  <button type="button" className="ar-icon" aria-label={t(m, "newInSkill", { name: skill.name })}
+                    title={t(m, "createFileInThisSkill") } onClick={() => {
                       setSelectedId(skill.id); setCreating({ skillId: skill.id, folder: "" });
                     }}><Plus size={13} /></button>
                   <button type="button" className="ar-icon ar-row-menu" data-skill-menu-trigger
-                    aria-label={`操作 Skill ${skill.name}`} title="更多操作" onClick={(event) =>
+                    aria-label={t(m, "skillActionsFor", { name: skill.name })} title={t(m, "moreActions") } onClick={(event) =>
                       openMenu({
                         kind: "skill", skillId: skill.id, name: skill.name,
                         version: detail.data?.id === skill.id ? detail.data.contentVersion : skill.contentVersion,
@@ -445,79 +454,79 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
             </div>;
           })}
           {!visible.length && <p className="ar-explorer-empty">
-            {skills.length ? "没有匹配的 Skill。" : "项目中还没有 Skills，可从下方新建或导入目录。"}
+            {skills.length ? t(m, "noMatchingSkills") : t(m, "noProjectSkillsYetCreateOneOrImportADirect")}
           </p>}
         </div>
-        {error && !deleting && (adding || importing || !selected) &&
-          <p className="ar-import-error" role="alert">{error}</p>}
+        {error != null && error !== "" && !deleting && (adding || importing || !selected) &&
+          <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
         <footer className="ar-explorer-actions">
-          <button type="button" aria-label="新建 Skill" disabled={importing}
-            onClick={() => { setAdding(true); setError(""); }}><Plus size={13} />新建 Skill</button>
-          <button type="button" aria-label="选择 Skill 目录导入" disabled={importing}
+          <button type="button" aria-label={t(m, "newSkill") } disabled={importing}
+            onClick={() => { setAdding(true); setError(""); }}><Plus size={13} />{t(m, "newSkill")}</button>
+          <button type="button" aria-label={t(m, "chooseASkillDirectoryToImport") } disabled={importing}
             onClick={() => { setError(""); picker.current?.click(); }}>
-            <FolderInput size={13} />{importing ? "导入中…" : "导入目录"}
+            <FolderInput size={13} />{importing ? t(m, "importing") : t(m, "importDirectory")}
           </button>
         </footer>
       </aside>
       {adding ? <form className="ar-add-form" onSubmit={createSkill}>
-        <h3>新建 Skill</h3>
-        <label>名称<input autoFocus aria-label="Skill 名称" value={name}
-          onChange={(event) => setName(event.target.value)} placeholder="例如 api-conventions" required /></label>
-        <label>描述<input aria-label="Skill 描述" value={description}
-          onChange={(event) => setDescription(event.target.value)} placeholder="说明何时使用这个 Skill" required /></label>
-        {error && <p className="ar-import-error" role="alert">{error}</p>}
+        <h3>{t(m, "newSkill")}</h3>
+        <label>{t(m, "name")}<input autoFocus aria-label={t(m, "skillName") } value={name}
+          onChange={(event) => setName(event.target.value)} placeholder={t(m, "eGApiConventions") } required /></label>
+        <label>{t(m, "description")}<input aria-label={t(m, "skillDescription") } value={description}
+          onChange={(event) => setDescription(event.target.value)} placeholder={t(m, "describeWhenToUseThisSkill") } required /></label>
+        {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
         <footer>
-          <Button type="submit" variant="primary" size="small">创建</Button>
-          <button type="button" onClick={() => { setAdding(false); setError(""); }}>取消</button>
+          <Button type="submit" variant="primary" size="small">{t(m, "create")}</Button>
+          <button type="button" onClick={() => { setAdding(false); setError(""); }}>{t(m, "cancel")}</button>
         </footer>
       </form>
       : selected ? <section className="ar-file-editor">
         <header className="ar-file-toolbar">
-          <button type="button" className="ar-icon ar-mobile-back" aria-label="返回 Skill 目录"
+          <button type="button" className="ar-icon ar-mobile-back" aria-label={t(m, "backToSkillDirectory") }
             onClick={backToDirectory}><ArrowLeft size={15} /></button>
           <span className="ar-file-path" title={`${selected.name}/${currentPath}`}>
-            {currentPath}{dirty && <i aria-label="有未保存的修改" />}
+            {currentPath}{dirty && <i aria-label={t(m, "unsavedChanges") } />}
           </span>
           <div>
             {!file.data?.binary && <>
-              <button type="button" onClick={() => setEditing(!editing)}>{editing ? "预览" : "编辑"}</button>
+              <button type="button" onClick={() => setEditing(!editing)}>{editing ? t(m, "preview") : t(m, "edit")}</button>
               {editing && <Button type="button" variant="primary" size="small" disabled={!dirty}
-                onClick={() => void save()}>保存</Button>}
+                onClick={() => void save()}>{t(m, "save")}</Button>}
             </>}
             <SkillInfo skill={selected} detail={detail.data} />
           </div>
         </header>
-        {error && <p className="ar-editor-error" role="alert">{error}
-          <button type="button" onClick={() => setError("")} aria-label="关闭错误">×</button></p>}
-        {file.isPending && <p className="ar-state" role="status">正在读取文件…</p>}
+        {error != null && error !== "" && <p className="ar-editor-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}
+          <button type="button" onClick={() => setError("")} aria-label={t(m, "dismissError") }>×</button></p>}
+        {file.isPending && <p className="ar-state" role="status">{t(m, "loadingFile")}</p>}
         {file.error && <div className="ar-state error" role="alert">
-          文件读取失败：{file.error.message}
-          <button type="button" onClick={() => void file.refetch()}>重新读取</button>
+          {t(m, "fileReadError")}{presentError(getLocale(), file.error)}
+          <button type="button" onClick={() => void file.refetch()}>{t(m, "retry")}</button>
         </div>}
         {file.data && (editing && !file.data.binary
           ? <textarea key={draftKey(selected.id, currentPath)} autoFocus className="ar-body-input"
-              spellCheck={false} aria-label={`${selected.name}/${currentPath} 内容`}
+              spellCheck={false} aria-label={t(m, "fileContent", { role: selected.name, name: currentPath })}
               value={value} onChange={(event) => setDraft(selected.id, currentPath, event.target.value)} />
           : <SkillContent path={currentPath} file={{ ...file.data, content: value }} />)}
       </section>
       : <div className="ar-empty-library">
         <Folder size={26} />
-        <h3>项目中还没有 Skills</h3>
-        <p>从左侧新建一个最小 Skill，或导入已有目录。资源维护不需要先配置模型。</p>
+        <h3>{t(m, "noProjectSkillsYet")}</h3>
+        <p>{t(m, "createAMinimalSkillOnTheLeftOrImportAnExis")}</p>
       </div>}
     </div>
-    {menu && <div role="menu" aria-label="Skill 操作" className="ar-context-menu" data-skill-menu
+    {menu && <div role="menu" aria-label={t(m, "skillActions") } className="ar-context-menu" data-skill-menu
       style={{ left: menu.x, top: menu.y }} onKeyDown={(event) => {
         if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) event.preventDefault();
         if (event.key === "Tab") setMenu(null);
       }}>
       <button autoFocus type="button" role="menuitem" onClick={() => {
         setDeleting(menu.target); setMenu(null);
-      }}><Trash2 size={14} />{menu.target.kind === "skill" ? "删除 Skill" : menu.target.kind === "folder" ? "删除目录" : "删除文件"}</button>
+      }}><Trash2 size={14} />{menu.target.kind === "skill" ? t(m, "deleteSkill") : menu.target.kind === "folder" ? t(m, "deleteDirectory") : t(m, "deleteFile")}</button>
     </div>}
     <DeleteConfirmation target={deleting} onClose={() => setDeleting(null)}
       onConfirm={confirmDelete} restoreFocus={restoreFocus} />
-    {message && <div className="ar-toast" role="status">{message}</div>}
+    {message && <div className="ar-toast" role="status">{noticeText(message, t)}</div>}
   </div>;
 }
 
@@ -533,33 +542,34 @@ function DeleteConfirmation({ target, onClose, onConfirm, restoreFocus }: {
   onConfirm(): void;
   restoreFocus(): void;
 }) {
+  const { t, locale } = useI18n();
   if (!target) return null;
   const isSkill = target.kind === "skill";
   const name = isSkill ? target.name : target.path.split("/").at(-1)!;
-  const action = isSkill ? "删除 Skill" : target.kind === "folder" ? "删除目录" : "删除文件";
+  const action = isSkill ? t(m, "deleteSkill") : target.kind === "folder" ? t(m, "deleteDirectory") : t(m, "deleteFile");
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
-      <Dialog.Content className="ar-delete-dialog" onCloseAutoFocus={(event) => {
+      <Dialog.Content className="ar-delete-dialog" onEscapeKeyDown={(event) => { event.preventDefault(); onClose(); }} onCloseAutoFocus={(event) => {
         event.preventDefault(); restoreFocus();
       }}>
-        <Dialog.Title>{action}「{name}」？</Dialog.Title>
+        <Dialog.Title>{t(m, "confirm", { action, name })}</Dialog.Title>
         <Dialog.Description asChild>
           <div className="ar-delete-description">
             {isSkill ? <>
-              <p>将永久删除当前项目中的此 Skill 及其中的全部文件。</p>
-              <p>{roleNames(target.roles)} 将取消使用这个 Skill。</p>
-              {target.sourceDirectory && <p className="ar-delete-source">导入来源目录会保留。</p>}
+              <p>{t(m, "thisWillPermanentlyDeleteThisSkillAndAllIt")}</p>
+              <p>{t(m, "unassign", { roles: roleNames(target.roles, t(m, "noneSelected"), locale) })}</p>
+              {target.sourceDirectory && <p className="ar-delete-source">{t(m, "theImportedSourceDirectoryWillBeKept")}</p>}
             </> : <>
               <p className="ar-delete-path">{target.skillName}/{target.path}</p>
-              <p>{target.kind === "folder" ? "将永久删除该目录及其中的全部文件。" : "将从项目 Skill 中永久删除这个文件。"}</p>
+              <p>{target.kind === "folder" ? t(m, "thisWillPermanentlyDeleteThisDirectoryAndA") : t(m, "thisWillPermanentlyDeleteThisFileFromThePr")}</p>
             </>}
-            <p>删除后无法从工作台恢复。</p>
-            {target.dirty && <p>包含未保存的修改。</p>}
+            <p>{t(m, "thisCannotBeRestoredFromTheWorkbench")}</p>
+            {target.dirty && <p>{t(m, "containsUnsavedChanges")}</p>}
           </div>
         </Dialog.Description>
         <footer>
-          <Button autoFocus type="button" variant="outline" size="small" onClick={onClose}>取消</Button>
+          <Button autoFocus data-dialog-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "cancel")}</Button>
           <Button type="button" variant="primary" size="small" className="ar-delete-action"
             onClick={onConfirm}>{action}</Button>
         </footer>
@@ -569,49 +579,50 @@ function DeleteConfirmation({ target, onClose, onConfirm, restoreFocus }: {
 }
 
 function AgentSettings({ enabled }: { enabled: boolean }) {
+  const { t } = useI18n();
   const library = useAgentResources(enabled), client = useQueryClient();
   const [selection, setSelection] = useState<Role | null>(null);
   const [instruction, setInstruction] = useState<Role | null>(null);
   const [projectOpen, setProjectOpen] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState<Notice | null>(null);
+  const [error, setError] = useState<unknown>(null);
   useEffect(() => {
     if (!message) return;
-    const timeout = setTimeout(() => setMessage(""), 3200);
+    const timeout = setTimeout(() => setMessage(null), 3200);
     return () => clearTimeout(timeout);
   }, [message]);
   if (library.error)
-    return <div className="ar-state error" role="alert">Agent 资源读取失败：{library.error.message}</div>;
-  if (!library.data) return <p className="ar-state" role="status">正在读取 Agent 资源…</p>;
+    return <div className="ar-state error" role="alert">{t(m, "agentReadError")}{presentError(getLocale(), library.error)}</div>;
+  if (!library.data) return <p className="ar-state" role="status">{t(m, "loadingAgentResources")}</p>;
   const roles = library.data.roles;
   const role = (id: Role) => roles.find((value) => value.role === id)!;
   const skill = (id: string) => library.data!.skills.find((value) => value.id === id);
   return <div className="ar-agent-page">
     <header className="ar-page-toolbar">
       <h3>Agent</h3>
-      <button type="button" aria-label="查看项目通用指令" onClick={() => setProjectOpen(true)}>项目指令</button>
+      <button type="button" aria-label={t(m, "viewProjectInstructions") } onClick={() => setProjectOpen(true)}>{t(m, "projectInstructions")}</button>
     </header>
-    {error && <p className="ar-import-error" role="alert">{error}</p>}
+    {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
     <div className="ar-team-columns">
       {roleList.map((entry) => <section className="ar-team-role" key={entry.id}>
         <header><Avatar seed={entry.name} small /><h3>{entry.name}</h3></header>
         <div className="ar-group-heading">
           <strong>Skills</strong>
-          <button type="button" aria-label={`为 ${entry.name} 选择 Skills`}
-            onClick={() => { setSelection(entry.id); setError(""); }}>选择</button>
+          <button type="button" aria-label={t(m, "chooseSkills", { name: entry.name })}
+            onClick={() => { setSelection(entry.id); setError(""); }}>{t(m, "select")}</button>
         </div>
         <div className="ar-role-skills">
           {role(entry.id).skillIds.map((id) => skill(id) && <button type="button" key={id}
             onClick={() => { setSelection(entry.id); setError(""); }}>{skill(id)!.name}</button>)}
-          {!role(entry.id).skillIds.length && <small>没有选择额外 Skills</small>}
+          {!role(entry.id).skillIds.length && <small>{t(m, "noAdditionalSkillsSelected")}</small>}
         </div>
         <button type="button" className="ar-agent-instructions"
-          aria-label={`编辑 ${entry.name} 角色指令`} onClick={() => { setInstruction(entry.id); setError(""); }}>
+          aria-label={t(m, "editRole", { name: entry.name })} onClick={() => { setInstruction(entry.id); setError(""); }}>
           <FileText size={14} />
-          <span>角色指令<small>AGENTS.md</small></span>
+          <span>{t(m, "roleInstructions")}<small>AGENTS.md</small></span>
           <ChevronRight size={13} />
         </button>
-        {entry.id === "worker" && <p className="ar-role-note">所有 Worker 共用这一列。</p>}
+        {entry.id === "worker" && <p className="ar-role-note">{t(m, "allWorkersShareThisColumn")}</p>}
       </section>)}
     </div>
     {selection && <SkillSelection role={selection} roles={roles} library={library.data}
@@ -627,7 +638,7 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
         setMessage(text);
       }} />}
     {projectOpen && <ProjectInstructions onClose={() => setProjectOpen(false)} />}
-    {message && <div className="ar-toast" role="status">{message}</div>}
+    {message && <div className="ar-toast" role="status">{noticeText(message, t)}</div>}
   </div>;
 }
 
@@ -636,13 +647,14 @@ function SkillSelection({ role, roles, library, onClose, onSaved }: {
   roles: RoleResourcesView[];
   library: AgentResourcesView;
   onClose(): void;
-  onSaved(message?: string): Promise<void>;
+  onSaved(message?: Notice): Promise<void>;
 }) {
+  const { t, locale } = useI18n();
   const current = roles.find((value) => value.role === role)!;
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const selected = new Set(current.skillIds);
   const isSelected = (id: string) => pending[id] ?? selected.has(id);
@@ -658,7 +670,7 @@ function SkillSelection({ role, roles, library, onClose, onSaved }: {
       });
       await onSaved();
     } catch (failure) {
-      setError(errorText(failure));
+      setError(failure);
       setPending((value) => {
         const next = { ...value };
         delete next[skillId];
@@ -672,29 +684,29 @@ function SkillSelection({ role, roles, library, onClose, onSaved }: {
       <Dialog.Overlay className="ar-delete-overlay" />
       <Dialog.Content className="ar-selection-dialog" aria-label={`${roleList.find((item) => item.id === role)!.name} Skills`}>
         <Dialog.Title>{roleList.find((item) => item.id === role)!.name} · Skills</Dialog.Title>
-        <Dialog.Description>选择整个项目 Skill；取消选择不会删除项目目录。</Dialog.Description>
+        <Dialog.Description>{t(m, "selectAWholeProjectSkillDeselectingDoesNot")}</Dialog.Description>
         <label className="ar-search"><Search size={14} />
-          <input aria-label="搜索可选 Skills" placeholder="搜索 Skills" value={search}
+          <input aria-label={t(m, "searchAvailableSkills") } placeholder={t(m, "searchSkills") } value={search}
             onChange={(event) => setSearch(event.target.value)} />
         </label>
         <div className="ar-selection-list">
           {filtered.map((skill) => <div key={skill.id}>
             <input type="checkbox" checked={isSelected(skill.id)} disabled={busy === skill.id}
-              aria-label={`${roleList.find((item) => item.id === role)!.name} 选择 ${skill.name}`}
+              aria-label={t(m, "selectSkill", { role: roleList.find((item) => item.id === role)!.name, name: skill.name })}
               onChange={(event) => void toggle(skill.id, event.target.checked, skill.selectionVersion)} />
             <button type="button" className="ar-selection-copy" onClick={() => setPreview(skill.id)}>
               <strong>{skill.name}</strong><small>{skill.description}</small>
             </button>
-            <button type="button" className="ar-icon" aria-label={`预览 ${skill.name}`}
+            <button type="button" className="ar-icon" aria-label={t(m, "previewSkill", { name: skill.name })}
               onClick={() => setPreview(skill.id)}><ChevronRight size={14} /></button>
           </div>)}
           {!filtered.length && <p className="ar-selection-empty">
-            {library.skills.length ? "没有匹配的 Skill。" : "项目中还没有 Skills，可先到 Skills 中新建或导入目录。"}
+            {library.skills.length ? t(m, "noMatchingSkills") : t(m, "noProjectSkillsYetCreateOneOrImportADirect2")}
           </p>}
         </div>
-        {error && <p className="ar-import-error" role="alert">{error}</p>}
-        <footer><span>已选 {selectedCount}</span>
-          <Button type="button" variant="primary" size="small" onClick={onClose}>完成</Button>
+        {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
+        <footer><span>{t(m, "selectedCount", { count: selectedCount.toLocaleString(locale) })}</span>
+          <Button data-dialog-dismiss type="button" variant="primary" size="small" onClick={onClose}>{t(m, "done")}</Button>
         </footer>
         {preview && <SkillPreview skillId={preview} onClose={() => setPreview(null)} />}
       </Dialog.Content>
@@ -703,23 +715,25 @@ function SkillSelection({ role, roles, library, onClose, onSaved }: {
 }
 
 function SkillPreview({ skillId, onClose }: { skillId: string; onClose(): void }) {
+  const { t } = useI18n();
   const detail = useProjectSkill(skillId);
   const [path, setPath] = useState("SKILL.md");
   const file = useSkillFile(skillId, path);
   if (detail.error || file.error)
-    return <div className="ar-preview" role="dialog" aria-label="Skill 预览">
+    return <div className="ar-preview" role="dialog" aria-label={t(m, "skillPreview") }>
       <header>
-        <Button type="button" variant="outline" size="small" onClick={onClose}>关闭预览</Button>
-        <span>该 Skill 已不可用</span>
+        <Button data-preview-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "closePreview")}</Button>
+        <span>{t(m, "thisSkillIsUnavailable")}</span>
       </header>
       <div className="ar-state error" role="alert">
-        该项目 Skill 已被删除或无法读取，请返回选择列表。
-        <button type="button" onClick={onClose}>返回选择</button>
+        {t(m, "thisProjectSkillWasDeletedOrCannotBeReadRe")}
+        <p>{presentError(getLocale(), detail.error ?? file.error)}</p>
+        <button type="button" onClick={onClose}>{t(m, "backToSelection")}</button>
       </div>
     </div>;
-  return <div className="ar-preview" role="dialog" aria-label="Skill 预览">
+  return <div className="ar-preview" role="dialog" aria-label={t(m, "skillPreview") }>
     <header>
-      <Button type="button" variant="outline" size="small" onClick={onClose}>关闭预览</Button>
+      <Button data-preview-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "closePreview")}</Button>
       <span>{detail.data?.name}</span>
     </header>
     <div>
@@ -728,7 +742,7 @@ function SkillPreview({ skillId, onClose }: { skillId: string; onClose(): void }
       <section>
         <strong className="ar-file-path">{path}</strong>
         {file.data ? <SkillContent path={path} file={file.data} />
-          : <p className="ar-state" role="status">正在读取…</p>}
+          : <p className="ar-state" role="status">{t(m, "loading")}</p>}
       </section>
     </div>
   </div>;
@@ -738,12 +752,13 @@ function InstructionEditor({ role, config, onClose, onSaved }: {
   role: Role;
   config: RoleResourcesView;
   onClose(): void;
-  onSaved(message: string): Promise<void>;
+  onSaved(message: Notice): Promise<void>;
 }) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(config.instruction);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const dirty = draft !== config.instruction;
   const save = async () => {
     setSaving(true); setError("");
@@ -751,55 +766,56 @@ function InstructionEditor({ role, config, onClose, onSaved }: {
       await api(`/api/agent-resources/roles/${role}/instructions`, {
         content: draft, expectedVersion: config.instructionVersion,
       });
-      await onSaved(`${roleList.find((item) => item.id === role)!.name} 角色指令已保存`);
+      await onSaved({ key: "roleSaved", name: roleList.find((item) => item.id === role)!.name });
       setEditing(false);
-    } catch (failure) { setError(errorText(failure)); }
+    } catch (failure) { setError(failure); }
     finally { setSaving(false); }
   };
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
       <Dialog.Content className="ar-instruction-dialog">
-        <Dialog.Title>{roleList.find((item) => item.id === role)!.name} · 角色指令</Dialog.Title>
-        <Dialog.Description>作为该角色的补充指令随每次模型调用生效；空内容表示无额外补充。AGENTS.md 是辅助文件名。</Dialog.Description>
+        <Dialog.Title>{t(m, "roleTitle", { name: roleList.find((item) => item.id === role)!.name })}</Dialog.Title>
+        <Dialog.Description>{t(m, "theseSupplementaryInstructionsApplyToEvery")}</Dialog.Description>
         <div className="ar-file-toolbar">
-          <span className="ar-file-path">AGENTS.md{dirty && <i aria-label="有未保存的修改" />}</span>
+          <span className="ar-file-path">AGENTS.md{dirty && <i aria-label={t(m, "unsavedChanges") } />}</span>
           <div>
-            <button type="button" onClick={() => setEditing(!editing)}>{editing ? "预览" : "编辑"}</button>
+            <button type="button" onClick={() => setEditing(!editing)}>{editing ? t(m, "preview") : t(m, "edit")}</button>
             {editing && <Button type="button" variant="primary" size="small"
-              disabled={!dirty || saving} onClick={() => void save()}>{saving ? "保存中…" : "保存"}</Button>}
+              disabled={!dirty || saving} onClick={() => void save()}>{saving ? t(m, "saving") : t(m, "save")}</Button>}
           </div>
         </div>
-        {error && <p className="ar-import-error" role="alert">{error}</p>}
+        {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
         {editing ? <textarea autoFocus className="ar-body-input" spellCheck={false}
-          aria-label={`${roleList.find((item) => item.id === role)!.name} 角色指令`}
+          aria-label={t(m, "roleInstructionsFor", { name: roleList.find((item) => item.id === role)!.name })}
           value={draft} onChange={(event) => setDraft(event.target.value)} />
           : <div className="ar-markdown">
-            {draft.trim() ? <ReactMarkdown>{draft}</ReactMarkdown> : <p>尚无额外角色指令。</p>}
+            {draft.trim() ? <ReactMarkdown>{draft}</ReactMarkdown> : <p>{t(m, "noSupplementaryRoleInstructions")}</p>}
           </div>}
-        <footer><Button type="button" variant="outline" size="small" onClick={onClose}>关闭</Button></footer>
+        <footer><Button data-dialog-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "close")}</Button></footer>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
 }
 
 function ProjectInstructions({ onClose }: { onClose(): void }) {
+  const { t } = useI18n();
   const library = useAgentResources(true);
   const project = library.data?.projectInstructions;
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
       <Dialog.Content className="ar-instruction-dialog">
-        <Dialog.Title>项目通用指令</Dialog.Title>
+        <Dialog.Title>{t(m, "projectInstructions2")}</Dialog.Title>
         <Dialog.Description>
-          {project?.path ? "来自当前项目的 AGENTS.md 或 CLAUDE.md；三个角色共同读取。" : "当前项目没有通用指令文件。"}
+          {project?.path ? t(m, "fromAgentsMdOrClaudeMdInTheCurrentProjectR") : t(m, "theCurrentProjectHasNoSharedInstructionsFi")}
         </Dialog.Description>
         <div className="ar-markdown">
           {project?.content.trim()
             ? <ReactMarkdown>{project.content}</ReactMarkdown>
-            : <p>未找到项目通用指令。</p>}
+            : <p>{t(m, "noProjectInstructionsFound")}</p>}
         </div>
-        <footer><Button type="button" variant="outline" size="small" onClick={onClose}>关闭</Button></footer>
+        <footer><Button data-dialog-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "close")}</Button></footer>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

@@ -6,8 +6,10 @@ import { useEvolution } from "../api";
 import { EVOLUTION_CARD_HEIGHT, EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, layoutEvolution } from "../evolution";
 import { useUI } from "../state";
 import { Button, Sheet } from "./ui";
+import { useI18n, type Locale } from "../i18n";
+import { workspaceMessages as m } from "../i18n/workspace.messages";
 
-const updateTime = (value: string) => new Date(value).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+const updateTime = (value: string, locale: Locale) => new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
 
 function EvolutionCard({ task, history, open, style }: {
   task: Task;
@@ -15,11 +17,12 @@ function EvolutionCard({ task, history, open, style }: {
   open(task: Task): void;
   style?: React.CSSProperties;
 }) {
+  const { t, locale } = useI18n();
   return <button
     className="tree-task evolution-task"
     data-task-id={task.id}
     data-status={task.status}
-    aria-label={`查看任务 ${task.title}，${evolutionStatus(task)}${history?.historyUnavailable ? "，历史暂不可用" : ""}`} title={task.title}
+    aria-label={`${t(m, "viewTask", { title: task.title })}, ${evolutionStatus(task, locale)}${history?.historyUnavailable ? `, ${t(m, "historyUnavailable")}` : ""}`} title={task.title}
     aria-haspopup="dialog"
     style={{ ...style, "--evolution-color": evolutionColor(task) } as React.CSSProperties}
     onClick={() => open(task)}
@@ -27,14 +30,15 @@ function EvolutionCard({ task, history, open, style }: {
     <span className="evolution-task-content">
       <strong>{task.title}</strong>
       <span className="evolution-task-meta">
-        {history?.historyUnavailable && <span className="evolution-task-warning">历史暂不可用</span>}
-        <span className="evolution-task-status">{evolutionStatus(task)}</span>
+        {history?.historyUnavailable && <span className="evolution-task-warning">{t(m, "historyUnavailable")}</span>}
+        <span className="evolution-task-status">{evolutionStatus(task, locale)}</span>
       </span>
     </span>
   </button>;
 }
 
 export function Evolution({ data }: { data: Snapshot }) {
+  const { t, locale } = useI18n();
   const ui = useUI(), history = useEvolution(ui.tree);
   const canvas = useRef<HTMLDivElement | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
@@ -128,7 +132,7 @@ export function Evolution({ data }: { data: Snapshot }) {
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   };
 
-  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title="任务演进" wide className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}`}
+  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title={t(m, "evolution")} wide className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}`}
     onCloseAutoFocus={event => { if (useUI.getState().selectedTask) event.preventDefault(); }}
     onOpenAutoFocus={event => {
       if (!restoreTask.current) return;
@@ -141,15 +145,15 @@ export function Evolution({ data }: { data: Snapshot }) {
     }}>
     <div className="evolution-heading">
       <span className="evolution-heading-icon"><GitBranch size={20} /></span>
-      <div><h2>任务演进</h2></div>
+      <div><h2>{t(m, "evolution")}</h2></div>
     </div>
     <div className="evolution-content">
-      {!data.tasks.length ? <div className="evolution-empty">在 Main 中确认第一个任务后，就能在这里查看任务的来路与成果。</div> : <>
-        {history.isPending && <p className="evolution-notice" role="status">正在读取演进记录…</p>}
-        {history.isError && <p className="evolution-notice" role="alert">演进记录暂时无法读取，仍可查看任务详情。重新打开后会再次读取。</p>}
+      {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : <>
+        {history.isPending && <p className="evolution-notice" role="status">{t(m, "evolutionLoading")}</p>}
+        {history.isError && <p className="evolution-notice" role="alert">{t(m, "evolutionError")}</p>}
         {!!layout.updates.length && <div className="evolution-stage">
-          {layout.updates.some(node => node.project) && <span className="evolution-project-caption">项目成果</span>}
-          <div className="evolution-canvas" ref={setCanvas} tabIndex={0} aria-label="任务演进画布"
+          {layout.updates.some(node => node.project) && <span className="evolution-project-caption">{t(m, "projectResults")}</span>}
+          <div className="evolution-canvas" ref={setCanvas} tabIndex={0} aria-label={t(m, "evolutionCanvas")}
             onScroll={rememberPosition}
             onPointerDown={event => {
               if ((event.target as HTMLElement).closest("button") || event.pointerType === "touch") return;
@@ -177,21 +181,21 @@ export function Evolution({ data }: { data: Snapshot }) {
                 </svg>
                 {timeMarkers.map(node => <span className="evolution-time" key={node.id}
                   data-time-id={node.id} style={{ left: node.x - 24, top: layout.projectY + 10 }}>
-                  <i aria-hidden="true" /><time dateTime={node.createdAt}>{updateTime(node.createdAt)}</time>
+                  <i aria-hidden="true" /><time dateTime={node.createdAt}>{updateTime(node.createdAt, locale)}</time>
                 </span>)}
                 {layout.cards.map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} style={{ position: "absolute", left: card.x, top: card.y, width: EVOLUTION_CARD_WIDTH, height: EVOLUTION_CARD_HEIGHT }} />)}
               </div>
             </div>
           </div>
-          <div className="evolution-zoom" role="group" aria-label="画布缩放">
-            <Button aria-label="缩小演进图" onClick={() => zoomAt(zoomRef.current / 1.2)}><Minus size={14} /></Button>
-            <output aria-label="演进图缩放">{Math.round(zoom * 100)}%</output>
-            <Button aria-label="放大演进图" onClick={() => zoomAt(zoomRef.current * 1.2)}><Plus size={14} /></Button>
-            <Button aria-label="适应画布" title="适应画布" onClick={fit}><Maximize2 size={14} /></Button>
+          <div className="evolution-zoom" role="group" aria-label={t(m, "canvasZoom")}>
+            <Button aria-label={t(m, "zoomOut")} onClick={() => zoomAt(zoomRef.current / 1.2)}><Minus size={14} /></Button>
+            <output aria-label={t(m, "zoomLevel")}>{Math.round(zoom * 100)}%</output>
+            <Button aria-label={t(m, "zoomIn")} onClick={() => zoomAt(zoomRef.current * 1.2)}><Plus size={14} /></Button>
+            <Button aria-label={t(m, "fit")} title={t(m, "fit")} onClick={fit}><Maximize2 size={14} /></Button>
           </div>
         </div>}
         {!!layout.unlinked.length && <div className={`evolution-unlinked${!layout.updates.length ? " only" : ""}`}>
-          <p>尚未接入演进记录</p><div className="evolution-task-list">{layout.unlinked.map(task => <EvolutionCard key={task.id} task={task} history={records.get(task.id)} open={openTask} />)}</div>
+          <p>{t(m, "unlinked")}</p><div className="evolution-task-list">{layout.unlinked.map(task => <EvolutionCard key={task.id} task={task} history={records.get(task.id)} open={openTask} />)}</div>
         </div>}
       </>}
     </div>

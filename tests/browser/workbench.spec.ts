@@ -333,7 +333,7 @@ test("unified settings keep a model draft while reminders change independently",
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     const before = await dialog.boundingBox();
     const navigation = page.getByRole("tablist", { name: "设置分类" });
-    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站"]);
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "语言 / Language"]);
     await expect(page.getByRole("button", { name: "提醒设置", exact: true })).toHaveCount(0);
     await expect(page.locator(".model-settings-trigger")).toHaveText("");
     await page.getByRole("button", { name: "添加模型", exact: true }).click();
@@ -363,7 +363,7 @@ test("unified settings keep a model draft while reminders change independently",
     await expect(page.getByLabel("模型 ID", { exact: true })).toHaveValue("retained-draft-model");
     await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
     await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
-    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站"]);
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "语言 / Language"]);
     await page.getByRole("button", { name: "保存模型", exact: true }).click();
     await expect(page.locator(".model-settings-library-list")).toContainText("retained-draft-model");
     await expect(dialog).toBeVisible();
@@ -419,17 +419,19 @@ test("notification recovery works despite a model read failure and fits desktop 
     await expect(recovery).toBeInViewport();
     await expect(page.getByRole("button", { name: "关闭设置", exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站"]);
+    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "语言 / Language"]);
     await page.screenshot({ path: info.outputPath(`t2-notifications-${width}.png`) });
   }
   const models = page.getByRole("tab", { name: "模型", exact: true });
   await models.focus(); await page.keyboard.press("End");
-  await expect(page.getByRole("tab", { name: "回收站", exact: true })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "语言 / Language", exact: true })).toBeFocused();
   await page.keyboard.press("Home");
   for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "回收站", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "语言 / Language", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(models).toBeFocused();
   for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowRight");
@@ -910,16 +912,16 @@ for (const viewport of [
     await expect(card.locator(".avatar-stack > span")).toHaveCount(4);
     await expect(card.getByText("+2", { exact: true })).toBeVisible();
     await expect(
-      card.locator('[title="Developer 1 · fixture/model · Thinking: high"]'),
+      card.locator('[title="Developer 1 · fixture/model · 思考强度：high"]'),
     ).toBeVisible();
     await expect(otherCard.getByText("等待团队就绪")).toBeVisible();
-    await expect(card.locator('[title="Developer 2 · fixture/model · Thinking: off"]')).toBeVisible();
-    await expect(card.locator('[title="Developer 3 · fixture/model · Thinking: 未记录"]')).toBeVisible();
+    await expect(card.locator('[title="Developer 2 · fixture/model · 思考强度：off"]')).toBeVisible();
+    await expect(card.locator('[title="Developer 3 · fixture/model · 思考强度：未记录"]')).toBeVisible();
     await request.post(`/__test/live/${task.id}/members`, {
       data: { count: 5, update: true },
     });
     await expect(
-      card.locator('[title="Updated Developer · fixture/updated · Thinking: high"]'),
+      card.locator('[title="Updated Developer · fixture/updated · 思考强度：high"]'),
     ).toBeVisible();
     await expect(card.getByText("+2", { exact: true })).toBeVisible();
 
@@ -1019,7 +1021,7 @@ for (const viewport of [
     for (const [index, level] of ["high", "off", "未记录", "low", "medium"].entries()) {
       const row = page.locator(".worker-row").nth(index);
       await row.scrollIntoViewIfNeeded();
-      await expect(row.locator(".worker-thinking")).toHaveText(`Thinking: ${level}`);
+      await expect(row.locator(".worker-thinking")).toHaveText(`思考强度：${level}`);
       await expect(row.locator(".worker-thinking")).toBeVisible();
       expect(await row.locator(".worker-thinking").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     }
@@ -2107,6 +2109,8 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
   await expect(trigger).toBeFocused();
   await expect(search).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  const collapseChat = page.getByRole("button", { name: "折叠聊天", exact: true });
+  if (await collapseChat.isVisible()) await collapseChat.click();
   await five()
     .getByRole("button", { name: `按标签筛选：${name("聊天")}` })
     .click();

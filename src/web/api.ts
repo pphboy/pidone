@@ -51,7 +51,7 @@ export async function api<T>(path: string, body?: unknown, options: { signal?: A
   );
   const value = await response.json();
   if (!response.ok)
-    throw new ApiError(response.status, value.message ?? "请求未成功", value.code);
+    throw new ApiError(response.status, value.message ?? "", value.code);
   return value as T;
 }
 export const useSnapshot = () =>
