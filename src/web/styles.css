@@ -911,6 +911,10 @@ textarea {
   min-height: 0;
   overflow: hidden;
 }
+.chat-body:has(.session-picker) {
+  min-height: 180px;
+  flex-shrink: 0;
+}
 .messages {
   flex: 1;
   min-width: 0;
