@@ -120,7 +120,7 @@
 .docked-chat .message.user { align-self: stretch; background: #f1f4f7; padding: 10px 12px; border-radius: 8px; }
 .docked-chat .message-by { font-size: 10px; margin-bottom: 5px; }
 .docked-chat .message .markdown { font-size: 14px; }
-.docked-chat .composer { margin: 0 11px 12px; padding: 8px; border: 1px solid #dfe4e9; border-radius: 11px; box-shadow: none; max-height: min(330px, calc(100dvh - 190px)); }
+.docked-chat .composer { margin: 0 11px 12px; padding: 8px; border: 1px solid #dfe4e9; border-radius: 11px; box-shadow: none; max-height: calc(100dvh - 190px); }
 .docked-chat .composer:has(.chat-editor:focus) { border-color: #366b89; }
 .docked-chat .composer-tools, .docked-chat .composer-actions { gap: 1px; }
 .docked-chat .composer-toolbar { gap: 4px; }
@@ -140,7 +140,7 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
 .chat-title-drag .chat-move { width: 24px; height: 28px; color: #9aa8b5; cursor: grab; }
 .chat-title-drag .chat-move:focus-visible { background: #edf2f6; outline-offset: -2px; }
 .workbench .deck-resize > span { display: none; }
-.compact-chat .composer { padding: 9px 11px; }
+.compact-chat .composer { padding: 9px 11px; max-height: calc(100dvh - 80px); }
 .compact-chat .composer-toolbar { justify-content: flex-start; gap: 8px; cursor: grab; touch-action: none; }
 .compact-chat .composer-toolbar button, .compact-chat .composer-toolbar select { cursor: pointer; }
 .composer-window-tools { display: flex; align-items: center; gap: 0; flex-shrink: 0; }
@@ -191,6 +191,6 @@ body:has(.command-deck.moving-window) { user-select: none; cursor: grabbing; }
   .compact-chat .composer-window-tools .btn { width: 24px; }
 }
 @media (max-width: 380px) {
-  .compact-chat .composer-toolbar:has(.thinking-control):has(button[aria-label="停止生成"]) { flex-wrap: wrap; row-gap: 3px; }
-  .compact-chat .composer-toolbar:has(.thinking-control):has(button[aria-label="停止生成"]) .composer-actions { flex: 0 0 100%; justify-content: flex-end; }
+  .compact-chat .composer-toolbar:has(button[aria-label="停止生成"], button[aria-label="暂停任务"]) { flex-wrap: wrap; row-gap: 3px; }
+  .compact-chat .composer-toolbar:has(button[aria-label="停止生成"], button[aria-label="暂停任务"]) .composer-actions { flex: 0 0 100%; justify-content: flex-end; }
 }
