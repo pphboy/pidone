@@ -99,9 +99,9 @@ it("settles a rejected Task source check even when the lead never calls integrat
 
 it.each(["resume", "decision"])("settles a Main decision request without integrating and gives %s one recheck", async handoff => {
   const request = "请确认是否授权替换项目现有内容";
-  let starts = 0, nextId = "";
+  let starts = 0, peerId = "";
   const f = await completionFixture(async (input, text, signal) => {
-    if (input.taskId === nextId) {
+    if (input.taskId === peerId) {
       await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
       return "";
     }
@@ -122,12 +122,13 @@ it.each(["resume", "decision"])("settles a Main decision request without integra
   const leadEvents = () => f.controlled.runs.filter(run => run.input.role === "taskLead" && run.input.taskId === f.task.id)
     .map(run => JSON.parse(run.text).event);
   try {
-    const next = taskFixture(f.store, { worktree: f.config.project, changeRoot: join(f.config.project, "next") });
-    nextId = next.id;
-    const start = f.runtime.resume(f.task.id);
+    const next = taskFixture(f.store, { status: "paused", worktree: f.config.project, changeRoot: join(f.config.project, "next") });
+    peerId = next.id;
     f.store.insertTask(next);
-    await start;
-    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === nextId) && mainEvents().length > 0);
+    await f.runtime.resume(peerId);
+    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === peerId));
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => mainEvents().length > 0);
     expect(leadEvents()).toEqual(["task_start"]);
     expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", pauseReason: expect.stringContaining(request) });
     expect(mainEvents().map(event => [event.event, event.message])).toEqual([["lead_request", request]]);
@@ -139,8 +140,7 @@ it.each(["resume", "decision"])("settles a Main decision request without integra
       f.store.message(f.task.originMainSessionId, "user", decision);
       await invoke(main, "resume_task", { taskId: f.task.id, decision });
     } else await f.runtime.resume(f.task.id);
-    expect(f.store.task(f.task.id).status).toBe("queued");
-    await f.runtime.pause(nextId);
+    expect(f.store.task(peerId).status).toBe("running");
     await waitFor(() => f.store.task(f.task.id).status === "failed");
     await f.runtime.scope(f.task.id).job;
     expect(leadEvents()).toEqual(["task_start", "task_start"]);
@@ -150,11 +150,11 @@ it.each(["resume", "decision"])("settles a Main decision request without integra
   } finally { await f.close(); }
 });
 
-it("settles a resumed sync blocker after a read-only recheck and releases the execution slot", async () => {
-  let starts = 0, nextId = "";
+it("settles a resumed sync blocker after a read-only recheck while another lead keeps running", async () => {
+  let starts = 0, peerId = "";
   let resumedFacts = "";
   const f = await completionFixture(async (input, text, signal) => {
-    if (input.taskId === nextId) {
+    if (input.taskId === peerId) {
       await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
       return "";
     }
@@ -177,12 +177,14 @@ it("settles a resumed sync blocker after a read-only recheck and releases the ex
     const before = f.store.task(f.task.id);
     expect(before).toMatchObject({ status: "failed", pauseReason: expect.stringContaining("索引锁") });
 
-    const next = taskFixture(f.store, { worktree: f.config.project, changeRoot: join(f.config.project, "next") });
-    nextId = next.id;
-    const resumed = f.runtime.resume(f.task.id);
+    const next = taskFixture(f.store, { status: "paused", worktree: f.config.project, changeRoot: join(f.config.project, "next") });
+    peerId = next.id;
     f.store.insertTask(next);
-    await resumed;
-    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === nextId));
+    await f.runtime.resume(peerId);
+    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === peerId));
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(f.store.task(peerId).status).toBe("running");
     const leadEvents = f.controlled.runs.filter(run => run.input.role === "taskLead" && run.input.taskId === f.task.id);
     expect(leadEvents.map(run => JSON.parse(run.text).event)).toEqual(["task_start", "task_start"]);
     expect(resumedFacts).toContain("索引锁");
@@ -423,11 +425,11 @@ it("reports a project binding blocker in the origin Main once and ends the TaskL
   } finally { await f.close(); }
 });
 
-it.each(["preview", "integrate"])("settles an unexpected %s failure once and runs the next queued task", async stage => {
-  let nextId = "";
+it.each(["preview", "integrate"])("settles an unexpected %s failure once while another lead keeps running", async stage => {
+  let peerId = "";
   const replies: unknown[] = [];
   const f = await completionFixture(async (input, text, signal) => {
-    if (input.taskId === nextId) {
+    if (input.taskId === peerId) {
       await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
       return "";
     }
@@ -445,14 +447,15 @@ it.each(["preview", "integrate"])("settles an unexpected %s failure once and run
   if (stage === "preview") stop.mockRejectedValue(error);
   else integrate.mockRejectedValue(error);
   try {
-    const next = taskFixture(f.store, { worktree: f.config.project, changeRoot: join(f.config.project, "next") });
-    nextId = next.id;
-    const start = f.runtime.resume(f.task.id);
+    const next = taskFixture(f.store, { status: "paused", worktree: f.config.project, changeRoot: join(f.config.project, "next") });
+    peerId = next.id;
     f.store.insertTask(next);
-    await start;
-    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === nextId) &&
-      f.controlled.runs.some(run => run.input.role === "main"));
+    await f.runtime.resume(peerId);
+    await waitFor(() => f.controlled.runs.some(run => run.input.taskId === peerId));
+    await f.runtime.resume(f.task.id);
+    await waitFor(() => f.controlled.runs.some(run => run.input.role === "main"));
     expect(f.store.task(f.task.id)).toMatchObject({ status: "failed", phase: "交付受阻", result: null });
+    expect(f.store.task(peerId).status).toBe("running");
     expect(stop).toHaveBeenCalledTimes(1);
     expect(integrate).toHaveBeenCalledTimes(stage === "preview" ? 0 : 1);
     expect(replies[0]).toMatchObject({ text: expect.stringContaining("INTEGRATION_UNCONFIRMED") });
@@ -798,11 +801,11 @@ it("does not commit completion when the task is deleted during evidence reads", 
 });
 
 it.each(["explicit", "automatic"] as const)(
-  "closes a verified goal through %s completion, keeps its preview and starts the next task",
+  "closes a verified goal through %s completion, keeps its preview and lets another lead keep running",
   async (mode) => {
-    let nextId = "";
+    let peerId = "";
     const f = await completionFixture(async (input, _text, signal) => {
-      if (input.taskId === nextId) {
+      if (input.taskId === peerId) {
         await new Promise<void>((_resolve, reject) =>
           signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
       } else if (mode === "explicit") {
@@ -822,10 +825,11 @@ it.each(["explicit", "automatic"] as const)(
       const next = taskFixture(f.store, {
         worktree: f.config.project, changeRoot: join(f.config.project, "next-change"),
       });
-      nextId = next.id;
-      const start = f.runtime.resume(f.task.id);
-      f.store.insertTask(next);
-      await start;
+      peerId = next.id;
+      f.store.insertTask({ ...next, status: "paused" });
+      await f.runtime.resume(peerId);
+      await waitFor(() => f.controlled.runs.some(run => run.input.taskId === peerId));
+      await f.runtime.resume(f.task.id);
       await waitFor(() => f.store.task(f.task.id).status === "completed");
       await f.runtime.scope(f.task.id).job;
       await waitFor(() => f.store.task(next.id).status === "running" &&
@@ -1206,6 +1210,54 @@ it("binds ask_user to the calling Main or TaskLead and keeps it away from Worker
     await runtime.close();
     store.close();
   }
+});
+
+it("routes an answer to A while B pauses and resumes and C continues working", async () => {
+  let aId: string, cId: string;
+  let advanceC!: () => void;
+  const cMayReport = new Promise<void>(resolve => { advanceC = resolve; });
+  const f = await completionFixture(async (input, text, signal) => {
+    if (input.taskId === aId && JSON.parse(text).event === "task_start") {
+      await invoke(input, "ask_user", { question: "A 的验收条件？", kind: "text" }, signal);
+      return "等待 A 的回答";
+    }
+    if (input.taskId === cId) {
+      await cMayReport;
+      await invoke(input, "report_progress", { summary: "C 已完成独立检查" }, signal);
+    }
+    if (!signal.aborted)
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    return "结束";
+  });
+  aId = f.task.id;
+  const peer = (name: string) => f.store.insertTask(taskFixture(f.store, {
+    status: "paused", worktree: f.config.project, changeRoot: join(f.config.project, name),
+  }));
+  const b = peer("B"), c = peer("C");
+  cId = c.id;
+  try {
+    await Promise.all([aId, b.id, c.id].map(id => f.runtime.resume(id)));
+    const aSession = f.store.createSession("A", aId);
+    await waitFor(() => !!f.store.session(aSession.id).pendingQuestionId &&
+      f.controlled.runs.filter(run => run.input.role === "taskLead").length === 3);
+    const questionId = f.store.session(aSession.id).pendingQuestionId!;
+    const bScope = f.runtime.scope(b.id);
+    await f.runtime.pause(b.id);
+    advanceC();
+    await waitFor(() => f.store.task(c.id).phase === "C 已完成独立检查");
+    expect(f.store.session(aSession.id).pendingQuestionId).toBe(questionId);
+
+    await f.runtime.answer(aSession.id, { questionId, optionIds: [], text: "按 A 的条件验收" });
+    const leadRuns = () => f.controlled.runs.filter(run => run.input.role === "taskLead");
+    await waitFor(() => leadRuns().some(run => JSON.parse(run.text).event === "question_answer"));
+    expect(f.store.task(b.id).status).toBe("paused");
+    await f.runtime.resume(b.id);
+    await waitFor(() => leadRuns().filter(run => run.input.taskId === b.id).length === 2);
+    expect(f.runtime.scope(b.id)).toBe(bScope);
+    expect(leadRuns().filter(run => JSON.parse(run.text).event === "question_answer")
+      .map(run => [run.input.taskId, JSON.parse(run.text).answer.content])).toEqual([[aId, "按 A 的条件验收"]]);
+    expect(f.store.listTasks().every(task => task.status === "running")).toBe(true);
+  } finally { advanceC(); await f.close(); }
 });
 
 it("waits a running TaskLead for exactly one answer while Workers finish", async () => {

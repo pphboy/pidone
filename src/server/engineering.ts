@@ -338,6 +338,7 @@ async function matchingFiles(root: string, pattern: string): Promise<string[]> {
 
 export class Engineering {
   private readonly schemaLocations = new Map<string, string>();
+  private readonly integrationWaiters = new Map<string, Set<() => void>>();
 
   async workflowSchema(task: Task, signal?: AbortSignal, resolvedName?: string): Promise<WorkflowSchema> {
     if (!task.worktree || !task.changeRoot) throw new AppError(409, "WORKSPACE_NOT_READY", "任务工作区尚未就绪");
@@ -857,6 +858,49 @@ export class Engineering {
     if (evidence?.exitCode !== 0)
       throw new AppError(409, "CHECK_REQUIRED", "请先通过 run_check 验证当前提交，再请求整合");
 
+    if (!task.baseBranch) throw targetChanged();
+    const release = await this.acquireIntegrationTurn(task.baseBranch, signal);
+    let integration: IntegrationRecord;
+    try {
+      signal.throwIfAborted();
+      integration = await this.applyIntegration(task, project, sha, shouldArchive, previous, signal, taskSignal);
+    } finally { release(); }
+    return this.syncIntegratedTask(task, project, integration, signal, taskSignal);
+  }
+
+  private async acquireIntegrationTurn(branch: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const waiters = this.integrationWaiters.get(branch) ?? new Set<() => void>();
+    if (!this.integrationWaiters.has(branch)) {
+      this.integrationWaiters.set(branch, waiters);
+    } else {
+      await new Promise<void>((resolve, reject) => {
+        const grant = () => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        };
+        const cancel = () => {
+          waiters.delete(grant);
+          reject(signal.reason);
+        };
+        waiters.add(grant);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    }
+    return () => {
+      const next = waiters.values().next().value;
+      if (next) {
+        waiters.delete(next);
+        next();
+      } else {
+        this.integrationWaiters.delete(branch);
+      }
+    };
+  }
+
+  private async applyIntegration(task: Task, project: ProjectRepository, sha: string,
+    shouldArchive: boolean, previous: IntegrationRecord | undefined, signal: AbortSignal, taskSignal: AbortSignal) {
+    const taskId = task.id;
     const targetSha = await this.integrationTarget(task, project.git);
     const integration = previous?.verifiedSha === sha && previous.candidate.targetSha === targetSha
       ? previous
@@ -898,7 +942,7 @@ export class Engineering {
         localConflict ? "task-source" : undefined,
       );
     }
-    return this.syncIntegratedTask(task, project, integration, signal, taskSignal);
+    return integration;
   }
 
   private async integrationTarget(task: Task, git: ProjectGit) {

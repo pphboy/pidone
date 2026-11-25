@@ -181,7 +181,6 @@ export class Runtime {
   readonly runner: CommandRunner;
   readonly engineering: Engineering;
   readonly previews: Previews;
-  private activeTask: string | null = null;
   private closed = false;
   private taskConfirmations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private mutations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
@@ -956,7 +955,7 @@ export class Runtime {
     );
     const owner = control
       ? "control"
-      : taskId && this.activeTask === taskId
+      : taskId && this.isScheduledLead(taskId, sessionId)
         ? "task-run"
         : null;
     if (owner && taskId)
@@ -1022,11 +1021,12 @@ export class Runtime {
         !waiter.control.signal.aborted
       );
     }
-    return (
-      this.activeTask === waiter.taskId &&
-      this.store.task(waiter.taskId).status === "running" &&
-      !this.taskLayer.scopes.get(waiter.taskId)?.stopping
-    );
+    return this.isScheduledLead(waiter.taskId, waiter.sessionId);
+  }
+  private isScheduledLead(taskId: string, sessionId: string) {
+    const scope = this.taskLayer.scopes.get(taskId);
+    return !!scope?.job && !scope.stopping && scope.lead?.record.sessionId === sessionId &&
+      this.store.task(taskId).status === "running";
   }
   private waitForQuestion(
     questionId: string,
@@ -1377,8 +1377,7 @@ export class Runtime {
         z.object({ message: z.string().min(1), waitForDecision: z.boolean().optional() }),
         (args) => {
           const scope = this.scope(taskId);
-          if (!control && args.waitForDecision !== false && this.activeTask === taskId &&
-              scope.lead?.record.sessionId === sessionId && !scope.stopping && this.store.task(taskId).status === "running") {
+          if (!control && args.waitForDecision !== false && this.isScheduledLead(taskId, sessionId)) {
             const request = redactText(args.message);
             const wait = scope.mainWait;
             if (!wait || (wait.notified && !wait.requests.has(request))) {
@@ -1606,20 +1605,22 @@ export class Runtime {
     return promise;
   }
   private schedule() {
-    if (this.closed || this.activeTask) return;
-    const next = this.store
-      .listTasks()
-      .reverse()
-      .find((task) => task.status === "queued" && !this.removals.has(task.id));
-    if (!next) return;
-    this.activeTask = next.id;
-    const scope = this.scope(next.id);
-    scope.controller = new AbortController();
-    scope.stopping = false;
-    scope.job = this.runTask(next.id).finally(() => {
-      if (this.activeTask === next.id) this.activeTask = null;
-      this.schedule();
-    });
+    if (this.closed) return;
+    for (const task of this.store.listTasks()) {
+      if (task.status !== "queued" || this.removals.has(task.id)) continue;
+      const scope = this.scope(task.id);
+      if (scope.job) continue;
+      const controller = new AbortController();
+      scope.controller = controller;
+      scope.stopping = false;
+      // Install the job before runTask publishes any state or accepts a stop.
+      scope.job = Promise.resolve().then(() => {
+        if (!controller.signal.aborted) return this.runTask(task.id);
+      }).finally(() => {
+        scope.job = undefined;
+        this.schedule();
+      });
+    }
   }
   private async runTask(taskId: string) {
     const scope = this.scope(taskId);
@@ -2260,7 +2261,6 @@ export class Runtime {
       this.store.purgeTaskRecords(taskId);
       this.cancelQuestionWaitsForTask(taskId);
       this.taskLayer.scopes.delete(taskId);
-      if (this.activeTask === taskId) this.activeTask = null;
       this.mutations.delete(taskId);
       this.previews.forget(taskId);
       return { taskId, purged: true as const };
