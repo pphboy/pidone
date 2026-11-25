@@ -1,6 +1,4 @@
 /* Project Skills and Agent role resources inside the shared settings dialog. */
-.model-settings-dialog[data-active-category="skills"],
-.model-settings-dialog[data-active-category="agent"] { height:560px; }
 .model-settings-dialog[data-active-category="skills"] .settings-content,
 .model-settings-dialog[data-active-category="agent"] .settings-content { display:flex; flex-direction:column; overflow:hidden; }
 .model-settings-dialog[data-active-category="skills"] .settings-panel,
@@ -164,12 +162,6 @@
 .ar-state.error > button { margin-left:8px; color:inherit; text-decoration:underline; }
 .ar-toast { position:fixed; left:50%; transform:translateX(-50%); bottom:46px; max-width:calc(100vw - 32px); z-index:130; padding:9px 14px; border:1px solid #dfe7ec; border-radius:6px; box-shadow:0 3px 16px #26304712; background:#fff; color:#60798b; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (max-width:700px) {
-  .model-settings-dialog[data-active-category="skills"],
-  .model-settings-dialog[data-active-category="agent"] { top:12px; height:calc(100dvh - 88px); max-height:calc(100dvh - 88px); transform:translateX(-50%); }
-  .model-settings-dialog[data-active-category="skills"] .settings-nav,
-  .model-settings-dialog[data-active-category="agent"] .settings-nav { flex-shrink:0; overflow-x:auto; gap:10px; padding:0 10px; }
-  .model-settings-dialog[data-active-category="skills"] .settings-nav > button,
-  .model-settings-dialog[data-active-category="agent"] .settings-nav > button { flex-shrink:0; white-space:nowrap; }
   .ar-row-menu,.ar-folder-create { opacity:1; }
   .ar-page-toolbar { padding:10px 12px; min-height:45px; }
   .ar-page-toolbar h3 { font-size:13px; }

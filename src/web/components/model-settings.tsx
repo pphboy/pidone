@@ -216,11 +216,12 @@ function ModelSettingsDialog() {
             <div className="language-settings">
               <h3>{t(commonMessages, "language")}</h3>
               <p>{t(settingsMessages, "languageScope")}</p>
-              <fieldset>
-                <legend className="sr-only">{t(commonMessages, "language")}</legend>
-                {([ ["auto", "followBrowser"], ["zh-CN", "chinese"], ["en", "english"] ] as const).map(([value, label]) =>
-                  <label key={value}><input type="radio" name="language" value={value} checked={preference === value} onChange={() => setPreference(value as LanguagePreference)} />{t(commonMessages, label)}</label>)}
-              </fieldset>
+              <label>{t(commonMessages, "language")}
+                <select value={preference} onChange={(event) => setPreference(event.target.value as LanguagePreference)}>
+                  {([ ["auto", "followBrowser"], ["zh-CN", "chinese"], ["en", "english"] ] as const).map(([value, label]) =>
+                    <option key={value} value={value}>{t(commonMessages, label)}</option>)}
+                </select>
+              </label>
               {!storageAvailable && <p role="status" className="language-storage">{t(commonMessages, "storageUnavailable")}</p>}
             </div>
           </section>

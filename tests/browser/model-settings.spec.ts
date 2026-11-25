@@ -184,7 +184,11 @@ test("reads an update from another instance and keeps T2 with B1 model content a
     await expect(page.getByRole("group", { name: "模型分配", exact: true }).locator("select")).toHaveCount(4);
     await page.getByRole("combobox", { name: "Worker 模型", exact: true }).scrollIntoViewIfNeeded();
     const library = await page.locator(".model-settings-library").boundingBox();
-    if (width === 1280) expect(library!.width).toBe(300);
+    const assignment = await page.locator(".model-settings-assignment").boundingBox();
+    if (width === 1280) {
+      expect(Math.abs(library!.width - assignment!.width)).toBeLessThan(2);
+      expect(assignment!.x).toBeGreaterThan(library!.x);
+    } else expect(assignment!.y).toBeGreaterThanOrEqual(library!.y + library!.height - 1);
     const dimension = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
     expect(dimension.scroll).toBeLessThanOrEqual(dimension.client + 1);
     expect(await page.locator(".model-prototype-toolbar").count()).toBe(0);
