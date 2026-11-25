@@ -27,7 +27,7 @@ import { createManagedModelRuntime, managedProviderId, modelConnectionKey, suppo
 import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
-import type { Execution, Role, MainSettings, ThinkingLevel } from "../shared/contracts.js";
+import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 
@@ -380,6 +380,21 @@ export class AgentFactory {
       role: input.role,
       model: record.model,
     };
+    let reply: ReplyActivity | undefined;
+    let replyMessageId: string | undefined;
+    let textStarted = false;
+    const addReplyEvent = (kind: ReplyActivityKind, tool?: ReplyTool) => {
+      if (!reply) return;
+      reply = { ...reply, events: [...reply.events, { kind, ...(tool ? { tool } : {}) }] };
+      this.store.replyActivity(reply);
+    };
+    const toolCategory = (name: string): ReplyTool => {
+      if (["read", "read_scope"].includes(name)) return "read";
+      if (["write", "edit"].includes(name)) return "write";
+      if (["bash"].includes(name)) return "command";
+      if (["grep", "find", "ls"].includes(name)) return "search";
+      return "other";
+    };
     let messageOutput: ActivityOutput | undefined;
     const outputs = new Map<string, ActivityOutput>();
     const hiddenTools = new Set(["read_scope", "get_task", "list_tasks"]);
@@ -416,6 +431,10 @@ export class AgentFactory {
         event.type === "message_update" &&
         event.assistantMessageEvent.type === "text_delta"
       ) {
+        if (!textStarted && event.assistantMessageEvent.delta) {
+          textStarted = true;
+          addReplyEvent("text");
+        }
         if (input.taskId && !messageOutput) startMessage();
         messageOutput?.append(event.assistantMessageEvent.delta);
         if (input.role !== "worker")
@@ -426,6 +445,7 @@ export class AgentFactory {
           });
       }
       if (event.type === "tool_execution_start") {
+        addReplyEvent("tool_start", toolCategory(event.toolName));
         messageOutput?.flush();
         const action = redactText(toolAction(event.toolName, event.args));
         if (!hiddenTools.has(event.toolName))
@@ -453,6 +473,7 @@ export class AgentFactory {
       if (event.type === "tool_execution_update")
         outputs.get(event.toolCallId)?.snapshot(toolText(event.partialResult));
       if (event.type === "tool_execution_end") {
+        addReplyEvent(event.isError ? "tool_error" : "tool_end", toolCategory(event.toolName));
         const output = outputs.get(event.toolCallId);
         output?.complete(toolText(event.result));
         outputs.delete(event.toolCallId);
@@ -485,8 +506,8 @@ export class AgentFactory {
         messageOutput?.flush();
         const hideFromLog = messageOutput?.emitted;
         messageOutput = undefined;
-        if (text && input.role !== "worker")
-          this.store.message(
+        if (text && input.role !== "worker") {
+          const message = this.store.message(
             input.sessionId,
             "assistant",
             text,
@@ -500,6 +521,9 @@ export class AgentFactory {
               hideFromLog,
             },
           );
+          replyMessageId = message.id;
+          if (reply) this.store.replyActivity({ ...reply, message });
+        }
       }
     };
     const unsubscribe = session.subscribe(onEvent);
@@ -528,6 +552,12 @@ export class AgentFactory {
           }
           checkAbort();
           record.thinkingLevel = session.thinkingLevel;
+          if (input.role !== "worker") {
+            replyMessageId = undefined;
+            textStarted = false;
+            reply = { id: newId("reply"), sessionId: input.sessionId, thinkingLevel: session.thinkingLevel ?? null, status: "running", events: [] };
+            addReplyEvent("started");
+          }
           this.store.putExecution(record, input.implementationWorker);
           await session.prompt(text, { streamingBehavior: behavior, images });
           checkAbort();
@@ -556,6 +586,15 @@ export class AgentFactory {
               : "failed";
           throw failure;
         } finally {
+          if (reply) {
+            const status = record.status === "running" ? "failed" : record.status;
+            reply = { ...reply, status, events: [...reply.events, { kind: status }] };
+            if (!replyMessageId)
+              replyMessageId = this.store.message(input.sessionId, "assistant", "", { taskId: input.taskId }, { actorId: record.id, role: input.role, model: record.model }).id;
+            const message = this.store.attachReplyActivity(replyMessageId, input.sessionId, reply);
+            this.store.replyActivity({ ...reply, ...(message ? { message } : {}) });
+            reply = undefined;
+          }
           flushOutputs();
           monitor?.finishRun();
           saveSession();

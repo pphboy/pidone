@@ -154,7 +154,7 @@ test("Markdown pipe tables render during streaming and after history reload", as
   await delta(rows);
   const cells = ["构建", "通过", "A | B", "完成"];
   await expect(stream.getByRole("cell")).toHaveText(cells);
-  await request.post(messages, { data: { type: "normal", content: intro + divider + rows } });
+  await request.post(messages, { data: { type: "normal", content: intro + divider + rows, finishStream: true } });
   await expect(stream).toHaveCount(0);
   await page.reload();
   const saved = page.locator(".message.assistant").filter({ hasText: prose });

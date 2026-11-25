@@ -17,6 +17,7 @@ import type {
   TaskMonitorView,
   TaskView,
   TextDelta,
+  ReplyActivity,
   EvolutionView,
 } from "../shared/contracts";
 import { useUI } from "./state";
@@ -352,7 +353,10 @@ export function useEvents(after: number | undefined) {
     events.addEventListener("active-workers", (message) => {
       useUI.getState().set({ activeWorkers: JSON.parse(message.data) as ActiveWorkersEvent });
     });
-    events.onerror = () => useUI.getState().set({ activeWorkers: null });
+    events.onerror = () => {
+      const state = useUI.getState();
+      state.set({ activeWorkers: null, replyActivities: {}, pendingReplyMessages: {} });
+    };
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
       if (applyMonitorEvent(query, event) === "monitor-only") return;
@@ -378,8 +382,6 @@ export function useEvents(after: number | undefined) {
         query.getQueryData<Snapshot>(["snapshot"])?.sessions ?? [],
       );
       if (event.sessionId && chatMessage && !event.data.logOnly) {
-        if (chatMessage.role !== "user")
-          useUI.getState().clearStream(event.sessionId);
         void query.invalidateQueries({
           queryKey: ["messages", event.sessionId],
         });
@@ -391,6 +393,28 @@ export function useEvents(after: number | undefined) {
         !event.data.logOnly
       )
         void query.invalidateQueries({ queryKey: ["task", event.taskId] });
+    });
+    events.addEventListener("reply_activity", (message) => {
+      const activity = JSON.parse(message.data) as ReplyActivity;
+      if (activity.message && activity.status !== "running") {
+        const finalMessage = activity.message;
+        query.setQueryData<Message[]>(["messages", activity.sessionId], (current) =>
+          current?.some((item) => item.id === finalMessage.id)
+            ? current.map((item) => item.id === finalMessage.id ? finalMessage : item)
+            : [...(current ?? []), finalMessage],
+        );
+        useUI.getState().clearStream(activity.sessionId);
+        void query.invalidateQueries({ queryKey: ["messages", activity.sessionId] });
+      }
+      if (activity.message && activity.status === "running") useUI.getState().clearStream(activity.sessionId);
+      const state = useUI.getState();
+      state.set({
+        replyActivities: { ...state.replyActivities, [activity.sessionId]: activity },
+        ...(activity.message && activity.status === "running"
+          ? { pendingReplyMessages: { ...state.pendingReplyMessages, [activity.sessionId]: activity.message } }
+          : activity.status !== "running" || state.replyActivities[activity.sessionId]?.id !== activity.id
+            ? { pendingReplyMessages: { ...state.pendingReplyMessages, [activity.sessionId]: undefined } } : {}),
+      });
     });
     events.addEventListener("delta", (message) => {
       const event = JSON.parse(message.data) as TextDelta;

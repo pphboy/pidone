@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, testConfig as serverConfig } from "./helpers.js";
 import { writeFile, rm } from "node:fs/promises";
-import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { controlledFactory, invoke } from "./fakes.js";
 import { Store, now } from "../src/server/store.js";
@@ -361,6 +361,31 @@ const monitorFactory = new AgentFactory(config, store, createAgentSession, {
   provider: "e2e-monitor",
   model: "fixture",
 });
+// Opt-in SDK event fixture: AgentFactory still owns event sanitization, persistence and SSE.
+const activityFixtureSessions = new Set<string>();
+const activityControls = new Map<string, { emit: (event: AgentSessionEvent) => void; finish: (mode: string) => void }>();
+const activityCreate: typeof createAgentSession = async (options) => {
+  const result = await createAgentSession(options);
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  let activeSessionId: string | undefined;
+  result.session.subscribe = (fn) => { listener = fn; return () => { listener = undefined; }; };
+  result.session.prompt = async (text) => {
+    const sessionId = text.match(/fixture:activity:([\w-]+)/)?.[1];
+    if (!sessionId) throw new Error("Expected fixture:activity:<sessionId>");
+    activeSessionId = sessionId;
+    await new Promise<void>((resolve, reject) => {
+      activityControls.set(sessionId, {
+        emit: (event) => listener?.(event),
+        finish: (mode) => { activityControls.delete(sessionId); if (mode === "failed") reject(new Error("fixture failure")); else if (mode === "paused") reject(new DOMException("Aborted", "AbortError")); else resolve(); },
+      });
+    });
+  };
+  result.session.abort = async () => { if (activeSessionId) activityControls.get(activeSessionId)?.finish("paused"); };
+  return result;
+};
+const activityFactory = new AgentFactory(config, store, activityCreate, { models: monitorModels, provider: "e2e-monitor", model: "fixture" });
+const originalCreateActor = fixture.factory.createActor.bind(fixture.factory);
+fixture.factory.createActor = (input) => activityFixtureSessions.has(input.sessionId) && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
 runtime = new Runtime(config, store, fixture.factory);
 const app = await buildServer(config, store, {
   logger: false,
@@ -759,6 +784,23 @@ app.post("/__test/trash/cleanup", async () => {
   trashTaskIds.clear();
   return { removed: true };
 });
+// Test-only controls for the real AgentFactory SDK subscription path.
+app.post<{ Body: { sessionId: string } }>("/__test/activity/enable", async (request) => { activityFixtureSessions.add(request.body.sessionId); return { enabled: true }; });
+app.post<{ Body: { sessionId: string } }>("/__test/activity/disable", async (request) => { activityFixtureSessions.delete(request.body.sessionId); return { enabled: false }; });
+app.get<{ Params: { id: string } }>("/__test/activity/:id", (request) => ({ ready: activityControls.has(request.params.id) }));
+app.post<{ Params: { id: string }; Body: { kind: string; tool?: string } }>("/__test/activity/:id", async (request) => {
+  const control = activityControls.get(request.params.id);
+  if (!control) throw new Error("Activity fixture not running");
+  const { kind, tool = "bash" } = request.body;
+  if (["completed", "failed", "paused"].includes(kind)) control.finish(kind);
+  else if (kind === "unrelated") store.message(request.params.id, "assistant", "独立消息");
+  else if (kind === "text" || kind === "delta" || kind === "message_end") {
+    const message = { role: "assistant", content: [{ type: "text", text: "受控流式正文" }] };
+    if (kind !== "message_end") control.emit({ type: "message_update", message, assistantMessageEvent: { type: "text_delta", delta: "受控流式正文" } } as AgentSessionEvent);
+    if (kind !== "delta") control.emit({ type: "message_end", message } as AgentSessionEvent);
+  } else control.emit({ type: kind === "start" ? "tool_execution_start" : "tool_execution_end", toolName: tool, toolCallId: "fixture-call", args: { command: "SECRET_ARGUMENT" }, result: { content: [{ type: "text", text: "SECRET_OUTPUT" }] }, isError: false } as AgentSessionEvent);
+  return { accepted: true };
+});
 // Test-only event controls. Never registered by the application server.
 app.get<{ Params: { id: string } }>("/__test/chat/:id/inputs", (request) =>
   fixture.runs.filter((run) => run.input.sessionId === request.params.id).map((run) => ({
@@ -1137,16 +1179,21 @@ app.post<{ Params: { id: string }; Body: { text: string } }>(
     return { accepted: true };
   },
 );
-app.post<{ Params: { id: string }; Body: { type: MessageType; content: string } }>(
+app.post<{ Params: { id: string }; Body: { type: MessageType; content: string; finishStream?: boolean } }>(
   "/__test/messages/:id",
-  async (request) =>
-    store.message(
+  async (request) => {
+    const message = store.message(
       request.params.id,
       "assistant",
       request.body.content,
       { type: request.body.type },
       { role: "main" },
-    ),
+    );
+    if (request.body.finishStream) {
+      store.replyActivity({ id: `fixture-${message.id}`, sessionId: request.params.id, status: "completed", thinkingLevel: null, events: [], message });
+    }
+    return message;
+  },
 );
 app.post<{ Body: { messageId: string } }>(
   "/__test/messages/replay",
