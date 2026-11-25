@@ -178,10 +178,10 @@ describe("Main message alerts", () => {
 
   it("builds readable labels, titles and public summaries", () => {
     expect(messageTypeLabel("normal")).toBeNull();
-    expect(messageTypeLabel("completion")).toBe("已完成");
-    expect(messageTypeLabel("attention")).toBe("需关注");
+    expect(messageTypeLabel("completion")).toBe("Completed");
+    expect(messageTypeLabel("attention")).toBe("Needs attention");
     const completion = message({ type: "completion", content: "line one\n\nline two" });
-    expect(alertTitle(completion, "Main A")).toBe("PiDone · 已完成 · Main A");
+    expect(alertTitle(completion, "Main A")).toBe("PiDone · Completed · Main A");
     expect(alertSummary(completion.content)).toBe("line one line two");
     expect(alertSummary("x".repeat(200))).toHaveLength(181);
   });

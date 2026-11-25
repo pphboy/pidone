@@ -5,6 +5,9 @@ import type {
   TaskEvent,
 } from "../shared/contracts";
 
+import { getLocale, translate } from "./i18n";
+import { chatMessages } from "./i18n/chat.messages";
+
 export interface AlertTarget {
   message: Message;
   sessionName: string;
@@ -13,8 +16,8 @@ export interface AlertTarget {
 export type AlertDelivery = (target: AlertTarget) => void;
 
 export function messageTypeLabel(type: MessageType): string | null {
-  if (type === "completion") return "已完成";
-  if (type === "attention") return "需关注";
+  if (type === "completion") return translate(getLocale(), chatMessages, "completion");
+  if (type === "attention") return translate(getLocale(), chatMessages, "attention");
   return null;
 }
 
@@ -24,7 +27,7 @@ export function alertSummary(content: string, limit = 180): string {
 }
 
 export function alertTitle(message: Message, sessionName: string): string {
-  return `PiDone · ${messageTypeLabel(message.type) ?? "消息"} · ${sessionName}`;
+  return `PiDone · ${messageTypeLabel(message.type) ?? translate(getLocale(), chatMessages, "message")} · ${sessionName}`;
 }
 
 // Decides which persisted Main messages deserve a browser alert. The instance

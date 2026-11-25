@@ -116,7 +116,8 @@
 .trash-row-error { grid-column:1/-1; margin:0; color:#9b4840; font-size:11px; line-height:1.7; overflow-wrap:anywhere; }
 @media (max-width:700px) {
   .settings-body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
-  .settings-nav { flex-direction:row; gap:12px; padding:0 14px; border-right:0; border-bottom:1px solid #e7ecf0; background:#fff; }
+  .settings-nav { flex-direction:row; gap:12px; padding:0 14px; border-right:0; border-bottom:1px solid #e7ecf0; background:#fff; overflow-x:auto; }
+  .settings-nav > button { flex-shrink:0; white-space:nowrap; }
   .settings-nav > button { min-height:42px; padding:0 3px; border-radius:0; border-bottom:2px solid transparent; }
   .settings-nav > button[aria-selected=true] { background:none; border-bottom-color:#7193ad; }
   .model-settings-columns { grid-template-columns:minmax(0,1fr); }
@@ -132,3 +133,11 @@
   .trash-row { grid-template-columns:minmax(0,1fr); }
   .trash-row-actions { grid-column:1; grid-row:auto; flex-wrap:wrap; }
 }
+
+.language-settings { padding:22px 24px; }
+.language-settings h3 { font-size:15px; font-weight:650; }
+.language-settings p { margin:10px 0 18px; color:#6b7884; font-size:12px; line-height:1.7; }
+.model-settings-dialog .language-settings fieldset { display:grid; gap:12px; }
+.language-settings label { display:flex; align-items:center; gap:10px; font-size:13px; cursor:pointer; }
+.model-settings-dialog .language-settings input { width:auto; min-height:0; margin:0; }
+.language-settings p.language-storage { color:#7c5b2c; background:#fbf5ea; padding:9px 11px; }

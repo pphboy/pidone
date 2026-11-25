@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
+import { useI18n } from "../i18n";
+import { chatMessages as m } from "../i18n/chat.messages";
 import type { ChatReference } from "../../shared/contracts";
 
 type Candidate = { path: string; name: string; workspace: string } | { id: string; name: string; description: string };
@@ -79,6 +81,7 @@ export function ChatEditor({ sessionId, target, content, references, editorRef, 
   onChange(content: string, refs: ChatReference[]): void; onSubmit(): void;
   onCommand(command: string): void; onFiles(files: File[]): void;
 }) {
+  const { t } = useI18n();
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [result, setResult] = useState<{ key: string; items: Candidate[]; error?: string }>({ key: "", items: [] });
   const [highlight, setHighlight] = useState(0);
@@ -100,7 +103,7 @@ export function ChatEditor({ sessionId, target, content, references, editorRef, 
     let active = true;
     setLoading(true);
     void api<Candidate[]>(`/api/sessions/${sessionId}/candidates?kind=${trigger.kind === "@" ? "file" : "skill"}&q=${encodeURIComponent(trigger.query)}`)
-      .then((items) => { if (active) setResult({ key, items }); }, () => { if (active) setResult({ key, items: [], error: "候选搜索不可用" }); })
+      .then((items) => { if (active) setResult({ key, items }); }, () => { if (active) setResult({ key, items: [], error: "searchUnavailable" }); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [key, dismissed]);
@@ -192,10 +195,10 @@ export function ChatEditor({ sessionId, target, content, references, editorRef, 
     if (trigger.kind === "/") setDismissed(`${sessionId}:/:0:${item.name}`);
   };
   return <>
-    <div ref={editorRef} id="chat-draft" className="chat-editor" role="textbox" aria-multiline="true" aria-label="输入消息"
+    <div ref={editorRef} id="chat-draft" className="chat-editor" role="textbox" aria-multiline="true" aria-label={t(m, "input")}
       aria-describedby="composer-shortcuts" aria-autocomplete="list" aria-controls={trigger && key !== dismissed ? "chat-candidates" : undefined}
       aria-activedescendant={trigger && key !== dismissed && list[highlight] ? `chat-candidate-${highlight}` : undefined}
-      contentEditable aria-disabled={disabled} suppressContentEditableWarning data-placeholder={target === "task" ? "向 TaskLead 询问或补充材料… 输入 /、@、$" : "描述需求… 输入 /、@、$"}
+      contentEditable aria-disabled={disabled} suppressContentEditableWarning data-placeholder={target === "task" ? t(m, "taskPlaceholder") : t(m, "mainPlaceholder")}
       onBeforeInput={(event) => { if (disabled) event.preventDefault(); }}
       onInput={update} onClick={update} onKeyUp={(event) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) update(); }}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; update(); }}
@@ -218,12 +221,12 @@ export function ChatEditor({ sessionId, target, content, references, editorRef, 
         }
         if (event.key === "Enter" && !event.altKey) { event.preventDefault(); onSubmit(); }
       }} />
-    {trigger && menuOpen && createPortal(<div ref={menu} id="chat-candidates" className={`chat-candidates${trigger.kind === "$" ? " chat-candidates-skills" : ""}`} role="listbox" aria-label="输入候选" style={position}>
-      {trigger.kind !== "$" && <div className="chat-candidates-title">{trigger.kind === "/" ? "命令" : "工作区文件"}</div>}
+    {trigger && menuOpen && createPortal(<div ref={menu} id="chat-candidates" className={`chat-candidates${trigger.kind === "$" ? " chat-candidates-skills" : ""}`} role="listbox" aria-label={t(m, "candidates")} style={position}>
+      {trigger.kind !== "$" && <div className="chat-candidates-title">{trigger.kind === "/" ? t(m, "commands") : t(m, "files")}</div>}
       {list.length ? list.map((item, index) => <button type="button" id={`chat-candidate-${index}`} role="option" aria-selected={index === highlight} key={"path" in item ? String(item.path) : "id" in item ? String(item.id) : item.name}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(item)}>
         <strong>{trigger.kind === "/" ? `/${item.name}` : item.name}</strong><small>{"path" in item ? String(item.path) : "description" in item ? String(item.description) : ""}</small>
-      </button>) : <div className="chat-candidates-empty">{loading ? "正在搜索…" : result.key === key && result.error ? result.error : "没有匹配的候选"}</div>}
+      </button>) : <div className="chat-candidates-empty">{loading ? t(m, "searching") : result.key === key && result.error ? t(m, "searchUnavailable") : t(m, "noCandidates")}</div>}
     </div>, document.body)}
   </>;
 }

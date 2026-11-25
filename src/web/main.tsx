@@ -1,3 +1,4 @@
+import { trashMessages } from "./i18n/trash-settings.messages";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -21,7 +22,7 @@ import { Avatar, Button, Sheet, cn } from "./components/ui";
 import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
 import { useUI } from "./state";
 import {
-  taskLogPreview,
+  taskLogPreview, logIdentityName,
   type LogPreviewEntry,
 } from "./logs";
 import type {
@@ -36,12 +37,15 @@ import { Chat, ChatSidebar } from "./components/chat";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
 import { filterTasks } from "./tags";
-import { boardColumn, statusText, taskCardStatusText } from "./task-status";
+import { boardColumn, localizedStatus, taskCardStatusText } from "./task-status";
 import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import { TaskMonitor } from "./components/task-monitor";
 import { LogIdentityAvatar, TaskLog } from "./components/task-log";
+import { LanguageProvider, useI18n, translate, type Locale } from "./i18n";
+import { boardMessages } from "./i18n/board.messages";
+import { presentError, presentRuntimeFact } from "./presentation";
 import "./styles.css";
 import "./workspace.css";
 
@@ -49,18 +53,19 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 const short = (id: string) => id.slice(0, 10);
-const thinkingLabel = (level: ThinkingLevel | null | undefined) =>
-  `Thinking: ${level ?? "未记录"}`;
+const thinkingLabel = (level: ThinkingLevel | null | undefined, locale: Locale) =>
+  translate(locale, boardMessages, "thinking", { level: level ?? translate(locale, boardMessages, "notRecorded") });
 function copy(value: string) {
   void navigator.clipboard?.writeText(value);
 }
-const clock = (value: string) =>
-  new Date(value).toLocaleTimeString("zh-CN", {
+const clock = (value: string, locale: Locale) =>
+  new Date(value).toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
   });
 function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
+  const { locale, t } = useI18n();
   const previous = useRef<string | undefined>(entry?.key),
     [entering, setEntering] = useState(false);
   useEffect(() => {
@@ -79,27 +84,29 @@ function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
   if (!entry)
     return (
       <div className="card-log empty" data-testid="card-log">
-        暂无执行输出
+        {t(boardMessages, "noOutput")}
       </div>
     );
+  const identityName = logIdentityName(entry.identity, locale);
   return (
     <div
       className={cn("card-log", entering && "entering")}
       data-testid="card-log"
       data-preview-key={entry.key}
-      title={`${entry.identity.name} · ${entry.action}\n${entry.text}`}
+      title={`${identityName} · ${entry.action}\n${entry.text}`}
     >
       <LogIdentityAvatar identity={entry.identity} />
       <span className="card-log-content" key={entry.key}>
-        <b>{entry.identity.name}</b>
+        <b>{identityName}</b>
         <span className="card-log-text">{entry.text}</span>
       </span>
-      <time dateTime={entry.createdAt}>{clock(entry.createdAt)}</time>
+      <time dateTime={entry.createdAt}>{clock(entry.createdAt, locale)}</time>
     </div>
   );
 }
 
 function TaskNotice() {
+  const { t } = useI18n();
   const ui = useUI();
   useEffect(() => {
     if (!ui.notice) return;
@@ -110,11 +117,11 @@ function TaskNotice() {
   return (
     <div className="task-notice" role="status">
       <Check size={14} />
-      <span>{ui.notice.text}</span>
+      <span>{ui.notice.text === trashMessages.zh.restored ? t(trashMessages, "restored") : ui.notice.text === trashMessages.zh.purged ? t(trashMessages, "purged") : ui.notice.text === trashMessages.zh.copied ? t(trashMessages, "copied") : ui.notice.text === boardMessages.zh.deletedNotice ? t(boardMessages, "deletedNotice") : ui.notice.text === boardMessages.zh.restoredNotice ? t(boardMessages, "restoredNotice") : ui.notice.text === boardMessages.zh.purgedNotice ? t(boardMessages, "purgedNotice") : ui.notice.text}</span>
       <button
         type="button"
-        aria-label="关闭提示"
-        title="关闭提示"
+        aria-label={t(boardMessages, "closeNotice")}
+        title={t(boardMessages, "closeNotice")}
         onClick={() => ui.set({ notice: null })}
       >
         <X size={13} />
@@ -124,6 +131,7 @@ function TaskNotice() {
 }
 
 function App() {
+  const { locale, t } = useI18n();
   const snapshot = useSnapshot(),
     [search, setSearch] = useState(""),
     [selectedTag, setSelectedTag] = useState<string | null>(null),
@@ -159,10 +167,10 @@ function App() {
         <Avatar seed="PiDone" />
         <p>
           {snapshot.error
-            ? `连接未完成：${snapshot.error.message}`
-            : "正在连接本地工作台…"}
+            ? t(boardMessages, "connectionFailed", { error: presentError(locale, snapshot.error) })
+            : t(boardMessages, "connecting")}
         </p>
-        <small>请确认 PiDone Server 正在运行。</small>
+        <small>{t(boardMessages, "serverHint")}</small>
       </div>
     );
   const filtered = filterTasks(data.tasks, search, selectedTag);
@@ -193,20 +201,20 @@ function App() {
         />
         <div className="workspace">
         <div className="board">
-          {(["queued", "active", "completed"] as const).map((column, index) => {
+          {(["queued", "active", "completed"] as const).map((column) => {
             const tasks = filtered.filter(task => boardColumn(task) === column);
             return (
               <section
                 className="column"
                 key={column}
-                aria-label={["待开始", "进行中", "已完成"][index]}
+                aria-label={t(boardMessages, column)}
               >
                 <div className="column-head">
                   <span>
                     <i className={cn("status-dot", column)} />
-                    {["待开始", "进行中", "已完成"][index]}
+                    {t(boardMessages, column)}
                   </span>
-                  <small>{tasks.length}</small>
+                  <small>{tasks.length.toLocaleString(locale)}</small>
                 </div>
                 <div className="task-stack">
                   {tasks.map((t) => (
@@ -221,12 +229,8 @@ function App() {
                   {!tasks.length && (
                     <div className="column-empty">
                       {hasFilter
-                        ? "当前筛选下没有任务。"
-                        : index === 0
-                          ? "在 Main 中确认目标后，任务会出现在这里。"
-                          : index === 1
-                            ? "任务执行时，进展会显示在这里。"
-                            : "已验证的交付会保留在这里。"}
+                        ? t(boardMessages, "filteredEmpty")
+                        : t(boardMessages, column === "queued" ? "queuedEmpty" : column === "active" ? "activeEmpty" : "completedEmpty")}
                     </div>
                   )}
                 </div>
@@ -254,6 +258,7 @@ function TaskCard({
   selectedTag: string | null;
   onSelectTag(tag: string): void;
 }) {
+  const { locale, t } = useI18n();
   const { data } = useTask(task.id),
     ui = useUI(),
     workers = data?.executions.filter((e) => e.role === "worker") ?? [],
@@ -266,7 +271,7 @@ function TaskCard({
       data-task-id={task.id}
       role="button"
       tabIndex={0}
-      aria-label={`查看任务 ${task.title}`}
+      aria-label={t(boardMessages, "viewTask", { title: task.title })}
       onClick={() => ui.set({ selectedTask: task.id })}
       onKeyDown={(e) => {
         if (
@@ -281,8 +286,8 @@ function TaskCard({
       <div className="card-heading">
         <h2>{task.title}</h2>
         <Button
-          aria-label="复制任务 ID"
-          title="复制任务 ID"
+          aria-label={t(boardMessages, "copyTask")}
+          title={t(boardMessages, "copyTask")}
           onClick={(e) => {
             e.stopPropagation();
             copy(task.id);
@@ -300,26 +305,26 @@ function TaskCard({
       <div className="card-meta">
         <code>{short(task.id)}</code>
         <span className={cn("badge", task.status)}>
-          {taskCardStatusText(task)}
+          {taskCardStatusText(task, locale)}
         </span>
-        <span className="card-phase" title={task.phase}>{task.phase}</span>
+        <span className="card-phase" title={presentRuntimeFact(locale, task.phase)}>{presentRuntimeFact(locale, task.phase)}</span>
       </div>
       <div className="card-log-line"><CardLog entry={preview} /></div>
       <div className="card-bottom">
         <div className="avatar-stack">
           {workers.slice(0, 3).map((w) => (
-            <span title={`${w.name} · ${w.model} · ${thinkingLabel(w.thinkingLevel)}`} key={w.id}>
+            <span title={`${w.name} · ${w.model} · ${thinkingLabel(w.thinkingLevel, locale)}`} key={w.id}>
               <Avatar seed={w.id} small />
             </span>
           ))}
           {workers.length > 3 && (
-            <span className="extra-workers">+{workers.length - 3}</span>
+            <span className="extra-workers">+{(workers.length - 3).toLocaleString(locale)}</span>
           )}
-          {!workers.length && <span className="muted tiny">等待团队就绪</span>}
+          {!workers.length && <span className="muted tiny">{t(boardMessages, "waitingTeam")}</span>}
         </div>
         <div className="card-progress">
           {!!todos.length && <div className="progress-track"><span style={{ width: `${(done / todos.length) * 100}%` }} /></div>}
-          <span className="todo-count">{todos.length ? `${done} / ${todos.length}` : "计划整理中"}</span>
+          <span className="todo-count">{todos.length ? `${done.toLocaleString(locale)} / ${todos.length.toLocaleString(locale)}` : t(boardMessages, "planning")}</span>
         </div>
       </div>
     </article>
@@ -327,13 +332,14 @@ function TaskCard({
 }
 
 function TaskDetails() {
+  const { locale, t } = useI18n();
   const ui = useUI(),
     { data: task, error } = useTask(ui.selectedTask),
     query = useQueryClient(),
     [filter, setFilter] = useState("all"),
     [pending, setPending] = useState<"delete" | "restore" | "purge" | null>(null),
     [confirmPurge, setConfirmPurge] = useState(false),
-    [actionError, setActionError] = useState("");
+    [actionError, setActionError] = useState<unknown>(null);
   useEffect(() => {
     setFilter("all");
     setPending(null);
@@ -368,9 +374,9 @@ function TaskDetails() {
         ui.set({ sessionId: deleted.originMainSessionId });
       if (useUI.getState().selectedTask === deleted.id)
         ui.set({ selectedTask: null });
-      ui.notify("已移入回收站，可在设置中恢复");
+      ui.notify(boardMessages.zh.deletedNotice);
     } catch (error) {
-      setActionError((error as Error).message);
+      setActionError(error);
       // The outcome is unknown; read current facts instead of replaying.
       void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["trash"] });
@@ -391,9 +397,9 @@ function TaskDetails() {
       void query.invalidateQueries({ queryKey: ["task", restored.id] });
       if (useUI.getState().selectedTask === restored.id)
         ui.set({ selectedTask: null });
-      ui.notify("任务已恢复，仍保持原执行状态");
+      ui.notify(boardMessages.zh.restoredNotice);
     } catch (error) {
-      setActionError((error as Error).message);
+      setActionError(error);
     } finally {
       setPending(null);
     }
@@ -419,9 +425,9 @@ function TaskDetails() {
       if (leavesChat && useUI.getState().sessionId === chat?.id)
         ui.set({ sessionId: origin });
       if (useUI.getState().selectedTask === id) ui.set({ selectedTask: null });
-      ui.notify("任务管理记录已永久删除；对话、附件与工程文件保留");
+      ui.notify(boardMessages.zh.purgedNotice);
     } catch (error) {
-      setActionError((error as Error).message);
+      setActionError(error);
     } finally {
       setPending(null);
     }
@@ -441,14 +447,14 @@ function TaskDetails() {
       onOpenChange={(open) => {
         if (!open) ui.set({ selectedTask: null });
       }}
-      title="Task 详情"
+      title={t(boardMessages, "taskDetails")}
       className="task-details-sheet"
       onCloseAutoFocus={(event) => { if (useUI.getState().tree) event.preventDefault(); }}
     >
       {error ? (
-        <div className="drawer-loading">{error.message}</div>
+        <div className="drawer-loading">{presentError(locale, error)}</div>
       ) : !task ? (
-        <div className="drawer-loading">正在读取 Task…</div>
+        <div className="drawer-loading">{t(boardMessages, "readingTask")}</div>
       ) : (
         <>
           <div className="drawer-heading">
@@ -458,8 +464,8 @@ function TaskDetails() {
               {!task.deletedAt && (
                 <Button
                   className="task-delete-trigger"
-                  aria-label="删除任务，移入回收站"
-                  title="移入回收站，可在设置中恢复"
+                  aria-label={t(boardMessages, "deleteTask")}
+                  title={t(boardMessages, "moveTrash")}
                   disabled={!!pending}
                   onClick={() => void removeTask()}
                 >
@@ -468,16 +474,16 @@ function TaskDetails() {
               )}
             </div>
             <div className="drawer-meta">
-              <button onClick={() => copy(task.id)} title="复制 Task ID">
+              <button onClick={() => copy(task.id)} title={t(boardMessages, "copyTaskId")}>
                 {short(task.id)} <Copy size={11} />
               </button>
               <span className={cn("badge", task.status)}>
-                {statusText[task.status]}
+                {localizedStatus(task.status, locale)}
               </span>
-              {task.deletedAt && <span className="badge trashed">回收站</span>}
+              {task.deletedAt && <span className="badge trashed">{t(boardMessages, "trash")}</span>}
               <Button
-                aria-label="与 TaskLead 对话"
-                title="与 TaskLead 对话"
+                aria-label={t(boardMessages, "talkLead")}
+                title={t(boardMessages, "talkLead")}
                 disabled={!!task.deletedAt}
                 onClick={() => void openChat()}
               >
@@ -485,35 +491,33 @@ function TaskDetails() {
               </Button>
             </div>
             <TaskTagList tags={task.tags} className="detail-tags" />
-            <p>{task.phase}</p>
+            <p>{presentRuntimeFact(locale, task.phase)}</p>
             {task.pauseReason && (
-              <p className="pause-reason">{task.pauseReason}</p>
+              <p className="pause-reason">{presentRuntimeFact(locale, task.pauseReason)}</p>
             )}
             {task.deletedAt && (
               <p className="trash-meta">
-                已于{" "}
-                {new Date(task.deletedAt).toLocaleString("zh-CN", {
+                {t(boardMessages, "deletedAt", { date: new Date(task.deletedAt).toLocaleString(locale, {
                   month: "numeric",
                   day: "numeric",
                   hour: "2-digit",
                   minute: "2-digit",
                   hour12: false,
-                })}{" "}
-                移入回收站
+                }) })}
               </p>
             )}
             {pending && (
               <p className="detail-action-state" role="status">
                 {pending === "delete"
-                  ? "正在停止任务并移入回收站…"
+                  ? t(boardMessages, "deleting")
                   : pending === "restore"
-                    ? "正在恢复任务…"
-                    : "正在永久删除任务管理记录…"}
+                    ? t(boardMessages, "restoring")
+                    : t(boardMessages, "purging")}
               </p>
             )}
-            {actionError && (
+            {!!actionError && (
               <p className="detail-action-error" role="alert">
-                {actionError}
+                {presentError(locale, actionError)}
               </p>
             )}
             {task.deletedAt &&
@@ -521,11 +525,11 @@ function TaskDetails() {
                 <div
                   className="trash-confirm"
                   role="group"
-                  aria-label="永久删除确认"
+                  aria-label={t(boardMessages, "purgeConfirm")}
                 >
                   <p>
                     <strong>{task.title}</strong>{" "}
-                    的任务管理记录将永久删除，无法恢复；对话、附件与工程文件保留，也不会释放磁盘空间。
+                    {t(boardMessages, "purgeWarning")}
                   </p>
                   <div>
                     <button
@@ -533,7 +537,7 @@ function TaskDetails() {
                       disabled={!!pending}
                       onClick={() => setConfirmPurge(false)}
                     >
-                      取消
+                      {t(boardMessages, "cancel")}
                     </button>
                     <Button
                       variant="primary"
@@ -541,7 +545,7 @@ function TaskDetails() {
                       disabled={!!pending}
                       onClick={() => void purgeTask()}
                     >
-                      永久删除任务
+                      {t(boardMessages, "purge")}
                     </Button>
                   </div>
                 </div>
@@ -553,7 +557,7 @@ function TaskDetails() {
                     disabled={!!pending}
                     onClick={() => void restoreTask()}
                   >
-                    <RotateCcw size={13} /> 恢复
+                    <RotateCcw size={13} /> {t(boardMessages, "restore")}
                   </Button>
                   <Button
                     variant="outline"
@@ -561,7 +565,7 @@ function TaskDetails() {
                     disabled={!!pending}
                     onClick={() => setConfirmPurge(true)}
                   >
-                    <Trash2 size={13} /> 彻底删除
+                    <Trash2 size={13} /> {t(boardMessages, "deleteForever")}
                   </Button>
                 </div>
               ))}
@@ -569,10 +573,10 @@ function TaskDetails() {
           <div className="task-details-panels">
             <details className="detail-section todos-section" open>
               <summary>
-                进度 / Todos{" "}
+                {t(boardMessages, "progress")}{" "}
                 <span>
-                  {task.todos.filter((t) => t.done).length} /{" "}
-                  {task.todos.length}
+                  {task.todos.filter((t) => t.done).length.toLocaleString(locale)} /{" "}
+                  {task.todos.length.toLocaleString(locale)}
                 </span>
               </summary>
               <div className="todo-list">
@@ -590,7 +594,7 @@ function TaskDetails() {
                   ))
                 ) : (
                   <div className="detail-empty">
-                    TaskLead 正在整理计划，尚无可追踪检查项。
+                    {t(boardMessages, "noTodos")}
                   </div>
                 )}
               </div>
@@ -599,7 +603,7 @@ function TaskDetails() {
               <summary>
                 Worker Team{" "}
                 <span>
-                  {task.executions.filter((e) => e.role === "worker").length}
+                  {task.executions.filter((e) => e.role === "worker").length.toLocaleString(locale)}
                 </span>
               </summary>
               <div className="worker-list">
@@ -613,24 +617,24 @@ function TaskDetails() {
                         <small className="worker-facts">
                           <span className="worker-model">{worker.model}</span>
                           <span className="worker-thinking">
-                            {thinkingLabel(worker.thinkingLevel)}
+                            {thinkingLabel(worker.thinkingLevel, locale)}
                           </span>
                         </small>
                       </div>
                       <div className="worker-actions">
                         <span className="worker-status">
                           {worker.status === "running"
-                            ? "执行中"
+                            ? t(boardMessages, "running")
                             : worker.status === "completed"
-                              ? "已提交结果"
+                              ? t(boardMessages, "submitted")
                               : worker.status === "paused"
-                                ? "已暂停"
-                                : "执行失败"}
+                                ? t(boardMessages, "paused")
+                                : t(boardMessages, "workerFailed")}
                         </span>
                         <button
                           className="worker-id"
-                          aria-label="复制 Worker ID"
-                          title="复制 Worker ID"
+                          aria-label={t(boardMessages, "copyWorker")}
+                          title={t(boardMessages, "copyWorker")}
                           onClick={() => copy(worker.id)}
                         >
                           {short(worker.id)} <Copy size={10} />
@@ -666,8 +670,10 @@ if (location.pathname === "/" && chatLink && /^S-[a-zA-Z0-9-]+$/.test(chatLink))
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <QueryClientProvider client={client}>
-      {location.pathname === "/preview" ? <PreviewWindow /> : <ModelSettingsProvider><App /></ModelSettingsProvider>}
-    </QueryClientProvider>
+    <LanguageProvider>
+      <QueryClientProvider client={client}>
+        {location.pathname === "/preview" ? <PreviewWindow /> : <ModelSettingsProvider><App /></ModelSettingsProvider>}
+      </QueryClientProvider>
+    </LanguageProvider>
   </React.StrictMode>,
 );

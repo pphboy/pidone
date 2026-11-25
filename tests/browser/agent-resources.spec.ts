@@ -41,16 +41,16 @@ async function directory(files: Record<string, string>) {
 test.beforeEach(async ({ request }) => { await reset(request); });
 test.afterEach(async ({ request }) => { await reset(request); });
 
-test("keeps the five setting categories, keyboard navigation and a model draft", async ({ page, request }) => {
+test("keeps the setting categories, keyboard navigation and a model draft", async ({ page, request }) => {
   await request.post("/__test/models/reset", { data: { unconfigured: true } });
   const dialog = await openSettings(page);
   const tabs = dialog.getByRole("tab");
-  await expect(tabs).toHaveText(["模型", "Skills", "Agent", "通知", "回收站"]);
+  await expect(tabs).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "语言 / Language"]);
   await tabs.first().focus();
   await page.keyboard.press("ArrowDown");
   await expect(dialog.getByRole("tab", { name: "Skills", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
-  await expect(dialog.getByRole("tab", { name: "回收站", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("tab", { name: "语言 / Language", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Home");
   await expect(dialog.getByRole("tab", { name: "模型", exact: true })).toHaveAttribute("aria-selected", "true");
 
@@ -304,4 +304,39 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await expect(dialog.getByText("全局库中还没有 Skills", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "新建 Skill", exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "选择 Skill 目录导入", exact: true })).toBeVisible();
+});
+
+
+test("localizes Skills and Agent controls in English without losing drafts", async ({ page, request }) => {
+  await createSkill(request, "english-kit", "Original description");
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Global Skills" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  const draft = dialog.getByRole("textbox", { name: "english-kit/SKILL.md content" });
+  await draft.fill("Untranslated draft");
+  await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
+  await dialog.getByRole("button", { name: "Select Skills for Worker" }).click();
+  const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
+  await selection.getByRole("checkbox", { name: "Worker select english-kit" }).check();
+  await expect(selection.getByText("Selected: 1")).toBeVisible();
+  await selection.getByRole("button", { name: "Preview english-kit" }).click();
+  await expect(selection.getByRole("dialog", { name: "Skill preview" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(selection.getByRole("dialog", { name: "Skill preview" })).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(selection).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+  await expect(draft).toHaveValue("Untranslated draft");
+  await page.route("**/api/agent-resources/skills/*/file", async (route) => {
+    if (route.request().method() === "POST")
+      await route.fulfill({ status: 500, json: { message: "raw diagnostic" } });
+    else await route.continue();
+  });
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog.locator(".ar-editor-error")).toContainText("Operation failed: raw diagnostic");
 });

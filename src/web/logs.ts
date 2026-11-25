@@ -1,10 +1,21 @@
 import type { Message, TaskEvent, TaskView } from "../shared/contracts.js";
+import { translate, type Locale } from "./i18n";
+import { miscMessages } from "./i18n/misc.messages";
 
 export type LogIdentity =
   | { kind: "agent"; name: string; seed: string }
   | { kind: "runtime"; name: "Runtime" }
   | { kind: "unknown"; name: string }
   | { kind: "user"; name: "用户" };
+
+export function logIdentityName(identity: LogIdentity, locale: Locale): string {
+  if (identity.kind === "user") return translate(locale, miscMessages, "user");
+  if (identity.kind === "unknown") {
+    const suffix = identity.name.startsWith("未知执行者") ? identity.name.slice("未知执行者".length) : "";
+    return translate(locale, miscMessages, "unknownActor") + suffix;
+  }
+  return identity.name;
+}
 
 export interface LogPreviewEntry {
   key: string;
