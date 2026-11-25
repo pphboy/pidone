@@ -21,6 +21,8 @@ const root = await mkdtemp(join(tmpdir(), "pidone-resource-acceptance-"));
 const otherProject = await mkdtemp(join(tmpdir(), "pidone-resource-other-"));
 const config = serverConfig(root, await mkdtemp(join(tmpdir(), "pidone-resource-data-")), 4399);
 const secondConfig = serverConfig(otherProject, await mkdtemp(join(tmpdir(), "pidone-resource-other-data-")), 4398);
+config.globalSkillsDir = join(config.dataDir, "global-skills");
+secondConfig.globalSkillsDir = join(secondConfig.dataDir, "global-skills");
 await loadSettings(config);
 await loadSettings(secondConfig);
 await writeFile(join(otherProject, "UNCHANGED.md"), "another project stays untouched");
@@ -49,7 +51,7 @@ await resources.setRoleSkill("worker", created.id, true, created.selectionVersio
 await resources.writeInstruction("worker", "ACCEPTANCE_ROLE_RULE", (await resources.list()).roles
   .find((role) => role.role === "worker")!.instructionVersion);
 const snapshot = await resources.snapshot("worker");
-const lease = resources.use(snapshot.skillIds);
+const lease = await resources.use(snapshot);
 const models = await ModelRuntime.create({ refreshOnCreate: false });
 models.registerProvider("acceptance-offline", {
   baseUrl: "http://127.0.0.1:9",

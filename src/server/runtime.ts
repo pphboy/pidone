@@ -739,9 +739,9 @@ export class Runtime {
       return skillCandidates(resources, query);
     });
   }
-  private lease(slot: ActorSlot, forget: () => void): ActorLease {
+  private async lease(slot: ActorSlot, forget: () => void): Promise<ActorLease> {
+    const releaseUse = await this.factory.resources.use(slot.resources);
     slot.users++;
-    const releaseUse = this.factory.resources.use(slot.resources.skillIds);
     let released = false;
     return { slot, release: () => {
       if (released) return;
