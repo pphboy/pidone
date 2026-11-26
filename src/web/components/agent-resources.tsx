@@ -403,12 +403,16 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   return <div className={cn("ar-project-skills", (mobileFile || adding) && "ar-mobile-file-open")}>
     <input ref={picker} type="file" multiple hidden style={{ display: "none" }}
       {...{ webkitdirectory: "", directory: "" }} aria-label={t(m, "skillDirectoryPicker") } onChange={chooseDirectory} />
-    <header className="ar-page-toolbar">
-      <h3>{t(m, "projectSkills")}</h3>
-      <span>{t(m, "skillCount", { count: skills.length.toLocaleString(locale) })}</span>
+    <header className="ar-page-header">
+      <div className="ar-page-toolbar">
+        <h3>{t(m, "projectSkills")}</h3>
+        <span>{t(m, "skillCount", { count: skills.length.toLocaleString(locale) })}</span>
+      </div>
+      <p className="ar-page-scope">{t(m, "globalLibraryScope")}</p>
     </header>
-    <p>{t(m, "globalLibraryScope")}</p>
-    {library.data.migrationWarnings?.map((warning) => <p role="alert" key={warning}>{migrationWarning(warning, t)}</p>)}
+    {!!library.data.migrationWarnings?.length && <div className="ar-migration-warnings" tabIndex={0}>
+      {library.data.migrationWarnings.map((warning) => <p role="alert" key={warning}>{migrationWarning(warning, t)}</p>)}
+    </div>}
     <div className="ar-project-library">
       <aside className="ar-explorer">
         <label className="ar-search"><Search size={14} />
@@ -607,12 +611,16 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
   const role = (id: Role) => roles.find((value) => value.role === id)!;
   const skill = (id: string) => library.data!.skills.find((value) => value.id === id);
   return <div className="ar-agent-page">
-    <header className="ar-page-toolbar">
-      <h3>Agent</h3>
-      <button type="button" aria-label={t(m, "viewProjectInstructions") } onClick={() => setProjectOpen(true)}>{t(m, "projectInstructions")}</button>
+    <header className="ar-page-header">
+      <div className="ar-page-toolbar">
+        <h3>Agent</h3>
+        <button type="button" aria-label={t(m, "viewProjectInstructions") } onClick={() => setProjectOpen(true)}>{t(m, "projectInstructions")}</button>
+      </div>
+      <p className="ar-page-scope">{t(m, "agentScope")}</p>
     </header>
-    <p>{t(m, "agentScope")}</p>
-    {library.data.migrationWarnings?.map((warning) => <p role="alert" key={warning}>{migrationWarning(warning, t)}</p>)}
+    {!!library.data.migrationWarnings?.length && <div className="ar-migration-warnings" tabIndex={0}>
+      {library.data.migrationWarnings.map((warning) => <p role="alert" key={warning}>{migrationWarning(warning, t)}</p>)}
+    </div>}
     {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
     <div className="ar-team-columns">
       {roleList.map((entry) => <section className="ar-team-role" key={entry.id}>

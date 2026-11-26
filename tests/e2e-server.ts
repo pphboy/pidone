@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, testConfig as serverConfig } from "./helpers.js";
-import { writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { controlledFactory, invoke } from "./fakes.js";
@@ -415,6 +415,20 @@ app.post("/__test/agent-resources/reset", async () => {
   await Promise.all(["skills", ".staging", ".removed"].map((name) =>
     rm(join(config.globalSkillsDir!, name), { recursive: true, force: true })));
   return { ok: true };
+});
+// Seed an actual legacy/global conflict; the production migration generates the warning.
+app.post("/__test/agent-resources/migration-conflict", async () => {
+  const id = `S-${"longpath".repeat(20)}`;
+  const legacy = join(config.dataDir, "agent-resources", "skills", id);
+  await mkdir(join(legacy, "content", "conflict-kit"), { recursive: true });
+  await writeFile(join(legacy, "resource.json"), JSON.stringify({
+    id, name: "conflict-kit", sourceDirectory: "conflict-kit", version: 1,
+    roles: { main: true, taskLead: false, worker: false },
+  }));
+  await writeFile(join(legacy, "content", "conflict-kit", "SKILL.md"),
+    "---\nname: conflict-kit\ndescription: Legacy conflict.\n---\n\nLegacy content.\n");
+  await rm(join(config.dataDir, "agent-resources", "skill-selections.json"), { force: true });
+  return { legacy };
 });
 app.post<{ Body: { mode: "success" | "auth" | "slow" } }>("/__test/models/mode", async (request) => { modelMode = request.body.mode; return { ok: true }; });
 app.post<{ Body: ModelSave }>("/__test/models/external", async (request) => {
