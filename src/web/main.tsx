@@ -137,6 +137,7 @@ function App() {
     [selectedTag, setSelectedTag] = useState<string | null>(null),
     ui = useUI();
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
   useEffect(() => {
     const resize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", resize);
@@ -203,6 +204,18 @@ function App() {
         <div className="board">
           {(["queued", "active", "completed"] as const).map((column) => {
             const tasks = filtered.filter(task => boardColumn(task) === column);
+            if (column === "completed") {
+              const deliveredTime = (task: Task) => {
+                const time = Date.parse(task.result?.deliveredAt ?? "");
+                return Number.isFinite(time) ? time : -Infinity;
+              };
+              tasks.sort((a, b) => {
+                const aTime = deliveredTime(a), bTime = deliveredTime(b);
+                return aTime === bTime ? 0 : aTime > bTime ? -1 : 1;
+              });
+            }
+            const canExpand = column === "completed" && !hasFilter && tasks.length > 5;
+            const visibleTasks = canExpand && !completedExpanded ? tasks.slice(0, 5) : tasks;
             return (
               <section
                 className="column"
@@ -217,7 +230,7 @@ function App() {
                   <small>{tasks.length.toLocaleString(locale)}</small>
                 </div>
                 <div className="task-stack">
-                  {tasks.map((t) => (
+                  {visibleTasks.map((t) => (
                     <TaskCard
                       key={t.id}
                       task={t}
@@ -226,6 +239,18 @@ function App() {
                       onSelectTag={toggleTag}
                     />
                   ))}
+                  {canExpand && (
+                    <button
+                      type="button"
+                      className="completed-toggle"
+                      aria-expanded={completedExpanded}
+                      onClick={() => setCompletedExpanded((expanded) => !expanded)}
+                    >
+                      {completedExpanded
+                        ? t(boardMessages, "collapseOlder")
+                        : t(boardMessages, "expandOlder", { count: tasks.length - 5 })}
+                    </button>
+                  )}
                   {!tasks.length && (
                     <div className="column-empty">
                       {hasFilter
