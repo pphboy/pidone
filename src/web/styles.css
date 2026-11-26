@@ -366,6 +366,20 @@ textarea {
   flex-direction: column;
   gap: 10px;
 }
+.completed-toggle {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px dashed #b8c4be;
+  border-radius: 8px;
+  background: transparent;
+  color: #426c5a;
+  font-size: 12px;
+  cursor: pointer;
+}
+.completed-toggle:hover {
+  background: #e5ebe7;
+}
 .column-empty {
   padding: 65px 24px;
   text-align: center;

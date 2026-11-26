@@ -842,6 +842,41 @@ app.post<{
   store.putExecution(execution);
   return execution;
 });
+// Deterministic board history, with update order deliberately opposite to delivery order.
+const completedBoardIds = new Set<string>();
+app.post("/__test/completed-board/cleanup", async () => {
+  for (const id of completedBoardIds) {
+    store.raw.prepare("DELETE FROM events WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM messages WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  }
+  completedBoardIds.clear();
+  return { removed: true };
+});
+app.post("/__test/completed-board/setup", async () => {
+  const tasks = Array.from({ length: 6 }, (_, i) => store.insertTask(taskFixture(store, {
+    title: `历史交付 ${i + 1}`,
+    tags: i === 0 || i === 5 ? ["历史标签"] : [],
+    status: i < 5 ? "completed" : "running",
+    implementationStarted: true,
+    updatedAt: `2026-01-${String(20 - i).padStart(2, "0")}T00:00:00Z`,
+    result: i < 5 ? {
+      summary: "受控交付", url: `http://127.0.0.1:${port}/api/health`,
+      commitSha: "fixture", mergeSha: "fixture", checks: [],
+      deliveredAt: `2026-01-${String(i + 1).padStart(2, "0")}T00:00:00Z`, previewStatus: "running",
+    } : null,
+    mergeSha: "fixture",
+  })));
+  tasks.forEach(task => completedBoardIds.add(task.id));
+  return { tasks };
+});
+app.post<{ Params: { id: string } }>("/__test/completed-board/:id/deliver", async ({ params }) =>
+  store.completeTask(params.id, {
+    summary: "受控交付", url: `http://127.0.0.1:${port}/api/health`,
+    commitSha: "fixture", mergeSha: "fixture", checks: [], deliveredAt: now(), previewStatus: "running",
+  }),
+);
 app.post("/__test/plan", async () => {
   const workspace = await tempDir();
   return store.insertTask(taskFixture(store, {
