@@ -8,6 +8,7 @@ import { Store, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
+import { ServiceLogs } from "../src/server/logs.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import type { Execution, MessageType, Proposal } from "../src/shared/contracts.js";
 import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
@@ -387,8 +388,12 @@ const activityFactory = new AgentFactory(config, store, activityCreate, { models
 const originalCreateActor = fixture.factory.createActor.bind(fixture.factory);
 fixture.factory.createActor = (input) => activityFixtureSessions.has(input.sessionId) && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
 runtime = new Runtime(config, store, fixture.factory);
+const logs = new ServiceLogs(data);
+await logs.init();
+logs.append(Buffer.from("browser fixture old output\n"));
 const app = await buildServer(config, store, {
   logger: false,
+  logs,
   snapshot: () => runtime.snapshot(),
   onClose: async () => {
     modelServer.closeAllConnections();

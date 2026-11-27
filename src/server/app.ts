@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { LogController } from "fastify";
 import staticPlugin from "@fastify/static";
 import { z, ZodError } from "zod";
 import { basename } from "node:path";
@@ -7,6 +7,7 @@ import { exists } from "./engineering.js";
 import { AppError, Store } from "./store.js";
 import type { ServerConfig } from "./config.js";
 import type { Snapshot } from "../shared/contracts.js";
+import type { ServiceLogs } from "./logs.js";
 
 export async function buildServer(
   config: ServerConfig,
@@ -15,6 +16,7 @@ export async function buildServer(
     snapshot?: () => Snapshot;
     onClose?: () => Promise<void>;
     logger?: boolean;
+    logs?: ServiceLogs;
   } = {},
 ) {
   const app = Fastify({
@@ -23,6 +25,7 @@ export async function buildServer(
         ? false
         : {
             level: "info",
+            stream: process.stdout,
             redact: [
               "req.headers.authorization",
               "req.headers.cookie",
@@ -30,6 +33,9 @@ export async function buildServer(
               "*.token",
             ],
           },
+    logController: new LogController({
+      disableRequestLogging: (request) => request.url.split("?")[0] === "/api/logs/tail" || request.url.split("?")[0] === "/api/logs/export",
+    }),
     bodyLimit: 100_000,
   });
   const allowedHosts = new Set([
@@ -74,6 +80,31 @@ export async function buildServer(
       code: "INTERNAL_ERROR",
       message: "操作未完成，请查看服务端诊断",
     });
+  });
+  app.get("/api/logs/tail", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store").type("text/plain; charset=utf-8");
+    if (!options.logs) return reply.code(503).send("Log capture unavailable");
+    try {
+      const result = await options.logs.tailWithStatus();
+      if (result.incomplete) reply.header("X-Log-Capture-Incomplete", "1");
+      return reply.send(result.text);
+    }
+    catch { return reply.code(503).send("Log capture unavailable"); }
+  });
+  app.route({
+    method: ["GET", "HEAD"], url: "/api/logs/export",
+    handler: async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      if (!options.logs) return reply.code(503).send();
+      let snapshot: Awaited<ReturnType<ServiceLogs["snapshot"]>>;
+      try { snapshot = await options.logs.snapshot(); }
+      catch { return reply.code(503).send(); }
+      if (snapshot.incomplete) reply.header("X-Log-Capture-Incomplete", "1");
+      if (!snapshot.size) { await snapshot.release(); return reply.code(404).send(); }
+      reply.type("text/plain; charset=utf-8").header("Content-Disposition", 'attachment; filename="pidone.log"').header("Content-Length", snapshot.size);
+      if (request.method === "HEAD") { await snapshot.release(); return reply.send(); }
+      return reply.send(options.logs.stream(snapshot));
+    },
   });
   app.get("/api/health", async () => ({
     ok: true,

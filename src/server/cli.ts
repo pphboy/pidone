@@ -5,6 +5,7 @@ import { Store } from "./store.js";
 import { buildServer } from "./app.js";
 import { Runtime } from "./runtime.js";
 import { registerRuntimeRoutes } from "./routes.js";
+import { ServiceLogs } from "./logs.js";
 
 const program = new Command()
   .name("pidone")
@@ -20,14 +21,19 @@ program
       if (!Number.isInteger(port) || port < 1024 || port > 65535)
         throw new Error("端口必须在 1024 到 65535 之间");
       const config = serverConfig(options.project, options.dataDir, port);
+      const logs = new ServiceLogs(config.dataDir);
+      try { await logs.init(); logs.install(); }
+      catch { console.error("PiDone: log capture unavailable"); }
       await loadSettings(config);
       const store = new Store(join(config.dataDir, "pidone.sqlite"));
       const runtime = new Runtime(config, store);
       const app = await buildServer(config, store, {
+        logs,
         snapshot: () => runtime.snapshot(),
         onClose: async () => {
           await runtime.close();
           store.close();
+          await logs.close();
         },
       });
       registerRuntimeRoutes(app, runtime);

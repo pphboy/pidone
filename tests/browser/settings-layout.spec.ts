@@ -23,7 +23,7 @@ for (const locale of ["zh-CN", "en-US"]) {
       const nav = dialog.getByRole("tablist");
       const tabs = nav.getByRole("tab");
       const supportsCustomPicker = await page.evaluate(() => CSS.supports("appearance: base-select") && CSS.supports("selector(::picker(select))"));
-      await expect(tabs).toHaveCount(6);
+      await expect(tabs).toHaveCount(7);
       await expect(dialog.locator(".model-settings-columns")).toBeVisible();
       await expect(dialog.locator(".model-settings-library-list")).toContainText(model.modelId);
       await expect(dialog.locator(".model-settings-assignment select").first()).toBeVisible();
@@ -102,7 +102,7 @@ for (const locale of ["zh-CN", "en-US"]) {
         await page.mouse.wheel(-500, 0);
         await expect.poll(() => nav.evaluate(el => el.scrollLeft)).toBe(0);
       }
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 7; i++) {
         await tabs.nth(i).click();
         expect(await Promise.all([dialog.boundingBox(), heading.boundingBox(), close.boundingBox(), nav.boundingBox()])).toEqual(baseline);
         for (const element of [dialog, dialog.locator(".settings-content")]) {
