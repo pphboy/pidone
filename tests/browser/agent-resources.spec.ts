@@ -73,7 +73,7 @@ test("imports a complete Skill folder and keeps new resources unassigned", async
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
   await dialog.getByLabel("Skill 目录选择器").setInputFiles(source.root);
   await expect(dialog.getByRole("button", { name: /imported-kit/ }).first()).toBeVisible();
-  await expect(dialog.getByText("参考资料", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "references", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "打开 references/nested/checklist.md", exact: true }).click();
   await expect(dialog.getByText("Nested checklist", { exact: true })).toBeVisible();
 
@@ -103,7 +103,6 @@ test("keeps per-file drafts, saves one file and rejects a stale save", async ({ 
   await addFile(request, skill.id, "references/two.md", "second saved");
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
-  await dialog.getByRole("button", { name: /draft-kit/ }).first().click();
   await dialog.getByRole("button", { name: "打开 references/one.md", exact: true }).click();
   await dialog.getByRole("button", { name: "编辑", exact: true }).click();
   const first = dialog.getByRole("textbox", { name: "draft-kit/references/one.md 内容", exact: true });
@@ -133,7 +132,7 @@ test("keeps per-file drafts, saves one file and rejects a stale save", async ({ 
     .toBe("newer value");
 
   await dialog.getByRole("button", { name: "操作文件 references/two.md", exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除文件", exact: true }).click();
   const dirtyConfirm = page.getByRole("dialog", { name: /删除文件「two.md」/ });
   await expect(dirtyConfirm.getByText("包含未保存的修改。", { exact: true })).toBeVisible();
   await dirtyConfirm.getByRole("button", { name: "取消", exact: true }).click();
@@ -145,6 +144,38 @@ test("keeps per-file drafts, saves one file and rejects a stale save", async ({ 
   await name.press("Enter");
   await expect(dialog.getByRole("textbox", { name: "draft-kit/references/three.md 内容", exact: true })).toBeVisible();
   await expect(dialog.locator(".ar-file-editor").getByRole("button", { name: /新增文件/ })).toHaveCount(0);
+});
+
+test("creating beside collapsed rows preserves expansion and the current draft when cancelled", async ({ page, request }) => {
+  const skill = await createSkill(request, "collapsed-kit");
+  await addFile(request, skill.id, "references/one.md", "saved");
+  const dialog = await openSettings(page);
+  await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+  await dialog.getByRole("button", { name: "打开 references/one.md", exact: true }).click();
+  await dialog.getByRole("button", { name: "编辑", exact: true }).click();
+  const draft = dialog.getByRole("textbox", { name: "collapsed-kit/references/one.md 内容", exact: true });
+  await draft.fill("unsaved draft");
+
+  const folder = dialog.getByRole("button", { name: "references", exact: true });
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await dialog.getByRole("button", { name: "在 references 新建文件", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "新文件名称", exact: true })).toBeVisible();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog.getByRole("button", { name: "打开 references/one.md", exact: true })).toBeHidden();
+  await dialog.getByRole("button", { name: "取消新建文件", exact: true }).click();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(draft).toHaveValue("unsaved draft");
+
+  const skillRow = dialog.locator(".ar-directory-name").filter({ hasText: "collapsed-kit" });
+  await skillRow.click();
+  await expect(skillRow).toHaveAttribute("aria-expanded", "false");
+  await dialog.getByRole("button", { name: "在 collapsed-kit 新建文件", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "新文件名称", exact: true })).toBeVisible();
+  await expect(skillRow).toHaveAttribute("aria-expanded", "false");
+  await dialog.getByRole("button", { name: "取消新建文件", exact: true }).click();
+  await expect(skillRow).toHaveAttribute("aria-expanded", "false");
+  await expect(draft).toHaveValue("unsaved draft");
 });
 
 test("configures role selections and instructions, then deletes with explicit impact", async ({ page, request }) => {
@@ -206,14 +237,14 @@ test("configures role selections and instructions, then deletes with explicit im
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
   // Cancel deletion keeps the resource and its reference.
   await dialog.getByRole("button", { name: `操作 Skill shared-kit`, exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: /删除 Skill「shared-kit」/ });
   await expect(confirm.getByText(/Worker/)).toBeVisible();
   await confirm.getByRole("button", { name: "取消", exact: true }).click();
   expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
 
   await dialog.getByRole("button", { name: `操作 Skill shared-kit`, exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   await confirm.getByRole("button", { name: "删除 Skill", exact: true }).click();
   await expect(dialog.getByText("shared-kit 已删除", { exact: true })).toBeVisible();
   const after = await (await request.get("/api/agent-resources")).json();
@@ -253,12 +284,12 @@ test("keeps Skills usable at 360px with directory return and keyboard menus", as
   const menuButton = dialog.getByRole("button", { name: "操作 Skill narrow-kit", exact: true });
   await menuButton.focus();
   await page.keyboard.press("Enter");
-  await expect(dialog.getByRole("menuitem", { name: "删除 Skill", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "删除 Skill", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(dialog.getByRole("menuitem", { name: "删除 Skill", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "删除 Skill", exact: true })).toHaveCount(0);
   await expect(menuButton).toBeFocused();
   await page.keyboard.press("Enter");
-  await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: /删除 Skill「narrow-kit」/ });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "取消", exact: true }).click();
@@ -277,10 +308,9 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await addFile(request, skill.id, "references/nested/b.md", "b");
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
-  await dialog.getByRole("button", { name: /delete-kit/ }).first().click();
   await dialog.getByRole("button", { name: "打开 references/a.md", exact: true }).click();
   await dialog.getByRole("button", { name: "操作文件 references/a.md", exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除文件", exact: true }).click();
   const fileConfirm = page.getByRole("dialog", { name: /删除文件「a.md」/ });
   await fileConfirm.getByRole("button", { name: "删除文件", exact: true }).click();
   await expect(dialog.getByText("references/a.md 已删除", { exact: true })).toBeVisible();
@@ -290,7 +320,7 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await expect(dialog.getByRole("button", { name: "打开 references/nested/b.md", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
   await dialog.getByRole("button", { name: "操作目录 references/nested", exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除目录", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除目录", exact: true }).click();
   const folderConfirm = page.getByRole("dialog", { name: /删除目录「nested」/ });
   await folderConfirm.getByRole("button", { name: "删除目录", exact: true }).click();
   await expect(dialog.getByText("references/nested 已删除", { exact: true })).toBeVisible();
@@ -305,7 +335,7 @@ test("deletes files and folders, keeps failures explicit and continues after an 
     await route.fulfill({ status: 500, json: { code: "INTERNAL_ERROR", message: "模拟删除失败" } });
   });
   await dialog.getByRole("button", { name: "操作 Skill delete-kit", exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   await page.getByRole("dialog", { name: /删除 Skill「delete-kit」/ })
     .getByRole("button", { name: "删除 Skill", exact: true }).click();
   await expect(dialog.locator(".ar-editor-error")).toContainText("模拟删除失败");
@@ -315,7 +345,7 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await page.unroute("**/api/agent-resources/skills/*/delete-skill");
 
   await dialog.getByRole("button", { name: "操作 Skill delete-kit", exact: true }).click();
-  await dialog.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
+  await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   await page.getByRole("dialog", { name: /删除 Skill「delete-kit」/ })
     .getByRole("button", { name: "删除 Skill", exact: true }).click();
   await expect(dialog.getByText("全局库中还没有 Skills", { exact: true })).toBeVisible();
@@ -357,3 +387,122 @@ test("localizes Skills and Agent controls in English without losing drafts", asy
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog.locator(".ar-editor-error")).toContainText("Operation failed: raw diagnostic");
 });
+
+for (const width of [1280, 360]) {
+  for (const language of ["zh", "en"] as const) {
+    test(`Skill tree menus and folding at ${width}px (${language})`, async ({ page, request }) => {
+      const skill = await createSkill(request, "geometry-kit");
+      await addFile(request, skill.id, "references/notes.md", "saved");
+      await addFile(request, skill.id, "examples/demo.md", "demo");
+      await page.setViewportSize({ width, height: 720 });
+      if (language === "en") await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+      await page.goto("/");
+      await page.getByRole("button", { name: language === "zh" ? "设置" : "Settings", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: language === "zh" ? "设置" : "Settings", exact: true });
+      await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+      const skillRow = dialog.locator(".ar-directory-name").filter({ hasText: "geometry-kit" });
+      const folder = dialog.getByRole("button", { name: "references", exact: true });
+      await expect(folder).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "examples", exact: true })).toBeVisible();
+      const openFile = dialog.getByRole("button", { name: language === "zh" ? "打开 references/notes.md" : "Open references/notes.md", exact: true });
+      await openFile.click();
+      await dialog.getByRole("button", { name: language === "zh" ? "编辑" : "Edit", exact: true }).click();
+      const editor = dialog.locator("textarea.ar-body-input");
+      await editor.fill("unsaved draft");
+      if (width === 360) await dialog.getByRole("button", { name: language === "zh" ? "返回 Skill 目录" : "Back to Skill directory" }).click();
+      await folder.focus();
+      await page.keyboard.press("Enter");
+      await expect(folder).toHaveAttribute("aria-expanded", "false");
+      await expect(openFile).toHaveCount(0);
+      await folder.click();
+      await expect(folder).toHaveAttribute("aria-expanded", "true");
+      await expect(openFile).toHaveAttribute("aria-pressed", "true");
+      await skillRow.click();
+      await expect(skillRow).toHaveAttribute("aria-expanded", "false");
+      await skillRow.press("Space");
+      await expect(skillRow).toHaveAttribute("aria-expanded", "true");
+      await expect(openFile).toHaveAttribute("aria-pressed", "true");
+      if (width === 360) await openFile.click();
+      await expect(editor).toHaveValue("unsaved draft");
+      if (width === 360) await dialog.getByRole("button", { name: language === "zh" ? "返回 Skill 目录" : "Back to Skill directory" }).click();
+      await expect(dialog.getByRole("button", { name: language === "zh" ? "操作文件 SKILL.md" : "Actions for file SKILL.md", exact: true })).toHaveCount(0);
+      const names = language === "zh"
+        ? ["操作 Skill geometry-kit", "操作目录 references", "操作文件 references/notes.md"]
+        : ["Actions for Skill geometry-kit", "Actions for directory references", "Actions for file references/notes.md"];
+      for (const name of names) {
+        const trigger = page.locator(`[data-skill-menu-trigger][aria-label="${name}"]`);
+        await trigger.click();
+        const menu = page.locator("[data-skill-menu]");
+        await expect(menu).toBeVisible();
+        const a = (await trigger.boundingBox())!;
+        const b = (await menu.boundingBox())!;
+        expect(Math.abs(a.x + a.width - b.x - b.width)).toBeLessThanOrEqual(2);
+        expect(Math.min(Math.abs(b.y - (a.y + a.height)), Math.abs(a.y - (b.y + b.height)))).toBeLessThanOrEqual(6);
+        expect(b.x).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width).toBeLessThanOrEqual(width);
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+        await expect(skillRow).toHaveAttribute("aria-expanded", "true");
+        await expect(folder).toHaveAttribute("aria-expanded", "true");
+      }
+      const add = dialog.getByRole("button", { name: language === "zh" ? "在 references 新建文件" : "Create file in references", exact: true });
+      await add.click();
+      await expect(folder).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Escape");
+    });
+  }
+}
+
+for (const width of [1280, 360]) {
+  test(`Skill menu follows scrolling in a short viewport at ${width}px`, async ({ page, request }) => {
+    const skill = await createSkill(request, "scroll-kit");
+    for (let i = 0; i < 20; i++) await addFile(request, skill.id, `references/${String(i).padStart(2, "0")}.md`, "test");
+    await page.setViewportSize({ width, height: 400 });
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+    const trigger = page.locator('[data-skill-menu-trigger][aria-label="操作文件 references/19.md"]');
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.click();
+    const menu = page.locator("[data-skill-menu]");
+    await expect(menu).toBeVisible();
+    const check = async () => {
+      const a = (await trigger.boundingBox())!;
+      const b = (await menu.boundingBox())!;
+      expect(Math.abs(a.x + a.width - b.x - b.width)).toBeLessThanOrEqual(2);
+      expect(Math.min(Math.abs(b.y - a.y - a.height), Math.abs(a.y - b.y - b.height))).toBeLessThanOrEqual(6);
+      expect(b.y).toBeGreaterThanOrEqual(0);
+      expect(b.y + b.height).toBeLessThanOrEqual(400);
+    };
+    await check();
+    await page.locator(".ar-explorer-list").evaluate(el => { el.scrollTop -= 20; });
+    await expect.poll(async () => {
+      const a = await trigger.boundingBox(); const b = await menu.boundingBox();
+      return a && b ? Math.min(Math.abs(b.y - a.y - a.height), Math.abs(a.y - b.y - b.height)) : 999;
+    }).toBeLessThanOrEqual(6);
+    await check();
+  });
+
+  test(`Skill menu flips above its trigger when bottom space is insufficient at ${width}px`, async ({ page, request }) => {
+    const skill = await createSkill(request, "flip-kit");
+    for (let i = 0; i < 20; i++) await addFile(request, skill.id, `references/${String(i).padStart(2, "0")}.md`, "test");
+    await page.setViewportSize({ width, height: 200 });
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+    const trigger = page.locator('[data-skill-menu-trigger][aria-label="操作文件 references/19.md"]');
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.click();
+    const menu = page.locator("[data-skill-menu]");
+    await expect(menu).toBeVisible();
+    const a = (await trigger.boundingBox())!;
+    const b = (await menu.boundingBox())!;
+    // The menu and its gap cannot fit below while respecting the viewport collision padding.
+    expect(200 - 12 - (a.y + a.height)).toBeLessThan(b.height + 4);
+    expect(b.y + b.height).toBeLessThanOrEqual(a.y);
+    expect(a.y - (b.y + b.height)).toBeLessThanOrEqual(6);
+    expect(Math.abs(a.x + a.width - b.x - b.width)).toBeLessThanOrEqual(2);
+    expect(b.y).toBeGreaterThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  });
+}

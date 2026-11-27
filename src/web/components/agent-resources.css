@@ -57,15 +57,12 @@
 .ar-file-tree { font-size:11px; padding:3px 0 5px 14px; }
 .ar-file-tree ul { list-style:none; margin:0; padding:0 0 0 12px; }
 .ar-file-tree li { min-width:0; }
-.ar-file-tree button,.ar-file-tree summary { display:flex; align-items:center; gap:5px; padding:7px 6px; width:100%; min-width:0; color:#7b8e9d; text-align:left; cursor:pointer; line-height:1.5; }
-.ar-file-tree button > span,.ar-file-tree summary > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.ar-file-tree button > svg,.ar-file-tree summary > svg { flex-shrink:0; }
+.ar-file-tree button { display:flex; align-items:center; gap:5px; padding:7px 6px; width:100%; min-width:0; color:#7b8e9d; text-align:left; cursor:pointer; line-height:1.5; }
+.ar-file-tree button > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ar-file-tree button > svg { flex-shrink:0; }
 .ar-file-tree button[aria-pressed=true] { color:var(--aw-accent); background:var(--aw-selected); }
-.ar-file-tree summary { list-style:none; }
-.ar-file-tree summary::-webkit-details-marker { display:none; }
-.ar-file-tree details[open] > summary > svg:first-child { transform:rotate(90deg); }
-.ar-tree-file-row { display:flex; align-items:center; min-width:0; }
-.ar-tree-file-row > .ar-tree-file { flex:1; min-width:0; width:auto; }
+.ar-tree-file-row,.ar-tree-folder-row { display:flex; align-items:center; min-width:0; }
+.ar-tree-file-row > .ar-tree-file,.ar-tree-folder-row > .ar-tree-folder { flex:1; min-width:0; width:auto; }
 .ar-tree-file-row.is-selected { background:var(--aw-selected); }
 .ar-tree-file > small { color:#9ba7af; font-size:9px; flex-shrink:0; font-weight:400; }
 .ar-file-editor { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
@@ -134,10 +131,10 @@
 .ar-binary-file strong { font-size:12px; overflow-wrap:anywhere; }
 .ar-binary-file small { font-size:10px; color:#a0adb6; }
 .ar-row-menu { opacity:0; }
-.ar-directory-heading:hover .ar-row-menu,.ar-directory-heading:focus-within .ar-row-menu,.ar-directory-heading.is-selected .ar-row-menu,.ar-tree-file-row:hover > .ar-row-menu,.ar-tree-file-row:focus-within > .ar-row-menu,.ar-tree-file-row.is-selected > .ar-row-menu,.ar-file-tree summary:hover .ar-row-menu,.ar-file-tree details:focus-within > summary .ar-row-menu { opacity:1; }
+.ar-directory-heading:hover .ar-row-menu,.ar-directory-heading:focus-within .ar-row-menu,.ar-directory-heading.is-selected .ar-row-menu,.ar-tree-file-row:hover > .ar-row-menu,.ar-tree-file-row:focus-within > .ar-row-menu,.ar-tree-file-row.is-selected > .ar-row-menu,.ar-tree-folder-row:hover > .ar-row-menu,.ar-tree-folder-row:focus-within > .ar-row-menu { opacity:1; }
 .ar-file-tree .ar-row-menu { display:inline-flex; align-items:center; justify-content:center; width:21px; min-width:21px; height:23px; padding:0; margin-right:3px; }
 .ar-file-tree .ar-folder-create { display:inline-flex; align-items:center; justify-content:center; width:21px; min-width:21px; height:23px; padding:0; margin-left:2px; border-radius:3px; opacity:0; }
-.ar-file-tree summary:hover > .ar-folder-create,.ar-file-tree details:focus-within > summary > .ar-folder-create { opacity:1; }
+.ar-tree-folder-row:hover > .ar-folder-create,.ar-tree-folder-row:focus-within > .ar-folder-create { opacity:1; }
 .ar-inline-create { padding:5px 8px 7px 27px; }
 .ar-file-tree .ar-inline-create { padding-left:13px; padding-right:3px; }
 .ar-inline-create > div { display:flex; align-items:center; gap:2px; }
@@ -147,9 +144,9 @@
 .ar-explorer-actions { display:flex; align-items:center; gap:16px; padding:10px 13px; border-top:1px solid var(--aw-line); flex-shrink:0; }
 .ar-explorer-actions > button { display:flex; align-items:center; gap:5px; color:var(--aw-accent); font-size:11px; }
 .ar-explorer-actions > button:disabled { color:#94a2ad; }
-.ar-context-menu { position:fixed; z-index:120; width:165px; padding:4px; border:1px solid #dfe6eb; border-radius:6px; box-shadow:0 5px 18px #26304722; background:var(--aw-canvas); }
-.ar-context-menu > button { display:flex; align-items:center; gap:7px; width:100%; min-height:32px; padding:7px 9px; border-radius:3px; text-align:left; font-size:12px; color:#a2554d; }
-.ar-context-menu > button:hover,.ar-context-menu > button:focus-visible { background:#faf0ee; }
+.ar-context-menu { z-index:120; width:165px; padding:4px; border:1px solid var(--aw-line); border-radius:6px; box-shadow:var(--aw-float); background:var(--aw-canvas); outline:none; }
+.ar-context-menu [role=menuitem] { display:flex; align-items:center; gap:7px; width:100%; min-height:32px; padding:7px 9px; border-radius:3px; text-align:left; font-size:12px; color:var(--aw-danger); cursor:pointer; outline:none; }
+.ar-context-menu [role=menuitem][data-highlighted] { background:var(--aw-danger-bg); }
 .ar-delete-overlay { position:fixed; inset:0; z-index:100; background:#26304433; }
 .ar-delete-dialog { width:400px; }
 .ar-delete-description { min-height:0; overflow:auto; margin-top:8px; font-size:12px; line-height:1.9; color:#6f8494; }
@@ -168,7 +165,7 @@
 .ar-state.error > button { margin-left:8px; color:inherit; text-decoration:underline; }
 .ar-toast { position:fixed; left:50%; transform:translateX(-50%); bottom:46px; max-width:calc(100vw - 32px); z-index:130; padding:9px 14px; border:1px solid #dfe7ec; border-radius:6px; box-shadow:0 3px 16px #26304712; background:var(--aw-canvas); color:#60798b; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (max-width:700px) {
-  .ar-row-menu,.ar-folder-create { opacity:1; }
+  .ar-row-menu,.ar-file-tree .ar-folder-create { opacity:1; }
   .ar-migration-warnings { padding:9px 12px; }
   .ar-page-toolbar h3 { font-size:13px; }
   .ar-team-columns { display:flex; margin:0 3px; }
@@ -182,7 +179,8 @@
   .ar-directory-name > span { font-size:12px; }
   .ar-file-tree { padding-left:16px; font-size:11px; }
   .ar-file-tree ul { padding-left:12px; }
-  .ar-file-tree button,.ar-file-tree summary { gap:5px; padding:8px 6px; }
+  .ar-file-tree button { gap:5px; padding:8px 6px; }
+  .ar-file-tree .ar-row-menu,.ar-file-tree .ar-folder-create { padding:0; }
   .ar-file-tree svg { width:11px; height:11px; }
   .ar-file-toolbar { padding:8px 9px; gap:5px; }
   .ar-file-toolbar > div { gap:6px; }

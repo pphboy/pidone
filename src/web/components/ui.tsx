@@ -25,7 +25,7 @@ export function Button({
   size,
   className,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> &
+}: React.ComponentPropsWithRef<"button"> &
   VariantProps<typeof styles> & { asChild?: boolean }) {
   const Component = asChild ? Slot : "button";
   return (
