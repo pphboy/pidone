@@ -10,5 +10,5 @@
 ## 2. Release evidence
 
 - [ ] 2.1 Document the update procedure, compatibility, dynamic dependencies, notices and corresponding source distribution.
-- [ ] 2.2 Validate the extracted Linux x64 application, native worktrees, process/environment isolation, controlled transports and extensions; record sizes and evidence.
+- [x] 2.2 Validate the extracted Linux x64 application, native worktrees, process/environment isolation, controlled transports and extensions; record sizes and evidence.
 - [ ] 2.3 Validate the extracted Windows x64 application, native worktrees, process/environment isolation, controlled transports and extensions; record sizes and evidence.

@@ -16,8 +16,8 @@ node scripts/verify-git-package.mjs "<解压目录>/pidone"
 | 扩展 | 本地 submodule、调用 Git 的真实 commit hook、LFS clean/smudge 内容回读和 GCM 临时明文凭据库 store/get/erase 成功。 |
 | HTTPS | 默认信任配置拒绝临时未知证书。使用本次测试的 CA 目录后，clone、fetch、push 从回环仓库完成，并核实已推送分支的 SHA。Windows 的私有 CA 用例显式选择 OpenSSL backend。 |
 | SSH | 使用新建的主机密钥、固定的 known_hosts 和临时公钥认证完成真正的 SSH clone、fetch、push。Linux 使用主机 OpenSSH 客户端，Windows 使用发行包的 `usr/bin/ssh.exe`。 |
-| 应用与异常 | 从项目目录启动发行包 CLI 并经真实 HTTP 文件候选接口查询仓库。回环模型要求 Main 执行 Bash 工具，再从 SDK 工具结果核对 Git、helper 目录和项目分支。移走运行目录、原位破坏可执行文件的字节后，新进程均报告错误。 |
+| 应用与异常 | 从项目目录启动发行包 CLI 并经真实 HTTP 文件候选接口查询仓库。回环模型要求 Main 执行 Bash 工具，再从 SDK 工具结果核对 Git、helper 目录和项目分支。移走运行目录、移走 LFS helper、保留文件长度并改写可执行文件三个字节后，新进程均报告错误；Linux 另测入口丢失执行权限。 |
 
-传输端点只绑定 `127.0.0.1`。OpenSSL 命令行在测试控制端创建一天有效的临时证书，开发依赖 ssh2 在内存中提供临时 SSH 服务。测试 Git 进程仍使用发行包内的原生二进制。Linux CI 使用独立 network namespace 并仅启动 loopback。Windows CI 使用本机回环端点，其测试宿主仍具备网络。SDK 模型请求由一次性回环服务响应，测试使用独立的用户目录。外部 Git 服务和系统证书库无需参与。
+传输端点只绑定 `127.0.0.1`。OpenSSL 命令行在测试控制端创建一天有效的临时证书，开发依赖 ssh2 在内存中提供临时 SSH 服务。测试 Git 进程仍使用发行包内的原生二进制。Linux CI 在私有 mount namespace 中屏蔽系统 Git 及其 helper 目录，在独立 network namespace 中仅启动 loopback。Windows CI 在专用托管测试机上临时隐藏已安装的 Git 目录，并对测试控制进程与发行包内的所有可执行文件设置外部网卡的出站阻断规则，保留本机回环测试。程序退出后恢复 Git 安装并移除本次规则。SDK 模型请求由一次性回环服务响应，测试使用独立的用户目录。外部 Git 服务和系统证书库无需参与。
 
 角色 shell 和 PiDone 工程交付的额外检查由 CI 从检出目录运行。角色测试使用真正的 SDK 工具和受控会话，发行包 HTTP 检查会加载该平台的 SQLite 原生绑定。两组检查的运行入口见 [Git 验收工作流](../.github/workflows/bundled-git.yml)。

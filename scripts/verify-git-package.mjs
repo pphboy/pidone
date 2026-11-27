@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { access, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -174,10 +174,21 @@ async function assertDamagedRuntime(runtime) {
   const saved = runtime.root + ".acceptance-original";
   await rename(runtime.root, saved);
   try { await mustFail(); } finally { await rename(saved, runtime.root); }
-  const original = runtime.executable + ".acceptance-original";
+  const original = join(dirname(runtime.root), ".acceptance-executable");
+  const mode = (await stat(runtime.executable)).mode;
+  const helper = join(runtime.execPath, windows ? "git-lfs.exe" : "git-lfs");
+  const helperBackup = join(dirname(runtime.root), ".acceptance-helper");
+  await rename(helper, helperBackup);
+  try { await mustFail(); } finally { await rename(helperBackup, helper); }
   await rename(runtime.executable, original);
   try {
     await copyFile(original, runtime.executable);
+    if (!windows) {
+      await chmod(runtime.executable, mode & ~0o111);
+      await mustFail();
+      await chmod(runtime.executable, mode);
+    }
+    // Preserve size and mode, changing only the first three bytes.
     const file = await open(runtime.executable, "r+");
     try { await file.write(Buffer.from("BAD"), 0, 3, 0); } finally { await file.close(); }
     await mustFail();

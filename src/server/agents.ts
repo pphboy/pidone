@@ -101,6 +101,21 @@ export function tool<T extends z.ZodType>(
   };
 }
 
+class RoleResourceLoader extends DefaultResourceLoader {
+  constructor(private readonly roleSettings: SettingsManager, options: ConstructorParameters<typeof DefaultResourceLoader>[0]) {
+    super({ ...options, settingsManager: roleSettings });
+  }
+
+  override async reload(...args: Parameters<DefaultResourceLoader["reload"]>) {
+    await super.reload(...args);
+    // SDK reloads discard in-memory settings overrides. MinGit provides
+    // GNU Bash as sh.exe; an explicitly selected shell takes precedence.
+    if (process.platform === "win32" && !this.roleSettings.getShellPath()) {
+      this.roleSettings.applyOverrides({ shellPath: join(resolveGitRuntime().root, "usr", "bin", "sh.exe") });
+    }
+  }
+}
+
 export class AgentFactory {
   private modelRuntime?: Promise<ModelRuntime>;
   private managedRuntime?: { revision: number; value: Promise<ModelRuntime> };
@@ -282,10 +297,9 @@ export class AgentFactory {
             includeDefaults: false,
           })
         : { skills: [], diagnostics: [] };
-    const loader = new DefaultResourceLoader({
+    const loader = new RoleResourceLoader(settingsManager, {
       cwd: input.cwd,
       agentDir: this.config.piDir,
-      settingsManager,
       additionalExtensionPaths: supplemental(resources.extensions),
       additionalPromptTemplatePaths: supplemental(resources.prompts),
       additionalThemePaths: supplemental(resources.themes),
@@ -309,12 +323,6 @@ export class AgentFactory {
       },
     });
     await loader.reload();
-    // Pi normally searches Program Files for Git Bash. MinGit provides GNU
-    // Bash as usr/bin/sh.exe. Apply this default after the loader reads disk
-    // settings so explicit per-user/project shells still take precedence.
-    if (process.platform === "win32" && !settingsManager.getShellPath()) {
-      settingsManager.applyOverrides({ shellPath: join(resolveGitRuntime().root, "usr", "bin", "sh.exe") });
-    }
     if (loader.getExtensions().errors.length)
       throw new AppError(
         400,

@@ -14,9 +14,9 @@ const present = path => access(path).then(() => true, error => {
   throw error;
 });
 
-export async function verifiedDownload(url, expectedHash, cache) {
+export async function verifiedDownload(url, expectedHash, cache, filename = basename(new URL(url).pathname)) {
   await mkdir(cache, { recursive: true });
-  const file = join(cache, basename(new URL(url).pathname));
+  const file = join(cache, filename);
   const fresh = !await present(file);
   const temp = fresh ? `${file}.${randomUUID()}.part` : file;
   try {
@@ -39,6 +39,9 @@ export async function prepareGit(target) {
   if (!["linux-x64", "win32-x64"].includes(target)) throw new Error(`Unsupported bundled Git target: ${target}`);
   const { url, sha256 } = assets[target];
   const archive = await verifiedDownload(url, sha256, join(project, ".cache/dugite"));
+  // NTFS cannot represent Linux POSIX modes. Its verified upstream tarball
+  // is the portable form for a Linux packaging worker.
+  if (process.platform === "win32" && target === "linux-x64") return archive;
   const inventory = JSON.parse(await readFile(join(project, "runtime/manifests", `${target}.json`), "utf8"));
   const destination = join(project, "runtime/git", target);
   if (!await present(destination)) {

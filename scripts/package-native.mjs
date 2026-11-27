@@ -45,9 +45,9 @@ try {
   await cp(join(root, "scripts/package-readme.md"), join(app, "README.md"));
   const base = join(stage, "base.tar.gz");
   const archive = join(release, `${name}.tar.gz`);
-  const tar = process.platform === "win32" ? join(process.env.SystemRoot, "System32/tar.exe") : "tar";
+  const python = process.platform === "win32" ? "python.exe" : "python3";
   const pack = file => {
-    const result = spawnSync(tar, ["-czf", file, "-C", stage, "pidone"], { stdio: "inherit" });
+    const result = spawnSync(python, [join(root, "scripts/write-package-tar.py"), "--gzip", file, stage, "pidone"], { stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Creating ${file} failed (${result.status})`);
   };

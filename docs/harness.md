@@ -34,7 +34,7 @@ Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成
 
 应用不设置模型轮数、连续执行时间或命令执行总额度；旧配置中的 limits 字段仍能读取，但不再触发自动暂停或中断。用户可主动停止当前执行或暂停后台 Task。
 
-Main、TaskLead 和 Worker 的命令工具以及 SDK 的 Git 包加载共用服务进程中的内置 Git 环境。外部扩展启动的子进程继承该环境。相关平台依赖见 [内置 Git](usage.md#内置-git)。
+Main、TaskLead 和 Worker 的命令工具、SDK 的 Git 包加载以及扩展的子进程继承 PiDone 服务进程的 Git 环境。内置 Git 的目录优先于 Pi 工具目录和原有 PATH。服务启动时清除继承的 `BASH_ENV` 及导出的 `git()` 函数，避免非交互 Bash 在启动时改写 Git 的解析。Windows 的 SDK Bash 工具默认使用发行包中的 `usr/bin/sh.exe`，这是以 `sh` 名称启动的 GNU Bash。显式的 Pi `shellPath` 和命令前缀仍可自定义 Shell，命令本身也可选择其他程序。相关平台依赖见 [内置 Git](usage.md#内置-git)。
 
 ## 项目 Skill 资源
 

@@ -60,6 +60,14 @@ export async function existingWithin(root: string, target: string) {
   return path;
 }
 
+// MinGit reports absolute Git paths with forward slashes, including in
+// NUL-delimited worktree records. On POSIX keep the exact ownership check.
+function sameGitPath(expected: string, reported: string) {
+  return process.platform === "win32"
+    ? isAbsolute(reported) && relative(expected, reported) === ""
+    : expected === reported;
+}
+
 async function requireOpenSpecConfig(root: string) {
   const file = join(root, "openspec", "config.yaml");
   try {
@@ -511,7 +519,7 @@ export class Engineering {
     const registration = async (commandSignal = signal) => {
       const list = await git(["worktree", "list", "--porcelain", "-z"], undefined, commandSignal);
       return list.split("\0\0").map(entry => entry.split("\0")).find(([line]) =>
-        line?.startsWith("worktree ") && relative(worktree, line.slice("worktree ".length)) === "");
+        line?.startsWith("worktree ") && sameGitPath(worktree, line.slice("worktree ".length)));
     };
     const expected = (entry: string[] | undefined) =>
       entry?.includes(`branch ${ref}`) && (legacyWorktree !== undefined || entry.includes(`HEAD ${baseSha}`));
@@ -520,7 +528,7 @@ export class Engineering {
       const [actualRoot, actualMetadata, actualRef] = (await this.git(taskId, worktree,
         ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"],
         commandSignal)).split("\n");
-      if (!actualRoot || relative(worktree, actualRoot) !== "" || !actualMetadata || await realpath(actualMetadata) !== metadata || actualRef !== ref)
+      if (!actualRoot || !sameGitPath(worktree, actualRoot) || !actualMetadata || await realpath(actualMetadata) !== metadata || actualRef !== ref)
         throw conflicting();
     };
     const verify = async () => {

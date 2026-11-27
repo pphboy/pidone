@@ -34,6 +34,9 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
     vi.stubEnv("GIT_EXEC_PATH", sdkBin);
     vi.stubEnv("GIT_DIR", join(dir, "wrong-repository"));
     vi.stubEnv("GIT_CONFIG_GLOBAL", join(dir, "gitconfig"));
+    await writeFile(join(dir, "startup.sh"), "git() { return 98; }\n");
+    vi.stubEnv("BASH_ENV", join(dir, "startup.sh"));
+    vi.stubEnv("BASH_FUNC_git%%", "() { return 97; }");
     initializeAgentProcessEnvironment();
 
     const git = async (cwd: string, ...args: string[]) => {
@@ -77,7 +80,7 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     });
     const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "git-test", model: "fixture" });
-    for (const role of roles) {
+    const exercise = async (role: typeof roles[number]) => {
       const cwd = role === "main" ? repo : join(dir, role);
       const branch = role === "main" ? "main" : "pidone/" + role;
       if (role !== "main") await git(repo, "worktree", "add", "-qb", branch, cwd);
@@ -95,20 +98,49 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
       };
       try {
         const output = await invoke("bash", { command: 'command -v git && git --exec-path && git branch --show-current' });
-        expect(output.split(/\r?\n/)[0]).toContain(`/runtime/git/${runtime.target}/`);
+        const program = output.split(/\r?\n/)[0]!.toLowerCase();
+        expect(program).toMatch(windows ? /\/(?:cmd|ucrt64\/bin)\/git(?:\.exe)?$/ : /\/runtime\/git\/linux-x64\/bin\/git$/);
         expect(output).toContain(runtime.execPath.replaceAll("\\", "/"));
         expect(output.trim().endsWith(branch)).toBe(true);
         expect(await invoke("git_probe", {})).toBe(branch);
+        const file = role + ".txt";
+        const committed = await invoke("bash", { command: [
+          `printf '%s' ${role} > ${file}`, "git status --porcelain", `git add -- ${file}`,
+          "git diff --cached --name-only",
+          `git -c user.name=PiDone -c user.email=test@localhost -c commit.gpgSign=false commit -qm ${role}`,
+          "git log -1 --format=%s", "git worktree list --porcelain",
+        ].join(" && ") });
+        expect(committed).toContain("?? " + file);
+        expect(committed).toContain("branch refs/heads/" + branch);
+        expect(await git(cwd, "log", "-1", "--format=%s")).toBe(role);
         if (windows) {
+          if (role === "main") await actor.sdk.reload();
+          expect(actor.sdk.settingsManager.getShellPath()).toBe(join(runtime.root, "usr", "bin", "sh.exe"));
           expect(await invoke("bash", { command: 'printf "%s" "$BASH_VERSION"' })).toMatch(/^5\./);
           const powershell = await invoke("powershell", { command: "(Get-Command git).Path; git branch --show-current" });
           expect(powershell.toLowerCase()).toContain(runtime.executable.replaceAll("\\", "/").toLowerCase());
           expect(powershell.trim().endsWith(branch)).toBe(true);
         }
+        if (role === "main") {
+          const explicitShell = windows ? join(runtime.root, "usr", "bin", "dash.exe") : "/bin/sh";
+          const settingsFile = join(config.piDir, "settings.json");
+          await writeFile(settingsFile, JSON.stringify({ shellPath: explicitShell }));
+          await actor.sdk.reload();
+          expect(actor.sdk.settingsManager.getShellPath()).toBe(explicitShell);
+          expect(await invoke("bash", { command: "git branch --show-current" })).toBe(branch);
+          await rm(settingsFile);
+        }
       } finally {
         actor.dispose();
       }
-    }
+    };
+    await exercise("main");
+    const parallel = await Promise.allSettled([exercise("taskLead"), exercise("worker")]);
+    for (const result of parallel) if (result.status === "rejected") throw result.reason;
+    await git(repo, "merge", "--ff-only", "pidone/taskLead");
+    await git(repo, "-c", "user.name=PiDone", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false",
+      "merge", "--no-edit", "pidone/worker");
+    expect((await git(repo, "ls-files")).split("\n").sort()).toEqual(["main.txt", "taskLead.txt", "worker.txt"]);
   } finally {
     vi.unstubAllEnvs();
     store.close();

@@ -4,14 +4,19 @@ PiDone 使用 Dugite-native v2.56.1（构建提交 `238326e93b097bb31e138a75dbec
 
 ## 准备与安装
 
+原生发行归档使用 Python 3 标准库 tarfile，在构建机提供 python3（Windows 为 python.exe）。已安装的 PiDone 使用 Node 运行。
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm git:prepare linux-x64
 pnpm git:prepare win32-x64
 pnpm package
+pnpm package:git-sources
 ```
 
-前两条准备命令按指定目标运行。Linux 目标需要支持 POSIX 符号链接和权限的文件系统。在原生目标上运行 `pnpm package`，以便安装与本机 Node 24 ABI 匹配的 SQLite 模块。发布包在 `release/`。打包时使用锁定的生产依赖和 hoisted 安装，逐平台放入一份完整的 Git。应用启动只读本地资源。下载缓存位于 `.cache/dugite/`，即使有缓存也会重新校验。校验失败可移走提示的受损缓存或运行目录并重跑准备命令。
+两条 git:prepare准备命令按指定目标运行。Linux 目标需要支持 POSIX 符号链接和权限的文件系统。在原生目标上运行 `pnpm package`，以便安装与本机 Node 24 ABI 匹配的 SQLite 模块。发布包在 `release/`。打包时使用锁定的生产依赖和 hoisted 安装，逐平台放入一份完整的 Git。应用启动只读本地资源。下载缓存位于 `.cache/dugite/`，即使有缓存也会重新校验。校验失败可移走提示的受损缓存或运行目录并重跑准备命令。
+
+Windows 上准备 Linux 目标时，脚本返回经过校验且保留 POSIX 元数据的 Linux 压缩包，可将它移入 Linux 原生打包机的缓存。
 
 用保留权限和符号链接的 tar 解包，在 `pidone/` 中运行 `node dist/server/cli.js serve --project <项目根目录>`。Windows 自带的 tar.exe 可以解开 Windows 包。宿主需要 Node 24 和可执行的 OpenSpec 2 CLI，开发项目和第三方工具有各自的依赖。
 
@@ -35,6 +40,11 @@ Windows 发行支持基线为 Windows Server 2022 / Windows 11 x64。Linux 发�
 
 ## 更新与对应源码
 
-更新 `runtime/assets.json` 时选择正式 tag 并将两个压缩包 SHA-256 与官方 release 对照。从已验签摘要的原始 tar 重新生成两份目录清单，审核 helper、TLS、模板、shell 与许可证布局，以及 ELF 和 DLL 依赖。两种原生操作系统的最终归档需重新执行 CI 验收。旧发布的摘要、包和源码材料应按版本保留。
+更新 `runtime/assets.json` 时选择正式 tag 并将两个压缩包 SHA-256 与官方 release 对照。用 `scripts/update-git-inventory.py` 从经过 SHA-256 校验的原始 tar 重新生成两份目录清单，审核 helper、TLS、模板、shell 与许可证布局，以及 ELF 和 DLL 依赖。两种原生操作系统的最终归档需重新执行 CI 验收。旧发布的摘要、包和源码材料应按版本保留。
 
 每个包保留上游文件内的所有 LICENSE、COPYING 和 NOTICE，包括 Windows 的 `usr/share/licenses`、`ucrt64/share/licenses`、`ucrt64/doc/git-credential-manager`，以及 Linux 的 `libexec/git-core/NOTICE`。`third-party/git/` 补充 Git GPLv2、Dugite-native、LFS、GCM 许可及 MinGit 上游包版本表。重新分发二进制时，须按各组件许可履行对应源码、构建脚本和补丁提供义务。Git GPLv2 §3 允许在提供二进制的同一位置提供对完整对应源码的等价访问。[Git 许可证](https://github.com/git/git/blob/v2.56.1/COPYING) · [Git for Windows 对应源码采集工具](https://github.com/git-for-windows/build-extra/blob/85f886165bf9c422ffed7aebcded27c0b7a55630/get-sources.sh)
+
+
+`pnpm package:git-sources [linux-x64|win32-x64]` 将锁定的源码下载至构建缓存，校验每个摘要，生成单独的 `release/git-sources-v2.56.1-<target>.tar`。CI 将二进制和对应源码作为同次 run 的两个下载项；对外发行时请在同一下载位置保存二者。二进制内的 `sources.json` 同时列出上游 URL、目标、文件名与校验值。源码包包括 Dugite 构建配方、Git 及 Git for Windows 的具体修订、GCM、LFS 及其 Go vendor 树。Windows 包附 MinGit 打包配方，以及与上游包版本表和实际运行文件对应的 Git for Windows 和 MSYS2 源码归档（包括 GNU Bash、MSYS runtime 与构建补丁）。Git 的系统链路库由操作系统提供。Linux 证书的来源与许可在 CA 清单内，Go、GCM 和 LFS 随附许可与归属信息保存在第三方目录中。完整包内的应用 npm 模块同时保留各自的许可证。
+
+发布升级审核时，逐项比对归档、原生依赖与对应源码。Windows 的上游 MinGit 版本表省略了一些随包的 MSYS 命令，例如 sh.exe；本版本用完整发行版的同时期版本表补充 Bash、dash、sed、rebase、zlib 和 util-linux。NuGet、Rust crate 和 Go 依赖的授权条款分别随其上游来源适用，打包验证不替代发行方的许可证审查。
