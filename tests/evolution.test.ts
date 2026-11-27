@@ -46,6 +46,50 @@ it("reconstructs parallel contributions after fast-forward, deduplicates shared 
   } finally { await runner.close(); store.close(); }
 });
 
+it("reuses the project first-parent path while preserving off-path integration history", async () => {
+  const project = await gitProject(), store = new Store(":memory:"), runner = new CommandRunner(store);
+  try {
+    const fixture = await evolutionFixture(project, store);
+    const exec = runner.exec.bind(runner);
+    const spy = vi.spyOn(runner, "exec");
+    const config = serverConfig(project, project, 4310);
+    const view = await readEvolution(config, store, runner);
+    const firstParentLogs = () => spy.mock.calls.filter(call => call[3].includes("log") && call[3].includes("--first-parent"));
+    expect(firstParentLogs()).toHaveLength(1);
+    const expected = await fixture.git(project, "log", "--reverse", "--first-parent", "--format=%H", fixture.mergedA, `^${fixture.base}`);
+    expect(view.updates.filter(node => node.project).map(node => node.id)).toEqual([fixture.mergedA, fixture.base, ...expected.split("\n").filter(id => id !== fixture.mergedA)]);
+    expect(view.tasks.find(row => row.taskId === fixture.a.id)?.updateIds).toEqual([fixture.a1, fixture.a2]);
+
+    // The saved integration is now on a side path, not HEAD's first-parent path.
+    await fixture.git(project, "reset", "--hard", fixture.mergedB);
+    spy.mockClear();
+    const side = await readEvolution(config, store, runner);
+    expect(firstParentLogs()).toHaveLength(2);
+    expect(side.updates.filter(node => node.project).map(node => node.id)).toEqual([fixture.mergedB, fixture.base, fixture.mergedA]);
+    expect(side.tasks.find(row => row.taskId === fixture.a.id)?.updateIds).toEqual([fixture.a1, fixture.a2]);
+
+    // Truncated fallback history must not silently become a partial graph.
+    spy.mockImplementation(async (...args) => {
+      const result = await exec(...args);
+      return args[3].includes("--first-parent") && args[3].includes(fixture.mergedA) ? { ...result, truncated: true } : result;
+    });
+    await expect(readEvolution(config, store, runner)).rejects.toMatchObject({ code: "EVOLUTION_UNAVAILABLE" });
+  } finally { await runner.close(); store.close(); }
+});
+
+it("preserves project traversal when the common boundary is off the first-parent chain", async () => {
+  const project = await gitProject(), store = new Store(":memory:"), runner = new CommandRunner(store);
+  try {
+    const fixture = await evolutionFixture(project, store);
+    store.setTaskDeleted(fixture.a.id, new Date().toISOString());
+    store.setTaskDeleted(fixture.b.id, new Date().toISOString());
+    store.insertTask(taskFixture(store, { baseSha: fixture.b1, status: "paused" }));
+    const view = await readEvolution(serverConfig(project, project, 4310), store, runner);
+    const expected = await fixture.git(project, "log", "--reverse", "--topo-order", "--first-parent", "--format=%H", fixture.mergedA, `^${fixture.b1}`);
+    expect(new Set(view.updates.filter(node => node.project).map(node => node.id))).toEqual(new Set([fixture.b1, ...expected.split("\n")]));
+  } finally { await runner.close(); store.close(); }
+});
+
 it("keeps known history when one reference is missing and rejects a foreign worktree's contents", async () => {
   const project = await gitProject(), store = new Store(":memory:"), runner = new CommandRunner(store);
   try {

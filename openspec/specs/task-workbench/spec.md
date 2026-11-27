@@ -1464,7 +1464,12 @@ Main 和 Task 的可编辑 Chat SHALL 共用输入框候选菜单。`/` 在草�
 
 ### Requirement: Evolution remains usable with absent or changing history
 
-演进视图 SHALL 读取真实任务和版本记录；打开视图以及已有实时通道收到相关任务状态、版本或交付变化后，视图 SHALL 更新相应内容，不依赖用户刷新页面。尚未取得起点或没有实际更新的 Task SHALL 保持可发现、可打开详情，不虚构更新或连线。任务工作区缺失、版本引用不可读取或读取失败时，系统 MUST 如实提示受影响的历史不可用，不把缺失数据显示为正常空记录或捏造来源；仍可读取的任务详情与其他历史 SHALL 保持可访问。
+看板 MUST NOT 在任务演进打开前主动请求演进历史。演进视图 SHALL 读取真实任务和版本记录；打开视图以及已有实时通道收到相关任务状态、版本或交付变化后，视图 SHALL 更新相应内容，不依赖用户刷新页面。尚未取得起点或没有实际更新的 Task SHALL 保持可发现、可打开详情，不虚构更新或连线。任务工作区缺失、版本引用不可读取或读取失败时，系统 MUST 如实提示受影响的历史不可用，不把缺失数据显示为正常空记录或捏造来源；仍可读取的任务详情与其他历史 SHALL 保持可访问。
+
+#### Scenario: Load history only when opening Evolution
+- **WHEN** 用户停留在看板且未打开任务演进
+- **THEN** 不请求演进历史
+- **AND** 打开任务演进时读取真实历史
 
 #### Scenario: No task has been created
 - **WHEN** 项目没有正式 Task

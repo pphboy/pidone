@@ -60,12 +60,19 @@ export async function readEvolution(
     if (nodes.length !== 1 || nodes[0]?.id !== id) throw unavailable();
     return add(nodes)[0]!;
   };
-  const range = async (tip: string, excluded: string[], firstParent = false) => parse(await git(config.project, [
-    "log", "--reverse", "--topo-order", "--format=%H%x00%P%x00%cI",
-    ...(firstParent ? ["--first-parent"] : []), oid(tip), ...excluded.map(id => `^${oid(id)}`), "--",
-  ]));
+  const range = async (tip: string, excluded: string[], firstParent = false) => {
+    oid(tip);
+    excluded.forEach(oid);
+    if (excluded.includes(tip) && excluded.every(id => updates.has(id))) return [];
+    return parse(await git(config.project, [
+      "log", "--reverse", "--topo-order", "--format=%H%x00%P%x00%cI",
+      ...(firstParent ? ["--first-parent"] : []), tip, ...excluded.map(id => `^${id}`), "--",
+    ]));
+  };
   const ancestor = async (base: string, tip: string) => {
-    const result = await command(config.project, ["merge-base", "--is-ancestor", oid(base), oid(tip)]);
+    oid(base); oid(tip);
+    if (base === tip) return true;
+    const result = await command(config.project, ["merge-base", "--is-ancestor", base, tip]);
     if (result.truncated || result.exitCode > 1) throw unavailable();
     return result.exitCode === 0;
   };
@@ -132,8 +139,18 @@ export async function readEvolution(
   if (common.exitCode === 0 && common.output) {
     const boundary = await load(oid(common.output));
     add([boundary], true);
+    // The first endpoint is project HEAD. Endpoints on its first-parent path
+    // have exactly the corresponding prefix of this same range. Other paths
+    // (including boundaries off that path) still need their own Git traversal.
+    const headPath = await range(projectTipId, [boundary.id], true);
+    const headPositions = new Map(headPath.map((node, index) => [node.id, index]));
     for (const tip of endpoints) {
-      add(await range(tip, [boundary.id], true), true);
+      const position = headPositions.get(tip);
+      const path = tip === projectTipId ? headPath
+        : tip === boundary.id ? []
+        : position !== undefined ? headPath.slice(0, position + 1)
+        : await range(tip, [boundary.id], true);
+      add(path, true);
       add([await load(tip)], true);
     }
   } else {
