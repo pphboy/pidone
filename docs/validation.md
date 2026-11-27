@@ -10,6 +10,7 @@
 
 ```sh
 pnpm install
+pnpm git:prepare
 pnpm typecheck
 pnpm test
 pnpm build
@@ -20,6 +21,8 @@ pnpm build
 局部改动可用 `pnpm exec vitest run <测试文件>` 运行相关已有用例。纯文档改动核对内容、命令、路径和链接；不需要为了文档重排重新执行全部应用测试或真实模型交付。调整角色方法时，受控 SDK 测试用于验证接线及生命周期，适用的真实模型验收用于验证角色行为。
 
 `pnpm dev` 通过 tsx 运行服务端源码，`pnpm start` 运行构建后的 Server；页面均来自 `dist/web/`。修改前端后需重新构建，dev 脚本没有启动 Vite 前端热更新服务。
+
+发行包的 Git、受控 HTTPS/SSH 与平台验收命令见 [Git 发行验收](git-acceptance.md)。
 
 ## 浏览器检查
 
@@ -83,7 +86,7 @@ PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.
 
 ### 本机接入与隔离
 
-需要已有可用上游接入、Git 和可执行 OpenSpec CLI；涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
+需要已有可用上游接入、已准备的内置 Git 和可执行 OpenSpec CLI；涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
 
 `serve-cc.ts` 是已有本机接入的可选验证启动器。日常启动使用 README 中的 `pnpm start`，模型按已保存的全局配置或尚未启用时的受支持 Pi 配置解析。
 
@@ -172,6 +175,10 @@ pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task 
 该方法用于相同条件下的对照，原记录结果保留在下方历史区域。
 
 ## 历史验收记录
+
+内置 Git 在提交 `4b2e000` 完成运行中 helper 完整性和 Linux 私有 CA 优先级的双平台成品复测，结果见 [两项核验修复复测](git-acceptance.md#2026-11-27-两项核验修复复测)。
+
+2026-11-27 的内置 Git 发行包在 Ubuntu 22.04 与 Windows Server 2022 两个原生 x64 runner 通过验收，证据、平台条件及体积见 [双平台发行包实测](git-acceptance.md#2026-11-27-双平台发行包实测)。
 
 以下为迁移保留的原验收记录，本次文档整理没有重跑这些验收。日期、版本和范围按原记录保留，未注明的字段不作推断。`.pidone/...` 为原机器上未纳入版本控制的本机证据路径，不保证其他检出环境存在，也不作为读者可直接访问的链接。
 

@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
+import { executeGit, gitDiagnostic } from "./git-executor.js";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, join, relative, isAbsolute } from "node:path";
-import { promisify } from "node:util";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import type { RoleResources } from "./agent-resources.js";
 import type { ChatReference } from "../shared/contracts.js";
-import { AppError } from "./store.js";
-
-const exec = promisify(execFile);
+import { AppError, errorText } from "./store.js";
 
 export async function workspaceFile(root: string, path: string) {
   if (!path || isAbsolute(path) || path.split(/[\\/]/).some((part) => part === ".." || part === ".git"))
@@ -24,10 +21,11 @@ export async function workspaceFile(root: string, path: string) {
 export async function fileCandidates(root: string, query: string) {
   try {
     const workspace = await realpath(root);
-    const { stdout } = await exec("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-      { cwd: workspace, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout, stderr, exitCode } = await executeGit(["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      { cwd: workspace });
+    if (exitCode) throw new Error(gitDiagnostic(stderr.toString().trim()) || `Git ls-files 退出码 ${exitCode}`);
     const needle = query.toLowerCase();
-    const paths = [...new Set(stdout.split("\0").filter((path) => path && path.toLowerCase().includes(needle)))];
+    const paths = [...new Set(stdout.toString().split("\0").filter((path) => path && path.toLowerCase().includes(needle)))];
     const items: { path: string; name: string; workspace: string }[] = [];
     for (const path of paths) {
       try { await workspaceFile(workspace, path); items.push({ path, name: basename(path), workspace }); }
@@ -35,8 +33,8 @@ export async function fileCandidates(root: string, query: string) {
       if (items.length >= 100) break;
     }
     return items;
-  } catch {
-    throw new AppError(503, "FILE_SEARCH_UNAVAILABLE", "工作区文件搜索不可用");
+  } catch (error) {
+    throw new AppError(503, "FILE_SEARCH_UNAVAILABLE", `工作区文件搜索不可用：${errorText(error)}`);
   }
 }
 

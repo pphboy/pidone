@@ -1,7 +1,6 @@
+import { exec } from "./validation-process.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { mkdir, mkdtemp, readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createAgentSession } from "@earendil-works/pi-coding-agent";
@@ -16,7 +15,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store, now } from "../src/server/store.js";
 import { taskFixture } from "../tests/helpers.js";
 
-const exec = promisify(execFile);
+
 const pause = (ms: number) => new Promise<void>((accept) => setTimeout(accept, ms));
 const parent = resolve(".pidone/main-runtime-acceptance");
 await mkdir(parent, { recursive: true });
@@ -64,6 +63,9 @@ async function existingProject(name: string, broken = false) {
     await writeFile(join(project, "server.mjs"), `import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
+
+initializeAgentProcessEnvironment();
 const html=await readFile(new URL('./dist/index.html',import.meta.url));
 const bootId=randomUUID();
 const server=createServer((request,response)=>{

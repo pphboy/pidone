@@ -20,6 +20,9 @@ import { anthropicTextResponse } from "./model-http.js";
 import { AppError } from "../src/server/store.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
 import type { ModelSave } from "../src/shared/model-settings.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
+
+initializeAgentProcessEnvironment();
 const port = Number(process.env.PIDONE_E2E_PORT ?? 4410);
 const root = await gitProject(),
   data = await tempDir(),

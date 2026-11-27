@@ -896,4 +896,10 @@ export class AgentResources {
       return { ...resources, release };
     });
   }
+  async close() {
+    // Lease release is queued even after an actor has finished.
+    await this.tail;
+    this.db?.close();
+    this.db = undefined;
+  }
 }

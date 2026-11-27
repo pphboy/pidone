@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { parse as parseYaml } from "yaml";
+import { spawnCommand } from "./command-process.js";
+import { executeGit, gitDiagnostic } from "./git-executor.js";
 import { spawn } from "node:child_process";
 import { access, appendFile, constants, copyFile, glob, lstat, mkdir, mkdtemp, open,
   readFile, readdir, realpath, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
@@ -58,6 +60,14 @@ export async function existingWithin(root: string, target: string) {
   return path;
 }
 
+// MinGit reports absolute Git paths with forward slashes, including in
+// NUL-delimited worktree records. On POSIX keep the exact ownership check.
+function sameGitPath(expected: string, reported: string) {
+  return process.platform === "win32"
+    ? isAbsolute(reported) && relative(expected, reported) === ""
+    : expected === reported;
+}
+
 async function requireOpenSpecConfig(root: string) {
   const file = join(root, "openspec", "config.yaml");
   try {
@@ -77,6 +87,17 @@ async function requireOpenSpecConfig(root: string) {
 export class CommandRunner {
   private active = new Map<string, Set<RunningCommand>>();
   constructor(private store: Store) {}
+  private async track<T>(taskId: string, done: Promise<T>, stop: () => void) {
+    const entry = { done, stop };
+    const entries = this.active.get(taskId) ?? new Set<RunningCommand>();
+    entries.add(entry);
+    this.active.set(taskId, entries);
+    try { return await done; }
+    finally {
+      entries.delete(entry);
+      if (!entries.size) this.active.delete(taskId);
+    }
+  }
   async run(
     taskId: string,
     cwd: string,
@@ -103,7 +124,21 @@ export class CommandRunner {
       env?: NodeJS.ProcessEnv;
       actor?: Pick<Execution, "id" | "sessionId" | "role" | "model">;
     } = {},
-  ) {
+  ): Promise<CommandResult> {
+    if (file === "git") {
+      const stop = new AbortController();
+      const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
+      const done = executeGit(args, { cwd, env: options.env, signal, timeoutMs: options.timeoutMs }).then(result => {
+        // Keep porcelain leading spaces and NUL-delimited filenames intact.
+        // Success diagnostics (e.g. progress from hooks) are not protocol data.
+        const stdout = result.stdout.toString().replace(/\r?\n$/, "");
+        const output = result.exitCode
+          ? redactText(gitDiagnostic([stdout, result.stderr.toString().trimEnd()].filter(Boolean).join("\n")))
+          : stdout;
+        return { command: "git", exitCode: result.exitCode, output };
+      });
+      return this.track(taskId, done, () => stop.abort());
+    }
     return this.execute(taskId, cwd, file, args, { ...options, shell: false });
   }
   private async execute(
@@ -146,11 +181,11 @@ export class CommandRunner {
       truncated = false,
       timedOut = false,
       stopped = false;
-    const child = spawn(file, args, {
+    const child = spawnCommand(file, args, {
       cwd,
       shell: options.shell,
       detached: process.platform !== "win32",
-      env: { ...process.env, ...options.env },
+      env: options.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     const stop = () => {
@@ -198,10 +233,6 @@ export class CommandRunner {
         }),
       );
     });
-    const entry = { done, stop };
-    const entries = this.active.get(taskId) ?? new Set<RunningCommand>();
-    entries.add(entry);
-    this.active.set(taskId, entries);
     const onAbort = () => stop();
     options.signal?.addEventListener("abort", onAbort, { once: true });
     const timeout = options.timeoutMs === undefined ? undefined : setTimeout(() => {
@@ -209,7 +240,7 @@ export class CommandRunner {
       stop();
     }, options.timeoutMs);
     try {
-      const result = await done;
+      const result = await this.track(taskId, done, stop);
       live?.flush();
       if (!options.silent)
         this.store.event({
@@ -235,8 +266,6 @@ export class CommandRunner {
       live?.flush();
       if (timeout) clearTimeout(timeout);
       options.signal?.removeEventListener("abort", onAbort);
-      entries.delete(entry);
-      if (!entries.size) this.active.delete(taskId);
     }
   }
   async applyBranch(taskId: string, worktree: string, privateGitDir: string, branch: string,
@@ -253,20 +282,12 @@ export class CommandRunner {
       }
       throw error;
     });
-    const entry = { done: done.catch(() => {}), stop: () => stop.abort() };
-    const entries = this.active.get(taskId) ?? new Set<RunningCommand>();
-    entries.add(entry);
-    this.active.set(taskId, entries);
-    try { await done; }
-    finally {
-      entries.delete(entry);
-      if (!entries.size) this.active.delete(taskId);
-    }
+    await this.track(taskId, done, () => stop.abort());
   }
   async abort(taskId: string) {
     const entries = [...(this.active.get(taskId) ?? [])];
     for (const entry of entries) entry.stop();
-    await Promise.all(entries.map((e) => e.done));
+    await Promise.allSettled(entries.map((e) => e.done));
   }
   async close() {
     await Promise.all([...this.active.keys()].map((id) => this.abort(id)));
@@ -469,7 +490,7 @@ export class Engineering {
     if (await git(check, 1)) return;
 
     const exclude = await git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
-    const info = dirname(exclude);
+    const info = dirname(resolve(exclude));
     await mkdir(info, { recursive: true });
     const file = await lstat(exclude).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
@@ -497,7 +518,8 @@ export class Engineering {
       `无法确认任务工作区 ${worktree} 与分支 ${branch} 的归属或起点，请核对后重试`);
     const registration = async (commandSignal = signal) => {
       const list = await git(["worktree", "list", "--porcelain", "-z"], undefined, commandSignal);
-      return list.split("\0\0").find(entry => entry.startsWith(`worktree ${worktree}\0`))?.split("\0");
+      return list.split("\0\0").map(entry => entry.split("\0")).find(([line]) =>
+        line?.startsWith("worktree ") && sameGitPath(worktree, line.slice("worktree ".length)));
     };
     const expected = (entry: string[] | undefined) =>
       entry?.includes(`branch ${ref}`) && (legacyWorktree !== undefined || entry.includes(`HEAD ${baseSha}`));
@@ -506,7 +528,7 @@ export class Engineering {
       const [actualRoot, actualMetadata, actualRef] = (await this.git(taskId, worktree,
         ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--symbolic-full-name", "HEAD"],
         commandSignal)).split("\n");
-      if (actualRoot !== worktree || !actualMetadata || await realpath(actualMetadata) !== metadata || actualRef !== ref)
+      if (!actualRoot || !sameGitPath(worktree, actualRoot) || !actualMetadata || await realpath(actualMetadata) !== metadata || actualRef !== ref)
         throw conflicting();
     };
     const verify = async () => {

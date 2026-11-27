@@ -14,7 +14,9 @@ import { Store, errorText } from "../src/server/store.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import type { ModelSettings } from "../src/shared/model-settings.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
+initializeAgentProcessEnvironment();
 const folder = resolve(".pidone/model-settings-acceptance", new Date().toISOString().replace(/[:.]/g, "-"));
 await mkdir(folder, { recursive: true, mode: 0o700 });
 const report: Record<string, unknown> = { startedAt: new Date().toISOString(), checks: {}, requests: [] };

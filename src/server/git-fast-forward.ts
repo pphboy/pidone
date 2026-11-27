@@ -1,17 +1,12 @@
 // Apply to a named branch with an expected old value. A plain "git merge"
 // operates on whatever HEAD points to when the child process finally runs.
 import { randomUUID } from "node:crypto";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { executeGit, gitDiagnostic, spawnGit } from "./git-executor.js";
 import type { BigIntStats } from "node:fs";
 import { createReadStream } from "node:fs";
 import { copyFile, open, rename, rm, unlink, lstat, writeFile, mkdtemp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { Readable } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
-
-const exec = promisify(execFile);
 
 export class CheckoutChanged extends Error {}
 export class LocalWorkConflict extends Error {}
@@ -38,80 +33,14 @@ async function worktreeStat(path: Buffer) {
   }
 }
 
-async function stopGitTree(child: ChildProcess) {
-  const pid = child.pid;
-  if (!pid) return;
-  if (process.platform === "win32") {
-    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-    try { await exec(taskkill, ["/pid", String(pid), "/T", "/F"]); }
-    catch (error) { if (child.exitCode === null && child.signalCode === null) throw error; }
-    return;
-  }
-  const send = (signal: NodeJS.Signals | 0) => {
-    try { process.kill(-pid, signal); return true; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-      throw error;
-    }
-  };
-  if (!send("SIGTERM")) return;
-  // A driver can close its pipes and outlive git. Allow it to finish its TERM
-  // handler, then kill any remaining members even if the Git parent has exited.
-  const deadline = Date.now() + 1500;
-  while (send(0)) {
-    if (Date.now() >= deadline) { send("SIGKILL"); break; }
-    await delay(25);
-  }
-}
-
-function manageGit(child: ChildProcess, signal?: AbortSignal) {
-  let stopping: Promise<void> | undefined;
-  const stop = () => {
-    stopping ??= stopGitTree(child);
-    void stopping.catch(() => {}); // Joined by release before the index is unlocked.
-  };
-  signal?.addEventListener("abort", stop, { once: true });
-  return {
-    stop,
-    release() {
-      signal?.removeEventListener("abort", stop);
-      return stopping;
-    },
-  };
-}
-
 async function gitOutput(cwd: string, args: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal, input?: Buffer) {
+  const { exitCode, stdout, stderr } = await executeGit(args, { cwd, env, signal, stdin: input });
   signal?.throwIfAborted();
-  const child = spawn("git", args, { cwd, env, detached: process.platform !== "win32" });
-  const managed = manageGit(child, signal);
-  let truncated = false;
-  const collect = (stream: Readable) => {
-    const chunks: Buffer[] = [];
-    let length = 0;
-    stream.on("data", (chunk: Buffer) => {
-      length += chunk.length;
-      if (length <= 16 * 1024 * 1024) chunks.push(chunk);
-      else { truncated = true; managed.stop(); }
-    });
-    return chunks;
-  };
-  const stdout = collect(child.stdout), stderr = collect(child.stderr);
-  const closed = new Promise<number | null>((resolve, reject) => {
-    child.once("close", resolve);
-    child.once("error", reject);
-  });
-  child.stdin.on("error", () => {}); // Git may reject its arguments before reading stdin.
-  child.stdin.end(input);
-  try {
-    const code = await closed;
-    signal?.throwIfAborted();
-    if (truncated) throw new Error("Git 命令输出超出缓冲区限制");
-    if (code !== 0) throw new Error(Buffer.concat(stderr).toString().trim() || `Git 命令退出码 ${code}`);
-    return Buffer.concat(stdout);
-  } finally { await managed.release(); }
+  if (exitCode) throw new Error(gitDiagnostic(stderr.toString().trim()) || `Git 命令退出码 ${exitCode}`);
+  return stdout;
 }
 
-function pathCommands(signal?: AbortSignal, options: string[] = [], gitEnv = process.env) {
+function pathCommands(signal?: AbortSignal, options: string[] = [], gitEnv: NodeJS.ProcessEnv = {}) {
   return async (cwd: string, index: string, args: string[], input?: string[] | Buffer, env?: NodeJS.ProcessEnv) => {
     const data = Array.isArray(input) ? Buffer.from(input.join("\0") + "\0", "latin1") : input;
     // Keep Git's NUL-separated names byte-exact for use in literal pathspecs.
@@ -397,7 +326,7 @@ export async function applyToBranch(
   cwd: string, privateGitDir: string, branch: string, oldSha: string, newSha: string, signal: AbortSignal,
   env?: NodeJS.ProcessEnv,
 ) {
-  const gitEnv = { ...process.env, ...env };
+  const gitEnv = { ...env };
   let prepareSignal: AbortSignal | undefined = signal;
   const preparePaths = pathCommands(signal, [], gitEnv);
   const git = async (args: string[], env = gitEnv) =>
@@ -430,26 +359,17 @@ export async function applyToBranch(
       if (await statIfPresent(join(gitDir, name))) throw new Error("项目仍在处理其他 Git 操作：" + name);
     }
     signal.throwIfAborted();
-    const grouped = process.platform !== "win32";
-    const tx = spawn("git", ["update-ref", "-m", "PiDone: apply verified delivery", "--stdin"],
-      { cwd, env: gitEnv, detached: grouped });
+    const { child: tx, closed, releaseSignal } = spawnGit(["update-ref", "-m", "PiDone: apply verified delivery", "--stdin"],
+      { cwd, env: gitEnv, signal });
     const output = createInterface({ input: tx.stdout })[Symbol.asyncIterator]();
     let diagnostic = "";
     tx.stderr.on("data", data => { diagnostic = (diagnostic + data).slice(-3000); });
-    // Early exits (for example an invalid old value) also close the input pipe.
-    tx.stdin.on("error", () => {});
-    const closed = new Promise<number | null>((resolve, reject) => {
-      tx.once("error", reject);
-      tx.once("close", resolve);
-    });
-    void closed.catch(() => {});
-    const transaction = manageGit(tx, signal);
     try {
       tx.stdin.write(`start\nupdate ${ref} ${newSha} ${oldSha}\nprepare\n`);
       if ((await output.next()).value !== "start: ok" || (await output.next()).value !== "prepare: ok") {
         tx.stdin.end();
         await closed;
-        throw new Error(diagnostic || "无法锁定目标版本");
+        throw new Error(gitDiagnostic(diagnostic) || "无法锁定目标版本");
       }
       if (await git(["symbolic-ref", "-q", "HEAD"]).catch(() => "") !== ref) throw new CheckoutChanged();
       // A missing tracked file or an ignored file with the candidate bytes
@@ -485,12 +405,12 @@ export async function applyToBranch(
           checkoutEnv);
         checkoutFinished = true;
         signal.throwIfAborted();
-        transaction.release();
+        releaseSignal();
         prepareSignal = undefined;
         await rename(nextIndex, index);
         indexPublished = true;
         tx.stdin.end("commit\n");
-        if (await closed !== 0) throw new Error(diagnostic || "无法确认目标版本更新");
+        if (await closed !== 0) throw new Error(gitDiagnostic(diagnostic) || "无法确认目标版本更新");
       } catch (error) {
         // Recovery must run even when the checkout was interrupted by a stop.
         prepareSignal = undefined;
@@ -518,8 +438,7 @@ export async function applyToBranch(
       }
     } finally {
       if (!tx.stdin.writableEnded) tx.stdin.end(); // EOF aborts an uncommitted transaction
-      try { await closed; }
-      finally { await transaction.release(); }
+      await closed;
     }
   } finally {
     try {

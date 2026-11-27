@@ -1,0 +1,93 @@
+name: Bundled native Git
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: windows-2022
+            target: win32-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: .cache/dugite
+          key: dugite-${{ matrix.target }}-${{ hashFiles('runtime/assets.json', 'third-party/git/sources.json') }}
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --global @fission-ai/openspec@2.0.0
+      - run: pnpm git:prepare
+        id: prepare
+      - run: pnpm typecheck
+      - run: pnpm package
+      - name: Extract the final native archive
+        id: extract
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP '移动 PiDone'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath (Get-ChildItem release/pidone-*.zip).FullName -DestinationPath $dest
+          } else {
+            tar -xzf (Get-ChildItem release/pidone-*.tar.gz).FullName -C $dest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "PACKAGE_ROOT=$(Join-Path $dest 'pidone')" >> $env:GITHUB_ENV
+      - name: Test Linux package with host Git masked and only loopback available
+        if: runner.os == 'Linux'
+        run: |
+          sudo unshare --mount --net -- bash -se -- "$(id -un)" "$(command -v node)" "$PWD/scripts/verify-git-package.mjs" "$PACKAGE_ROOT" <<'SH'
+          mount --make-rprivate /
+          ip link set lo up
+          while read -r file; do mount --bind /dev/null "$file"; done < <(type -aP git | xargs -r realpath | sort -u)
+          for dir in /usr/lib/git-core /usr/libexec/git-core /usr/local/libexec/git-core; do
+            if [[ -d "$dir" ]]; then mount -t tmpfs -o ro tmpfs "$dir"; fi
+          done
+          if git --version >/dev/null 2>&1; then exit 1; fi
+          exec runuser -u "$1" -- "$2" "$3" "$4" --in-place
+          SH
+      - name: Test Windows package with host Git hidden and external egress blocked
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci-test-windows-git.ps1
+      - name: Diagnose package failure on the ordinary Windows runner
+        if: failure() && runner.os == 'Windows' && steps.extract.outcome == 'success'
+        run: node scripts/verify-git-package.mjs "$env:PACKAGE_ROOT" --in-place
+      - if: "!cancelled() && steps.prepare.outcome == 'success'"
+        run: pnpm exec vitest run tests/git-runtime.test.ts tests/git-agent.test.ts tests/git-download.test.mjs
+      - if: "!cancelled() && steps.prepare.outcome == 'success'"
+        run: pnpm exec vitest run tests/engineering.test.ts --testTimeout=120000 -t "creates real worktrees|serializes compatible deliveries|archives specs and integrates|protects a locally"
+      - run: pnpm package:git-sources
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pidone-${{ matrix.target }}
+          path: |
+            release/pidone-*.tar.gz
+            release/pidone-*.zip
+            release/pidone-*.json
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: git-sources-${{ matrix.target }}
+          path: release/git-sources-*.tar
+          if-no-files-found: error
+          compression-level: 0

@@ -30,6 +30,8 @@ import { ExecutionMonitorCollector } from "./monitor.js";
 import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
+import { resolveGitRuntime } from "./git-runtime.js";
+import { gitDiagnostic } from "./git-executor.js";
 
 export interface Actor {
   preparedModel?: ModelResolution;
@@ -97,6 +99,22 @@ export function tool<T extends z.ZodType>(
       };
     },
   };
+}
+
+class RoleResourceLoader extends DefaultResourceLoader {
+  constructor(private readonly roleSettings: SettingsManager, options: ConstructorParameters<typeof DefaultResourceLoader>[0]) {
+    super({ ...options, settingsManager: roleSettings });
+  }
+
+  override async reload(...args: Parameters<DefaultResourceLoader["reload"]>) {
+    resolveGitRuntime();
+    await super.reload(...args);
+    // SDK reloads discard in-memory settings overrides. MinGit provides
+    // GNU Bash as sh.exe; an explicitly selected shell takes precedence.
+    if (process.platform === "win32" && !this.roleSettings.getShellPath()) {
+      this.roleSettings.applyOverrides({ shellPath: join(resolveGitRuntime().root, "usr", "bin", "sh.exe") });
+    }
+  }
 }
 
 export class AgentFactory {
@@ -225,6 +243,7 @@ export class AgentFactory {
     }
   }
   async createActor(input: ActorInput): Promise<Actor> {
+    resolveGitRuntime();
     const prepared = input.preparedModel ?? await this.resolveModel(input.role, input.role);
     const roleResources = input.resources ?? await this.resources.snapshot(input.role);
     const profile = prepared.profile;
@@ -263,7 +282,7 @@ export class AgentFactory {
     } catch (error) {
       throw new AppError(
         400, "HARNESS_LOAD_FAILED",
-        `${input.role} Harness ${harness}: ${(error as Error).message}`,
+        gitDiagnostic(`${input.role} Harness ${harness}: ${errorText(error)}`),
       );
     }
     // The selected Harness and explicit supplements join normal SDK discovery.
@@ -280,10 +299,17 @@ export class AgentFactory {
             includeDefaults: false,
           })
         : { skills: [], diagnostics: [] };
-    const loader = new DefaultResourceLoader({
+    const loader = new RoleResourceLoader(settingsManager, {
       cwd: input.cwd,
       agentDir: this.config.piDir,
-      settingsManager,
+      // An established SDK session keeps its PATH. Refuse the next tool
+      // dispatch if the installed binary disappeared between model turns.
+      extensionFactories: [pi => {
+        pi.on("tool_call", () => {
+          try { resolveGitRuntime(); }
+          catch (error) { return { block: true, reason: errorText(error) }; }
+        });
+      }],
       additionalExtensionPaths: supplemental(resources.extensions),
       additionalPromptTemplatePaths: supplemental(resources.prompts),
       additionalThemePaths: supplemental(resources.themes),
@@ -311,10 +337,10 @@ export class AgentFactory {
       throw new AppError(
         400,
         "PACKAGE_LOAD_FAILED",
-        `${input.role} Harness ${harness}: ` + loader
+        gitDiagnostic(`${input.role} Harness ${harness}: ` + loader
           .getExtensions()
           .errors.map((e) => e.error)
-          .join("\n"),
+          .join("\n")),
       );
     const { modelRuntime, model } = prepared;
     const uiSession = this.store.session(input.sessionId);

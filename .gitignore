@@ -6,3 +6,6 @@ test-results/
 playwright-report/
 *.sqlite*
 .env
+.cache/dugite/
+runtime/git/
+release/

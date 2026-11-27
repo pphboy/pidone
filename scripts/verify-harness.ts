@@ -1,10 +1,10 @@
+import { exec } from "./validation-process.js";
 import { mkdir, readFile, writeFile, cp, appendFile, readdir, readlink } from "node:fs/promises";
 import { globSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { chromium, expect } from "@playwright/test";
 import { createAgentSession } from "@earendil-works/pi-coding-agent";
 import Database from "better-sqlite3";
@@ -21,8 +21,10 @@ import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { freePort } from "../src/server/preview.js";
 import type { Execution } from "../src/shared/contracts.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
-const exec = promisify(execFile);
+initializeAgentProcessEnvironment();
+
 const existing = process.argv[2];
 const folder = existing ? resolve(existing)
   : resolve(".pidone/harness-acceptance", new Date().toISOString().replace(/[:.]/g, "-"));

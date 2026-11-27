@@ -6,7 +6,9 @@ import { buildServer } from "./app.js";
 import { Runtime } from "./runtime.js";
 import { registerRuntimeRoutes } from "./routes.js";
 import { ServiceLogs } from "./logs.js";
+import { initializeAgentProcessEnvironment } from "./agent-environment.js";
 
+initializeAgentProcessEnvironment();
 const program = new Command()
   .name("pidone")
   .description("PiDone local task workbench");

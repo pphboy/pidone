@@ -8,6 +8,9 @@ import { AgentFactory } from "../src/server/agents.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
+
+initializeAgentProcessEnvironment();
 const profile = await ccProfile();
 const project = await prepareDemo(
   process.env.PIDONE_TEST_PROJECT ?? ".demo/project",
