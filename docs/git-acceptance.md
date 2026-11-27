@@ -21,3 +21,27 @@ node scripts/verify-git-package.mjs "<解压目录>/pidone"
 传输端点只绑定 `127.0.0.1`。OpenSSL 命令行在测试控制端创建一天有效的临时证书，开发依赖 ssh2 在内存中提供临时 SSH 服务。测试 Git 进程仍使用发行包内的原生二进制。Linux CI 在私有 mount namespace 中屏蔽系统 Git 及其 helper 目录，在独立 network namespace 中仅启动 loopback。Windows CI 在专用托管测试机上临时隐藏已安装的 Git 目录，并对测试控制进程与发行包内的所有可执行文件设置非回环 IPv4 和 IPv6 目的地址的出站阻断规则，保留本机回环测试。程序退出后恢复 Git 安装并移除本次规则。SDK 模型请求由一次性回环服务响应，测试使用独立的用户目录。外部 Git 服务和系统证书库无需参与。
 
 角色 shell 和 PiDone 工程交付的额外检查由 CI 从检出目录运行。角色测试使用真正的 SDK 工具和受控会话，发行包 HTTP 检查会加载该平台的 SQLite 原生绑定。两组检查的运行入口见 [Git 验收工作流](../.github/workflows/bundled-git.yml)。
+
+## 2026-11-27 双平台发行包实测
+
+PiDone `0.1.0`，提交 `770d7b17014bc4a016346e4f90b1ac1d3e5a6d37`。两个 x64 原生 runner 均使用 Node.js 24.22.3。各自从最终归档解压，在含中文和空格的路径运行全部九组验收；原生 SDK、下载完整性与六项工程交付回归也均通过。[Windows Server 2022 日志](https://github.com/pphboy/pi-done/actions/runs/45929120667/job/140277370065) · [Ubuntu 22.04 日志](https://github.com/pphboy/pi-done/actions/runs/45929120667/job/140277370348)
+
+| 实测值（字节） | Windows x64 | Linux x64 |
+| --- | ---: | ---: |
+| 官方 Runtime 下载 | 47,024,188 | 67,476,577 |
+| 解包后常规文件总长 | 109,970,167 | 157,892,883 |
+| 文件系统分配给常规文件的空间 | 110,616,016 | 158,216,192 |
+| 同构建基准包 | 67,691,462 | 49,643,059 |
+| 最终 PiDone 发行包 | 114,904,559 | 117,041,391 |
+| 加入完整 Runtime 与声明后的包体积增量 | 47,213,097 | 67,398,332 |
+
+下载 CI 归档后，逐项比对了 Linux 的 341 个目录项和 Windows 的 450 个目录项，包括文件摘要、目录类型、权限和链接目标。以下为应用归档的 SHA-256。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `pidone-0.1.0-win32-x64.zip` | `b9c05351f54e6a7512c227125b8f61083524f6e920f3f04692db4b589e981fa4` |
+| `pidone-0.1.0-linux-x64.tar.gz` | `d93a5cb849f67b1397efd2a216a78c67da52597467a78476e3186cead8f42513` |
+
+Windows 报告 Git 2.56.1.windows.1，Linux 报告 Git 2.56.1。两者均验证了 Git LFS 3.8.1 的 clean/smudge 和 GCM 2.9.1 临时凭据读写。Windows 验收期间有 93 个程序路径被限制外网出站，Linux 仅启用回环接口且屏蔽宿主 Git。传输测试包含拒绝未知证书、使用本次 CA 建立 HTTPS 连接和固定 SSH 主机公钥。三个角色的真实 SDK 工具使用受控模型响应；本次测量涵盖工具调用、并行分支提交与合并。
+
+发行包与对应源码分别作为同一次构建的可下载工件。Linux 的源码包包含 6 项锁定输入，Windows 包含 81 项。其他发行版、企业凭据后端以及项目自定义的外部程序应按其部署环境验证。[构建工件](https://github.com/pphboy/pi-done/actions/runs/45929120667) · [体积和依赖说明](git-distribution.md)

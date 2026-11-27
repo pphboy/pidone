@@ -156,6 +156,8 @@ pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task 
 
 ## 历史验收记录
 
+2026-11-27 的内置 Git 发行包在 Ubuntu 22.04 与 Windows Server 2022 两个原生 x64 runner 通过验收，证据、平台条件及体积见 [双平台发行包实测](git-acceptance.md#2026-11-27-双平台发行包实测)。
+
 以下为迁移保留的原验收记录，本次文档整理没有重跑这些验收。日期、版本和范围按原记录保留，未注明的字段不作推断。`.pidone/...` 为原机器上未纳入版本控制的本机证据路径，不保证其他检出环境存在，也不作为读者可直接访问的链接。
 
 ### 大日志详情性能
