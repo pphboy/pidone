@@ -25,7 +25,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { Button, cn } from "./ui";
+import { Button, DialogCloseButton, DialogHeader, cn } from "./ui";
 import { SessionAvatar } from "./session-avatar";
 import { ChatEditor } from "./chat-editor";
 import { ChatMarkdown } from "./chat-markdown";
@@ -612,10 +612,9 @@ function ImageAttachmentDialog({ file, trigger, onClose }: {
       }
     }}
   >
-    <header className="image-attachment-header">
-      <h2 title={file.name}>{file.name}</h2>
-      <button ref={closeButton} type="button" aria-label={t(uiMessages, "closeImagePreview")} title={t(uiMessages, "closeImagePreview")} onClick={close}><X size={20} aria-hidden="true" /></button>
-    </header>
+    <DialogHeader title={<h2 title={file.name}>{file.name}</h2>}>
+      <DialogCloseButton ref={closeButton} label={t(uiMessages, "closeImagePreview")} onClick={close} />
+    </DialogHeader>
     <div className="image-attachment-body">
       {failed ? <p role="alert">{t(uiMessages, "imagePreviewFailed")}</p> : <img src={fileUrl(file)} alt={file.name} onError={() => setFailed(true)} />}
     </div>

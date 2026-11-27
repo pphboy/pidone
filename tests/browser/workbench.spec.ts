@@ -1768,6 +1768,12 @@ test("compact header keeps search contextual and reminder details passive", asyn
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("任务看板");
   await expect(page.locator(".title-row, .eyebrow")).toHaveCount(0);
+  const statusIcons = page.locator(".column-head svg.status-dot");
+  await expect(statusIcons).toHaveCount(3);
+  expect(await statusIcons.evaluateAll(icons => icons.every(icon => {
+    const { width, height } = icon.getBoundingClientRect();
+    return width > 0 && width === height;
+  }))).toBe(true);
   const writes: string[] = [];
   page.on("request", request => { if (request.method() === "POST") writes.push(request.url()); });
   await openReminders(page);
@@ -1788,14 +1794,19 @@ test("compact header keeps search contextual and reminder details passive", asyn
   await expect(page.locator(".task-card")).toHaveCount(1);
   await page.getByRole("button", { name: "清空搜索", exact: true }).click();
   await search.press("Escape");
-  await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
-  await expect(page.getByRole("dialog", { name: "Task 详情" })).toBeVisible();
+  const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
+  await card.click();
+  const detail = page.getByRole("dialog", { name: "Task 详情" });
+  await expect(detail.locator(".detail-section > :is(summary, .section-toggle) > svg.disclosure-icon")).toHaveCount(4);
   await page.keyboard.press("Control+k");
   expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
-  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await expect(card).toBeFocused();
+  const evolution = page.getByRole("button", { name: "任务演进", exact: true });
+  await evolution.click();
   await expect(page.getByRole("dialog", { name: "任务演进" })).toBeVisible();
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await expect(evolution).toBeFocused();
 
   await page.setViewportSize({ width: 360, height: 720 });
   const trigger = page.getByRole("button", { name: "展开任务搜索", exact: true });

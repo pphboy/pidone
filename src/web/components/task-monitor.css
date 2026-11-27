@@ -8,14 +8,11 @@
   align-items: center;
   gap: 5px;
 }
-.task-monitor-entry[data-open="true"] > .section-toggle:before {
-  transform: rotate(90deg);
-}
 .task-monitor-overlay {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: #24324645;
+  background: var(--aw-scrim);
   backdrop-filter: blur(2px);
 }
 .task-monitor-stage {
@@ -25,76 +22,49 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--aw-dialog-inset);
   pointer-events: none;
 }
 .task-monitor-dialog {
+  --task-monitor-inset: 22px;
   position: relative;
   pointer-events: auto;
-  width: 1080px;
+  width: 1000px;
   max-width: 100%;
-  max-height: calc(100dvh - 48px);
+  max-height: calc(100dvh - 2 * var(--aw-dialog-inset));
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   min-width: 0;
   min-height: 0;
-  background: #fff;
-  color: #354354;
-  border: 1px solid #d8e1ea;
-  border-radius: 10px;
-  box-shadow: 0 20px 80px #1d344d35;
+  background: var(--aw-canvas);
+  color: var(--aw-ink);
+  border: 1px solid var(--aw-line);
+  border-radius: var(--aw-radius-lg);
+  box-shadow: var(--aw-float);
   font-size: 14px;
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
 .task-monitor-dialog.has-no-usage {
-  width: 720px;
+  width: 620px;
 }
 .task-monitor-dialog :is(h2, h3, h4, p, ul, dl, dd) {
   margin: 0;
 }
 .task-monitor-dialog :is(button, summary):focus-visible {
-  outline: 2px solid #698dab;
+  outline: 2px solid var(--aw-focus);
   outline-offset: 3px;
 }
-.task-monitor-dialog-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 15px 22px;
-  border-bottom: 1px solid #e2e8ef;
-  flex-shrink: 0;
+.task-monitor-dialog > .dialog-header {
+  padding-inline-start: var(--task-monitor-inset);
 }
-.task-monitor-dialog-titles {
-  flex: 1;
-  min-width: 0;
-}
-.task-monitor-dialog-titles > h2 {
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: #354b61;
-}
-.task-monitor-dialog-titles > p {
-  font-size: 13px;
-  color: #74899b;
-  margin-top: 3px;
+.task-monitor-description {
+  padding: 7px var(--task-monitor-inset);
+  font-size: 11px;
+  color: var(--aw-muted);
+  line-height: 16px;
   overflow-wrap: anywhere;
-}
-.task-monitor-close {
-  width: 30px;
-  height: 30px;
-  border-radius: 5px;
-  color: #7b8e9e;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-}
-.task-monitor-close:hover {
-  background: #f0f4f8;
 }
 .task-monitor-scroll {
   overflow-y: auto;
@@ -107,12 +77,12 @@
 }
 .task-monitor-loading,
 .task-monitor-error {
-  padding: 26px 22px;
-  color: #74899b;
+  padding: 26px var(--task-monitor-inset);
+  color: var(--aw-muted);
   font-size: 13px;
 }
 .task-monitor-error {
-  color: #9b5f5f;
+  color: var(--aw-danger);
 }
 .task-monitor-token {
   white-space: nowrap;
@@ -134,15 +104,17 @@
   background: currentColor;
   flex-shrink: 0;
 }
-.task-monitor-status.running,
+.task-monitor-status.running {
+  color: var(--aw-active);
+}
 .task-monitor-status.completed {
-  color: #55775f;
+  color: var(--aw-success);
 }
 .task-monitor-status.paused {
-  color: #9a7e4e;
+  color: var(--aw-attention);
 }
 .task-monitor-status.failed {
-  color: #9b5f5f;
+  color: var(--aw-danger);
 }
 .task-monitor-identity {
   display: flex;
@@ -178,7 +150,7 @@
 
 /* B: grouped ledger; task total is a quiet reference at the left. */
 .task-monitor-ledger {
-  padding: 6px 22px 13px;
+  padding: 6px var(--task-monitor-inset) 13px;
 }
 .task-monitor-coverage-note {
   margin: 12px 0 4px !important;
@@ -312,7 +284,7 @@
 
 /* Missing usage is one compact task-level state, not a grid of unknowns. */
 .task-monitor-empty {
-  padding: 22px;
+  padding: 22px var(--task-monitor-inset);
 }
 .task-monitor-empty-message h2 {
   font-size: 16px;
@@ -369,27 +341,14 @@
   cursor: pointer;
   list-style: none;
 }
-.task-monitor-secondary > summary::-webkit-details-marker {
-  display: none;
-}
-.task-monitor-secondary > summary:before {
-  content: "›";
-  color: #8ca0b1;
-  font-size: 18px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-.task-monitor-secondary[open] > summary:before {
-  transform: rotate(90deg);
-}
 .task-monitor-secondary > summary small {
   font-size: 11px;
-  color: #97a5b3;
+  color: var(--aw-muted);
   margin-left: auto;
 }
 .task-monitor-secondary-content {
   padding: 5px 24px 18px;
-  background: #fff;
+  background: var(--aw-canvas);
 }
 .task-monitor-convention {
   font-size: 11px;
@@ -567,7 +526,7 @@
   line-height: 1.9;
 }
 .task-monitor-checks li.failed {
-  color: #9b5f5f;
+  color: var(--aw-danger);
 }
 .task-monitor-checks svg {
   color: #84a48d;
@@ -624,35 +583,18 @@
 }
 
 @media (max-width: 700px) {
-  .task-monitor-stage {
-    padding: 0;
-    align-items: flex-start;
-  }
+  .task-monitor-dialog { --task-monitor-inset: 17px; }
   .task-monitor-dialog,
   .task-monitor-dialog.has-no-usage {
     width: 100%;
-    max-width: 100%;
-    height: calc(100dvh - 56px);
-    max-height: calc(100dvh - 56px);
-    border: 0;
-    border-radius: 0;
+    height: calc(100dvh - 2 * var(--aw-dialog-inset));
   }
-  .task-monitor-dialog-header {
-    padding: 13px 17px;
-    gap: 10px;
-  }
-  .task-monitor-dialog-titles > h2 {
-    font-size: 18px;
-  }
-  .task-monitor-dialog-titles > p {
-    font-size: 12px;
-    line-height: 1.7;
-  }
+  .task-monitor-dialog.has-no-usage { height: auto; }
   .task-monitor-identity > .pixel-small {
     display: inline-flex;
   }
   .task-monitor-ledger {
-    padding: 0 17px 7px;
+    padding-block: 0 7px;
   }
   .task-monitor-ledger-grid {
     display: block;
@@ -710,7 +652,7 @@
     grid-column: span 2;
   }
   .task-monitor-empty {
-    padding: 20px 18px;
+    padding-block: 20px;
   }
   .task-monitor-empty-members > div {
     gap: 16px 18px;

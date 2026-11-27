@@ -10,15 +10,20 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  Circle,
+  CircleCheck,
   Copy,
+  LoaderCircle,
   MessageSquare,
   Pause,
   Plus,
   RotateCcw,
+  Square,
+  SquareCheck,
   Trash2,
   X,
 } from "lucide-react";
-import { Avatar, Button, Sheet, cn } from "./components/ui";
+import { Avatar, Button, DisclosureIcon, Sheet, cn } from "./components/ui";
 import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
 import { useUI } from "./state";
 import {
@@ -52,6 +57,7 @@ import "./workspace.css";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
+const boardColumnIcons = { queued: Circle, active: LoaderCircle, completed: CircleCheck };
 const short = (id: string) => id.slice(0, 10);
 const thinkingLabel = (level: ThinkingLevel | null | undefined, locale: Locale) =>
   translate(locale, boardMessages, "thinking", { level: level ?? translate(locale, boardMessages, "notRecorded") });
@@ -142,6 +148,21 @@ function App() {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
+  useEffect(() => {
+    if (!CSS.supports("appearance: base-select") || !CSS.supports("selector(select:open)")) return;
+    const preserveSelectEscape = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        event.target instanceof Element &&
+        event.target.closest(".select-control:open")
+      ) {
+        // Let the browser close its picker before Radix handles dialog dismissal.
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", preserveSelectEscape, true);
+    return () => window.removeEventListener("keydown", preserveSelectEscape, true);
+  }, []);
   const sidebarLimit = Math.max(320, Math.min(520, viewportWidth - 600));
   const sidebarWidth = ui.expanded ? Math.min(ui.sidebarWidth, sidebarLimit) : 44;
   const cursor = useRef<number | undefined>(undefined);
@@ -203,6 +224,7 @@ function App() {
         <div className="board">
           {(["queued", "active", "completed"] as const).map((column) => {
             const tasks = filtered.filter(task => boardColumn(task) === column);
+            const StatusIcon = boardColumnIcons[column];
             return (
               <section
                 className="column"
@@ -211,7 +233,7 @@ function App() {
               >
                 <div className="column-head">
                   <span>
-                    <i className={cn("status-dot", column)} />
+                    <StatusIcon className={cn("status-dot", column)} size={14} aria-hidden="true" />
                     {t(boardMessages, column)}
                   </span>
                   <small>{tasks.length.toLocaleString(locale)}</small>
@@ -448,6 +470,19 @@ function TaskDetails() {
         if (!open) ui.set({ selectedTask: null });
       }}
       title={t(boardMessages, "taskDetails")}
+      heading={task?.title}
+      headerClassName="drawer-heading"
+      headerActions={task && !task.deletedAt && (
+        <Button
+          className="task-delete-trigger"
+          aria-label={t(boardMessages, "deleteTask")}
+          title={t(boardMessages, "moveTrash")}
+          disabled={!!pending}
+          onClick={() => void removeTask()}
+        >
+          <Trash2 size={15} />
+        </Button>
+      )}
       className="task-details-sheet"
       onCloseAutoFocus={(event) => { if (useUI.getState().tree) event.preventDefault(); }}
     >
@@ -457,22 +492,7 @@ function TaskDetails() {
         <div className="drawer-loading">{t(boardMessages, "readingTask")}</div>
       ) : (
         <>
-          <div className="drawer-heading">
-            <div className="eyebrow">TASK DETAILS</div>
-            <div className="drawer-title-row">
-              <h2>{task.title}</h2>
-              {!task.deletedAt && (
-                <Button
-                  className="task-delete-trigger"
-                  aria-label={t(boardMessages, "deleteTask")}
-                  title={t(boardMessages, "moveTrash")}
-                  disabled={!!pending}
-                  onClick={() => void removeTask()}
-                >
-                  <Trash2 size={15} />
-                </Button>
-              )}
-            </div>
+          <div className="drawer-context">
             <div className="drawer-meta">
               <button onClick={() => copy(task.id)} title={t(boardMessages, "copyTaskId")}>
                 {short(task.id)} <Copy size={11} />
@@ -573,6 +593,7 @@ function TaskDetails() {
           <div className="task-details-panels">
             <details className="detail-section todos-section" open>
               <summary>
+                <DisclosureIcon />
                 {t(boardMessages, "progress")}{" "}
                 <span>
                   {task.todos.filter((t) => t.done).length.toLocaleString(locale)} /{" "}
@@ -586,9 +607,9 @@ function TaskDetails() {
                       className={cn("todo", todo.done && "done")}
                       key={todo.id}
                     >
-                      <span className="todo-mark">
-                        {todo.done ? <Check size={12} /> : ""}
-                      </span>
+                      {todo.done
+                        ? <SquareCheck className="todo-mark" size={14} aria-hidden="true" />
+                        : <Square className="todo-mark" size={14} aria-hidden="true" />}
                       <span>{todo.text}</span>
                     </div>
                   ))
@@ -601,6 +622,7 @@ function TaskDetails() {
             </details>
             <details className="detail-section team-section">
               <summary>
+                <DisclosureIcon />
                 Worker Team{" "}
                 <span>
                   {task.executions.filter((e) => e.role === "worker").length.toLocaleString(locale)}

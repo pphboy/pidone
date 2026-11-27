@@ -154,7 +154,8 @@ test("configures role selections and instructions, then deletes with explicit im
   await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
   await expect(dialog.getByText("Package", { exact: false })).toHaveCount(0);
   await expect(dialog.getByText("Worker 预设", { exact: false })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "为 Worker 选择 Skills", exact: true }).click();
+  const chooseWorkerSkills = dialog.getByRole("button", { name: "为 Worker 选择 Skills", exact: true });
+  await chooseWorkerSkills.click();
   const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
   await selection.getByRole("checkbox", { name: "Worker 选择 shared-kit", exact: true }).check();
   await expect(selection.getByText("已选 1", { exact: false })).toBeVisible();
@@ -163,11 +164,27 @@ test("configures role selections and instructions, then deletes with explicit im
   await expect(dialog.getByText("所有 Worker 共用这一列。", { exact: true })).toBeVisible();
 
   // Unselecting only removes the reference, never the project directory.
-  await dialog.getByRole("button", { name: "为 Worker 选择 Skills", exact: true }).click();
+  const selectedSkill = dialog.getByRole("button", { name: "shared-kit", exact: true });
+  await selectedSkill.click();
+  const updateUrl = "**/api/agent-resources/roles/worker/skills";
+  let releaseUpdate!: () => void;
+  const pendingUpdate = new Promise<void>((resolve) => { releaseUpdate = resolve; });
+  await page.route(updateUrl, async (route) => {
+    await pendingUpdate;
+    await route.continue();
+  }, { times: 1 });
   const reopened = page.getByRole("dialog", { name: /Worker · Skills/ });
-  await reopened.getByRole("checkbox", { name: "Worker 选择 shared-kit", exact: true }).uncheck();
-  await expect(reopened.getByText("已选 0", { exact: false })).toBeVisible();
-  await reopened.getByRole("button", { name: "完成", exact: true }).click();
+  try {
+    await reopened.getByRole("checkbox", { name: "Worker 选择 shared-kit", exact: true }).uncheck();
+    await expect(reopened.getByText("已选 0", { exact: false })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(chooseWorkerSkills).toBeFocused();
+    await expect(selectedSkill).toBeVisible();
+  } finally {
+    releaseUpdate();
+  }
+  await expect(selectedSkill).toHaveCount(0);
+  await expect(chooseWorkerSkills).toBeFocused();
   expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
   await dialog.getByRole("button", { name: "为 Worker 选择 Skills", exact: true }).click();
   const reselected = page.getByRole("dialog", { name: /Worker · Skills/ });

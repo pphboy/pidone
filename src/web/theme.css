@@ -1,0 +1,40 @@
+/* Shared PiDone palette and type roles, including overlays rendered in portals. */
+:root {
+  --aw-canvas: #ffffff;
+  --aw-workspace: #f8f9fa;
+  --aw-sidebar: #f7f9fa;
+  --aw-well: #eff1f3;
+  --aw-hover: #eef0f2;
+  --aw-line: #dfe4e9;
+  --aw-line-strong: #aebfcd;
+  --aw-ink: #34363c;
+  --aw-secondary: #546271;
+  --aw-muted: #64717d;
+  --aw-accent: #345a74;
+  --aw-brand: #30343b;
+  --aw-action: #343940;
+  --aw-action-hover: #4b5563;
+  --aw-on-accent: #ffffff;
+  --aw-selected: #eaf0f5;
+  --aw-active: #3d705d;
+  --aw-active-bg: #edf5f2;
+  --aw-success: #386b52;
+  --aw-success-bg: #e9f5ed;
+  --aw-attention: #805e32;
+  --aw-attention-bg: #fbf4e8;
+  --aw-danger: #9b4840;
+  --aw-danger-bg: #fff2f0;
+  --aw-focus: #567a9b;
+  --aw-scrim: rgb(38 48 68 / 14%);
+  --aw-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --aw-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --aw-text-body: 14px;
+  --aw-text-section: 17px;
+  --aw-radius-md: 7px;
+  --aw-radius-lg: 12px;
+  --aw-field-height: 32px;
+  --aw-field-inset: 10px;
+  --aw-dialog-inset: 16px;
+  --aw-dialog-header-height: 36px;
+  --aw-float: 0 6px 24px rgb(38 48 71 / 12%);
+}

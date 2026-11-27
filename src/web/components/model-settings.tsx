@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Bell, Bot, Cpu, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2, X } from "lucide-react";
+import { Bell, Bot, Cpu, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useModelSettings } from "../api";
-import { Button } from "./ui";
+import { Button, DialogCloseButton, DialogHeader, Select } from "./ui";
 import { useI18n, type LanguagePreference } from "../i18n";
 import { commonMessages } from "../i18n/common.messages";
 import { settingsMessages } from "../i18n/settings.messages";
@@ -31,6 +31,11 @@ const categories = [
   { id: "notifications", name: "通知", icon: Bell },
   { id: "trash", name: "回收站", icon: Trash2 },
   { id: "language", name: "语言 / Language", icon: Languages },
+] as const;
+const languageChoices = [
+  ["auto", "followBrowser"],
+  ["zh-CN", "chinese"],
+  ["en", "english"],
 ] as const;
 const Context = createContext<{
   query: ReturnType<typeof useModelSettings>; open: boolean; setOpen(open: boolean): void;
@@ -71,18 +76,38 @@ function ModelPicker({ target, settings, disabled, onChange }: {
   const value = target === "default" ? settings.defaultModelId ?? "" : settings.roles[target] ?? "";
   const name = target === "default" ? t(m, "defaultModel") : t(m, "roleModel", { role: roles.find((role) => role.id === target)!.name });
   const legacy = settings.source === "legacy";
-  return <select aria-label={name} value={value} disabled={disabled || !settings.defaultModelId} onChange={(event) => onChange(target, event.target.value)}>
-    {target !== "default" && <option value="">{legacy ? settings.effective[target].model ?? t(m, "unconfigured") : t(m, "useDefault")}</option>}
-    {target === "default" && !settings.defaultModelId && <option value="">{legacy ? t(m, "legacy") : t(m, "unconfigured")}</option>}
-    {settings.models.map((model) => {
-      const duplicate = settings.models.some((other) => other.id !== model.id && other.protocol === model.protocol && other.modelId === model.modelId);
-      return <option key={model.id} value={model.id}>{model.modelId} · {model.protocol === "anthropic" ? "Anthropic" : "OpenAI"}{duplicate ? ` · ${model.baseUrl}` : ""}</option>;
-    })}
+  const fallback = target === "default"
+    ? t(m, legacy ? "legacy" : "unconfigured")
+    : legacy ? settings.effective[target].model ?? t(m, "unconfigured") : t(m, "useDefault");
+  const options = settings.models.map((model) => {
+    const duplicate = settings.models.some((other) => other.id !== model.id && other.protocol === model.protocol && other.modelId === model.modelId);
+    const provider = model.protocol === "anthropic" ? "Anthropic" : "OpenAI";
+    return { id: model.id, label: `${model.modelId} · ${provider}${duplicate ? ` · ${model.baseUrl}` : ""}` };
+  });
+  return <Select aria-label={name} title={options.find((option) => option.id === value)?.label ?? fallback} value={value} disabled={disabled || !settings.defaultModelId} onChange={(event) => onChange(target, event.target.value)}>
+    {(target !== "default" || !settings.defaultModelId) && <option value="">{fallback}</option>}
+    {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
     <option value="__add"> {t(m, "addOther")}</option>
-  </select>;
+  </Select>;
 }
 function ModelSettingsDialog() {
   const { t, preference, setPreference, storageAvailable } = useI18n();
+  const selectLanguageWithKeyboard = (event: React.KeyboardEvent<HTMLSelectElement>) => {
+    const select = event.currentTarget;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (getComputedStyle(select).appearance !== "base-select" || select.matches(":open")) return;
+    // Keep the closed select's native behavior of applying the language immediately.
+    const last = languageChoices.length - 1;
+    const previous = Math.max(0, select.selectedIndex - 1);
+    const next = Math.min(last, select.selectedIndex + 1);
+    const indexByKey: Partial<Record<string, number>> = {
+      Home: 0, End: last, ArrowUp: previous, ArrowLeft: previous, ArrowDown: next, ArrowRight: next,
+    };
+    const index = indexByKey[event.key];
+    if (index === undefined) return;
+    event.preventDefault();
+    if (index !== select.selectedIndex) setPreference(languageChoices[index]![0]);
+  };
   const { query, open, setOpen, opener } = useModelConfiguration(), client = useQueryClient();
   const [selected, setSelected] = useState<Editor | null>(null), [saving, setSaving] = useState(false),
     [assigning, setAssigning] = useState(false), [error, setError] = useState<unknown>(null);
@@ -151,8 +176,12 @@ function ModelSettingsDialog() {
         if (target?.isConnected && target.getClientRects().length) target.focus();
         else document.querySelector<HTMLButtonElement>("[data-model-settings-trigger]")?.focus();
       }}>
-      <header className="model-settings-heading"><div><Dialog.Title>{t(settingsMessages, "settings")}</Dialog.Title><Dialog.Description className="sr-only">{t(settingsMessages, "description")}</Dialog.Description></div>
-        <Dialog.Close asChild><Button type="button" disabled={saving} aria-label={t(settingsMessages, "closeSettings")} title={t(settingsMessages, "close")}><X size={18} /></Button></Dialog.Close></header>
+      <DialogHeader className="model-settings-heading" title={<Dialog.Title>{t(settingsMessages, "settings")}</Dialog.Title>}>
+        <Dialog.Close asChild>
+          <DialogCloseButton disabled={saving} label={t(settingsMessages, "closeSettings")} title={t(settingsMessages, "close")} />
+        </Dialog.Close>
+      </DialogHeader>
+      <Dialog.Description className="sr-only">{t(settingsMessages, "description")}</Dialog.Description>
       <div className="settings-body">
         <nav className="settings-nav" role="tablist" aria-label={t(settingsMessages, "categories")} aria-orientation={vertical ? "vertical" : "horizontal"}>
           {categories.map((category, index) => <button type="button" role="tab" key={category.id} id={`settings-tab-${category.id}`}
@@ -214,14 +243,13 @@ function ModelSettingsDialog() {
           </section>
           <section role="tabpanel" className="settings-panel settings-language" id="settings-panel-language" aria-labelledby="settings-tab-language" hidden={active !== "language"}>
             <div className="language-settings">
-              <h3>{t(commonMessages, "language")}</h3>
+              <h3 id="language-settings-title">{t(commonMessages, "language")}</h3>
               <p>{t(settingsMessages, "languageScope")}</p>
-              <label>{t(commonMessages, "language")}
-                <select value={preference} onChange={(event) => setPreference(event.target.value as LanguagePreference)}>
-                  {([ ["auto", "followBrowser"], ["zh-CN", "chinese"], ["en", "english"] ] as const).map(([value, label]) =>
-                    <option key={value} value={value}>{t(commonMessages, label)}</option>)}
-                </select>
-              </label>
+              <Select aria-labelledby="language-settings-title" value={preference} onKeyDown={selectLanguageWithKeyboard}
+                onChange={(event) => setPreference(event.target.value as LanguagePreference)}>
+                {languageChoices.map(([value, label]) =>
+                  <option key={value} value={value}>{t(commonMessages, label)}</option>)}
+              </Select>
               {!storageAvailable && <p role="status" className="language-storage">{t(commonMessages, "storageUnavailable")}</p>}
             </div>
           </section>
@@ -269,7 +297,7 @@ function ModelForm({ editor, existing, saving, onSave, onCancel }: {
   }}>
     <h3>{existing ? t(m, "edit") : onCancel ? t(m, "add") : t(m, "first")}</h3>
     <fieldset className="model-settings-fields" disabled={saving}>
-      <label>{t(m, "protocol")}<select autoFocus aria-label={t(m, "protocol")} value={draft.protocol} onChange={(event) => change({ protocol: event.target.value as ModelTest["protocol"] })}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
+      <label>{t(m, "protocol")}<Select autoFocus aria-label={t(m, "protocol")} value={draft.protocol} onChange={(event) => change({ protocol: event.target.value as ModelTest["protocol"] })}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></Select></label>
       <label>{t(m, "address")}<input aria-label={t(m, "address")} type="url" autoComplete="off" value={draft.baseUrl} onChange={(event) => change({ baseUrl: event.target.value })} placeholder={draft.protocol === "anthropic" ? "https://your-service.example" : "https://your-service.example/v1"} required /><small>{t(m, "addressHelp")}</small></label>
       <label>API Key<input aria-label="API Key" type="password" autoComplete="off" value={key} onChange={(event) => { resetTest(); setKey(event.target.value); }} placeholder={existing?.hasApiKey ? t(m, "savedKey") : t(m, "enterKey")} required={!existing?.hasApiKey} /></label>
       <label>{t(m, "modelId")}<input aria-label={t(m, "modelId")} autoComplete="off" value={draft.modelId} onChange={(event) => change({ modelId: event.target.value })} placeholder={t(m, "modelIdHelp")} required /></label>

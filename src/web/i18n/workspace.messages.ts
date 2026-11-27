@@ -8,7 +8,7 @@ export const workspaceMessages = defineMessages({
   taskCount: "{visible} / {total} 个任务", noMatches: "没有符合条件的任务", removeTag: "移除标签筛选：{tag}", tag: "标签 · {tag}", search: "搜索 · {search}", clearSearchText: "清除搜索文字", clearAll: "清除全部",
   sheetDescription: "{title}，按 Escape 关闭。", closeDetails: "关闭详情", close: "关闭", avatar: "像素 Agent 头像",
   taskTags: "任务标签", unfilterTag: "取消标签筛选：{tag}", filterTag: "按标签筛选：{tag}", collapseTags: "收起其余标签", expandTags: "展开其余 {count} 个标签", collapse: "收起",
-  runtimeIcon: "Runtime 系统图标", user: "用户", you: "你", unknownActor: "未知执行者", executionLog: "执行日志", filterActors: "筛选执行成员", allActors: "全部执行者", taskLog: "Task 执行日志", noRecords: "暂无执行记录", executionDetails: "执行详情",
+  runtimeIcon: "Runtime 系统图标", user: "用户", unknownActor: "未知执行者", executionLog: "执行日志", filterActors: "筛选执行成员", allActors: "全部执行者", taskLog: "Task 执行日志", noRecords: "暂无执行记录", executionDetails: "执行详情",
   viewTask: "查看任务 {title}", historyUnavailable: "历史暂不可用", evolutionEmpty: "在 Main 中确认第一个任务后，就能在这里查看任务的来路与成果。", evolutionLoading: "正在读取演进记录…", evolutionError: "演进记录暂时无法读取，仍可查看任务详情。重新打开后会再次读取。", projectResults: "项目成果", evolutionCanvas: "任务演进画布", canvasZoom: "画布缩放", zoomOut: "缩小演进图", zoomLevel: "演进图缩放", zoomIn: "放大演进图", fit: "适应画布", unlinked: "尚未接入演进记录",
   queued: "待开始", pausing: "正在暂停", paused: "已暂停", failed: "需处理", delivered: "已交付"
 }, {
@@ -19,7 +19,7 @@ export const workspaceMessages = defineMessages({
   taskCount: "{visible} / {total} tasks", noMatches: "No matching tasks", removeTag: "Remove tag filter: {tag}", tag: "Tag · {tag}", search: "Search · {search}", clearSearchText: "Clear search text", clearAll: "Clear all",
   sheetDescription: "{title}. Press Escape to close.", closeDetails: "Close details", close: "Close", avatar: "Pixel Agent avatar",
   taskTags: "Task tags", unfilterTag: "Remove tag filter: {tag}", filterTag: "Filter by tag: {tag}", collapseTags: "Collapse remaining tags", expandTags: "Expand {count} remaining tags", collapse: "Collapse",
-  runtimeIcon: "Runtime system icon", user: "User", you: "You", unknownActor: "Unknown actor", executionLog: "Execution log", filterActors: "Filter execution members", allActors: "All actors", taskLog: "Task execution log", noRecords: "No execution records", executionDetails: "Execution details",
+  runtimeIcon: "Runtime system icon", user: "User", unknownActor: "Unknown actor", executionLog: "Execution log", filterActors: "Filter execution members", allActors: "All actors", taskLog: "Task execution log", noRecords: "No execution records", executionDetails: "Execution details",
   viewTask: "View task {title}", historyUnavailable: "History unavailable", evolutionEmpty: "After confirming the first task in Main, its origins and results will appear here.", evolutionLoading: "Loading evolution history…", evolutionError: "Evolution history is unavailable; task details remain accessible. Reopen to retry.", projectResults: "Project results", evolutionCanvas: "Task evolution canvas", canvasZoom: "Canvas zoom", zoomOut: "Zoom out", zoomLevel: "Evolution zoom", zoomIn: "Zoom in", fit: "Fit to canvas", unlinked: "Not linked to evolution history",
   queued: "Not started", pausing: "Pausing", paused: "Paused", failed: "Needs attention", delivered: "Delivered"
 });
