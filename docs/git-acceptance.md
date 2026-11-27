@@ -22,6 +22,18 @@ node scripts/verify-git-package.mjs "<解压目录>/pidone"
 
 角色 shell 和 PiDone 工程交付的额外检查由 CI 从检出目录运行。角色测试使用真正的 SDK 工具和受控会话，发行包 HTTP 检查会加载该平台的 SQLite 原生绑定。两组检查的运行入口见 [Git 验收工作流](../.github/workflows/bundled-git.yml)。
 
+## 2026-11-27 两项核验修复复测
+
+提交 `4b2e000a1e6e110653792070ac4bffa59c3caf1f` 在 Ubuntu 22.04 和 Windows Server 2022 的原生 x64 runner 上完成了打包和全部九组成品验收。两端的下载、SDK 和六项工程交付回归通过。本机 `pnpm typecheck` 通过，`pnpm test` 通过 39 个文件的 382 项测试。[双平台构建与工件](https://github.com/pphboy/pi-done/actions/runs/45933142950)
+
+- 在同一进程中将可用 LFS 放入外部 PATH 后，移走包内 LFS 和保留长度原位改写 LFS 均触发运行时错误。恢复原文件后，Git LFS 再次成功执行。回归覆盖两种原生平台。
+- Linux 回环 HTTPS 实测覆盖默认拒绝未知证书、用户 CA 文件建立信任、错误用户 CA 导致失败，以及仓库 CA 覆盖错误用户配置后恢复连接。迁移目录下的包内 CA 和官方系统配置均已核对。
+
+| 修复后的成品 | 压缩字节 | 加入 Git 与声明的增量（字节） | 应用归档 SHA-256 |
+| --- | ---: | ---: | --- |
+| `pidone-0.1.0-win32-x64.zip` | 114,905,679 | 47,213,444 | `24a381df9069644d97e631560ae6319120dbfc2f4593e6e5fd1d0ca8e88d4b6b` |
+| `pidone-0.1.0-linux-x64.tar.gz` | 117,043,393 | 67,399,675 | `bd51ed123206fd036b712dfe2dfb65799c5b4adba7df96cc08a3dbcb1c183a35` |
+
 ## 2026-11-27 双平台发行包实测
 
 PiDone `0.1.0`，提交 `770d7b17014bc4a016346e4f90b1ac1d3e5a6d37`。两个 x64 原生 runner 均使用 Node.js 24.22.3。各自从最终归档解压，在含中文和空格的路径运行全部九组验收；原生 SDK、下载完整性与六项工程交付回归也均通过。[Windows Server 2022 日志](https://github.com/pphboy/pi-done/actions/runs/45929120667/job/140277370065) · [Ubuntu 22.04 日志](https://github.com/pphboy/pi-done/actions/runs/45929120667/job/140277370348)

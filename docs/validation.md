@@ -156,6 +156,8 @@ pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task 
 
 ## 历史验收记录
 
+内置 Git 在提交 `4b2e000` 完成运行中 helper 完整性和 Linux 私有 CA 优先级的双平台成品复测，结果见 [两项核验修复复测](git-acceptance.md#2026-11-27-两项核验修复复测)。
+
 2026-11-27 的内置 Git 发行包在 Ubuntu 22.04 与 Windows Server 2022 两个原生 x64 runner 通过验收，证据、平台条件及体积见 [双平台发行包实测](git-acceptance.md#2026-11-27-双平台发行包实测)。
 
 以下为迁移保留的原验收记录，本次文档整理没有重跑这些验收。日期、版本和范围按原记录保留，未注明的字段不作推断。`.pidone/...` 为原机器上未纳入版本控制的本机证据路径，不保证其他检出环境存在，也不作为读者可直接访问的链接。

@@ -15,5 +15,5 @@
 
 ## 3. Verification fixes
 
-- [ ] 3.1 Detect changes to bundled helpers before dispatch in a running process and test a missing or replaced helper with an external alternative on PATH.
-- [ ] 3.2 Preserve user and repository http.sslCAInfo precedence over the relocatable Linux CA default and verify real HTTPS connections with private CA files.
+- [x] 3.1 Detect changes to bundled helpers before dispatch in a running process and test a missing or replaced helper with an external alternative on PATH.
+- [x] 3.2 Preserve user and repository http.sslCAInfo precedence over the relocatable Linux CA default and verify real HTTPS connections with private CA files.
