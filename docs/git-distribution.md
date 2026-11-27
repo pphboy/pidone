@@ -26,7 +26,7 @@ pnpm package
 | Git | bin/git | cmd/git.exe |
 | 命令、LFS | libexec/git-core | ucrt64/bin 与 ucrt64/libexec/git-core |
 | GCM | libexec/git-core/git-credential-manager | ucrt64/bin/git-credential-manager.exe |
-| SSH 与 Shell | 系统 OpenSSH、/bin/sh，SDK Bash 需 bash | usr/bin/ssh.exe 与 usr/bin/sh.exe（dash） |
+| SSH 与 Shell | 系统 OpenSSH、/bin/sh，SDK Bash 需 bash | usr/bin/ssh.exe 与 usr/bin/sh.exe（GNU Bash），另附 dash.exe |
 | TLS | ssl/cacert.pem；网络 helper 使用系统 libcurl | 默认 Windows SChannel；OpenSSL 证书在 ucrt64/etc/ssl/certs |
 
 Windows 发行支持基线为 Windows Server 2022 / Windows 11 x64。Linux 发行基线是 Ubuntu 22.04 x64 的 glibc 环境与 Node 24。架构相同的 musl 系统需要单独适配。上游 Git 文件中有 16 个独立 ELF，`readelf -WdV` 扫描到最高 GLIBC_2.34，解释器为 `/lib64/ld-linux-x86-64.so.2`。直接 NEEDED 项为 libc、libcurl.so.4、libdl、libexpat.so.1、libfontconfig.so.1、libgcc_s.so.1、libm、libpthread、librt、libstdc++.so.6、libz.so.1 和动态加载器。libcurl 的 TLS 后端及其传递依赖取决于所安装发行版。LFS 是静态 Go 程序。GCM 的图形提示、凭据存储（如 secret service / GPG）和特定身份提供商另需相应会话、服务或工具。Git 中使用 Perl 或 shell 的脚本及自定义 hooks、filters、SSH 命令需要其解释器和命令可用。不能从 `git --version` 推断这些条件。[上游构建脚本](https://github.com/desktop/dugite-native/tree/v2.56.1/script) · [Node 24 平台条件](https://github.com/nodejs/node/blob/v24.x/BUILDING.md#platform-list)

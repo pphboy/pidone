@@ -3,7 +3,6 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as tar from "tar";
 import { prepareGit } from "./prepare-git.mjs";
 import assets from "../runtime/assets.json" with { type: "json" };
 
@@ -20,7 +19,7 @@ try {
   await mkdir(release, { recursive: true });
   const app = join(stage, "pidone");
   await mkdir(app);
-  for (const file of ["package.json", "pnpm-lock.yaml", "README.md", "dist"]) {
+  for (const file of ["package.json", "pnpm-lock.yaml", "dist"]) {
     await cp(join(root, file), join(app, file), { recursive: true, verbatimSymlinks: true });
   }
   // A fresh, hoisted production install gives the archive relocatable packages
@@ -37,17 +36,29 @@ try {
     { cwd: app, stdio: "inherit" });
   if (binding.error) throw binding.error;
   if (binding.status !== 0) throw new Error("Packaged SQLite binding failed to load.");
+  // The consumer starts an already-built application and never runs a package install.
+  const { version, name: packageName, type, private: isPrivate, engines } = pkg;
+  await writeFile(join(app, "package.json"), JSON.stringify({
+    name: packageName, version, private: isPrivate, type, engines,
+    scripts: { start: "node dist/server/cli.js serve" },
+  }, null, 2) + "\n");
+  await cp(join(root, "scripts/package-readme.md"), join(app, "README.md"));
   const base = join(stage, "base.tar.gz");
   const archive = join(release, `${name}.tar.gz`);
-  const pack = file => tar.c({ cwd: stage, file, gzip: true, portable: true, noMtime: true }, ["pidone"]);
-  await pack(base);
+  const tar = process.platform === "win32" ? join(process.env.SystemRoot, "System32/tar.exe") : "tar";
+  const pack = file => {
+    const result = spawnSync(tar, ["-czf", file, "-C", stage, "pidone"], { stdio: "inherit" });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`Creating ${file} failed (${result.status})`);
+  };
+  pack(base);
   await mkdir(join(app, "runtime/git"), { recursive: true });
   await cp(git, join(app, "runtime/git", target), { recursive: true, verbatimSymlinks: true });
   await cp(join(root, "third-party/git"), join(app, "third-party/git"), { recursive: true });
   await cp(join(root, "docs/git-distribution.md"), join(app, "third-party/git/README.md"));
   const part = join(release, basename(stage) + ".part");
   try {
-    await pack(part);
+    pack(part);
     await rename(part, archive);
   } finally { await rm(part, { force: true }); }
   const size = (await stat(archive)).size;

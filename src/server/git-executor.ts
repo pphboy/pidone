@@ -98,7 +98,8 @@ export async function executeGit(args: readonly string[], options: GitOptions & 
 // credential protocol record on failure. Keep raw streams inside the executor.
 export function gitDiagnostic(text: string) {
   return text
-    .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
+    .replace(/\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@]+@/gi, "$1[REDACTED]@")
     .replace(/((?:proxy-)?authorization\s*:\s*)[^\r\n]+/gi, "$1[REDACTED]")
+    .replace(/^((?:password|credential|oauth_refresh_token)=)[^\r\n]*/gim, "$1[REDACTED]")
     .replace(/((?:password|access_token|oauth_token|refresh_token)=)[^\s&]+/gi, "$1[REDACTED]");
 }

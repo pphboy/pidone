@@ -2,7 +2,7 @@ name: Bundled native Git
 
 on:
   push:
-    branches: [main, 'pphboy/feat-dugite-native']
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 

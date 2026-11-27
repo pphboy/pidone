@@ -17,6 +17,8 @@ it("uses owned resources, retains explicit task bindings and keeps host state in
   const before = process.env.PATH;
   try {
     vi.stubEnv("GIT_INDEX_FILE", "parent-index");
+    vi.stubEnv("GIT_TRACE_CURL", "parent-trace");
+    vi.stubEnv("GCM_TRACE_SECRETS", "1");
     const env = gitEnvironment({
       LOCAL_GIT_DIRECTORY: "host", GIT_CONFIG_SYSTEM: "host", GIT_EXEC_PATH: "host",
       GIT_TEMPLATE_DIR: "host", GIT_SSL_CAINFO: "host", GIT_DIR: "task",
@@ -26,6 +28,8 @@ it("uses owned resources, retains explicit task bindings and keeps host state in
     expect(gitEnvironment(env).PATH).toBe(env.PATH);
     expect(env.GIT_DIR).toBe("task");
     expect(env.GIT_INDEX_FILE).toBeUndefined();
+    expect(env.GIT_TRACE_CURL).toBeUndefined();
+    expect(env.GCM_TRACE_SECRETS).toBeUndefined();
     expect(env.GIT_TERMINAL_PROMPT).toBe("0");
     expect(env.GIT_EXEC_PATH).toBe(runtime.execPath);
     expect(env.GIT_TEMPLATE_DIR).toBe(runtime.templates);

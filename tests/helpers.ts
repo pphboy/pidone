@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, writeFile, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Task } from "../src/shared/contracts.js";
@@ -14,7 +14,7 @@ export function testConfig(project: string, dataDir: string, port: number) {
   };
 }
 export async function tempDir() {
-  return mkdtemp(join(tmpdir(), "pidone-test-"));
+  return realpath(await mkdtemp(join(tmpdir(), "pidone-test-")));
 }
 export function taskFixture(store: Store, patch: Partial<Task> = {}): Task {
   const session = store.sessions()[0] ?? store.createSession("Main");

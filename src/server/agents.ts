@@ -31,6 +31,7 @@ import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, Reply
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
+import { gitDiagnostic } from "./git-executor.js";
 
 export interface Actor {
   preparedModel?: ModelResolution;
@@ -264,7 +265,7 @@ export class AgentFactory {
     } catch (error) {
       throw new AppError(
         400, "HARNESS_LOAD_FAILED",
-        `${input.role} Harness ${harness}: ${(error as Error).message}`,
+        gitDiagnostic(`${input.role} Harness ${harness}: ${errorText(error)}`),
       );
     }
     // The selected Harness and explicit supplements join normal SDK discovery.
@@ -318,10 +319,10 @@ export class AgentFactory {
       throw new AppError(
         400,
         "PACKAGE_LOAD_FAILED",
-        `${input.role} Harness ${harness}: ` + loader
+        gitDiagnostic(`${input.role} Harness ${harness}: ` + loader
           .getExtensions()
           .errors.map((e) => e.error)
-          .join("\n"),
+          .join("\n")),
       );
     const { modelRuntime, model } = prepared;
     const uiSession = this.store.session(input.sessionId);

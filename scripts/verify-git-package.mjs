@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { access, chmod, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { assertPackagedAgent } from "./git-test-agent.mjs";
 import { verifyHttps, verifySsh } from "./git-test-transports.mjs";
 
 const exec = promisify(execFile);
@@ -127,7 +128,7 @@ async function assertExtensions(git, runtime, remote) {
   await git(repo, [...options, "erase"], { stdin: query + "username=tester\n\n" });
 }
 
-async function assertApp() {
+async function assertApp(runtime) {
   const socket = createServer();
   socket.listen(0, "127.0.0.1");
   await once(socket, "listening");
@@ -155,6 +156,7 @@ async function assertApp() {
     const result = await fetch(url + "/api/sessions/" + session.id + "/candidates?kind=file&q=common");
     assert.equal(result.status, 200, logs);
     assert.deepEqual((await result.json()).map(file => file.path), ["common.txt"]);
+    await assertPackagedAgent(url, session.id, runtime);
   } finally {
     child.kill();
     await closed;
@@ -192,16 +194,20 @@ try {
   assert.deepEqual(await readdir(join(stage, "runtime/git")), [target]);
   for (const dir of [project, home, privateBin, fakeBin]) await mkdir(dir);
   const systemPath = process.env.PATH.split(delimiter);
-  const openssl = await available(windows ? "openssl.exe" : "openssl", systemPath);
+  const controllerPath = [...systemPath];
+  if (windows && process.env.ProgramFiles) {
+    for (const folder of ["OpenSSL-Win64/bin", "OpenSSL/bin", "Git/usr/bin", "Git/mingw64/bin"])
+      controllerPath.push(join(process.env.ProgramFiles, folder));
+  }
+  const openssl = await available(windows ? "openssl.exe" : "openssl", controllerPath);
   if (!windows) {
-    for (const name of ["sh", "uname", "unamectl", "cat", "rm", "sed", "basename", "dirname", "tr", "mkdir",
-      "head", "sort", "wc", "expr", "grep", "cut", "awk", "printf", "touch", "mktemp", "cygpath",
+    for (const name of ["sh", "uname", "cat", "rm", "sed", "basename", "dirname", "tr", "mkdir",
+      "head", "sort", "wc", "expr", "grep", "cut", "awk", "printf", "touch", "mktemp",
       "ssh", "chmod", "pwd", "cp", "ln", "mv", "xargs", "getopt", "readlink", "env", "true", "false"]) {
       const file = await available(name, systemPath).catch(() => undefined);
       if (file) await symlink(file, join(privateBin, name));
     }
   }
-  const ssh = windows ? join(stage, "runtime/git", target, "usr/bin/ssh.exe") : join(privateBin, "ssh");
   const allowed = [privateBin];
   if (windows) allowed.push(join(process.env.SystemRoot, "System32"), process.env.SystemRoot);
   await writeFile(join(home, ".gitconfig"), "[user]\n name = Package Test\n email = fixture@localhost\n[core]\n autocrlf = false\n");
@@ -241,11 +247,10 @@ try {
     await git(project, ["commit", "-m", "seed"]);
     assert.equal(await git(project, ["status", "--porcelain"]), "");
     assert.equal(await git(project, ["log", "-1", "--format=%s"]), "seed");
-    assert.equal(await (async () => {
-      const result = await exec(windows ? join(process.env.SystemRoot, "System32/cmd.exe") : "/bin/sh",
-        windows ? ["/d", "/c", "git --exec-path"] : ["-c", "git --exec-path"], { cwd: project, env: gitEnvironment() });
-      return realpath(result.stdout.trim());
-    })(), await realpath(runtime.execPath));
+    const shell = windows ? join(process.env.SystemRoot, "System32/cmd.exe") : "/bin/sh";
+    const args = windows ? ["/d", "/c", "git --exec-path"] : ["-c", "git --exec-path"];
+    const result = await exec(shell, args, { cwd: project, env: gitEnvironment() });
+    assert.equal(await realpath(result.stdout.trim()), await realpath(runtime.execPath));
   });
   await checked("parallel worktrees, conflicts, rebase, stash, locks and crash recovery", () => assertWorktrees(git));
   await checked("17 MiB binary stdin/stdout, AbortSignal, timeout and native exit statuses", async () => {
@@ -266,8 +271,8 @@ try {
   await git(base, ["clone", "--bare", project, remote]);
   await checked("submodules, hooks, Git LFS clean/smudge and GCM store/get", () => assertExtensions(git, runtime, remote));
   await checked("TLS refusal and trusted HTTPS clone/fetch/push", () => verifyHttps({ base, remote, git, executeGit, openssl }));
-  await checked("SSH clone/fetch/push, pinned host and temporary public-key authentication", () => verifySsh({ base, remote, git, spawnGit, ssh }));
-  await checked("packaged HTTP server file search with fake Git on PATH", assertApp);
+  await checked("SSH clone/fetch/push, pinned host and temporary public-key authentication", () => verifySsh({ base, remote, git, spawnGit }));
+  await checked("packaged HTTP file search and real SDK shell with fake Git on PATH", () => assertApp(runtime));
   await checked("missing and corrupt bundled Git fail closed at fresh startup", () => assertDamagedRuntime(runtime));
 } finally {
   await rm(base, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });

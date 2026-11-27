@@ -1,0 +1,23 @@
+# Bundled Git 发行包验收
+
+在原生 Linux x64 或 Windows x64 上安装项目指定的 Node.js 24、pnpm 和验收依赖。执行 `pnpm install --frozen-lockfile` 和 `pnpm package`，将本机目标的 `release/pidone-*.tar.gz` 解压到可写临时目录。Linux 解压须保留归档中的权限和符号链接。从检出目录运行以下命令，参数指向解压后包含 `dist/`、`node_modules/` 和 `runtime/` 的应用根目录。
+
+```sh
+node scripts/verify-git-package.mjs "<解压目录>/pidone"
+```
+
+默认将解压结果复制到含空格和中文的临时路径后测试。如果已经解压到这样的临时路径，可追加 `--in-place` 省去复制。完整性测试会临时移走运行目录、替换 Git 入口并在 finally 中恢复，请对专用验收副本使用该选项。两种模式都把仓库、用户配置、证书、凭据和测试数据放在临时目录，并在结束时删除。
+
+| 检查 | 通过条件 |
+| --- | --- |
+| 环境与迁移 | 无 Git 的子进程搜索路径确实无法启动裸 `git`。加入假 Git 和失效的资源变量后，发行包执行器及普通 shell 仍报告安装目录内的 helper 路径。 |
+| 原生操作与任务工作树 | 并行提交、独立 HEAD 和 index、共享对象库、merge 冲突与恢复、rebase、stash、dirty/locked remove、移动工作树 repair 和残留 prune 均返回预期结果。 |
+| 执行器 | 17 MiB 随机数据通过 stdin 写入后能逐字节读回。原生非零退出码、AbortSignal 和 timeout 可区分。 |
+| 扩展 | 本地 submodule、调用 Git 的真实 commit hook、LFS clean/smudge 内容回读和 GCM 临时明文凭据库 store/get/erase 成功。 |
+| HTTPS | 默认信任配置拒绝临时未知证书。使用本次测试的 CA 目录后，clone、fetch、push 从回环仓库完成，并核实已推送分支的 SHA。Windows 的私有 CA 用例显式选择 OpenSSL backend。 |
+| SSH | 使用新建的主机密钥、固定的 known_hosts 和临时公钥认证完成真正的 SSH clone、fetch、push。Linux 使用主机 OpenSSH 客户端，Windows 使用发行包的 `usr/bin/ssh.exe`。 |
+| 应用与异常 | 从项目目录启动发行包 CLI 并经真实 HTTP 文件候选接口查询仓库。回环模型要求 Main 执行 Bash 工具，再从 SDK 工具结果核对 Git、helper 目录和项目分支。移走运行目录、原位破坏可执行文件的字节后，新进程均报告错误。 |
+
+传输端点只绑定 `127.0.0.1`。OpenSSL 命令行在测试控制端创建一天有效的临时证书，开发依赖 ssh2 在内存中提供临时 SSH 服务。测试 Git 进程仍使用发行包内的原生二进制。Linux CI 使用独立 network namespace 并仅启动 loopback。Windows CI 使用本机回环端点，其测试宿主仍具备网络。SDK 模型请求由一次性回环服务响应，测试使用独立的用户目录。外部 Git 服务和系统证书库无需参与。
+
+角色 shell 和 PiDone 工程交付的额外检查由 CI 从检出目录运行。角色测试使用真正的 SDK 工具和受控会话，发行包 HTTP 检查会加载该平台的 SQLite 原生绑定。两组检查的运行入口见 [Git 验收工作流](../.github/workflows/bundled-git.yml)。

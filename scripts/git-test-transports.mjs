@@ -18,10 +18,13 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function roundTrip(git, base, url, options, name) {
+async function roundTrip(git, base, remote, url, options, name) {
   const clone = join(base, name);
   await git(base, [...options, "clone", url, clone]);
+  const published = await git(remote, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "fetch " + name]);
+  await git(remote, ["update-ref", "refs/heads/published-" + name, published]);
   await git(clone, [...options, "fetch", "origin"]);
+  assert.equal(await git(clone, ["rev-parse", "origin/published-" + name]), published);
   await writeFile(join(clone, name), name);
   await git(clone, ["add", name]);
   await git(clone, ["commit", "-m", name]);
@@ -75,14 +78,14 @@ export async function verifyHttps({ base, remote, git, executeGit, openssl }) {
     assert.match(untrusted.stderr.toString(), /cert|SSL|schannel|trust/i);
     const options = ["-c", "protocol.version=0", "-c", "http.sslCAPath=" + trust];
     if (windows) options.push("-c", "http.sslBackend=openssl");
-    await roundTrip(git, base, url, options, "https-roundtrip");
+    await roundTrip(git, base, remote, url, options, "https-roundtrip");
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
 }
 
-export async function verifySsh({ base, remote, git, spawnGit, ssh }) {
+export async function verifySsh({ base, remote, git, spawnGit }) {
   const hostKey = ssh2.utils.generateKeyPairSync("ed25519");
   const clientKey = ssh2.utils.generateKeyPairSync("ed25519");
   const publicKey = ssh2.utils.parseKey(clientKey.public);
@@ -118,10 +121,10 @@ export async function verifySsh({ base, remote, git, spawnGit, ssh }) {
     await writeFile(known, "[127.0.0.1]:" + port + " " + hostKey.public + "\n");
     // core.sshCommand is parsed by Git's shell, including on Windows.
     const quote = value => "'" + value.replaceAll("\\", "/").replaceAll("'", "'\\''") + "'";
-    const sshCommand = [quote(ssh), "-F", "/dev/null", "-i", quote(key),
+    const sshCommand = ["ssh", "-F", "/dev/null", "-i", quote(key),
       "-o", quote("UserKnownHostsFile=" + known.replaceAll("\\", "/")),
       "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"].join(" ");
-    await roundTrip(git, base, "ssh://tester@127.0.0.1:" + port + "/remote.git",
+    await roundTrip(git, base, remote, "ssh://tester@127.0.0.1:" + port + "/remote.git",
       ["-c", "core.sshCommand=" + sshCommand, "-c", "ssh.variant=ssh"], "ssh-roundtrip");
   } finally {
     for (const client of live) client.end();

@@ -75,7 +75,13 @@ export function gitEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.Proces
   };
   copy(process.env);
   for (const key of repositoryBindings) delete env[key];
+  // Git can send inherited trace output (including HTTP traffic) to arbitrary
+  // files. The guarded checkout supplies a private trace file explicitly.
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("GIT_TRACE") || key.startsWith("GCM_TRACE") || key === "GIT_CURL_VERBOSE") delete env[key];
+  }
   copy(overrides);
+  env.GIT_TRACE_REDACT = "1";
 
   for (const name of [
     "LOCAL_GIT_DIRECTORY", "GIT_CONFIG", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_PARAMETERS",
@@ -100,8 +106,7 @@ export function gitEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.Proces
   env.GIT_SEQUENCE_EDITOR = "false";
   if (windows) {
     // MinGit defaults to Schannel's Windows trust store.
-    env.NoDefaultCurrentDirectoryInExePath = "1";
-    delete env.NODEFAULTCURRENTDIRECTORYINEXEPATH;
+    env.NODEFAULTCURRENTDIRECTORYINEXEPATH = "1";
   } else {
     env.PREFIX = runtime.root;
     env.GIT_SSL_CAINFO = runtime.caBundle;

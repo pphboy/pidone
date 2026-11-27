@@ -14,9 +14,9 @@ export function initializeAgentProcessEnvironment() {
   const env = gitEnvironment({ PATH: [sdkBin, ...path.filter(entry => entry !== sdkBin)].join(delimiter) });
   for (const key of Object.keys(process.env)) {
     const name = process.platform === "win32" ? key.toUpperCase() : key;
-    if (!(name in env) && !(key in env)) delete process.env[key];
+    if (!Object.hasOwn(env, name) && !Object.hasOwn(env, key)) delete process.env[key];
   }
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined) process.env[key] = value;
+    if (value !== undefined && process.env[key] !== value) process.env[key] = value;
   }
 }
