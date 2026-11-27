@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import ReactMarkdown from "react-markdown";
 import {
   ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, FolderInput,
   Info, MoreHorizontal, Plus, Search, Trash2, X,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useAgentResources, useProjectSkill, useSkillFile } from "../api";
 import { Avatar, Button, DialogCloseButton, DialogHeader, cn } from "./ui";
 import type { Role } from "../../shared/contracts";
@@ -27,7 +28,6 @@ const roleList: { id: Role; name: string }[] = [
 type DeleteTarget =
   | { kind: "skill"; skillId: string; name: string; version: string; roles: Role[]; sourceDirectory: string; dirty?: boolean }
   | { kind: "file" | "folder"; skillId: string; skillName: string; path: string; version: string; roles: Role[]; dirty?: boolean };
-type Menu = { target: DeleteTarget; x: number; y: number; trigger: HTMLButtonElement };
 type Drafts = Record<string, string>;
 const draftKey = (skillId: string, path: string) => `${skillId}\u0000${path}`;
 type Notice = { key: "saved" | "created" | "skillAdded" | "imported" | "deleted" | "roleSaved"; name: string } | { raw: string };
@@ -77,6 +77,29 @@ function SkillContent({ path, file }: { path: string; file: SkillFileView }) {
   return <pre className="ar-code"><code>{file.content}</code></pre>;
 }
 
+function SkillActions({ target, label, onDelete }: { target: DeleteTarget; label: string; onDelete(target: DeleteTarget, trigger: HTMLButtonElement): void }) {
+  const { t } = useI18n();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openingDialog = useRef(false);
+  return <DropdownMenu.Root>
+    <DropdownMenu.Trigger asChild>
+      <Button ref={trigger} type="button" className="ar-icon ar-row-menu" data-skill-menu-trigger aria-label={label} title={t(m, "moreActions")}>
+        <MoreHorizontal size={13} />
+      </Button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content className="ar-context-menu" data-skill-menu aria-label={t(m, "skillActions")}
+        align="end" sideOffset={4} collisionPadding={12} onCloseAutoFocus={(event) => {
+          if (openingDialog.current) { event.preventDefault(); openingDialog.current = false; }
+        }}>
+        <DropdownMenu.Item onSelect={() => {
+          if (trigger.current) { openingDialog.current = true; onDelete(target, trigger.current); }
+        }}><Trash2 size={14} />{target.kind === "skill" ? t(m, "deleteSkill") : target.kind === "folder" ? t(m, "deleteDirectory") : t(m, "deleteFile")}</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>;
+}
+
 function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate, createFolder, renderCreate }: {
   nodes: ResourceFileNode[];
   current: string;
@@ -89,29 +112,26 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
   renderCreate?: (folder: string) => React.ReactNode;
 }) {
   const { t } = useI18n();
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const branch = (items: ResourceFileNode[]): React.ReactNode => <ul>
     {sortNodes(items).map((node) => node.kind === "directory" ? <li key={node.path}>
-      <details open>
-        <summary>
-          <ChevronRight size={11} />
-          <Folder size={13} />
-          <span title={node.path}>{node.path === "references" ? t(m, "references") : node.name}</span>
-          {onCreate && <button type="button" className="ar-icon ar-folder-create" aria-label={t(m, "newIn", { name: node.path })}
-            title={t(m, "createFileInThisDirectory") } onClick={(event) => {
-              event.preventDefault(); event.stopPropagation();
-              const details = event.currentTarget.closest("details");
-              if (details) details.open = true;
-              onCreate(node.path);
-            }}><Plus size={12} /></button>}
-          {onMenu && <button type="button" className="ar-icon ar-row-menu" data-skill-menu-trigger
-            aria-label={t(m, "folderActions", { name: node.path })} title={t(m, "moreActions") } onClick={(event) => {
-              event.preventDefault(); event.stopPropagation();
-              onMenu({ kind: "folder", skillId, skillName: "", path: node.path, version: node.version, roles: [] }, event.currentTarget);
-            }}><MoreHorizontal size={13} /></button>}
-        </summary>
-        {createFolder === node.path && renderCreate?.(node.path)}
-        {branch(node.children ?? [])}
-      </details>
+      <div className="ar-tree-folder-row">
+        <button type="button" className="ar-tree-folder" aria-expanded={!collapsed.has(node.path)} title={node.path}
+          onClick={() => setCollapsed((current) => {
+            const next = new Set(current);
+            if (next.has(node.path)) next.delete(node.path); else next.add(node.path);
+            return next;
+          })}>
+          {collapsed.has(node.path) ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+          <Folder size={13} /><span>{node.name}</span>
+        </button>
+        {onCreate && <button type="button" className="ar-icon ar-folder-create" aria-label={t(m, "newIn", { name: node.path })}
+          title={t(m, "createFileInThisDirectory")} onClick={() => onCreate(node.path)}><Plus size={12} /></button>}
+        {onMenu && <SkillActions target={{ kind: "folder", skillId, skillName: "", path: node.path, version: node.version, roles: [] }}
+          label={t(m, "folderActions", { name: node.path })} onDelete={onMenu} />}
+      </div>
+      {createFolder === node.path && renderCreate?.(node.path)}
+      {!collapsed.has(node.path) && branch(node.children ?? [])}
     </li> : <li key={node.path}>
       <div className={cn("ar-tree-file-row", current === node.path && "is-selected")}>
         <button type="button" className="ar-tree-file" aria-pressed={current === node.path}
@@ -121,12 +141,9 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
           {node.path === "SKILL.md" && <small>SKILL.md</small>}
           {node.path in drafts && <i className="ar-draft-dot" aria-label={t(m, "unsaved") } />}
         </button>
-        {node.path !== "SKILL.md" && onMenu && <button type="button" className="ar-icon ar-row-menu"
-          data-skill-menu-trigger aria-label={t(m, "fileActions", { name: node.path })} title={t(m, "moreActions") }
-          onClick={(event) => onMenu(
-            { kind: "file", skillId, skillName: "", path: node.path, version: node.version, roles: [] },
-            event.currentTarget,
-          )}><MoreHorizontal size={13} /></button>}
+        {node.path !== "SKILL.md" && onMenu && <SkillActions
+          target={{ kind: "file", skillId, skillName: "", path: node.path, version: node.version, roles: [] }}
+          label={t(m, "fileActions", { name: node.path })} onDelete={onMenu} />}
       </div>
     </li>)}
   </ul>;
@@ -193,7 +210,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   const [message, setMessage] = useState<Notice | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [mobileFile, setMobileFile] = useState(false);
-  const [menu, setMenu] = useState<Menu | null>(null);
+  const [expandedSkills, setExpandedSkills] = useState<Record<string, boolean>>({});
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const [name, setName] = useState(""), [description, setDescription] = useState("");
   const picker = useRef<HTMLInputElement>(null);
@@ -201,6 +218,12 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   const skills = library.data?.skills ?? [];
   const selected = skills.find((skill) => skill.id === selectedId) ?? skills[0];
   const detail = useProjectSkill(enabled && selected ? selected.id : null);
+  const treeDetails = useQueries({ queries: skills.map((skill) => ({
+    queryKey: ["agent-resources", "skill", skill.id],
+    queryFn: ({ signal }: { signal: AbortSignal }) => api<ProjectSkillDetail>(`/api/agent-resources/skills/${skill.id}`, undefined, { signal }),
+    enabled: enabled && (expandedSkills[skill.id] ?? skill.id === selected?.id),
+    retry: false,
+  })) });
   const currentPath = selected ? files[selected.id] ?? "SKILL.md" : "SKILL.md";
   const file = useSkillFile(enabled && selected ? selected.id : null, currentPath);
   const draft = selected ? drafts[draftKey(selected.id, currentPath)] : undefined;
@@ -223,21 +246,6 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
     const timeout = setTimeout(() => setMessage(null), 3200);
     return () => clearTimeout(timeout);
   }, [message]);
-  useEffect(() => {
-    if (!menu) return;
-    const outside = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest("[data-skill-menu], [data-skill-menu-trigger]"))
-        setMenu(null);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault(); event.stopPropagation();
-      setMenu(null); restoreFocus();
-    };
-    document.addEventListener("pointerdown", outside);
-    window.addEventListener("keydown", escape, true);
-    return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape, true); };
-  }, [menu]);
   const restoreFocus = () => requestAnimationFrame(() => {
     const origin = menuOrigin.current;
     if (origin?.isConnected) origin.focus();
@@ -252,14 +260,8 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         target.kind === "folder"
           ? key.startsWith(`${target.skillId}\u0000${target.path}/`)
           : key === draftKey(target.skillId, target.path));
-    const rect = trigger.getBoundingClientRect();
     menuOrigin.current = trigger;
-    setMenu({
-      target: { ...target, dirty },
-      trigger,
-      x: Math.max(12, Math.min(rect.right - 165, window.innerWidth - 177)),
-      y: Math.max(12, Math.min(rect.bottom + 4, window.innerHeight - 60)),
-    });
+    setDeleting({ ...target, dirty });
   };
   const setFile = (skillId: string, path: string) => {
     setFiles((current) => ({ ...current, [skillId]: path }));
@@ -300,6 +302,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
     const path = [folder, name].filter(Boolean).join("/");
     await api<SkillFileView>(`/api/agent-resources/skills/${skillId}/files`, { path, content: "" });
     await refresh();
+    setSelectedId(skillId); setAdding(false);
     setFile(skillId, path);
     setEditing(true);
     setMobileFile(true);
@@ -421,13 +424,14 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         </label>
         <div className="ar-explorer-list">
           {visible.map((skill) => {
-            const expanded = selected?.id === skill.id && !adding;
+            const expanded = expandedSkills[skill.id] ?? skill.id === selected?.id;
+            const treeDetail = treeDetails[skills.findIndex((entry) => entry.id === skill.id)]?.data;
             const modified = Object.keys(drafts).some((key) => key.startsWith(`${skill.id}\u0000`));
             return <div className="ar-directory" key={skill.id}>
               <div className={cn("ar-directory-heading", selected?.id === skill.id && "is-selected")}>
                 <button type="button" className="ar-directory-name" aria-expanded={expanded}
                   title={skill.description} onClick={() => {
-                    setSelectedId(skill.id); setEditing(false); setCreating(null); setSearch("");
+                    setExpandedSkills((current) => ({ ...current, [skill.id]: !expanded }));
                   }}>
                   {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   <Folder size={14} /><span>{skill.name}</span>
@@ -436,28 +440,26 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
                 <div className="ar-directory-actions">
                   <button type="button" className="ar-icon" aria-label={t(m, "newInSkill", { name: skill.name })}
                     title={t(m, "createFileInThisSkill") } onClick={() => {
-                      setSelectedId(skill.id); setCreating({ skillId: skill.id, folder: "" });
+                      setCreating({ skillId: skill.id, folder: "" });
                     }}><Plus size={13} /></button>
-                  <button type="button" className="ar-icon ar-row-menu" data-skill-menu-trigger
-                    aria-label={t(m, "skillActionsFor", { name: skill.name })} title={t(m, "moreActions") } onClick={(event) =>
-                      openMenu({
-                        kind: "skill", skillId: skill.id, name: skill.name,
-                        version: detail.data?.id === skill.id ? detail.data.contentVersion : skill.contentVersion,
-                        roles: skill.roles, sourceDirectory: skill.sourceDirectory,
-                      }, event.currentTarget)}><MoreHorizontal size={14} /></button>
+                  <SkillActions label={t(m, "skillActionsFor", { name: skill.name })} onDelete={openMenu} target={{
+                    kind: "skill", skillId: skill.id, name: skill.name,
+                    version: treeDetail?.contentVersion ?? skill.contentVersion,
+                    roles: skill.roles, sourceDirectory: skill.sourceDirectory,
+                  }} />
                 </div>
               </div>
-              {expanded && detail.data?.id === skill.id && <>
-                {creating?.skillId === skill.id && creating.folder === "" &&
-                  <InlineCreate folder="" onCancel={() => setCreating(null)}
-                    onCreate={async (file) => { await createFile(skill.id, "", file); }} />}
-                <FileTree nodes={detail.data.tree.children ?? []} current={currentPath}
+              {creating?.skillId === skill.id && creating.folder === "" &&
+                <InlineCreate folder="" onCancel={() => setCreating(null)}
+                  onCreate={async (file) => { await createFile(skill.id, "", file); }} />}
+              {expanded && treeDetail && <>
+                <FileTree nodes={treeDetail.tree.children ?? []} current={selected?.id === skill.id ? currentPath : ""}
                   skillId={skill.id} drafts={childDrafts(drafts, skill.id)}
                   createFolder={creating?.skillId === skill.id ? creating.folder : null}
                   renderCreate={(folder) => <InlineCreate folder={folder}
                     onCancel={() => setCreating(null)}
                     onCreate={async (file) => { await createFile(skill.id, folder, file); }} />}
-                  onSelect={(path) => { setFile(skill.id, path); setMobileFile(true); }}
+                  onSelect={(path) => { setSelectedId(skill.id); setAdding(false); setFile(skill.id, path); setMobileFile(true); }}
                   onCreate={(folder) => setCreating({ skillId: skill.id, folder })}
                   onMenu={(target, trigger) => openMenu(
                     target.kind === "skill" ? target : { ...target, skillName: skill.name },
@@ -528,15 +530,6 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         <p>{t(m, "createAMinimalSkillOnTheLeftOrImportAnExis")}</p>
       </div>}
     </div>
-    {menu && <div role="menu" aria-label={t(m, "skillActions") } className="ar-context-menu" data-skill-menu
-      style={{ left: menu.x, top: menu.y }} onKeyDown={(event) => {
-        if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) event.preventDefault();
-        if (event.key === "Tab") setMenu(null);
-      }}>
-      <button autoFocus type="button" role="menuitem" onClick={() => {
-        setDeleting(menu.target); setMenu(null);
-      }}><Trash2 size={14} />{menu.target.kind === "skill" ? t(m, "deleteSkill") : menu.target.kind === "folder" ? t(m, "deleteDirectory") : t(m, "deleteFile")}</button>
-    </div>}
     <DeleteConfirmation target={deleting} onClose={() => setDeleting(null)}
       onConfirm={confirmDelete} restoreFocus={restoreFocus} />
     {message && <div className="ar-toast" role="status">{noticeText(message, t)}</div>}
