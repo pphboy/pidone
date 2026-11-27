@@ -1,4 +1,7 @@
 import { defineConfig } from "vitest/config";
+import { initializeAgentProcessEnvironment } from "./src/server/agent-environment.js";
+
+initializeAgentProcessEnvironment();
 export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],

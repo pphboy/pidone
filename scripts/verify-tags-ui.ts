@@ -14,7 +14,9 @@ import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { taskFixture } from "../tests/helpers.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
+initializeAgentProcessEnvironment();
 const folder = resolve(
   ".pidone/tag-ui-acceptance",
   new Date().toISOString().replace(/[:.]/g, "-"),

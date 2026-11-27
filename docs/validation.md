@@ -10,6 +10,7 @@
 
 ```sh
 pnpm install
+pnpm git:prepare
 pnpm typecheck
 pnpm test
 pnpm build
@@ -20,6 +21,8 @@ pnpm build
 局部改动可用 `pnpm exec vitest run <测试文件>` 运行相关已有用例。纯文档改动核对内容、命令、路径和链接；不需要为了文档重排重新执行全部应用测试或真实模型交付。调整角色方法时，受控 SDK 测试用于验证接线及生命周期，适用的真实模型验收用于验证角色行为。
 
 `pnpm dev` 通过 tsx 运行服务端源码，`pnpm start` 运行构建后的 Server；页面均来自 `dist/web/`。修改前端后需重新构建，dev 脚本没有启动 Vite 前端热更新服务。
+
+发行包的 Git、受控 HTTPS/SSH 与平台验收命令见 [Git 发行验收](git-acceptance.md)。
 
 ## 浏览器检查
 
@@ -63,7 +66,7 @@ PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.
 
 ### 本机接入与隔离
 
-需要已有可用上游接入、Git 和可执行 OpenSpec CLI；涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
+需要已有可用上游接入、已准备的内置 Git 和可执行 OpenSpec CLI；涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
 
 `serve-cc.ts` 是已有本机接入的可选验证启动器。日常启动使用 README 中的 `pnpm start`，模型按已保存的全局配置或尚未启用时的受支持 Pi 配置解析。
 

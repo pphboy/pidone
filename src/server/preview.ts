@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { AppError, errorText, Store } from "./store.js";
 import type { BrowserStep, Task } from "../shared/contracts.js";
+import { gitEnvironment } from "./git-runtime.js";
 
 interface Preview {
   child: ChildProcess;
@@ -57,12 +58,11 @@ export class Previews {
       cwd: task.worktree,
       shell: true,
       detached: process.platform !== "win32",
-      env: {
-        ...process.env,
+      env: gitEnvironment({
         PORT: String(port),
         HOST: "127.0.0.1",
         BROWSER: "none",
-      },
+      }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let close!: () => void;

@@ -9,7 +9,9 @@ import { AgentFactory } from "../src/server/agents.js";
 import { AgentResources } from "../src/server/agent-resources.js";
 import { loadSettings, serverConfig } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
+initializeAgentProcessEnvironment();
 /**
  * Controlled acceptance for project Skill resources. It uses the real SDK
  * session and file tools against a local offline model, not a real upstream

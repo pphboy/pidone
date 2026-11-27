@@ -1,0 +1,62 @@
+name: Bundled native Git
+
+on:
+  push:
+    branches: [main, 'pphboy/feat-dugite-native']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: windows-2022
+            target: win32-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: .cache/dugite
+          key: dugite-${{ matrix.target }}-${{ hashFiles('runtime/assets.json', 'third-party/git/sources.json') }}
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --global @fission-ai/openspec@2.0.0
+      - run: pnpm typecheck
+      - run: pnpm package
+      - name: Extract the final native archive
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP '移动 PiDone'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          tar -xzf (Get-ChildItem release/pidone-*.tar.gz).FullName -C $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PACKAGE_ROOT=$(Join-Path $dest 'pidone')" >> $env:GITHUB_ENV
+      - name: Test Linux package with loopback as its only network interface
+        if: runner.os == 'Linux'
+        run: |
+          sudo unshare --net -- bash -c 'ip link set lo up && exec runuser -u "$1" -- "$2" "$3" "$4" --in-place' \
+            bash "$(id -un)" "$(command -v node)" "$PWD/scripts/verify-git-package.mjs" "$PACKAGE_ROOT"
+      - name: Test Windows package using controlled loopback remotes
+        if: runner.os == 'Windows'
+        run: node scripts/verify-git-package.mjs "$env:PACKAGE_ROOT" --in-place
+      - run: pnpm exec vitest run tests/git-runtime.test.ts tests/git-agent.test.ts
+      - run: pnpm exec vitest run tests/engineering.test.ts --testTimeout=120000 -t "creates real worktrees|serializes compatible deliveries|archives specs and integrates|protects a locally"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pidone-${{ matrix.target }}
+          path: release/
+          if-no-files-found: error
+          compression-level: 0

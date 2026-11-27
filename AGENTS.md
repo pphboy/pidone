@@ -21,6 +21,7 @@
 
 ```sh
 pnpm install
+pnpm git:prepare
 pnpm typecheck
 pnpm test
 pnpm build

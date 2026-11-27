@@ -6,6 +6,9 @@ import { ccProfile } from "./cc-profile.js";
 import { Store } from "../src/server/store.js";
 import { serverConfig } from "../src/server/config.js";
 import { AgentFactory } from "../src/server/agents.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
+
+initializeAgentProcessEnvironment();
 const profile = await ccProfile();
 const root = await mkdtemp(join(tmpdir(), "pidone-agent-probe-"));
 const store = new Store(":memory:");

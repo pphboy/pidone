@@ -30,6 +30,7 @@ import { ExecutionMonitorCollector } from "./monitor.js";
 import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
+import { resolveGitRuntime } from "./git-runtime.js";
 
 export interface Actor {
   preparedModel?: ModelResolution;
@@ -307,6 +308,12 @@ export class AgentFactory {
       },
     });
     await loader.reload();
+    // Pi normally searches Program Files for Git Bash. MinGit provides GNU
+    // Bash as usr/bin/sh.exe. Apply this default after the loader reads disk
+    // settings so explicit per-user/project shells still take precedence.
+    if (process.platform === "win32" && !settingsManager.getShellPath()) {
+      settingsManager.applyOverrides({ shellPath: join(resolveGitRuntime().root, "usr", "bin", "sh.exe") });
+    }
     if (loader.getExtensions().errors.length)
       throw new AppError(
         400,

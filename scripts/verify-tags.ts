@@ -10,7 +10,9 @@ import { AgentFactory } from "../src/server/agents.js";
 import { Store, now } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
 import type { Task } from "../src/shared/contracts.js";
+import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
+initializeAgentProcessEnvironment();
 const folder = resolve(
   ".pidone/tag-acceptance",
   new Date().toISOString().replace(/[:.]/g, "-"),

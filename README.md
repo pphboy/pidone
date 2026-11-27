@@ -8,7 +8,8 @@
 
 - Node.js 24，见 [.node-version](.node-version)。
 - pnpm 10，仓库通过 [package.json](package.json) 指定 `pnpm@10.29.2`。
-- Git，以及可从 `PATH` 执行的 OpenSpec CLI。
+- Windows x64 或 Linux x64。PiDone 随包提供原生 Git，开发构建会下载并校验锁定版本。平台要求与更新步骤见 [Git 发行说明](docs/git-distribution.md)。
+- 可从 `PATH` 执行的 OpenSpec CLI。
 - 目标项目为 Git 仓库根目录，已有初始提交和本地 `openspec/config.yaml` 配置。
 
 在 PiDone 仓库目录运行，将示例路径替换成目标项目和它的独立数据目录：

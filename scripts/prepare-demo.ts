@@ -1,9 +1,8 @@
+import { exec } from "./validation-process.js";
 import { mkdir, writeFile, readdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { exists } from "../src/server/engineering.js";
-const exec = promisify(execFile);
+
 export async function prepareDemo(path = ".demo/project") {
   const root = resolve(path);
   if (await exists(join(root, ".git"))) return root;

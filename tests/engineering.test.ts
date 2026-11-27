@@ -3,7 +3,7 @@ import { it, expect, vi } from "vitest";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { writeFile, readFile, mkdir, readdir, rm, chmod } from "node:fs/promises";
 import { devNull } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, normalize, sep } from "node:path";
 import {
   CommandRunner,
   Engineering,
@@ -49,7 +49,7 @@ it.each(["absolute", "relative"])("recovers an obsolete %s Git working directory
   try {
     const ready = await engineering.prepare(task, new AbortController().signal);
     const root = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: ready.worktree! });
-    expect(root.stdout.trim()).toBe(ready.worktree);
+    expect(normalize(root.stdout.trim())).toBe(ready.worktree);
     expect(ready.changeRoot).toContain(task.changeName);
     expect(await readFile(configFile, "utf8")).toBe(original);
   } finally {
@@ -179,7 +179,7 @@ it("creates real worktrees/changes and reads live OpenSpec checkboxes", async ()
   expect(workspace.baseSha).toBe(await engineering.git(task.id, project, ["rev-parse", "HEAD"]));
   expect(await engineering.git(task.id, workspace.worktree, ["rev-parse", "HEAD"])).toBe(workspace.baseSha);
   expect(await engineering.git(task.id, workspace.worktree, ["symbolic-ref", "--short", "HEAD"])).toBe(`pidone/${task.id.toLowerCase()}`);
-  expect(await engineering.git(task.id, project, ["worktree", "list", "--porcelain"])).toContain(`worktree ${workspace.worktree}`);
+  expect(await engineering.git(task.id, project, ["worktree", "list", "--porcelain"])).toContain(`worktree ${workspace.worktree.split(sep).join("/")}`);
   expect(await exists(join(workspace.worktree, "openspec/changes", task.changeName))).toBe(false);
   expect(await readFile(join(project, ".gitignore"), "utf8")).toBe(gitignore);
   expect(await readFile(join(project, ".git/info/exclude"), "utf8")).toBe(originalExclude + "\n/.pidone/worktrees/\n");
@@ -412,7 +412,7 @@ it("serializes compatible deliveries on the latest target and cancels a waiting 
     expect(await ref(a.worktree!)).toBe(firstResult.mergeSha);
     expect(await ref(b.worktree!)).toBe(secondResult.mergeSha);
     for (const file of ["page.txt", "second.txt"])
-      expect(await readFile(join(project, file), "utf8")).toBe("validation page\n");
+      expect(await readFile(join(project, file), "utf8")).toMatch(/^validation page\r?\n$/);
   } finally {
     releaseA();
     await Promise.allSettled(pending);
@@ -536,9 +536,9 @@ it("archives specs and integrates with unrelated staged, unstaged, and untracked
     const parents = (await exec("git", ["show", "-s", "--format=%P", "HEAD"], { cwd: project })).stdout.trim().split(" ");
     expect(parents).toEqual([target, store.latestIntegration(task.id, 1)?.sourceSha]);
     expect((await exec("git", ["rev-parse", "HEAD"], { cwd: task.worktree! })).stdout.trim()).toBe(result.mergeSha);
-    expect(result.changeRoot).toContain("/archive/");
+    expect(basename(dirname(result.changeRoot!))).toBe("archive");
     expect((await engineering.todos(result)).every(todo => todo.done)).toBe(true);
-    expect(await readFile(join(project, "page.txt"), "utf8")).toBe("validation page\n");
+    expect(await readFile(join(project, "page.txt"), "utf8")).toMatch(/^validation page\r?\n$/);
     expect(await readFile(join(project, "user-note.txt"), "utf8")).toBe("preserve user work");
     expect(await readFile(join(project, "ignored-local.txt"), "utf8")).toBe("keep ignored file");
     expect(await state()).toEqual(before);
@@ -567,8 +567,8 @@ it("integrates in the bound checkout with an obsolete Git path and unrelated loc
     expect(result.mergeSha).toBeTruthy();
     expect(result.mergeSha).toBe((await git("rev-parse", "HEAD")).trim());
     expect(await engineering.git(task.id, task.worktree!, ["rev-parse", "HEAD"])).toBe(result.mergeSha);
-    expect(result.changeRoot).toContain("/archive/");
-    expect(await readFile(join(project, "page.txt"), "utf8")).toBe("validation page\n");
+    expect(basename(dirname(result.changeRoot!))).toBe("archive");
+    expect(await readFile(join(project, "page.txt"), "utf8")).toMatch(/^validation page\r?\n$/);
     expect(await readFile(join(project, "user-note.txt"), "utf8")).toBe("untracked note\n");
     expect(await git("diff", "--cached")).toBe(staged);
     expect(await git("diff")).toBe(unstaged);
