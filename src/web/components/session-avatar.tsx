@@ -1,3 +1,4 @@
+import { CircleHelp } from "lucide-react";
 import type { ChatSession } from "../../shared/contracts";
 import { useTask } from "../api";
 import { Avatar } from "./ui";
@@ -20,6 +21,8 @@ export function SessionAvatar({ session }: { session: ChatSession }) {
       <Avatar seed={seed} small />
     </span>
   ) : (
-    <span className="session-avatar unknown" role="img" aria-label={t(miscMessages, "unknownLead")} title={t(miscMessages, "unknownLead")}>?</span>
+    <span className="session-avatar unknown" role="img" aria-label={t(miscMessages, "unknownLead")} title={t(miscMessages, "unknownLead")}>
+      <CircleHelp size={14} aria-hidden="true" />
+    </span>
   );
 }

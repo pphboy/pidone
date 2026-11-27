@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { GitBranch, Maximize2, Minus, Plus } from "lucide-react";
+import { Maximize2, Minus, Plus } from "lucide-react";
 import type { EvolutionTask, Snapshot, Task } from "../../shared/contracts";
 import { useEvolution } from "../api";
 import { EVOLUTION_CARD_HEIGHT, EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, layoutEvolution } from "../evolution";
@@ -132,8 +132,14 @@ export function Evolution({ data }: { data: Snapshot }) {
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   };
 
-  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title={t(m, "evolution")} wide className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}`}
-    onCloseAutoFocus={event => { if (useUI.getState().selectedTask) event.preventDefault(); }}
+  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title={t(m, "evolution")} wide headerClassName="evolution-heading" className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}`}
+    onCloseAutoFocus={event => {
+      event.preventDefault();
+      // The toolbar owns this dialog even when task details temporarily replace it.
+      if (!useUI.getState().tree) {
+        document.querySelector<HTMLButtonElement>(".task-evolution")?.focus({ preventScroll: true });
+      }
+    }}
     onOpenAutoFocus={event => {
       if (!restoreTask.current) return;
       event.preventDefault();
@@ -143,10 +149,6 @@ export function Evolution({ data }: { data: Snapshot }) {
         restoreTask.current = null;
       });
     }}>
-    <div className="evolution-heading">
-      <span className="evolution-heading-icon"><GitBranch size={20} /></span>
-      <div><h2>{t(m, "evolution")}</h2></div>
-    </div>
     <div className="evolution-content">
       {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : <>
         {history.isPending && <p className="evolution-notice" role="status">{t(m, "evolutionLoading")}</p>}

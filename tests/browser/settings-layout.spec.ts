@@ -5,6 +5,7 @@ for (const locale of ["zh-CN", "en-US"]) {
     test(`settings layout and navigation ${locale} ${width}`, async ({ page, request }, info) => {
       expect((await request.post("/__test/models/reset", { data: {} })).ok()).toBe(true);
       const model = await (await request.get("/__test/models/fixture")).json();
+      model.modelId = "fixture-model-with-a-long-name-to-exercise-select-alignment";
       const settings = await (await request.get("/api/model-settings")).json();
       expect((await request.post("/api/models", { data: { ...model, expectedRevision: settings.revision } })).ok()).toBe(true);
       await page.setViewportSize({ width, height: 720 });
@@ -21,18 +22,67 @@ for (const locale of ["zh-CN", "en-US"]) {
       const dialog = page.getByRole("dialog", { name: locale === "en-US" ? "Settings" : "设置", exact: true });
       const nav = dialog.getByRole("tablist");
       const tabs = nav.getByRole("tab");
+      const supportsCustomPicker = await page.evaluate(() => CSS.supports("appearance: base-select") && CSS.supports("selector(::picker(select))"));
       await expect(tabs).toHaveCount(6);
       await expect(dialog.locator(".model-settings-columns")).toBeVisible();
       await expect(dialog.locator(".model-settings-library-list")).toContainText(model.modelId);
       await expect(dialog.locator(".model-settings-assignment select").first()).toBeVisible();
+      const assignments = await dialog.locator(".model-settings-assignment select").evaluateAll(nodes => nodes.map(node => {
+        const { left, right, height } = node.getBoundingClientRect();
+        return { left, right, height };
+      }));
+      expect(assignments).toHaveLength(4);
+      expect(new Set(assignments.map(item => item.left)).size).toBe(1);
+      expect(new Set(assignments.map(item => item.right)).size).toBe(1);
+      expect(new Set(assignments.map(item => item.height)).size).toBe(1);
       const columns = await dialog.locator(".model-settings-columns > section").evaluateAll(nodes => nodes.map(node => {
         const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, bottom: r.bottom };
       }));
       if (width === 360) expect(columns[1]!.y).toBeGreaterThanOrEqual(columns[0]!.bottom - 1);
       else { expect(Math.abs(columns[0]!.y - columns[1]!.y)).toBeLessThan(2); expect(columns[1]!.x).toBeGreaterThan(columns[0]!.x); }
       await page.screenshot({ path: info.outputPath(`settings-${locale}-${width}.png`) });
+      if (supportsCustomPicker) {
+        const defaultModel = dialog.getByRole("combobox", { name: locale === "en-US" ? "Default model" : "默认模型", exact: true });
+        await defaultModel.click();
+        const selectedOption = dialog.locator("select:open option:checked");
+        await expect(selectedOption).toContainText(model.modelId);
+        const layout = await selectedOption.evaluate(option => {
+          const bounds = option.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(option);
+          const lines = Array.from(text.getClientRects()).filter(rect => rect.width > 0);
+          const select = option.closest("select")!;
+          const optionTextStarts = Array.from(select.options).map(item => {
+            const label = document.createRange();
+            label.selectNodeContents(item);
+            return label.getBoundingClientRect().left;
+          });
+          const icons = [
+            getComputedStyle(select, "::picker-icon"),
+            getComputedStyle(option, "::checkmark"),
+          ].map(icon => ({
+            square: icon.width === icon.height && parseFloat(icon.width) > 0,
+            svg: icon.maskImage.includes("data:image/svg+xml"),
+          }));
+          return {
+            lineCount: lines.length,
+            fits: lines.every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1),
+            textAlignment: Math.max(...optionTextStarts) - Math.min(...optionTextStarts),
+            icons,
+          };
+        });
+        expect(layout.lineCount).toBeGreaterThan(1);
+        expect(layout.fits).toBe(true);
+        expect(layout.textAlignment).toBeLessThanOrEqual(1);
+        expect(layout.icons).toEqual([{ square: true, svg: true }, { square: true, svg: true }]);
+        await page.keyboard.press("Escape");
+        await expect(defaultModel).toBeFocused();
+      }
       const heading = dialog.locator(".model-settings-heading");
       const close = heading.getByRole("button");
+      await expect(heading).toHaveCSS("height", "36px");
+      await expect(heading).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      await expect(heading).toHaveCSS("border-bottom-width", "0px");
       const baseline = await Promise.all([dialog.boundingBox(), heading.boundingBox(), close.boundingBox(), nav.boundingBox()]);
       const geometry = await tabs.evaluateAll(nodes => nodes.map(node => {
         const button = node.getBoundingClientRect(), icon = node.querySelector("svg")!.getBoundingClientRect(), label = node.querySelector("span")!;
@@ -77,6 +127,23 @@ for (const locale of ["zh-CN", "en-US"]) {
       await page.screenshot({ path: info.outputPath(`settings-language-${locale}-${width}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await expect(close).toBeInViewport();
+      if (supportsCustomPicker) {
+        await language.click();
+        await expect(dialog.locator("select:open")).toHaveCount(1);
+        const alignment = await language.evaluate(control => {
+          const option = control.querySelector("option:checked")!;
+          const text = document.createRange();
+          text.selectNodeContents(option);
+          const triggerStyle = getComputedStyle(control);
+          return text.getBoundingClientRect().left - control.getBoundingClientRect().left
+            - parseFloat(triggerStyle.borderLeftWidth) - parseFloat(triggerStyle.paddingLeft);
+        });
+        expect(Math.abs(alignment)).toBeLessThanOrEqual(1);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator("select:open")).toHaveCount(0);
+        await expect(language).toBeFocused();
+      }
       await page.keyboard.press("Escape");
       await expect(trigger).toBeFocused();
       expect((await request.post("/__test/models/reset", { data: {} })).ok()).toBe(true);

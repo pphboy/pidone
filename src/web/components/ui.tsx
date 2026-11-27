@@ -4,7 +4,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cva, type VariantProps } from "class-variance-authority";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
@@ -35,10 +35,50 @@ export function Button({
     />
   );
 }
+
+export function Select({ className, children, ...props }: React.ComponentPropsWithoutRef<"select">) {
+  const customizable = typeof CSS !== "undefined" &&
+    CSS.supports("appearance: base-select") && CSS.supports("selector(::picker(select))");
+  return (
+    <select className={cn("select-control", className)} {...props}>
+      {customizable && <button type="button">{React.createElement("selectedcontent")}</button>}
+      {children}
+    </select>
+  );
+}
+
+export function DisclosureIcon({ size = 14 }: { size?: number }) {
+  return <ChevronRight className="disclosure-icon" size={size} aria-hidden="true" />;
+}
+
+export function DialogHeader({ title, className, children }: {
+  title: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <header className={cn("dialog-header", className)}>
+      <div className="dialog-heading">{title}</div>
+      {children}
+    </header>
+  );
+}
+
+export function DialogCloseButton({ label, className, title, ...props }: React.ComponentPropsWithRef<"button"> & { label: string }) {
+  return (
+    <button {...props} type="button" className={cn("dialog-close", className)} aria-label={label} title={title ?? label}>
+      <X size={15} aria-hidden="true" />
+    </button>
+  );
+}
+
 export function Sheet({
   open,
   onOpenChange,
   title,
+  heading,
+  headerActions,
+  headerClassName,
   children,
   wide = false,
   className,
@@ -48,6 +88,9 @@ export function Sheet({
   open: boolean;
   onOpenChange(value: boolean): void;
   title: string;
+  heading?: string;
+  headerActions?: React.ReactNode;
+  headerClassName?: string;
   children: React.ReactNode;
   wide?: boolean;
   className?: string;
@@ -55,26 +98,42 @@ export function Sheet({
   onOpenAutoFocus?: DialogPrimitive.DialogContentProps["onOpenAutoFocus"];
 }) {
   const { t } = useI18n();
+  const opener = React.useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="sheet-overlay" />
         <DialogPrimitive.Content
-          onCloseAutoFocus={onCloseAutoFocus}
-          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            if (event.defaultPrevented) return;
+            const target = opener.current;
+            opener.current = null;
+            if (target?.isConnected && target.getClientRects().length) {
+              event.preventDefault();
+              target.focus({ preventScroll: true });
+            }
+          }}
+          onOpenAutoFocus={(event) => {
+            onOpenAutoFocus?.(event);
+            if (event.defaultPrevented) return;
+            const active = document.activeElement;
+            opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+          }}
           className={cn("sheet", wide && "sheet-wide", className)}
         >
-          <DialogPrimitive.Title className="sr-only">
-            {title}
-          </DialogPrimitive.Title>
+          {heading !== undefined && <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>}
           <DialogPrimitive.Description className="sr-only">
             {t(m, "sheetDescription", { title })}
           </DialogPrimitive.Description>
-          <DialogPrimitive.Close asChild>
-            <Button className="sheet-close" aria-label={t(m, "closeDetails")} title={t(m, "close")}>
-              <X size={18} />
-            </Button>
-          </DialogPrimitive.Close>
+          <DialogHeader className={headerClassName} title={heading === undefined
+            ? <DialogPrimitive.Title title={title}>{title}</DialogPrimitive.Title>
+            : <h2 title={heading}>{heading}</h2>}>
+            <DialogPrimitive.Close asChild>
+              <DialogCloseButton className="sheet-close" label={t(m, "closeDetails")} title={t(m, "close")} />
+            </DialogPrimitive.Close>
+            {headerActions}
+          </DialogHeader>
           {children}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useAgentResources, useProjectSkill, useSkillFile } from "../api";
-import { Avatar, Button, cn } from "./ui";
+import { Avatar, Button, DialogCloseButton, DialogHeader, cn } from "./ui";
 import type { Role } from "../../shared/contracts";
 import type {
   AgentResourcesView, ProjectSkillDetail, ProjectSkillSummary,
@@ -510,7 +510,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
           </div>
         </header>
         {error != null && error !== "" && <p className="ar-editor-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}
-          <button type="button" onClick={() => setError("")} aria-label={t(m, "dismissError") }>×</button></p>}
+          <button type="button" onClick={() => setError("")} aria-label={t(m, "dismissError") }><X size={14} aria-hidden="true" /></button></p>}
         {file.isPending && <p className="ar-state" role="status">{t(m, "loadingFile")}</p>}
         {file.error && <div className="ar-state error" role="alert">
           {t(m, "fileReadError")}{presentError(getLocale(), file.error)}
@@ -560,16 +560,20 @@ function DeleteConfirmation({ target, onClose, onConfirm, restoreFocus }: {
   const isSkill = target.kind === "skill";
   const name = isSkill ? target.name : target.path.split("/").at(-1)!;
   const action = isSkill ? t(m, "deleteSkill") : target.kind === "folder" ? t(m, "deleteDirectory") : t(m, "deleteFile");
+  const title = t(m, "confirm", { action, name });
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
       <Dialog.Content className="ar-delete-dialog" onEscapeKeyDown={(event) => { event.preventDefault(); onClose(); }} onCloseAutoFocus={(event) => {
         event.preventDefault(); restoreFocus();
       }}>
-        <Dialog.Title>{t(m, "confirm", { action, name })}</Dialog.Title>
+        <DialogHeader title={<Dialog.Title title={title}>{title}</Dialog.Title>}>
+          <Dialog.Close asChild><DialogCloseButton label={t(m, "close")} /></Dialog.Close>
+        </DialogHeader>
         <Dialog.Description asChild>
           <div className="ar-delete-description">
             {isSkill ? <>
+              <p className="ar-delete-path">{name}</p>
               <p>{t(m, "thisWillPermanentlyDeleteThisSkillAndAllIt")}</p>
               <p>{t(m, "unassign", { roles: roleNames(target.roles, t(m, "noneSelected"), locale) })}</p>
               {target.sourceDirectory && <p className="ar-delete-source">{t(m, "theImportedSourceDirectoryWillBeKept")}</p>}
@@ -594,9 +598,10 @@ function DeleteConfirmation({ target, onClose, onConfirm, restoreFocus }: {
 function AgentSettings({ enabled }: { enabled: boolean }) {
   const { t } = useI18n();
   const library = useAgentResources(enabled), client = useQueryClient();
-  const [selection, setSelection] = useState<Role | null>(null);
-  const [instruction, setInstruction] = useState<Role | null>(null);
-  const [projectOpen, setProjectOpen] = useState(false);
+  const [selection, setSelection] = useState<{ role: Role; opener: HTMLButtonElement; openerSkillId?: string } | null>(null);
+  const [instruction, setInstruction] = useState<{ role: Role; opener: HTMLButtonElement } | null>(null);
+  const [projectOpener, setProjectOpener] = useState<HTMLButtonElement | null>(null);
+  const chooseSkillsButtons = useRef<Partial<Record<Role, HTMLButtonElement | null>>>({});
   const [message, setMessage] = useState<Notice | null>(null);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
@@ -610,11 +615,21 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
   const roles = library.data.roles;
   const role = (id: Role) => roles.find((value) => value.role === id)!;
   const skill = (id: string) => library.data!.skills.find((value) => value.id === id);
+  const openSkillSelection = (role: Role, opener: HTMLButtonElement, openerSkillId?: string) => {
+    setSelection({ role, opener, openerSkillId });
+    setError("");
+  };
+  const restoreDialogFocus = (event: Event, opener: HTMLButtonElement | null, fallback?: HTMLButtonElement | null) => {
+    event.preventDefault();
+    const target = opener?.isConnected && opener.getClientRects().length ? opener : fallback;
+    target?.focus({ preventScroll: true });
+  };
   return <div className="ar-agent-page">
     <header className="ar-page-header">
       <div className="ar-page-toolbar">
         <h3>Agent</h3>
-        <button type="button" aria-label={t(m, "viewProjectInstructions") } onClick={() => setProjectOpen(true)}>{t(m, "projectInstructions")}</button>
+        <button type="button" aria-label={t(m, "viewProjectInstructions")}
+          onClick={(event) => setProjectOpener(event.currentTarget)}>{t(m, "projectInstructions")}</button>
       </div>
       <p className="ar-page-scope">{t(m, "agentScope")}</p>
     </header>
@@ -628,15 +643,19 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
         <div className="ar-group-heading">
           <strong>Skills</strong>
           <button type="button" aria-label={t(m, "chooseSkills", { name: entry.name })}
-            onClick={() => { setSelection(entry.id); setError(""); }}>{t(m, "select")}</button>
+            ref={(button) => { chooseSkillsButtons.current[entry.id] = button; }}
+            onClick={(event) => openSkillSelection(entry.id, event.currentTarget)}>{t(m, "select")}</button>
         </div>
         <div className="ar-role-skills">
           {role(entry.id).skillIds.map((id) => skill(id) && <button type="button" key={id}
-            onClick={() => { setSelection(entry.id); setError(""); }}>{skill(id)!.name}</button>)}
+            onClick={(event) => openSkillSelection(entry.id, event.currentTarget, id)}>{skill(id)!.name}</button>)}
           {!role(entry.id).skillIds.length && <small>{t(m, "noAdditionalSkillsSelected")}</small>}
         </div>
         <button type="button" className="ar-agent-instructions"
-          aria-label={t(m, "editRole", { name: entry.name })} onClick={() => { setInstruction(entry.id); setError(""); }}>
+          aria-label={t(m, "editRole", { name: entry.name })} onClick={(event) => {
+            setInstruction({ role: entry.id, opener: event.currentTarget });
+            setError("");
+          }}>
           <FileText size={14} />
           <span>{t(m, "roleInstructions")}<small>AGENTS.md</small></span>
           <ChevronRight size={13} />
@@ -644,28 +663,36 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
         {entry.id === "worker" && <p className="ar-role-note">{t(m, "allWorkersShareThisColumn")}</p>}
       </section>)}
     </div>
-    {selection && <SkillSelection role={selection} roles={roles} library={library.data}
+    {selection && <SkillSelection role={selection.role} openerSkillId={selection.openerSkillId} roles={roles} library={library.data}
       onClose={() => setSelection(null)}
+      onCloseAutoFocus={(event, openerDeselected) => {
+        const opener = openerDeselected ? null : selection.opener;
+        restoreDialogFocus(event, opener, chooseSkillsButtons.current[selection.role]);
+      }}
       onSaved={async (text) => {
         await client.invalidateQueries({ queryKey: ["agent-resources"] });
         if (text) setMessage(text);
       }} />}
-    {instruction && <InstructionEditor role={instruction} config={role(instruction)}
+    {instruction && <InstructionEditor role={instruction.role} config={role(instruction.role)}
       onClose={() => setInstruction(null)}
+      onCloseAutoFocus={(event) => restoreDialogFocus(event, instruction.opener)}
       onSaved={async (text) => {
         await client.invalidateQueries({ queryKey: ["agent-resources"] });
         setMessage(text);
       }} />}
-    {projectOpen && <ProjectInstructions onClose={() => setProjectOpen(false)} />}
+    {projectOpener && <ProjectInstructions onClose={() => setProjectOpener(null)}
+      onCloseAutoFocus={(event) => restoreDialogFocus(event, projectOpener)} />}
     {message && <div className="ar-toast" role="status">{noticeText(message, t)}</div>}
   </div>;
 }
 
-function SkillSelection({ role, roles, library, onClose, onSaved }: {
+function SkillSelection({ role, openerSkillId, roles, library, onClose, onCloseAutoFocus, onSaved }: {
   role: Role;
+  openerSkillId?: string;
   roles: RoleResourcesView[];
   library: AgentResourcesView;
   onClose(): void;
+  onCloseAutoFocus(event: Event, openerDeselected: boolean): void;
   onSaved(message?: Notice): Promise<void>;
 }) {
   const { t, locale } = useI18n();
@@ -701,8 +728,11 @@ function SkillSelection({ role, roles, library, onClose, onSaved }: {
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
-      <Dialog.Content className="ar-selection-dialog" aria-label={`${roleList.find((item) => item.id === role)!.name} Skills`}>
-        <Dialog.Title>{roleList.find((item) => item.id === role)!.name} · Skills</Dialog.Title>
+      <Dialog.Content className="ar-selection-dialog" aria-label={`${roleList.find((item) => item.id === role)!.name} Skills`}
+        onCloseAutoFocus={(event) => onCloseAutoFocus(event, openerSkillId !== undefined && !isSelected(openerSkillId))}>
+        <DialogHeader title={<Dialog.Title>{roleList.find((item) => item.id === role)!.name} · Skills</Dialog.Title>}>
+          <Dialog.Close asChild><DialogCloseButton label={t(m, "close")} /></Dialog.Close>
+        </DialogHeader>
         <Dialog.Description>{t(m, "selectAWholeProjectSkillDeselectingDoesNot")}</Dialog.Description>
         <label className="ar-search"><Search size={14} />
           <input aria-label={t(m, "searchAvailableSkills") } placeholder={t(m, "searchSkills") } value={search}
@@ -738,39 +768,37 @@ function SkillPreview({ skillId, onClose }: { skillId: string; onClose(): void }
   const detail = useProjectSkill(skillId);
   const [path, setPath] = useState("SKILL.md");
   const file = useSkillFile(skillId, path);
-  if (detail.error || file.error)
-    return <div className="ar-preview" role="dialog" aria-label={t(m, "skillPreview") }>
-      <header>
-        <Button data-preview-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "closePreview")}</Button>
-        <span>{t(m, "thisSkillIsUnavailable")}</span>
-      </header>
+  const error = detail.error ?? file.error;
+  const title = error ? t(m, "thisSkillIsUnavailable") : detail.data?.name ?? t(m, "skillPreview");
+  return <div className="ar-preview" role="dialog" aria-label={t(m, "skillPreview") }>
+    <DialogHeader title={<h2 title={title}>{title}</h2>}>
+      <DialogCloseButton data-preview-dismiss label={t(m, "closePreview")} onClick={onClose} />
+    </DialogHeader>
+    {error ? (
       <div className="ar-state error" role="alert">
         {t(m, "thisProjectSkillWasDeletedOrCannotBeReadRe")}
-        <p>{presentError(getLocale(), detail.error ?? file.error)}</p>
+        <p>{presentError(getLocale(), error)}</p>
         <button type="button" onClick={onClose}>{t(m, "backToSelection")}</button>
       </div>
-    </div>;
-  return <div className="ar-preview" role="dialog" aria-label={t(m, "skillPreview") }>
-    <header>
-      <Button data-preview-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "closePreview")}</Button>
-      <span>{detail.data?.name}</span>
-    </header>
-    <div>
-      <aside>{detail.data && <FileTree nodes={detail.data.tree.children ?? []} current={path}
-        skillId={skillId} drafts={{}} onSelect={setPath} />}</aside>
-      <section>
-        <strong className="ar-file-path">{path}</strong>
-        {file.data ? <SkillContent path={path} file={file.data} />
-          : <p className="ar-state" role="status">{t(m, "loading")}</p>}
-      </section>
-    </div>
+    ) : (
+      <div>
+        <aside>{detail.data && <FileTree nodes={detail.data.tree.children ?? []} current={path}
+          skillId={skillId} drafts={{}} onSelect={setPath} />}</aside>
+        <section>
+          <strong className="ar-file-path">{path}</strong>
+          {file.data ? <SkillContent path={path} file={file.data} />
+            : <p className="ar-state" role="status">{t(m, "loading")}</p>}
+        </section>
+      </div>
+    )}
   </div>;
 }
 
-function InstructionEditor({ role, config, onClose, onSaved }: {
+function InstructionEditor({ role, config, onClose, onCloseAutoFocus, onSaved }: {
   role: Role;
   config: RoleResourcesView;
   onClose(): void;
+  onCloseAutoFocus(event: Event): void;
   onSaved(message: Notice): Promise<void>;
 }) {
   const { t } = useI18n();
@@ -793,8 +821,10 @@ function InstructionEditor({ role, config, onClose, onSaved }: {
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
-      <Dialog.Content className="ar-instruction-dialog">
-        <Dialog.Title>{t(m, "roleTitle", { name: roleList.find((item) => item.id === role)!.name })}</Dialog.Title>
+      <Dialog.Content className="ar-instruction-dialog" onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader title={<Dialog.Title>{t(m, "roleTitle", { name: roleList.find((item) => item.id === role)!.name })}</Dialog.Title>}>
+          <Dialog.Close asChild><DialogCloseButton data-dialog-dismiss label={t(m, "close")} /></Dialog.Close>
+        </DialogHeader>
         <Dialog.Description>{t(m, "theseSupplementaryInstructionsApplyToEvery")}</Dialog.Description>
         <div className="ar-file-toolbar">
           <span className="ar-file-path">AGENTS.md{dirty && <i aria-label={t(m, "unsavedChanges") } />}</span>
@@ -811,21 +841,25 @@ function InstructionEditor({ role, config, onClose, onSaved }: {
           : <div className="ar-markdown">
             {draft.trim() ? <ReactMarkdown>{draft}</ReactMarkdown> : <p>{t(m, "noSupplementaryRoleInstructions")}</p>}
           </div>}
-        <footer><Button data-dialog-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "close")}</Button></footer>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
 }
 
-function ProjectInstructions({ onClose }: { onClose(): void }) {
+function ProjectInstructions({ onClose, onCloseAutoFocus }: {
+  onClose(): void;
+  onCloseAutoFocus(event: Event): void;
+}) {
   const { t } = useI18n();
   const library = useAgentResources(true);
   const project = library.data?.projectInstructions;
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
-      <Dialog.Content className="ar-instruction-dialog">
-        <Dialog.Title>{t(m, "projectInstructions2")}</Dialog.Title>
+      <Dialog.Content className="ar-instruction-dialog ar-project-instruction-dialog" onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader title={<Dialog.Title>{t(m, "projectInstructions2")}</Dialog.Title>}>
+          <Dialog.Close asChild><DialogCloseButton data-dialog-dismiss label={t(m, "close")} /></Dialog.Close>
+        </DialogHeader>
         <Dialog.Description>
           {project?.path ? t(m, "fromAgentsMdOrClaudeMdInTheCurrentProjectR") : t(m, "theCurrentProjectHasNoSharedInstructionsFi")}
         </Dialog.Description>
@@ -834,7 +868,6 @@ function ProjectInstructions({ onClose }: { onClose(): void }) {
             ? <ReactMarkdown>{project.content}</ReactMarkdown>
             : <p>{t(m, "noProjectInstructionsFound")}</p>}
         </div>
-        <footer><Button data-dialog-dismiss type="button" variant="outline" size="small" onClick={onClose}>{t(m, "close")}</Button></footer>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

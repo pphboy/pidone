@@ -63,16 +63,37 @@ for (const language of ["zh", "en"] as const) {
       }
       expect(metrics[0]).toEqual(metrics[1]);
       for (const role of ["Main", "TaskLead", "Worker"]) await expect(dialog.getByRole("heading", { name: role, exact: true })).toBeVisible();
-      await dialog.getByRole("button", { name: language === "zh" ? "为 Worker 选择 Skills" : "Select Skills for Worker" }).click();
+      const avatarRatios = await dialog.locator(".ar-team-role .pixel-avatar svg").evaluateAll(nodes => nodes.map(node => {
+        const { width, height } = node.getBoundingClientRect();
+        return width / height;
+      }));
+      expect(avatarRatios).toEqual([1, 1, 1]);
+      const chooseSkills = dialog.getByRole("button", { name: language === "zh" ? "为 Worker 选择 Skills" : "Select Skills for Worker" });
+      await chooseSkills.click();
       const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
       await selection.getByRole("checkbox", { name: language === "zh" ? "Worker 选择 conflict-kit" : "Worker select conflict-kit" }).check();
       await selection.getByRole("button", { name: language === "zh" ? "完成" : "Done", exact: true }).click();
-      await dialog.getByRole("button", { name: language === "zh" ? "查看项目通用指令" : "View project instructions" }).click();
+      await expect(chooseSkills).toBeFocused({ timeout: 3000 });
+      const roleInstructions = dialog.getByRole("button", { name: language === "zh" ? "编辑 Worker 角色指令" : "Edit Worker role instructions", exact: true });
+      await roleInstructions.click();
+      await expect(page.locator(".ar-instruction-dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(roleInstructions).toBeFocused({ timeout: 3000 });
+      const projectInstructions = dialog.getByRole("button", { name: language === "zh" ? "查看项目通用指令" : "View project instructions" });
+      await projectInstructions.click();
       const instructions = page.getByRole("dialog", { name: language === "zh" ? "项目通用指令" : "Project instructions" });
       await expect(instructions).toBeVisible();
+      await expect(instructions.locator(".dialog-header")).toHaveCSS("height", "36px");
       await page.keyboard.press("Escape");
+      await expect(projectInstructions).toBeFocused({ timeout: 3000 });
       await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
       await expect(dialog.locator(".ar-page-scope:visible")).toBeVisible();
+      const fileIcons = await dialog.locator(".ar-file-tree svg").evaluateAll(nodes => nodes.flatMap(node => {
+        const { width, height } = node.getBoundingClientRect();
+        return width && height ? [width / height] : [];
+      }));
+      expect(fileIcons.length).toBeGreaterThan(0);
+      expect(fileIcons.every(ratio => ratio === 1)).toBe(true);
       await dialog.getByRole("button", { name: language === "zh" ? "打开 references/notes.md" : "Open references/notes.md" }).click();
       await expect(dialog.getByText("example notes", { exact: true })).toBeVisible();
       await dialog.locator(".ar-file-toolbar:visible").getByRole("button", { name: language === "zh" ? "编辑" : "Edit", exact: true }).click();

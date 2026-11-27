@@ -5,8 +5,8 @@ import React, {
   useState,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { Terminal } from "lucide-react";
-import { Avatar, cn } from "./ui";
+import { CircleHelp, Terminal, UserRound } from "lucide-react";
+import { Avatar, DisclosureIcon, Select, cn } from "./ui";
 import {
   outputPreview,
   resolveLogIdentity, logIdentityName,
@@ -46,7 +46,7 @@ export function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
   if (identity.kind === "user")
     return (
       <span className="log-avatar log-avatar-user" role="img" aria-label={t(m, "user")}>
-        {t(m, "you")}
+        <UserRound size={12} aria-hidden="true" />
       </span>
     );
   return (
@@ -55,7 +55,7 @@ export function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
       role="img"
       aria-label={t(m, "unknownActor")}
     >
-      ?
+      <CircleHelp size={12} aria-hidden="true" />
     </span>
   );
 }
@@ -276,11 +276,12 @@ export function TaskLog({
         aria-controls={`logs-${task.id}`}
         onClick={() => setOpen(!open)}
       >
+        <DisclosureIcon />
         {t(m, "executionLog")} <span>{events.length}</span>
       </button>
       {open && (
         <>
-          <select
+          <Select
             aria-label={t(m, "filterActors")}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
@@ -291,7 +292,7 @@ export function TaskLog({
                 {execution.name} · {short(execution.id)}
               </option>
             ))}
-          </select>
+          </Select>
           <div
             ref={stream}
             id={`logs-${task.id}`}
@@ -367,7 +368,7 @@ export function TaskLog({
                         setExpandedFor(event.seq, toggle.currentTarget.open)
                       }
                     >
-                      <summary>{t(m, "executionDetails")}</summary>
+                      <summary><DisclosureIcon size={12} />{t(m, "executionDetails")}</summary>
                       {/* The full public body mounts only while expanded, so a
                           collapsed record carries no command/message/output
                           nodes. */}

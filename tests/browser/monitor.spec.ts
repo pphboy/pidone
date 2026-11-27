@@ -406,7 +406,15 @@ test("stays readable on a 360px viewport without horizontal overflow", async ({
   const monitor = await openMonitor(page);
   await expect(monitor).toBeVisible();
   await expect(monitor.locator(".task-monitor-close")).toBeVisible();
+  const heading = monitor.locator(".task-monitor-dialog-header");
+  await expect(heading).toHaveCSS("height", "36px");
+  await expect(heading).toHaveCSS("border-bottom-width", "0px");
+  await expect(monitor.locator(".task-monitor-scroll > #task-monitor-description")).toBeVisible();
   await expect(monitor.locator(".task-monitor-values dt").first()).toBeVisible();
+  const bounds = (await monitor.boundingBox())!;
+  expect(bounds.x).toBe(16);
+  expect(360 - bounds.x - bounds.width).toBe(16);
+  expect(Math.abs(bounds.y * 2 + bounds.height - 720)).toBeLessThanOrEqual(1);
   const layout = await page.evaluate(() => {
     const dialog = document.querySelector<HTMLElement>(".task-monitor-dialog")!;
     const scroll = document.querySelector<HTMLElement>(".task-monitor-scroll")!;
@@ -435,6 +443,49 @@ test("stays readable on a 360px viewport without horizontal overflow", async ({
   await expect(page.locator(".task-monitor-entry").getByRole("button")).toBeFocused();
 });
 
+for (const width of [1280, 360]) {
+  test(`keeps the drawer open on immediate monitor Escape and aligns both titles at ${width}px`, async ({ page, request }) => {
+    const { task } = await setup(request, "full");
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/");
+    const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
+    const detail = await openTask(page, task.id);
+    const entry = detail.getByRole("button", { name: "Token 与运行数据" });
+    const monitor = page.getByRole("dialog", { name: "Token 与运行数据" });
+
+    await entry.click();
+    await page.keyboard.press("Escape");
+    await expect(monitor).toHaveCount(0);
+    await expect(detail).toBeVisible({ timeout: 3000 });
+    await expect(entry).toBeFocused({ timeout: 3000 });
+
+    const drawerLeft = await detail.evaluate(el => ({
+      title: el.querySelector(".dialog-heading h2")!.getBoundingClientRect().left,
+      context: el.querySelector(".drawer-context")!.getBoundingClientRect().left,
+    }));
+    expect(drawerLeft.title).toBe(drawerLeft.context);
+
+    await entry.click();
+    await expect(monitor.locator(".task-monitor-ledger")).toBeVisible();
+    const monitorLeft = await monitor.evaluate(el => {
+      const textLeft = (selector: string) => {
+        const target = el.querySelector(selector)!;
+        return target.getBoundingClientRect().left + parseFloat(getComputedStyle(target).paddingLeft);
+      };
+      return {
+        title: textLeft(".dialog-heading h2"),
+        description: textLeft(".task-monitor-description"),
+        ledger: textLeft(".task-monitor-ledger"),
+      };
+    });
+    expect(monitorLeft.title).toBe(monitorLeft.description);
+    expect(monitorLeft.title).toBe(monitorLeft.ledger);
+    await page.keyboard.press("Escape");
+    await expect(entry).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(card).toBeFocused();
+  });
+}
 
 test("monitor is usable in English", async ({ page, request }) => {
   const { task } = await setup(request, "partial");

@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Clock3, FileCode2, Maximize2, X } from "lucide-react";
+import { Check, Clock3, FileCode2, Maximize2 } from "lucide-react";
 import type {
   MonitorExecution,
   TaskMonitorView,
@@ -12,7 +12,7 @@ import { formatToken } from "../tokens";
 import { useI18n } from "../i18n";
 import { monitorMessages as m } from "../i18n/monitor.messages";
 import { presentError } from "../presentation";
-import { Avatar } from "./ui";
+import { Avatar, DialogCloseButton, DialogHeader, DisclosureIcon } from "./ui";
 import "./task-monitor.css";
 
 function TokenValue({ value }: { value: number }) {
@@ -268,6 +268,7 @@ function DetailSections({ data }: { data: TaskMonitorView }) {
   return (
     <details className="task-monitor-secondary" data-group="details">
       <summary>
+        <DisclosureIcon />
         {t(m, "executionDelivery")}
         <small>{t(m, "detailsSubtitle")}</small>
       </summary>
@@ -476,8 +477,20 @@ export function TaskMonitor({ task }: { task: TaskView }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const query = useTaskMonitor(task.id, open);
+  useLayoutEffect(() => {
+    if (!open) return;
+    // Radix updates the active dismissable layer after this dialog mounts.
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", dismissOnEscape, true);
+    return () => window.removeEventListener("keydown", dismissOnEscape, true);
+  }, [open]);
   return (
-    <section className="detail-section task-monitor-entry" data-open={open}>
+    <section className="detail-section task-monitor-entry">
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Trigger asChild>
           <button
@@ -485,6 +498,7 @@ export function TaskMonitor({ task }: { task: TaskView }) {
             className="section-toggle"
             aria-label={t(m, "title")}
           >
+            <DisclosureIcon />
             {t(m, "title")}
             <span>
               {t(m, "expand")} <Maximize2 size={13} aria-hidden="true" />
@@ -498,24 +512,15 @@ export function TaskMonitor({ task }: { task: TaskView }) {
               className={`task-monitor-dialog ${query.data?.usage == null && !query.isPending && !query.error ? "has-no-usage" : ""}`}
               aria-describedby="task-monitor-description"
             >
-              <header className="task-monitor-dialog-header">
-                <div className="task-monitor-dialog-titles">
-                  <Dialog.Title>{t(m, "title")}</Dialog.Title>
-                  <Dialog.Description id="task-monitor-description">
-                    {task.title} · {t(m, "dialogDescription")}
-                  </Dialog.Description>
-                </div>
+              <DialogHeader className="task-monitor-dialog-header" title={<Dialog.Title>{t(m, "title")}</Dialog.Title>}>
                 <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    className="task-monitor-close"
-                    aria-label={t(m, "close")}
-                  >
-                    <X size={20} aria-hidden="true" />
-                  </button>
+                  <DialogCloseButton className="task-monitor-close" label={t(m, "close")} />
                 </Dialog.Close>
-              </header>
+              </DialogHeader>
               <div className="task-monitor-scroll">
+                <Dialog.Description id="task-monitor-description" className="task-monitor-description">
+                  {task.title} · {t(m, "dialogDescription")}
+                </Dialog.Description>
                 {query.isPending ? (
                   <p className="task-monitor-loading">{t(m, "loading")}</p>
                 ) : query.error ? (

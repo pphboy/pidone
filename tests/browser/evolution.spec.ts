@@ -59,7 +59,7 @@ test("shared tree reads a real repository, hides engineering metadata and reuses
     const canvas = element.querySelector(".evolution-canvas")!.getBoundingClientRect();
     return { height: header.height, canvasOffset: canvas.top - element.getBoundingClientRect().top };
   });
-  expect(compactHeader.height).toBeLessThanOrEqual(32);
+  expect(compactHeader.height).toBe(36);
   expect(compactHeader.canvasOffset).toBeLessThanOrEqual(56);
   await expect(sheet.locator(".evolution-direction,.evolution-toolbar")).toHaveCount(0);
   await expect(sheet).not.toContainText(/过去|现在|滚轮缩放|拖动画布/);
@@ -174,10 +174,14 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     expect(response.ok(), await response.text()).toBeTruthy();
     const fixture = await response.json();
     await page.setViewportSize(viewport); await page.goto("/");
-    await page.getByRole("button", { name: "任务演进", exact: true }).click();
+    const trigger = page.getByRole("button", { name: "任务演进", exact: true });
+    await trigger.click();
     const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
     const card = sheet.locator(`.tree-task[data-task-id="${fixture.task}"]`);
     await expect(card).toBeVisible();
+    const box = (await sheet.boundingBox())!;
+    expect(Math.abs(box.x * 2 + box.width - viewport.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.y * 2 + box.height - viewport.height)).toBeLessThanOrEqual(1);
     await expect(sheet.locator(".tree-task")).toHaveCount(1);
     await expect(sheet.getByText("项目成果", { exact: true })).toBeVisible();
     await expect(card).toContainText("执行中");
@@ -189,6 +193,8 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     await expect(page.locator(".task-details-sheet")).toBeVisible();
     await page.keyboard.press("Escape"); await expect(card).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
   });
   test(`canvas and shared details remain accessible at ${viewport.width}px`, async ({ page, request }, testInfo) => {
     const fixture = await setup(request);

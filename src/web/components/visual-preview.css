@@ -1,10 +1,10 @@
 .vp-card {
   overflow: hidden;
   margin: 6px 0;
-  border: 1px solid #cddae4;
+  border: 1px solid var(--aw-line);
   border-radius: 9px;
-  background: #fff;
-  color: #293b4a;
+  background: var(--aw-canvas);
+  color: var(--aw-ink);
 }
 .vp-card header {
   display: flex;
@@ -19,7 +19,7 @@
 }
 .vp-card header a,
 .vp-panel a {
-  color: #365870;
+  color: var(--aw-accent);
   font-size: 12px;
 }
 .vp-card header a {
@@ -30,7 +30,7 @@
 }
 .vp-inline {
   position: relative;
-  background: #eef2f4;
+  background: var(--aw-well);
 }
 .vp-inline .vp-surface {
   height: clamp(160px, 30vh, 300px);
@@ -46,7 +46,7 @@
   border: 0;
 }
 .vp-surface iframe {
-  background: white;
+  background: var(--aw-canvas);
 }
 .vp-surface img {
   object-fit: contain;
@@ -59,9 +59,9 @@
   width: max-content;
   overflow: auto;
   padding: 3px;
-  border: 1px solid #b7c6d0;
+  border: 1px solid var(--aw-line-strong);
   border-radius: 20px;
-  background: #f7f9fa;
+  background: var(--aw-sidebar);
 }
 .vp-inline .vp-choices {
   position: absolute;
@@ -78,11 +78,11 @@
   overflow-wrap: anywhere;
   padding: 5px 10px;
   border-radius: 14px;
-  color: #405564;
+  color: var(--aw-secondary);
   font-size: 12px;
 }
 .vp-choices button[aria-pressed="true"] {
-  background: #2f4e67;
+  background: var(--aw-accent);
   color: white;
 }
 .vp-choices button:focus-visible {
@@ -93,14 +93,14 @@
 .vp-status {
   padding: 7px 12px;
   font-size: 12px;
-  color: #556a78;
+  color: var(--aw-secondary);
   overflow-wrap: anywhere;
 }
 .vp-window,
 .vp-window .vp-surface {
   position: fixed;
   inset: 0;
-  background: #eef2f4;
+  background: var(--aw-well);
 }
 .vp-tools {
   position: fixed;
