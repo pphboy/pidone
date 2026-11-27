@@ -42,6 +42,7 @@ export function Evolution({ data }: { data: Snapshot }) {
   const ui = useUI(), history = useEvolution(ui.tree);
   const canvas = useRef<HTMLDivElement | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
+  const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
   const saved = useRef({ left: 0, top: 0 });
   const restoreTask = useRef<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -66,6 +67,7 @@ export function Evolution({ data }: { data: Snapshot }) {
     if (canvas.current) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
     observer.current?.disconnect();
     canvas.current = element;
+    setCanvasElement(element);
     if (!element) return;
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
@@ -97,7 +99,7 @@ export function Evolution({ data }: { data: Snapshot }) {
     saved.current = { left: element.scrollLeft, top: element.scrollTop };
   }, []);
   useEffect(() => {
-    const element = canvas.current;
+    const element = canvasElement;
     if (!element || !open) return;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
@@ -110,7 +112,7 @@ export function Evolution({ data }: { data: Snapshot }) {
     };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
-  }, [open, size.width, size.height, zoomAt]);
+  }, [open, canvasElement, zoomAt]);
   useLayoutEffect(() => {
     if (!open || !history.data || !size.width || !size.height || initialFit.current) return;
     initialFit.current = true;
@@ -150,8 +152,8 @@ export function Evolution({ data }: { data: Snapshot }) {
       });
     }}>
     <div className="evolution-content">
-      {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : <>
-        {history.isPending && <p className="evolution-notice" role="status">{t(m, "evolutionLoading")}</p>}
+      {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : history.isPending && !history.data ?
+        <div className="evolution-loading" role="status"><span className="evolution-loading-indicator" aria-hidden="true" />{t(m, "evolutionLoading")}</div> : <>
         {history.isError && <p className="evolution-notice" role="alert">{t(m, "evolutionError")}</p>}
         {!!layout.updates.length && <div className="evolution-stage">
           {layout.updates.some(node => node.project) && <span className="evolution-project-caption">{t(m, "projectResults")}</span>}
