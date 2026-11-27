@@ -3,7 +3,7 @@
 .project-header-inner { width: 100%; max-width: 1800px; margin-inline: auto; height: 47px; padding-inline: 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .project-identity { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .project-header .brand { font-size: 13px; gap: 8px; }
-.project-header .brand-logo { width: 25px; height: 25px; font-size: 16px; border-radius: 7px; }
+.project-header .brand-logo { width: 25px; height: 25px; }
 .project-slash { color: var(--aw-line-strong); font-size: 18px; font-weight: 300; }
 .current-project { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--aw-secondary); }
 .current-project svg { flex-shrink: 0; color: var(--aw-muted); }

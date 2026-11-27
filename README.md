@@ -1,5 +1,7 @@
 # PiDone
 
+![PiDone Logo](docs/assets/pidone-logo.jpg)
+
 本机运行的 AI 任务开发工作台。通过 Main 对话理解和确认工程目标，由 TaskLead 组织 Workers 在独立工作区实现、验证、整合并交付可运行的成果。
 
 ## 启动

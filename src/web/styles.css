@@ -254,15 +254,10 @@ svg.lucide {
   white-space: nowrap;
 }
 .brand-logo {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 29px;
   height: 29px;
-  border-radius: 8px;
-  background: var(--aw-brand);
-  color: var(--aw-on-accent);
-  font-weight: 800;
-  font-size: 17px;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 18%));
 }
 .header-divider {
   height: 19px;
