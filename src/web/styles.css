@@ -2408,6 +2408,10 @@ details[open] > summary > .disclosure-icon,
 .evolution-task-list { display: flex; gap: 10px; flex-wrap: wrap; padding: 2px 2px 5px; }
 .evolution-notice { color: #8b98aa; font-size: 11px; padding: 4px 0 12px; line-height: 1.8; flex-shrink: 0; }
 .evolution-empty { display: grid; place-items: center; flex: 1; color: var(--aw-muted); font-size: 12px; line-height: 1.8; padding: 20px; text-align: center; }
+.evolution-loading { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--aw-muted); font-size: 12px; text-align: center; }
+.evolution-loading-indicator { width: 14px; height: 14px; flex: none; border: 2px solid var(--aw-line); border-top-color: var(--aw-muted); border-radius: 50%; animation: evolution-spin .8s linear infinite; }
+@keyframes evolution-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .evolution-loading-indicator { animation: none; } }
 @media (max-width: 600px) {
   .evolution-legend { gap: 9px; font-size: 9px; }
   .evolution-legend span:last-child, .evolution-toolbar > span { display: none; }

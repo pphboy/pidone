@@ -9,6 +9,90 @@ async function setup(request: APIRequestContext): Promise<Fixture> {
 }
 test.afterEach(async ({ request }) => { await request.post("/__test/evolution/cleanup"); });
 
+for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 }]) {
+  test(`initial history waits without temporary cards at ${viewport.width}px`, async ({ page, request }, testInfo) => {
+    const fixture = await setup(request);
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    await page.route("**/api/evolution", async route => {
+      reads++;
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+    await page.goto("/");
+    await expect(page.locator(`.task-card[data-task-id="${fixture.active}"]`)).toBeVisible();
+    expect(reads).toBe(0);
+    const trigger = page.getByRole("button", { name: "任务演进", exact: true });
+    await trigger.click();
+    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const status = sheet.getByRole("status");
+    await expect(status).toHaveText("正在读取演进记录…");
+    await expect(sheet.locator(".tree-task,.evolution-canvas,.evolution-zoom,.evolution-empty")).toHaveCount(0);
+    await expect(status.locator(".evolution-loading-indicator")).toHaveCSS("animation-name", "none");
+    const centered = await sheet.locator(".evolution-content").evaluate(el => {
+      const body = el.getBoundingClientRect(), status = el.querySelector('[role="status"]')!.getBoundingClientRect();
+      return Math.abs(body.x + body.width / 2 - status.x - status.width / 2) < 2 && Math.abs(body.y + body.height / 2 - status.y - status.height / 2) < 4;
+    });
+    expect(centered).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`loading-${viewport.width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await trigger.click();
+    await expect(sheet.getByRole("status")).toBeVisible();
+    await sheet.getByRole("button", { name: "关闭" }).click();
+    await expect(sheet).toHaveCount(0);
+    await trigger.click();
+    release();
+    await expect(sheet.locator(".evolution-canvas")).toBeVisible();
+    await expect(sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`)).toBeAttached();
+    await expect(sheet.locator(`.evolution-unlinked .tree-task[data-task-id="${fixture.queued}"]`)).toBeAttached();
+    await expect(sheet.locator(".evolution-loading")).toHaveCount(0);
+    const canvas = sheet.locator(".evolution-canvas");
+    const box = (await canvas.boundingBox())!;
+    const before = await page.getByLabel("演进图缩放").innerText();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -160);
+    await expect(page.getByLabel("演进图缩放")).not.toHaveText(before);
+  });
+}
+
+test("background history refresh retains the existing view", async ({ page, request }) => {
+  const fixture = await setup(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const canvas = sheet.locator(".evolution-canvas");
+  await expect(canvas).toBeVisible();
+  await page.getByRole("button", { name: "放大演进图" }).click();
+  await canvas.evaluate(el => { el.scrollLeft = 100; el.scrollTop = 100; });
+  const position = await canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }));
+  const zoom = await page.getByLabel("演进图缩放").innerText();
+  let release!: () => void, requested!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { requested = resolve; });
+  await page.route("**/api/evolution", async route => {
+    const response = await route.fetch();
+    requested();
+    await gate;
+    await route.fulfill({ response });
+  });
+  await request.post(`/__test/evolution/${fixture.active}/update`);
+  await started;
+  await expect(canvas).toBeVisible();
+  await expect(sheet.locator(".evolution-loading")).toHaveCount(0);
+  await expect(page.getByLabel("演进图缩放")).toHaveText(zoom);
+  expect(await canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).toEqual(position);
+  release();
+  await expect(sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`)).toContainText("已暂停");
+  await expect(page.getByLabel("演进图缩放")).toHaveText(zoom);
+  await expect.poll(() => canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).toEqual(position);
+});
+
 test("toolbar and wheel share zoom limits and keep the toolbar zoom centered", async ({ page, request }) => {
   await setup(request);
   await page.goto("/");
