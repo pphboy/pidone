@@ -39,6 +39,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm package
       - name: Extract the final native archive
+        id: extract
         shell: pwsh
         run: |
           $dest = Join-Path $env:RUNNER_TEMP '移动 PiDone'
@@ -67,8 +68,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci-test-windows-git.ps1
+      - name: Diagnose package failure on the ordinary Windows runner
+        if: failure() && runner.os == 'Windows' && steps.extract.outcome == 'success'
+        run: node scripts/verify-git-package.mjs "$env:PACKAGE_ROOT" --in-place
       - if: "!cancelled() && steps.prepare.outcome == 'success'"
-        run: pnpm exec vitest run tests/git-runtime.test.ts tests/git-agent.test.ts
+        run: pnpm exec vitest run tests/git-runtime.test.ts tests/git-agent.test.ts tests/git-download.test.mjs
       - if: "!cancelled() && steps.prepare.outcome == 'success'"
         run: pnpm exec vitest run tests/engineering.test.ts --testTimeout=120000 -t "creates real worktrees|serializes compatible deliveries|archives specs and integrates|protects a locally"
       - run: pnpm package:git-sources

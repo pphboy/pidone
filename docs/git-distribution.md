@@ -36,7 +36,7 @@ Linux 用保留权限和符号链接的 tar 解开 .tar.gz 包，Windows 用资�
 
 Windows 发行的环境下限为 Windows Server 2022 / Windows 11 x64，CI 原生验证机型为 Server 2022。Windows GCM 的 exe.config 声明 .NET Framework 4.7.2。Linux 发行基线是 Ubuntu 22.04 x64 的 glibc 环境与 Node 24。架构相同的 musl 系统需要单独适配。上游 Git 文件中有 16 个独立 ELF，`readelf -WdV` 扫描到最高 GLIBC_2.34，解释器为 `/lib64/ld-linux-x86-64.so.2`。直接 NEEDED 项为 libc、libcurl.so.4、libdl、libexpat.so.1、libfontconfig.so.1、libgcc_s.so.1、libm、libpthread、librt、libstdc++.so.6、libz.so.1 和动态加载器。libcurl 的 TLS 后端及其传递依赖取决于所安装发行版。LFS 是静态 Go 程序。GCM 的图形提示、凭据存储（如 secret service / GPG）和特定身份提供商另需相应会话、服务或工具。Git 中使用 Perl 或 shell 的脚本及自定义 hooks、filters、SSH 命令需要其解释器和命令可用。不能从 `git --version` 推断这些条件。[上游构建脚本](https://github.com/desktop/dugite-native/tree/v2.56.1/script) · [Node 24 平台条件](https://github.com/nodejs/node/blob/v24.x/BUILDING.md#platform-list)
 
-打包命令使用目标平台相同的归档和压缩设置另打一个仅含程序和生产依赖的基准包。两个压缩包字节数的差额包含 Git 目录与随附声明，详见每个平台 `release/pidone-*.json`。文件系统和压缩包的体积分别计量。
+打包命令使用目标平台相同的归档和压缩设置另打一个仅含程序和生产依赖的基准包。两个压缩包字节数的差额包含 Git 目录与随附声明，详见每个平台 `release/pidone-*.json`。`gitFileBytes` 累加原生构建机上已解包的每个常规文件的长度，`gitAllocatedFileBytes` 累加这些文件的数据分配量（Linux 的 st_blocks × 512；NTFS 的 FileStandardInfo.AllocationSize）。这两个数字排除目录项和符号链接元数据。簇大小、压缩和文件系统会影响分配量。
 
 ## 更新与对应源码
 

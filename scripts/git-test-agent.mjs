@@ -1,23 +1,36 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { realpath } from "node:fs/promises";
+import { realpath, rename } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 // Drive the installed CLI through its normal HTTP → model → Bash tool path.
 // The loopback model captures the SDK tool result in its next request.
 export async function assertPackagedAgent(url, sessionId, runtime) {
-  let toolResult;
+  let toolResult, missingResult, fixtureError;
+  let removed = false;
+  const backup = runtime.executable + ".agent-test";
   const provider = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const { messages } = JSON.parse(Buffer.concat(chunks).toString());
-    const reply = messages.find(message => message.role === "tool");
-    if (reply) toolResult = reply.content;
-    const delta = reply ? { role: "assistant", content: "Verified Git." } : {
+    const replies = messages.filter(message => message.role === "tool");
+    if (replies.length === 1 && !removed) {
+      toolResult = replies[0].content;
+      try {
+        await rename(runtime.executable, backup);
+        removed = true;
+      } catch (error) {
+        fixtureError = error;
+        response.writeHead(500).end();
+        return;
+      }
+    }
+    if (replies.length >= 2) missingResult = replies[1].content;
+    const delta = missingResult ? { role: "assistant", content: "Verified Git." } : {
       role: "assistant",
-      tool_calls: [{ index: 0, id: "call_1", type: "function", function: {
+      tool_calls: [{ index: 0, id: "call_" + (replies.length + 1), type: "function", function: {
         name: "bash", arguments: JSON.stringify({ command: "command -v git && git --exec-path && git branch --show-current" }),
       } }],
     };
@@ -26,7 +39,7 @@ export async function assertPackagedAgent(url, sessionId, runtime) {
       choices: [{ index: 0, delta: part, finish_reason }],
     }) + "\n\n";
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(frame(delta, null) + frame({}, reply ? "stop" : "tool_calls") + "data: [DONE]\n\n");
+    response.end(frame(delta, null) + frame({}, missingResult ? "stop" : "tool_calls") + "data: [DONE]\n\n");
   });
   provider.listen(0, "127.0.0.1");
   await once(provider, "listening");
@@ -45,7 +58,8 @@ export async function assertPackagedAgent(url, sessionId, runtime) {
     const messages = "/api/sessions/" + sessionId + "/messages";
     await post(messages, { content: "Run the packaged Git check." });
     const deadline = Date.now() + 30000;
-    while (toolResult === undefined && Date.now() < deadline) await delay(100);
+    while (missingResult === undefined && !fixtureError && Date.now() < deadline) await delay(100);
+    if (fixtureError) throw fixtureError;
     assert(toolResult, "Packaged Agent did not return a tool result: " + await (await fetch(url + messages)).text());
     const output = typeof toolResult === "string" ? toolResult : toolResult.map(block => block.text).join("\n");
     const lines = output.trim().split(/\r?\n/);
@@ -60,8 +74,10 @@ export async function assertPackagedAgent(url, sessionId, runtime) {
     assert(helpers, "Agent did not return its Git helper directory: " + output);
     assert.equal(await realpath(resolve(helpers.trim())), await realpath(runtime.execPath));
     assert(lines.includes("main"), "Agent did not read the project branch: " + output);
+    assert.match(JSON.stringify(missingResult) ?? "", /PiDone 内置 Git 无法执行/);
   } finally {
     provider.closeAllConnections();
     await new Promise(done => provider.close(done));
+    if (removed) await rename(backup, runtime.executable);
   }
 }

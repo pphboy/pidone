@@ -64,7 +64,12 @@ try {
     await rename(part, archive);
   } finally { await rm(part, { force: true }); }
   const size = (await stat(archive)).size;
+  const usage = spawnSync(python, [join(root, "scripts/measure-git-runtime.py"), join(app, "runtime/git", target)],
+    { encoding: "utf8" });
+  if (usage.error) throw usage.error;
+  if (usage.status !== 0) throw new Error(`Measuring extracted Git files failed: ${usage.stderr}`);
   const metrics = {
+    ...JSON.parse(usage.stdout),
     target, version: pkg.version, node: process.version, git: assets.version,
     packageBytes: size, baselineBytes: (await stat(base)).size,
     gitDownloadBytes: (await stat(join(root, ".cache/dugite", basename(assets[target].url)))).size,

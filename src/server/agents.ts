@@ -107,6 +107,7 @@ class RoleResourceLoader extends DefaultResourceLoader {
   }
 
   override async reload(...args: Parameters<DefaultResourceLoader["reload"]>) {
+    resolveGitRuntime();
     await super.reload(...args);
     // SDK reloads discard in-memory settings overrides. MinGit provides
     // GNU Bash as sh.exe; an explicitly selected shell takes precedence.
@@ -242,6 +243,7 @@ export class AgentFactory {
     }
   }
   async createActor(input: ActorInput): Promise<Actor> {
+    resolveGitRuntime();
     const prepared = input.preparedModel ?? await this.resolveModel(input.role, input.role);
     const roleResources = input.resources ?? await this.resources.snapshot(input.role);
     const profile = prepared.profile;
@@ -300,6 +302,14 @@ export class AgentFactory {
     const loader = new RoleResourceLoader(settingsManager, {
       cwd: input.cwd,
       agentDir: this.config.piDir,
+      // An established SDK session keeps its PATH. Refuse the next tool
+      // dispatch if the installed binary disappeared between model turns.
+      extensionFactories: [pi => {
+        pi.on("tool_call", () => {
+          try { resolveGitRuntime(); }
+          catch (error) { return { block: true, reason: errorText(error) }; }
+        });
+      }],
       additionalExtensionPaths: supplemental(resources.extensions),
       additionalPromptTemplatePaths: supplemental(resources.prompts),
       additionalThemePaths: supplemental(resources.themes),

@@ -26,8 +26,10 @@ try {
         throw 'Unexpected host Git is still discoverable after hiding the standard installations.'
     }
 
-    $interfaces = @(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -ExpandProperty Name)
-    if (-not $interfaces.Count) { throw 'Expected an active external network adapter' }
+    # Match destinations on all adapters, including ephemeral Hyper-V interfaces.
+    # The fixture uses 127.0.0.1; keep the IPv4 and IPv6 loopback ranges available.
+    $offHost = @('0.0.0.1-126.255.255.255', '128.0.0.0-255.255.255.255',
+        '0:0:0:0:0:0:0:2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
     $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore
     $active = @(Get-NetConnectionProfile | ForEach-Object {
         if ($_.NetworkCategory -eq 'DomainAuthenticated') { 'Domain' } else { $_.NetworkCategory.ToString() }
@@ -41,11 +43,11 @@ try {
         Select-Object -ExpandProperty FullName)
     foreach ($program in $programs) {
         New-NetFirewallRule -DisplayName "$group $program" -Group $group -Direction Outbound -Action Block `
-          -Program $program -InterfaceAlias $interfaces -Profile Any -Enabled True | Out-Null
+          -Program $program -RemoteAddress $offHost -Profile Any -Enabled True | Out-Null
     }
     $installed = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $group -ErrorAction Stop)
     if ($installed.Count -ne $programs.Count) { throw 'Incomplete effective Windows network policy' }
-    Write-Host "Isolated $($installed.Count) application executables on adapters $interfaces"
+    Write-Host "Blocked non-loopback IPv4/IPv6 egress for $($installed.Count) application executables"
     & $controller scripts/verify-git-package.mjs $env:PACKAGE_ROOT --in-place
     if ($LASTEXITCODE -ne 0) { throw "Package acceptance exited $LASTEXITCODE" }
 } finally {
