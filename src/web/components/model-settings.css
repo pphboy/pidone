@@ -136,3 +136,11 @@
 .language-settings p { margin:10px 0 18px; color:var(--aw-muted); font-size:12px; line-height:1.7; }
 .language-settings > .select-control { max-width:360px; }
 .language-settings p.language-storage { color:#7c5b2c; background:#fbf5ea; padding:9px 11px; }
+
+.logs-settings { display:flex; flex:1; flex-direction:column; min-height:0; padding:22px var(--settings-content-inset) 18px; gap:10px; }
+.logs-settings-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.logs-settings-heading h3 { margin:0; font-size:14px; }
+.logs-settings-heading > div { display:flex; gap:8px; flex-wrap:wrap; }
+.logs-settings > p { margin:0; color:var(--aw-muted); font-size:12px; }
+.logs-settings > .model-settings-error { color:var(--aw-danger); }
+.logs-output { flex:1; min-height:160px; max-height:290px; overflow:auto; margin:0; padding:12px; white-space:pre; user-select:text; background:var(--aw-well); border:1px solid var(--aw-line); border-radius:var(--aw-radius-md); font:12px/1.5 var(--aw-mono); }
