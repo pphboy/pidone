@@ -80,6 +80,22 @@ export async function verifyHttps({ base, remote, git, executeGit, openssl }) {
     if (windows) options.push("-c", "http.schannelUseSSLCAInfo=true", "-c", "http.sslCAInfo=" + join(trust, "server.pem"));
     else options.push("-c", "http.sslCAPath=" + trust);
     await roundTrip(git, base, remote, url, options, "https-roundtrip");
+    if (!windows) {
+      const cwd = join(base, "https-roundtrip");
+      const ca = join(trust, "server.pem");
+      const head = await git(remote, ["rev-parse", "HEAD"]);
+      const lsRemote = ["-c", "protocol.version=0", "ls-remote", "origin", "HEAD"];
+      await git(cwd, ["config", "--global", "http.sslCAInfo", ca]);
+      try {
+        assert.equal((await git(cwd, lsRemote)).split(/\s/)[0], head);
+        await git(cwd, ["config", "--global", "http.sslCAInfo", join(base, "absent.pem")]);
+        assert.notEqual((await executeGit(lsRemote, { cwd, timeoutMs: 15000 })).exitCode, 0);
+        await git(cwd, ["config", "--local", "http.sslCAInfo", ca]);
+        assert.equal((await git(cwd, lsRemote)).split(/\s/)[0], head);
+      } finally {
+        await git(cwd, ["config", "--global", "--unset", "http.sslCAInfo"]);
+      }
+    }
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

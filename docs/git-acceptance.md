@@ -14,9 +14,9 @@ node scripts/verify-git-package.mjs "<解压目录>/pidone"
 | 原生操作与任务工作树 | 并行提交、独立 HEAD 和 index、共享对象库、merge 冲突与恢复、rebase、stash、dirty/locked remove、移动工作树 repair 和残留 prune 均返回预期结果。 |
 | 执行器 | 17 MiB 随机数据通过 stdin 写入后能逐字节读回。原生非零退出码、AbortSignal 和 timeout 可区分。 |
 | 扩展 | 本地 submodule、调用 Git 的真实 commit hook、LFS clean/smudge 内容回读和 GCM 临时明文凭据库 store/get/erase 成功。 |
-| HTTPS | 默认信任配置拒绝临时未知证书。明确信任本次测试的 CA 后，clone、fetch、push 从回环仓库完成，并核实已推送分支的 SHA。Windows 使用发行包默认的 SChannel，并通过 `http.schannelUseSSLCAInfo` 指定本次测试的信任文件；Linux 使用独立 CA 目录。 |
+| HTTPS | 默认信任配置拒绝临时未知证书。明确信任本次测试的 CA 后，clone、fetch、push 从回环仓库完成，并核实已推送分支的 SHA。Windows 使用发行包默认的 SChannel，并通过 `http.schannelUseSSLCAInfo` 指定本次测试的信任文件；Linux 分别验证独立 CA 目录、用户配置的 CA 文件，以及仓库 CA 文件覆盖无效用户配置。 |
 | SSH | 使用新建的主机密钥、固定的 known_hosts 和临时公钥认证完成真正的 SSH clone、fetch、push。Linux 使用主机 OpenSSH 客户端，Windows 使用发行包的 `usr/bin/ssh.exe`。 |
-| 应用与异常 | 从项目目录启动发行包 CLI 并经真实 HTTP 文件候选接口查询仓库。回环模型驱动 Main 执行 Bash 工具并核对 Git、helper 目录和项目分支；在同一会话中移走 Git 入口后，再次调用 Bash 会返回运行时错误。移走运行目录、移走 LFS helper、保留文件长度并改写可执行文件三个字节后，新进程均报告错误；Linux 另测入口丢失执行权限。 |
+| 应用与异常 | 从项目目录启动发行包 CLI 并经真实 HTTP 文件候选接口查询仓库。回环模型驱动 Main 执行 Bash 工具并核对 Git、helper 目录和项目分支；在同一会话中移走 Git 入口后，再次调用 Bash 会返回运行时错误。移走运行目录、移走 LFS helper、保留文件长度并改写可执行文件三个字节后，新进程均报告错误；Linux 另测入口丢失执行权限。已启动的执行器还会在 PATH 上有可用外部 LFS 时检查内置 LFS 被移走、原位改写和恢复三种结果。 |
 
 传输端点只绑定 `127.0.0.1`。OpenSSL 命令行在测试控制端创建一天有效的临时证书，开发依赖 ssh2 在内存中提供临时 SSH 服务。测试 Git 进程仍使用发行包内的原生二进制。Linux CI 在私有 mount namespace 中屏蔽系统 Git 及其 helper 目录，在独立 network namespace 中仅启动 loopback。Windows CI 在专用托管测试机上临时隐藏已安装的 Git 目录，并对测试控制进程与发行包内的所有可执行文件设置非回环 IPv4 和 IPv6 目的地址的出站阻断规则，保留本机回环测试。程序退出后恢复 Git 安装并移除本次规则。SDK 模型请求由一次性回环服务响应，测试使用独立的用户目录。外部 Git 服务和系统证书库无需参与。
 

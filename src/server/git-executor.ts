@@ -3,7 +3,7 @@ import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { gitEnvironment, resolveGitRuntime } from "./git-runtime.js";
+import { gitProcessContext } from "./git-runtime.js";
 
 const exec = promisify(execFile);
 
@@ -43,9 +43,10 @@ async function terminateTree(child: ChildProcess) {
 /** Piped binary streams are also used directly by the update-ref transaction. */
 export function spawnGit(args: readonly string[], options: GitOptions) {
   options.signal?.throwIfAborted();
-  const child = spawn(resolveGitRuntime().executable, args, {
+  const { executable, env } = gitProcessContext(options.env);
+  const child = spawn(executable, args, {
     cwd: options.cwd,
-    env: gitEnvironment(options.env),
+    env,
     shell: false,
     windowsHide: true,
     detached: process.platform !== "win32",

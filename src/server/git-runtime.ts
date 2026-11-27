@@ -1,5 +1,7 @@
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, dirname, join, normalize } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { accessSync, constants, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import linuxManifest from "../../runtime/manifests/linux-x64.json" with { type: "json" };
 import windowsManifest from "../../runtime/manifests/win32-x64.json" with { type: "json" };
@@ -12,7 +14,34 @@ export function gitTarget(platform: NodeJS.Platform = process.platform, arch: st
   throw new Error(`PiDone Git 不支持 ${platform}-${arch}，支持的平台为 win32-x64 和 linux-x64`);
 }
 
-function inspectRuntime() {
+// Git resolves relative http.sslCAInfo paths against the command's cwd. Use
+// absolute paths at system scope so a moved, read-only installation works and
+// global, local and URL-specific settings keep Git's normal precedence.
+function linuxSystemDefaults(config: string, caBundle: string) {
+  const quote = (path: string) => '"' + path.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n") + '"';
+  const contents = `[http]\n\tsslCAInfo = ${quote(caBundle)}\n[include]\n\tpath = ${quote(config)}\n`;
+  const cache = process.env.XDG_CACHE_HOME;
+  const directory = join(cache && isAbsolute(cache) ? cache : join(homedir(), ".cache"), "pidone", "git");
+  const path = join(directory, createHash("sha256").update(contents).digest("hex") + ".gitconfig");
+  return { path, contents };
+}
+
+function ensureSystemDefaults({ path, contents }: ReturnType<typeof linuxSystemDefaults>) {
+  try {
+    if (readFileSync(path, "utf8") === contents) return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = path + "." + randomUUID();
+  // Other server instances and their long-lived children may use the same file.
+  try {
+    writeFileSync(temp, contents, { flag: "wx", mode: 0o600 });
+    renameSync(temp, path);
+  } finally { rmSync(temp, { force: true }); }
+}
+
+function locateRuntime() {
   const target = gitTarget();
   // Source and compiled server modules both live two levels below the installation root.
   const root = fileURLToPath(new URL(`../../runtime/git/${target}`, import.meta.url));
@@ -23,32 +52,33 @@ function inspectRuntime() {
   const binDirs = windows
     ? [dirname(executable), join(prefix, "bin"), join(root, "usr", "bin"), execPath]
     : [dirname(executable), execPath];
-  try {
-    verifyInventory(root, windows ? windowsManifest : linuxManifest, target);
-    accessSync(executable, constants.X_OK);
-  } catch (cause) {
-    throw new Error(`PiDone 内置 Git 缺失或损坏（${root}）。请重新部署完整发行包。 ${(cause as Error).message}`, { cause });
-  }
-  return {
-    target, root, executable, execPath, binDirs,
-    config: join(root, "etc", "gitconfig"),
+  const config = join(root, "etc", "gitconfig");
+  const caBundle = windows ? join(prefix, "etc", "ssl", "certs", "ca-bundle.crt") : join(root, "ssl", "cacert.pem");
+  const defaults = windows ? undefined : linuxSystemDefaults(config, caBundle);
+  const runtime = {
+    target, root, executable, execPath, binDirs, config, caBundle,
+    systemConfig: defaults?.path ?? config,
     templates: join(prefix, "share", "git-core", "templates"),
-    caBundle: windows ? join(prefix, "etc", "ssl", "certs", "ca-bundle.crt") : join(root, "ssl", "cacert.pem"),
   };
+  return { runtime, defaults };
 }
 
-let verified: ReturnType<typeof inspectRuntime> | undefined;
+let installed: ReturnType<typeof locateRuntime> | undefined;
+let inventoryUnchanged: (() => boolean) | undefined;
 export function resolveGitRuntime() {
-  verified ??= inspectRuntime();
-  // Fail before launching a shell if its first PATH entry was removed during a session.
+  const { runtime, defaults } = installed ??= locateRuntime();
   try {
-    if (!statSync(verified.executable).isFile()) throw new Error("Git 入口不是文件");
-    accessSync(verified.executable, constants.X_OK);
-    accessSync(verified.execPath, constants.R_OK | constants.X_OK);
+    if (!inventoryUnchanged?.()) {
+      const manifest = runtime.target === "win32-x64" ? windowsManifest : linuxManifest;
+      inventoryUnchanged = verifyInventory(runtime.root, manifest, runtime.target);
+    }
+    accessSync(runtime.executable, constants.X_OK);
+    accessSync(runtime.execPath, constants.R_OK | constants.X_OK);
   } catch (cause) {
-    throw new Error(`PiDone 内置 Git 无法执行（${verified.executable}）`, { cause });
+    throw new Error(`PiDone 内置 Git 无法执行（${runtime.root}）。请核对完整发行包。 ${(cause as Error).message}`, { cause });
   }
-  return verified;
+  if (defaults) ensureSystemDefaults(defaults);
+  return runtime;
 }
 
 // Repository bindings inherited from, for example, a parent Git hook must not
@@ -60,7 +90,7 @@ const repositoryBindings = [
   "GIT_CEILING_DIRECTORIES", "GIT_PREFIX", "GIT_QUARANTINE_PATH", "GIT_GRAFT_FILE",
 ];
 
-export function gitEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+export function gitProcessContext(overrides: NodeJS.ProcessEnv = {}) {
   const runtime = resolveGitRuntime();
   const windows = runtime.target === "win32-x64";
   const env: NodeJS.ProcessEnv = {};
@@ -96,7 +126,7 @@ export function gitEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.Proces
   const inherited = (env.PATH ?? "").split(delimiter).filter(path => path && !bundled.has(canonical(path)));
   env.PATH = [...runtime.binDirs, ...inherited].join(delimiter);
   env.GIT_EXEC_PATH = runtime.execPath;
-  env.GIT_CONFIG_SYSTEM = runtime.config;
+  env.GIT_CONFIG_SYSTEM = runtime.systemConfig;
   env.GIT_TEMPLATE_DIR = runtime.templates;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_ASKPASS = "";
@@ -109,7 +139,10 @@ export function gitEnvironment(overrides: NodeJS.ProcessEnv = {}): NodeJS.Proces
     env.NODEFAULTCURRENTDIRECTORYINEXEPATH = "1";
   } else {
     env.PREFIX = runtime.root;
-    env.GIT_SSL_CAINFO = runtime.caBundle;
   }
-  return env;
+  return { executable: runtime.executable, env };
+}
+
+export function gitEnvironment(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return gitProcessContext(overrides).env;
 }

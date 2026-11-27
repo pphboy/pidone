@@ -164,8 +164,8 @@ async function assertApp(runtime) {
   }
 }
 
-async function assertDamagedRuntime(runtime) {
-  // Always use fresh processes to test startup and avoid resolver cache effects.
+async function assertDamagedRuntime(runtime, executeGit) {
+  // A fresh process exercises startup verification in addition to the live executor below.
   const probe = "import { resolveGitRuntime } from " + JSON.stringify(runtimeModule) + "; resolveGitRuntime()";
   async function mustFail() {
     const error = await exec(process.execPath, ["--input-type=module", "-e", probe], { cwd: base }).then(() => null, error => error);
@@ -179,8 +179,26 @@ async function assertDamagedRuntime(runtime) {
   const mode = (await stat(runtime.executable)).mode;
   const helper = join(runtime.execPath, windows ? "git-lfs.exe" : "git-lfs");
   const helperBackup = join(dirname(runtime.root), ".acceptance-helper");
+  const externalHelper = join(fakeBin, windows ? "git-lfs.exe" : "git-lfs");
+  await copyFile(helper, externalHelper);
+  const lfs = () => executeGit(["lfs", "version"], { cwd: project });
+  const checkRuntime = () => executeGit(["--version"], { cwd: project });
+  assert.equal((await checkRuntime()).exitCode, 0);
   await rename(helper, helperBackup);
-  try { await mustFail(); } finally { await rename(helperBackup, helper); }
+  try {
+    await mustFail();
+    // The already-running executor must refuse dispatch even with working LFS on PATH.
+    await assert.rejects(lfs(), /PiDone 内置 Git 无法执行/);
+    await copyFile(helperBackup, helper);
+    assert.equal((await checkRuntime()).exitCode, 0);
+    const handle = await open(helper, "r+");
+    try { await handle.write(Buffer.from("BAD"), 0, 3, 0); } finally { await handle.close(); }
+    await assert.rejects(lfs(), /PiDone 内置 Git 无法执行/);
+  } finally {
+    await rm(helper, { force: true });
+    await rename(helperBackup, helper);
+  }
+  assert.equal((await lfs()).exitCode, 0);
   await rename(runtime.executable, original);
   try {
     await copyFile(original, runtime.executable);
@@ -227,7 +245,7 @@ try {
     if (/^(GIT_|GCM_|SSH_|.*_PROXY$|ALL_PROXY$)/i.test(key)) delete process.env[key];
   }
   Object.assign(process.env, { PATH: allowed.join(delimiter), HOME: home, USERPROFILE: home,
-    XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), NO_PROXY: "127.0.0.1,localhost",
+    XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"), XDG_DATA_HOME: join(home, ".local/share"), NO_PROXY: "127.0.0.1,localhost",
     GIT_EXEC_PATH: join(base, "bad-helpers"), GIT_CONFIG_SYSTEM: join(base, "bad-config"),
     GIT_SSL_CAINFO: join(base, "bad-ca"), GIT_TEMPLATE_DIR: join(base, "bad-templates"), PREFIX: join(base, "bad-prefix") });
   // Windows credential manager uses the local application data directory.
@@ -249,6 +267,12 @@ try {
     console.log(target, process.version, version);
     assert.equal(await realpath(await git(base, ["--exec-path"])), await realpath(runtime.execPath));
     assert.equal(await realpath(dirname(runtime.root)), await realpath(join(stage, "runtime/git")));
+    if (!windows) {
+      const defaults = await git(base, ["config", "--system", "--includes", "--get-all", "http.sslCAInfo"]);
+      assert(defaults.split("\n").includes(runtime.caBundle));
+      const includes = await git(base, ["config", "--system", "--includes", "--get-all", "include.path"]);
+      assert(includes.split("\n").includes(runtime.config));
+    }
   });
   if (windows) await copyFile(join(process.env.SystemRoot, "System32/whoami.exe"), join(fakeBin, "git.exe"));
   await writeFile(join(fakeBin, "git"), "#!/bin/sh\nexit 93\n", { mode: 0o755 });
@@ -288,7 +312,7 @@ try {
   await checked("TLS refusal and trusted HTTPS clone/fetch/push", () => verifyHttps({ base, remote, git, executeGit, openssl }));
   await checked("SSH clone/fetch/push, pinned host and temporary public-key authentication", () => verifySsh({ base, remote, git, spawnGit }));
   await checked("packaged HTTP file search and real SDK shell with fake Git on PATH", () => assertApp(runtime));
-  await checked("missing and corrupt bundled Git fail closed at fresh startup", () => assertDamagedRuntime(runtime));
+  await checked("missing and corrupt bundled files fail at startup and during dispatch with external LFS on PATH", () => assertDamagedRuntime(runtime, executeGit));
 } finally {
   await rm(base, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
 }

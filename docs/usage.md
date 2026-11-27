@@ -19,7 +19,7 @@
 
 PiDone 使用随发行包提供的 Git 创建 Task Worktree、生成提交和整合分支。项目和用户的 Git 配置、属性、Hooks、Filters 及显式配置的 Credential Helper 仍由 Git 读取。Linux 包的系统配置会包含本机已有的 `/etc/gitconfig`。后台命令关闭终端提问和交互编辑，需要凭据的操作应先准备可非交互使用的认证方式。
 
-Windows 默认使用系统证书库和包内 SSH。Linux HTTPS 使用包内 CA，私有 CA 可通过项目的 `http.sslCAPath` 配置信任目录。Linux SSH 使用本机 SSH 客户端。自定义签名程序、钩子解释器、过滤器与凭据后端按项目实际需要提供。Agent 通过子进程 PATH 找到内置 Git，显式指定绝对路径的命令仍按该路径执行。
+Windows 默认使用系统证书库和包内 SSH。Linux HTTPS 默认使用包内 CA。用户或仓库可通过 `http.sslCAInfo` 指定 CA 文件，也可用 `http.sslCAPath` 指定信任目录。Linux SSH 使用本机 SSH 客户端。自定义签名程序、钩子解释器、过滤器与凭据后端按项目实际需要提供。Agent 通过子进程 PATH 找到内置 Git，显式指定绝对路径的命令仍按该路径执行。
 
 ## 数据与配置
 

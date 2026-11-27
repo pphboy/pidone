@@ -33,8 +33,8 @@ it("uses owned resources, retains explicit task bindings and keeps host state in
     expect(env.GIT_TERMINAL_PROMPT).toBe("0");
     expect(env.GIT_EXEC_PATH).toBe(runtime.execPath);
     expect(env.GIT_TEMPLATE_DIR).toBe(runtime.templates);
-    expect(env.GIT_CONFIG_SYSTEM).toBe(runtime.config);
-    expect(env.GIT_SSL_CAINFO).toBe(process.platform === "win32" ? undefined : runtime.caBundle);
+    expect(env.GIT_CONFIG_SYSTEM).toBe(runtime.systemConfig);
+    expect(env.GIT_SSL_CAINFO).toBeUndefined();
     expect(process.env.PATH).toBe(before);
   } finally { vi.unstubAllEnvs(); }
 });
