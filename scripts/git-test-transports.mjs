@@ -76,8 +76,9 @@ export async function verifyHttps({ base, remote, git, executeGit, openssl }) {
     const untrusted = await executeGit(["ls-remote", url], { cwd: base, timeoutMs: 15000 });
     assert.notEqual(untrusted.exitCode, 0, "untrusted test CA accepted");
     assert.match(untrusted.stderr.toString(), /cert|SSL|schannel|trust/i);
-    const options = ["-c", "protocol.version=0", "-c", "http.sslCAPath=" + trust];
-    if (windows) options.push("-c", "http.sslBackend=openssl");
+    const options = ["-c", "protocol.version=0"];
+    if (windows) options.push("-c", "http.schannelUseSSLCAInfo=true", "-c", "http.sslCAInfo=" + join(trust, "server.pem"));
+    else options.push("-c", "http.sslCAPath=" + trust);
     await roundTrip(git, base, remote, url, options, "https-roundtrip");
   } finally {
     server.closeAllConnections();

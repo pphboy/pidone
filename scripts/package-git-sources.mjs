@@ -39,7 +39,7 @@ try {
   }
   const python = process.platform === "win32" ? "python.exe" : "python3";
   const archive = `git-sources-${assets.version}-${target}.tar`;
-  const result = spawnSync(python, [join(root, "scripts/write-package-tar.py"),
+  const result = spawnSync(python, [join(root, "scripts/write-package-archive.py"),
     join(temp, archive), temp, manifest, ...files.map(file => file.name)], { stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Packing ${archive} failed (${result.status})`);

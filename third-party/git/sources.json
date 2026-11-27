@@ -1,5 +1,17 @@
 [
   {
+    "name": "adler2-2.0.1.crate",
+    "url": "https://static.crates.io/crates/adler2/adler2-2.0.1.crate",
+    "targets": "windows",
+    "sha256": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+  },
+  {
+    "name": "arbitrary-1.4.2.crate",
+    "url": "https://static.crates.io/crates/arbitrary/arbitrary-1.4.2.crate",
+    "targets": "windows",
+    "sha256": "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
+  },
+  {
     "name": "bash-5.3.015-2.src.tar.gz",
     "url": "https://github.com/git-for-windows/pacman-repo/releases/download/2026-08-20T13-55-07.365148200Z/bash-5.3.015-2.src.tar.gz",
     "targets": "windows",
@@ -12,10 +24,22 @@
     "sha256": "e5528bf71149fc3250a9d7685a8fd44177617af238806f752e923f523baef0c5"
   },
   {
+    "name": "bumpalo-3.20.2.crate",
+    "url": "https://static.crates.io/crates/bumpalo/bumpalo-3.20.2.crate",
+    "targets": "windows",
+    "sha256": "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+  },
+  {
     "name": "certdata-mozilla-7ff62457.txt",
     "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/7ff62457dcf126523608e2f4b90d232d49d58185/security/nss/lib/ckfw/builtins/certdata.txt",
     "targets": "linux",
     "sha256": "3ec2b4d240dc12c747eaf450061db84af757c483bbda302f9e29ceb5d70be510"
+  },
+  {
+    "name": "cfg-if-1.0.4.crate",
+    "url": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate",
+    "targets": "windows",
+    "sha256": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
   },
   {
     "name": "coreutils-8.32-5.src.tar.zst",
@@ -24,10 +48,28 @@
     "sha256": "2b8689413bc50367a9995adf50ea84cd3caaff0ec68a8f32d8328842c3f83835"
   },
   {
+    "name": "crc32fast-1.5.0.crate",
+    "url": "https://static.crates.io/crates/crc32fast/crc32fast-1.5.0.crate",
+    "targets": "windows",
+    "sha256": "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
+  },
+  {
+    "name": "crossbeam-utils-0.8.21.crate",
+    "url": "https://static.crates.io/crates/crossbeam-utils/crossbeam-utils-0.8.21.crate",
+    "targets": "windows",
+    "sha256": "d0a5c400df2834b80a4c3327b3aad3a4c4cd4de0629063962b03235697506a28"
+  },
+  {
     "name": "dash-0.5.13.5-1.src.tar.zst",
     "url": "https://repo.msys2.org/msys/sources/dash-0.5.13.5-1.src.tar.zst",
     "targets": "windows",
     "sha256": "fd6a1d82f3eb628b16d4405ce36812c2828063864cbd79c556b54a728c908fef"
+  },
+  {
+    "name": "derive_arbitrary-1.4.2.crate",
+    "url": "https://static.crates.io/crates/derive_arbitrary/derive_arbitrary-1.4.2.crate",
+    "targets": "windows",
+    "sha256": "1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a"
   },
   {
     "name": "diffutils-3.12-1.src.tar.zst",
@@ -36,10 +78,22 @@
     "sha256": "474c4a3528a2afbb8d9608c65ad1bdbbd81ff42c143a438d7d56272a61b1bfac"
   },
   {
+    "name": "displaydoc-0.2.5.crate",
+    "url": "https://static.crates.io/crates/displaydoc/displaydoc-0.2.5.crate",
+    "targets": "windows",
+    "sha256": "97369cbbc041bc366949bc74d34658d6cda5621039731c6310521892a3a20ae0"
+  },
+  {
     "name": "dugite-238326e93b09.tar.gz",
     "url": "https://codeload.github.com/desktop/dugite-native/tar.gz/238326e93b097bb31e138a75dbec433d789ef7a2",
     "targets": "both",
     "sha256": "1a0f4513f6773472181efdd67052b3d2be04d8def7315570f9b3e46b9ef48697"
+  },
+  {
+    "name": "equivalent-1.0.2.crate",
+    "url": "https://static.crates.io/crates/equivalent/equivalent-1.0.2.crate",
+    "targets": "windows",
+    "sha256": "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
   },
   {
     "name": "filesystem-2026.10.17-1.src.tar.zst",
@@ -52,6 +106,12 @@
     "url": "https://repo.msys2.org/msys/sources/findutils-4.11.0-2.src.tar.zst",
     "targets": "windows",
     "sha256": "92edf442f61f8873318811a688ba327a0d2878a63a9ed21992b5cce12b0ae146"
+  },
+  {
+    "name": "flate2-1.1.9.crate",
+    "url": "https://static.crates.io/crates/flate2/flate2-1.1.9.crate",
+    "targets": "windows",
+    "sha256": "843fba2746e448b37e26a819579957415c8cef339bf08564fe8b7ddbd959573c"
   },
   {
     "name": "gawk-5.4.1-1.src.tar.zst",
@@ -108,10 +168,22 @@
     "sha256": "acba43b9b2c3eb393f9a75d02a1eca34fa23d959541150a7ac4ffbafce3cae4e"
   },
   {
+    "name": "hashbrown-0.16.1.crate",
+    "url": "https://static.crates.io/crates/hashbrown/hashbrown-0.16.1.crate",
+    "targets": "windows",
+    "sha256": "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
+  },
+  {
     "name": "heimdal-7.8.0-5.src.tar.gz",
     "url": "https://github.com/git-for-windows/pacman-repo/releases/download/2025-02-17T19-44-32.968336700Z/heimdal-7.8.0-5.src.tar.gz",
     "targets": "windows",
     "sha256": "beb950ac5f0d11e18bbcb81a9e7e6ef9446cc2fa9ebb486ee2fb5670b06fd9e5"
+  },
+  {
+    "name": "indexmap-2.13.0.crate",
+    "url": "https://static.crates.io/crates/indexmap/indexmap-2.13.0.crate",
+    "targets": "windows",
+    "sha256": "7714e70437a7dc3ac8eb7e6f8df75fd8eb422675fc7678aff7364301092b1017"
   },
   {
     "name": "lfs-a662a6dbfedf.tar.gz",
@@ -142,6 +214,18 @@
     "url": "https://repo.msys2.org/msys/sources/libxcrypt-4.5.2-1.src.tar.zst",
     "targets": "windows",
     "sha256": "dc3e44cea067417ff61c25c981d7d58bb0f343b824ba10fd2a0a3b8badc55746"
+  },
+  {
+    "name": "log-0.4.29.crate",
+    "url": "https://static.crates.io/crates/log/log-0.4.29.crate",
+    "targets": "windows",
+    "sha256": "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
+  },
+  {
+    "name": "memchr-2.8.0.crate",
+    "url": "https://static.crates.io/crates/memchr/memchr-2.8.0.crate",
+    "targets": "windows",
+    "sha256": "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
   },
   {
     "name": "mingw-w64-brotli-1.2.1-1.src.tar.zst",
@@ -282,6 +366,12 @@
     "sha256": "306797282df799e95d550e6d0bb4b0a7b848027b8e13893a24236e060837c217"
   },
   {
+    "name": "miniz_oxide-0.8.9.crate",
+    "url": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.8.9.crate",
+    "targets": "windows",
+    "sha256": "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+  },
+  {
     "name": "mpfr-4.2.2-1.src.tar.zst",
     "url": "https://repo.msys2.org/msys/sources/mpfr-4.2.2-1.src.tar.zst",
     "targets": "windows",
@@ -318,6 +408,18 @@
     "sha256": "f7104aa31f29655689b404ead9923332e2fa6aadfe97c060d0dfc02f4661d6b5"
   },
   {
+    "name": "proc-macro2-1.0.106.crate",
+    "url": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.106.crate",
+    "targets": "windows",
+    "sha256": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
+  },
+  {
+    "name": "quote-1.0.45.crate",
+    "url": "https://static.crates.io/crates/quote/quote-1.0.45.crate",
+    "targets": "windows",
+    "sha256": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924"
+  },
+  {
     "name": "readline-8.3.006-1.src.tar.zst",
     "url": "https://repo.msys2.org/msys/sources/readline-8.3.006-1.src.tar.zst",
     "targets": "windows",
@@ -336,10 +438,40 @@
     "sha256": "a9686da7c1f3cb2ba7ae5f20f30d9ef38f7bba993f9c777b43bd13c7fbd7cc58"
   },
   {
+    "name": "simd-adler32-0.3.9.crate",
+    "url": "https://static.crates.io/crates/simd-adler32/simd-adler32-0.3.9.crate",
+    "targets": "windows",
+    "sha256": "703d5c7ef118737c72f1af64ad2f6f8c5e1921f818cdcb97b8fe6fc69bf66214"
+  },
+  {
     "name": "sqlite-3.54.0-1.src.tar.zst",
     "url": "https://repo.msys2.org/msys/sources/sqlite-3.54.0-1.src.tar.zst",
     "targets": "windows",
     "sha256": "e696013ca93e134622b20caa26a4336f382dda932b6ed432f2fa7c67ce7829b0"
+  },
+  {
+    "name": "syn-2.0.117.crate",
+    "url": "https://static.crates.io/crates/syn/syn-2.0.117.crate",
+    "targets": "windows",
+    "sha256": "e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99"
+  },
+  {
+    "name": "thiserror-2.0.18.crate",
+    "url": "https://static.crates.io/crates/thiserror/thiserror-2.0.18.crate",
+    "targets": "windows",
+    "sha256": "4288b5bcbc7920c07a1149a35cf9590a2aa808e0bc1eafaade0b80947865fbc4"
+  },
+  {
+    "name": "thiserror-impl-2.0.18.crate",
+    "url": "https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.18.crate",
+    "targets": "windows",
+    "sha256": "ebc4ee7f67670e9b64d05fa4253e753e016c6c95ff35b89b7941d6b856dec1d5"
+  },
+  {
+    "name": "unicode-ident-1.0.24.crate",
+    "url": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate",
+    "targets": "windows",
+    "sha256": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
   },
   {
     "name": "util-linux-2.40.2-2.src.tar.zst",
@@ -348,9 +480,21 @@
     "sha256": "ea018e116866c0e2d9a3d6cee3f0d09801e6725789b6f99fd1979dfc7a68b703"
   },
   {
+    "name": "zip-2.4.2.crate",
+    "url": "https://static.crates.io/crates/zip/zip-2.4.2.crate",
+    "targets": "windows",
+    "sha256": "fabe6324e908f85a1c52063ce7aa26b68dcb7eb6dbc83a2d148403c9bc3eba50"
+  },
+  {
     "name": "zlib-1.3.2-1.src.tar.zst",
     "url": "https://repo.msys2.org/msys/sources/zlib-1.3.2-1.src.tar.zst",
     "targets": "windows",
     "sha256": "b3ec151674ce25015b16b28394d679ac0eedee03d02be33f93367c3a2b4d426d"
+  },
+  {
+    "name": "zopfli-0.8.3.crate",
+    "url": "https://static.crates.io/crates/zopfli/zopfli-0.8.3.crate",
+    "targets": "windows",
+    "sha256": "f05cd8797d63865425ff89b5c4a48804f35ba0ce8d125800027ad6017d2b5249"
   }
 ]

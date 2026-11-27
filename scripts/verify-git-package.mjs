@@ -10,6 +10,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import assets from "../runtime/assets.json" with { type: "json" };
 import { assertPackagedAgent } from "./git-test-agent.mjs";
 import { verifyHttps, verifySsh } from "./git-test-transports.mjs";
 
@@ -169,7 +170,7 @@ async function assertDamagedRuntime(runtime) {
   async function mustFail() {
     const error = await exec(process.execPath, ["--input-type=module", "-e", probe], { cwd: base }).then(() => null, error => error);
     assert(error && error.code !== 0, "damaged runtime was accepted");
-    assert.match(error.stderr, /Git|runtime/i);
+    assert.match(error.stderr, /PiDone 内置 Git/);
   }
   const saved = runtime.root + ".acceptance-original";
   await rename(runtime.root, saved);
@@ -242,7 +243,10 @@ try {
   };
   await checked("no Git on host search path; relocated executable and helpers", async () => {
     await assert.rejects(exec("git", ["--version"], { cwd: base }), error => error.code === "ENOENT");
-    console.log(target, process.version, await git(base, ["--version"]));
+    const version = await git(base, ["--version"]);
+    const expected = "git version " + assets.version.slice(1);
+    assert(version === expected || (windows && version.startsWith(expected + ".windows.")), version);
+    console.log(target, process.version, version);
     assert.equal(await realpath(await git(base, ["--exec-path"])), await realpath(runtime.execPath));
     assert.equal(await realpath(dirname(runtime.root)), await realpath(join(stage, "runtime/git")));
   });

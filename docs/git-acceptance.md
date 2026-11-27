@@ -1,6 +1,6 @@
 # Bundled Git 发行包验收
 
-在原生 Linux x64 或 Windows x64 上安装项目指定的 Node.js 24、pnpm 和验收依赖。执行 `pnpm install --frozen-lockfile` 和 `pnpm package`，将本机目标的 `release/pidone-*.tar.gz` 解压到可写临时目录。Linux 解压须保留归档中的权限和符号链接。从检出目录运行以下命令，参数指向解压后包含 `dist/`、`node_modules/` 和 `runtime/` 的应用根目录。
+在原生 Linux x64 或 Windows x64 上安装项目指定的 Node.js 24、pnpm 和验收依赖。执行 `pnpm install --frozen-lockfile` 和 `pnpm package`，将本机目标的发行包解压到可写临时目录。Linux 使用 `release/pidone-*-linux-x64.tar.gz`，解压须保留权限和符号链接。Windows 使用 `release/pidone-*-win32-x64.zip`，可用 PowerShell 的 `Expand-Archive` 解压到中文路径。从检出目录运行以下命令，参数指向解压后包含 `dist/`、`node_modules/` 和 `runtime/` 的应用根目录。
 
 ```sh
 node scripts/verify-git-package.mjs "<解压目录>/pidone"
@@ -14,7 +14,7 @@ node scripts/verify-git-package.mjs "<解压目录>/pidone"
 | 原生操作与任务工作树 | 并行提交、独立 HEAD 和 index、共享对象库、merge 冲突与恢复、rebase、stash、dirty/locked remove、移动工作树 repair 和残留 prune 均返回预期结果。 |
 | 执行器 | 17 MiB 随机数据通过 stdin 写入后能逐字节读回。原生非零退出码、AbortSignal 和 timeout 可区分。 |
 | 扩展 | 本地 submodule、调用 Git 的真实 commit hook、LFS clean/smudge 内容回读和 GCM 临时明文凭据库 store/get/erase 成功。 |
-| HTTPS | 默认信任配置拒绝临时未知证书。使用本次测试的 CA 目录后，clone、fetch、push 从回环仓库完成，并核实已推送分支的 SHA。Windows 的私有 CA 用例显式选择 OpenSSL backend。 |
+| HTTPS | 默认信任配置拒绝临时未知证书。明确信任本次测试的 CA 后，clone、fetch、push 从回环仓库完成，并核实已推送分支的 SHA。Windows 使用发行包默认的 SChannel，并通过 `http.schannelUseSSLCAInfo` 指定本次测试的信任文件；Linux 使用独立 CA 目录。 |
 | SSH | 使用新建的主机密钥、固定的 known_hosts 和临时公钥认证完成真正的 SSH clone、fetch、push。Linux 使用主机 OpenSSH 客户端，Windows 使用发行包的 `usr/bin/ssh.exe`。 |
 | 应用与异常 | 从项目目录启动发行包 CLI 并经真实 HTTP 文件候选接口查询仓库。回环模型要求 Main 执行 Bash 工具，再从 SDK 工具结果核对 Git、helper 目录和项目分支。移走运行目录、移走 LFS helper、保留文件长度并改写可执行文件三个字节后，新进程均报告错误；Linux 另测入口丢失执行权限。 |
 

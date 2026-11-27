@@ -35,13 +35,13 @@ export async function verifiedDownload(url, expectedHash, cache, filename = base
   return file;
 }
 
-export async function prepareGit(target) {
+export async function prepareGit(target, { archiveOnly = false } = {}) {
   if (!["linux-x64", "win32-x64"].includes(target)) throw new Error(`Unsupported bundled Git target: ${target}`);
   const { url, sha256 } = assets[target];
   const archive = await verifiedDownload(url, sha256, join(project, ".cache/dugite"));
   // NTFS cannot represent Linux POSIX modes. Its verified upstream tarball
   // is the portable form for a Linux packaging worker.
-  if (process.platform === "win32" && target === "linux-x64") return archive;
+  if (archiveOnly || (process.platform === "win32" && target === "linux-x64")) return archive;
   const inventory = JSON.parse(await readFile(join(project, "runtime/manifests", `${target}.json`), "utf8"));
   const destination = join(project, "runtime/git", target);
   if (!await present(destination)) {
@@ -66,6 +66,9 @@ export async function prepareGit(target) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const target = process.argv[2] ?? `${process.platform}-${process.arch}`;
-  console.log(await prepareGit(target));
+  const args = process.argv.slice(2);
+  const targets = args.filter(value => value !== "--archive-only");
+  if (targets.length > 1) throw new Error("Usage: pnpm git:prepare [target] [--archive-only]");
+  const target = targets[0] ?? `${process.platform}-${process.arch}`;
+  console.log(await prepareGit(target, { archiveOnly: args.includes("--archive-only") }));
 }

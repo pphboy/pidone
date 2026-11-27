@@ -43,8 +43,12 @@ jobs:
         run: |
           $dest = Join-Path $env:RUNNER_TEMP '移动 PiDone'
           New-Item -ItemType Directory -Path $dest | Out-Null
-          tar -xzf (Get-ChildItem release/pidone-*.tar.gz).FullName -C $dest
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath (Get-ChildItem release/pidone-*.zip).FullName -DestinationPath $dest
+          } else {
+            tar -xzf (Get-ChildItem release/pidone-*.tar.gz).FullName -C $dest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           "PACKAGE_ROOT=$(Join-Path $dest 'pidone')" >> $env:GITHUB_ENV
       - name: Test Linux package with host Git masked and only loopback available
         if: runner.os == 'Linux'
@@ -73,6 +77,7 @@ jobs:
           name: pidone-${{ matrix.target }}
           path: |
             release/pidone-*.tar.gz
+            release/pidone-*.zip
             release/pidone-*.json
           if-no-files-found: error
           compression-level: 0

@@ -2640,6 +2640,7 @@ export class Runtime {
     await Promise.allSettled([...this.actorPreparations.values()]);
     await this.runner.close();
     await this.previews.close();
+    await this.factory.resources.close();
     this.factory.modelSettingsStore.close();
   }
 }

@@ -37,17 +37,19 @@ try {
   if (binding.error) throw binding.error;
   if (binding.status !== 0) throw new Error("Packaged SQLite binding failed to load.");
   // The consumer starts an already-built application and never runs a package install.
-  const { version, name: packageName, type, private: isPrivate, engines } = pkg;
+  const { version, name: packageName, type, private: isPrivate } = pkg;
   await writeFile(join(app, "package.json"), JSON.stringify({
-    name: packageName, version, private: isPrivate, type, engines,
+    name: packageName, version, private: isPrivate, type, engines: { node: "24.x" },
     scripts: { start: "node dist/server/cli.js serve" },
   }, null, 2) + "\n");
   await cp(join(root, "scripts/package-readme.md"), join(app, "README.md"));
-  const base = join(stage, "base.tar.gz");
-  const archive = join(release, `${name}.tar.gz`);
+  const windows = process.platform === "win32";
+  const extension = windows ? "zip" : "tar.gz";
+  const base = join(stage, `base.${extension}`);
+  const archive = join(release, `${name}.${extension}`);
   const python = process.platform === "win32" ? "python.exe" : "python3";
   const pack = file => {
-    const result = spawnSync(python, [join(root, "scripts/write-package-tar.py"), "--gzip", file, stage, "pidone"], { stdio: "inherit" });
+    const result = spawnSync(python, [join(root, "scripts/write-package-archive.py"), windows ? "--zip" : "--gzip", "--runtime-target", target, file, stage, "pidone"], { stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Creating ${file} failed (${result.status})`);
   };

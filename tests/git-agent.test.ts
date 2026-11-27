@@ -20,6 +20,7 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
   const runtime = resolveGitRuntime();
   const sdkBin = join(config.piDir, "bin");
   const store = new Store(":memory:");
+  let factory: AgentFactory | undefined;
   try {
     await mkdir(sdkBin, { recursive: true });
     const windows = process.platform === "win32";
@@ -79,14 +80,14 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
         contextWindow: 32000, maxTokens: 1000,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     });
-    const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "git-test", model: "fixture" });
+    factory = new AgentFactory(config, store, createAgentSession, { models, provider: "git-test", model: "fixture" });
     const exercise = async (role: typeof roles[number]) => {
       const cwd = role === "main" ? repo : join(dir, role);
       const branch = role === "main" ? "main" : "pidone/" + role;
       if (role !== "main") await git(repo, "worktree", "add", "-qb", branch, cwd);
       const task = store.insertTask(taskFixture(store));
       const session = role === "main" ? store.session(task.originMainSessionId) : store.createSession("Task", task.id);
-      const actor = await factory.createActor({
+      const actor = await factory!.createActor({
         cwd, role, name: role, sessionId: session.id, taskId: role === "main" ? null : task.id, tools: [],
       });
       const invoke = async (name: string, args: unknown) => {
@@ -127,7 +128,7 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
           await writeFile(settingsFile, JSON.stringify({ shellPath: explicitShell }));
           await actor.sdk.reload();
           expect(actor.sdk.settingsManager.getShellPath()).toBe(explicitShell);
-          expect(await invoke("bash", { command: "git branch --show-current" })).toBe(branch);
+          expect((await invoke("bash", { command: "git branch --show-current" })).trim()).toBe(branch);
           await rm(settingsFile);
         }
       } finally {
@@ -142,6 +143,8 @@ it("runs role shells, pi.exec and the SDK Git package loader against the same na
       "merge", "--no-edit", "pidone/worker");
     expect((await git(repo, "ls-files")).split("\n").sort()).toEqual(["main.txt", "taskLead.txt", "worker.txt"]);
   } finally {
+    await factory?.resources.close();
+    factory?.modelSettingsStore.close();
     vi.unstubAllEnvs();
     store.close();
     await rm(dir, { force: true, recursive: true });
