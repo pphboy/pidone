@@ -484,6 +484,9 @@ async function setupEvolution() {
   const previous = new Set(store.listTasks().map(task => task.id));
   try {
   const graph = await evolutionFixture(root, store);
+  // Keep the integrated parallel contribution, then add genuine in-progress work
+  // beyond its merge so its live tip is a task update rather than the merge itself.
+  await graph.save(graph.b, "ongoing.txt", "parallel work in progress");
   const active = await graph.create("任务关系浏览（Git 标题保留）", graph.mergedA);
   await graph.save(active, "c.txt", "first update");
   const paused = await graph.create("窄屏信息整理", graph.mergedA);
