@@ -6,7 +6,7 @@ import { workspaceMessages } from "./i18n/workspace.messages";
 export const evolutionStatus = (task: Task, locale: Locale = "zh-CN") =>
   task.status === "completed" && task.result ? translate(locale, workspaceMessages, "delivered") : taskCardStatusText(task, locale);
 export const evolutionColor = (task: Task) => ({
-  queued: "#8e9cac", running: "#557bc6", pausing: "#557bc6", paused: "#b28236", failed: "#b77979", completed: "#3d927b",
+  queued: "var(--aw-muted)", running: "var(--aw-active)", pausing: "var(--aw-muted)", paused: "var(--aw-attention)", failed: "var(--aw-danger)", completed: "var(--aw-success)",
 })[task.status];
 export interface PlacedUpdate extends EvolutionUpdate {
   x: number;
@@ -25,8 +25,8 @@ export interface PlacedTask {
 // Reserve a horizontal stretch for each label, not a full card-width column
 // for every update. Additional updates on the same branch remain compact.
 export const EVOLUTION_CARD_WIDTH = 190;
-export const EVOLUTION_CARD_HEIGHT = 44;
-const COLUMN = 52, LEFT = 48, CARD_OFFSET = 64, LANE_HEIGHT = 108, TOP = 64;
+export const EVOLUTION_CARD_HEIGHT = 70;
+const COLUMN = 52, LEFT = 48, CARD_OFFSET = 64, LANE_HEIGHT = 108, TOP = 80;
 
 /** Lay out only supplied ancestry. Timestamps never determine graph order. */
 export function layoutEvolution(tasks: Task[], view: EvolutionView) {
@@ -100,7 +100,7 @@ export function layoutEvolution(tasks: Task[], view: EvolutionView) {
   const placed: PlacedUpdate[] = [...nodes.values()].map(node => {
     const owner = owners.get(node.id);
     const lane = owner ? laneIndex.get(owner.id) : orphanLanes.get(node.id);
-    return { ...node, x: LEFT + rank(node.id) * COLUMN, y: node.project ? projectY : laneY(lane!), color: node.project ? "#344255" : owner ? evolutionColor(owner) : "#8e9cac" };
+    return { ...node, x: LEFT + rank(node.id) * COLUMN, y: node.project ? projectY : laneY(lane!), color: node.project ? "var(--aw-secondary)" : owner ? evolutionColor(owner) : "var(--aw-muted)" };
   });
   const points = new Map(placed.map(node => [node.id, node]));
   const cards: PlacedTask[] = intervals.map(({ task, history, base }) => {

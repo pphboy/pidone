@@ -153,6 +153,9 @@ export async function buildServer(
         res.write(
           `id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`,
         );
+        // This transient event is deliberately absent from the replay below.
+        const output = store.publicWorkerOutput(event);
+        if (output) res.write(`event: worker-output\ndata: ${JSON.stringify(output)}\n\n`);
       }
     });
     const offDelta = store.onDelta((event) =>

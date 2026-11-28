@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { exec } from "../tests/helpers.js";
 import { taskFixture, testConfig } from "../tests/helpers.js";
-import { Store } from "../src/server/store.js";
+import { Store, now } from "../src/server/store.js";
 import { CommandRunner } from "../src/server/engineering.js";
 import { readEvolution } from "../src/server/evolution.js";
 import { Runtime } from "../src/server/runtime.js";
@@ -62,13 +62,29 @@ try {
     const view = await readEvolution(testConfig(project, root, 4310), store, runner);
     samples.push({ totalMs: +(performance.now() - start).toFixed(2), gitMs: +gitMs.toFixed(2), calls: Object.values(distribution).reduce((a, b) => a + b, 0), distribution, nodes: view.updates.length, tasks: view.tasks.length, unavailable: view.tasks.filter(row => row.historyUnavailable).length });
   }
-  const browserSamples = [], refreshSamples = [];
+  const browserSamples = [], refreshSamples = [], outputSamples = [];
   if (process.argv.includes("--browser")) {
     const port = Number(process.env.PIDONE_BENCH_PORT ?? 4499);
     const config = testConfig(project, root, port);
     await loadSettings(config);
     const runtime = new Runtime(config, store), app = await buildServer(config, store, { logger: false });
     registerRuntimeRoutes(app, runtime);
+    const workers = store.listTasks().slice(0, 12).map((task, i) => {
+      const worker = { id: `W-bench-${i}`, taskId: task.id, sessionId: `S-bench-${i}`, role: "worker" as const, name: `Worker ${i}`, model: "fixture", thinkingLevel: null, status: "running" as const, assignment: "benchmark", result: null, createdAt: now(), updatedAt: now() };
+      store.putExecution(worker, true);
+      return worker;
+    });
+    let outputGitCalls = 0;
+    const runtimeExec = runtime.runner.exec.bind(runtime.runner);
+    runtime.runner.exec = async (...args: Parameters<typeof runtime.runner.exec>) => { outputGitCalls++; return runtimeExec(...args); };
+    app.post("/__bench/output", async () => {
+      let rounds = 0;
+      const interval = setInterval(() => {
+        for (const worker of workers) store.event({ taskId: worker.taskId, actorId: worker.id, role: "worker", kind: "message", summary: "benchmark output", data: { phase: "update", output: `round ${rounds} ${worker.id}` } });
+        if (++rounds === 60) clearInterval(interval);
+      }, 50);
+      return { workers: workers.length, rounds: 60, intervalMs: 50 };
+    });
     app.post("/__bench/notify", async () => {
       const task = store.listTasks()[0]!;
       store.event({ taskId: task.id, kind: "delivery", summary: "benchmark refresh", data: {} });
@@ -80,6 +96,10 @@ try {
       for (let i = 0; i < repeats; i++) {
         const initialTip = await git(project, "rev-parse", "HEAD");
         const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: "zh-CN" });
+        // tsx may emit this helper inside serialized evaluate callbacks.
+        await page.addInitScript("globalThis.__name = (value) => value");
+        let evolutionCount = 0;
+        page.on("request", request => { if (request.url().endsWith("/api/evolution")) evolutionCount++; });
         await page.goto(`http://127.0.0.1:${port}`);
         const button = page.getByRole("button", { name: "任务演进", exact: true });
         await button.waitFor();
@@ -104,7 +124,8 @@ try {
           if (!request) throw new Error("No evolution request");
           return { click: performance.getEntriesByName("evolution-click")[0]!.startTime, requestStart: request.startTime, responseEnd: request.responseEnd, rendered };
         });
-        browserSamples.push({ clickToRequestMs: +(timings.requestStart - timings.click).toFixed(2), requestMs: +(timings.responseEnd - timings.requestStart).toFixed(2), responseToPaintMs: +(timings.rendered - timings.responseEnd).toFixed(2), clickToPaintMs: +(timings.rendered - timings.click).toFixed(2) });
+        browserSamples.push({ clickToRequestMs: +(timings.requestStart - timings.click).toFixed(2), requestMs: +(timings.responseEnd - timings.requestStart).toFixed(2), responseToPaintMs: +(timings.rendered - timings.responseEnd).toFixed(2), clickToPaintMs: +(timings.rendered - timings.click).toFixed(2), evolutionRequests: evolutionCount });
+        evolutionCount = 0;
         await writeFile(join(project, "project-update"), `refresh-${i}`);
         await git(project, "add", "project-update"); await git(project, "commit", "-qm", `refresh ${i}`);
         const tip = await git(project, "rev-parse", "HEAD");
@@ -127,10 +148,47 @@ try {
           if (!entry) throw new Error("No SSE-triggered evolution request");
           return { start, request: entry.startTime, end: entry.responseEnd, paint };
         }, tip);
-        refreshSamples.push({ triggerToRequestMs: +(refresh.request - refresh.start).toFixed(2), requestMs: +(refresh.end - refresh.request).toFixed(2), responseToPaintMs: +(refresh.paint - refresh.end).toFixed(2), triggerToPaintMs: +(refresh.paint - refresh.start).toFixed(2) });
+        refreshSamples.push({ triggerToRequestMs: +(refresh.request - refresh.start).toFixed(2), requestMs: +(refresh.end - refresh.request).toFixed(2), responseToPaintMs: +(refresh.paint - refresh.end).toFixed(2), triggerToPaintMs: +(refresh.paint - refresh.start).toFixed(2), evolutionRequests: evolutionCount });
+        if (process.argv.includes("--output") && count >= 12) {
+          // Real store events and existing SSE, 12 concurrent workers at 20 lines/s for 3s.
+          // rAF samples while exercising the actual canvas pointer and wheel handlers.
+          let requests = 0, evolutionRequests = 0;
+          const onRequest = (request: import("playwright").Request) => { if (request.url().includes("/api/")) requests++; if (request.url().endsWith("/api/evolution")) evolutionRequests++; };
+          page.on("request", onRequest);
+          outputGitCalls = 0;
+          const frames = await page.evaluate(async () => {
+            const canvas = document.querySelector<HTMLElement>(".evolution-canvas")!;
+            // Synthetic pointer events have no browser-managed capture; handlers still receive the drag.
+            canvas.setPointerCapture = () => {};
+            const rect = canvas.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            const intervals: number[] = [];
+            let previous = 0, frame = 0;
+            const start = performance.now();
+            const response = await fetch("/__bench/output", { method: "POST" });
+            if (!response.ok) throw new Error("output trigger failed");
+            await new Promise<void>(resolve => {
+              const tick = (time: number) => {
+                if (previous) intervals.push(time - previous);
+                previous = time;
+                if (frame === 0) canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }));
+                canvas.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, buttons: 1, clientX: x + Math.sin(frame / 10) * 40, clientY: y + Math.cos(frame / 10) * 20 }));
+                if (frame % 10 === 0) canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: frame % 20 ? 20 : -20, clientX: x, clientY: y }));
+                frame++;
+                if (time - start < 3500) requestAnimationFrame(tick);
+                else { canvas.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 })); resolve(); }
+              };
+              requestAnimationFrame(tick);
+            });
+            intervals.sort((a, b) => a - b);
+            return { frames: intervals.length, p95Ms: intervals[Math.floor(intervals.length * .95)], maxMs: intervals.at(-1), over33ms: intervals.filter(n => n > 33.4).length };
+          });
+          page.off("request", onRequest);
+          outputSamples.push({ ...frames, requests, evolutionRequests, gitCalls: outputGitCalls, workers: workers.length, intendedEvents: workers.length * 60 });
+        }
         await page.close();
       }
     } finally { await browser.close(); await app.close(); await runtime.close(); }
   }
-  console.log(JSON.stringify({ count, repeats, samples, browserSamples, refreshSamples }, null, 2));
+  console.log(JSON.stringify({ count, repeats, samples, browserSamples, refreshSamples, outputSamples }, null, 2));
 } finally { await runner.close(); store.close(); await rm(root, { recursive: true, force: true }); }

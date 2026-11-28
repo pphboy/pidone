@@ -56,7 +56,7 @@ it("keeps unavailable history disconnected and uses compact bounds for a single 
     expect(layout.unlinked).toEqual([b]);
     expect(layout.edges).toEqual([]);
     expect(layout.cards).toHaveLength(1);
-    expect(layout.height).toBeLessThan(260);
+    expect(layout.height).toBeLessThan(340);
     expect(layout.width).toBeLessThan(400);
     expect(layoutEvolution([a, b], { ...graph, updates: [] }).unlinked).toHaveLength(2);
   } finally { store.close(); }

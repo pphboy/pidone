@@ -22,6 +22,7 @@ import type {
 } from "../shared/contracts";
 import { useUI } from "./state";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
+import { receiveEvolutionWorkerOutput, setEvolutionConnected, type EvolutionWorkerOutput } from "./evolution-activity";
 import type { ModelSettings } from "../shared/model-settings";
 import type {
   AgentResourcesView,
@@ -353,7 +354,11 @@ export function useEvents(after: number | undefined) {
     events.addEventListener("active-workers", (message) => {
       useUI.getState().set({ activeWorkers: JSON.parse(message.data) as ActiveWorkersEvent });
     });
+    events.addEventListener("worker-output", (message) => {
+      receiveEvolutionWorkerOutput(JSON.parse(message.data) as EvolutionWorkerOutput);
+    });
     events.onerror = () => {
+      setEvolutionConnected(false);
       const state = useUI.getState();
       state.set({ activeWorkers: null, replyActivities: {}, pendingReplyMessages: {} });
     };
@@ -421,6 +426,7 @@ export function useEvents(after: number | undefined) {
       useUI.getState().delta(event.sessionId, event.text);
     });
     events.onopen = () => {
+      setEvolutionConnected(true);
       void query.invalidateQueries({ queryKey: ["evolution"] });
       void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["main-settings"] });
@@ -429,6 +435,6 @@ export function useEvents(after: number | undefined) {
         refetchType: "active",
       });
     };
-    return () => { events.close(); useUI.getState().set({ activeWorkers: null }); };
+    return () => { events.close(); setEvolutionConnected(false); useUI.getState().set({ activeWorkers: null }); };
   }, [after === undefined, query]);
 }
