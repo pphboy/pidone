@@ -3,7 +3,7 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
 async function setup(request: APIRequestContext) {
   const response = await request.post("/__test/evolution/setup");
   expect(response.ok(), await response.text()).toBeTruthy();
-  return response.json() as Promise<{ active: string; fresh: string; paused: string; queued: string }>;
+  return response.json() as Promise<{ active: string; b: string; fresh: string; paused: string; queued: string }>;
 }
 async function output(request: APIRequestContext, id: string, text: string, extra = {}) {
   const response = await request.post(`/__test/evolution/${id}/output`, { data: { text, ...extra } });
@@ -76,6 +76,26 @@ for (const width of [1280, 360]) {
   });
 }
 
+test("both real running tracks have nonzero staggered end flows", async ({ page, request }) => {
+  const f = await setup(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const flows = page.locator(".evolution-flow");
+  await expect(flows).toHaveCount(2);
+  const graph = await (await request.get("/api/evolution")).json();
+  for (const id of [f.active, f.b]) {
+    const history = graph.tasks.find((task: { taskId: string }) => task.taskId === id);
+    expect(history.updateIds).toContain(history.tipId);
+    await expect(page.locator(`.tree-task[data-task-id="${id}"]`)).toHaveAttribute("data-active", "true");
+  }
+  const styles = await flows.evaluateAll(elements => elements.map(el => ({
+    width: el.getBoundingClientRect().width,
+    delay: getComputedStyle(el.querySelector("i")!).animationDelay,
+  })));
+  expect(styles.every(style => style.width > 0)).toBe(true);
+  expect(new Set(styles.map(style => style.delay)).size).toBe(2);
+});
+
 test("burst output updates the latest log without replacing the graph or requesting history", async ({ page, request }) => {
   const f = await setup(request);
   await page.goto("/");
@@ -132,7 +152,8 @@ test("pausing stops task motion and does not animate subsequent output", async (
   await expect(card.locator(".evolution-task-status")).toContainText("正在暂停");
   await expect(card.locator(".evolution-task-status i")).toHaveCount(0);
   await expect.poll(() => face.evaluate(el => el.getAnimations().length)).toBe(0);
-  await expect(sheet.locator(".evolution-flow")).toHaveCount(0);
+  // Only the paused task stops; the other real running track keeps flowing.
+  await expect(sheet.locator(".evolution-flow")).toHaveCount(1);
   await output(request, f.active, "暂停期间输出");
   await page.waitForTimeout(600);
   expect(await face.evaluate(el => el.getAnimations().length)).toBe(0);
