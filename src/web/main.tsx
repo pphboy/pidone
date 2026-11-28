@@ -164,7 +164,7 @@ function App() {
     window.addEventListener("keydown", preserveSelectEscape, true);
     return () => window.removeEventListener("keydown", preserveSelectEscape, true);
   }, []);
-  const sidebarLimit = Math.max(320, Math.min(520, viewportWidth - 600));
+  const sidebarLimit = Math.max(320, Math.round(viewportWidth * 0.6));
   const sidebarWidth = ui.expanded ? Math.min(ui.sidebarWidth, sidebarLimit) : 44;
   const cursor = useRef<number | undefined>(undefined);
   const restoredSelection = useRef(false);
@@ -222,7 +222,7 @@ function App() {
           }}
         />
         <div className="workspace">
-        <div className="board">
+        <div className="board" role="region" aria-label={t(boardMessages, "boardRegion")} tabIndex={0}>
           {(["queued", "active", "completed"] as const).map((column) => {
             const tasks = filtered.filter(task => boardColumn(task) === column);
             if (column === "completed") {
