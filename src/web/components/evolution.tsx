@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Maximize2, Minus, Plus } from "lucide-react";
+import { Maximize, Maximize2, Minimize, Minus, Plus, Square, Copy } from "lucide-react";
 import type { EvolutionTask, Snapshot, Task } from "../../shared/contracts";
 import { useEvolution } from "../api";
 import { EVOLUTION_CARD_HEIGHT, EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, layoutEvolution } from "../evolution";
@@ -64,6 +64,9 @@ export function Evolution({ data }: { data: Snapshot }) {
   const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
   const saved = useRef({ left: 0, top: 0 });
   const restoreTask = useRef<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const pendingPosition = useRef<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const zoomRef = useRef(1);
@@ -80,6 +83,18 @@ export function Evolution({ data }: { data: Snapshot }) {
   const open = ui.tree && !ui.selectedTask;
   const connected = useEvolutionActivitySession(open);
   zoomRef.current = zoom;
+  const changeMode = (change: () => void) => {
+    const element = canvas.current;
+    if (element) pendingPosition.current = { x: element.scrollLeft - element.clientWidth, y: element.scrollTop - element.clientHeight };
+    change();
+  };
+  useLayoutEffect(() => {
+    const element = canvas.current, position = pendingPosition.current;
+    if (!element || !position || element.clientWidth !== size.width || element.clientHeight !== size.height) return;
+    element.scrollTo(position.x + size.width, position.y + size.height);
+    saved.current = { left: element.scrollLeft, top: element.scrollTop };
+    pendingPosition.current = null;
+  }, [size.width, size.height, expanded, fullscreen]);
   const rememberPosition = () => {
     if (canvas.current) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
   };
@@ -154,7 +169,15 @@ export function Evolution({ data }: { data: Snapshot }) {
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   };
 
-  return <Sheet open={open} onOpenChange={tree => ui.set({ tree })} title={t(m, "evolution")} wide headerClassName="evolution-heading" className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}`}
+  return <Sheet open={open} onOpenChange={tree => { if (!tree) { setExpanded(false); setFullscreen(false); pendingPosition.current = null; } ui.set({ tree }); }} title={t(m, "evolution")} wide headerClassName="evolution-heading" className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}${fullscreen ? " evolution-sheet-fullscreen" : expanded ? " evolution-sheet-expanded" : ""}`}
+    headerActionsBeforeClose headerActions={<>
+      {!fullscreen && <Button className="evolution-window-action" aria-label={t(m, expanded ? "restoreWindow" : "expandWindow")} title={t(m, expanded ? "restoreWindow" : "expandWindow")} onClick={() => changeMode(() => setExpanded(!expanded))}>{expanded ? <Copy size={15} aria-hidden="true" /> : <Square size={15} aria-hidden="true" />}</Button>}
+      <Button className="evolution-window-action" aria-label={t(m, fullscreen ? "exitFullscreen" : "enterFullscreen")} title={t(m, fullscreen ? "exitFullscreen" : "enterFullscreen")} onClick={() => changeMode(() => setFullscreen(!fullscreen))}>{fullscreen ? <Minimize size={15} aria-hidden="true" /> : <Maximize size={15} aria-hidden="true" />}</Button>
+    </>}
+    onEscapeKeyDown={event => {
+      if (fullscreen) { event.preventDefault(); changeMode(() => setFullscreen(false)); }
+      else if (expanded) { event.preventDefault(); changeMode(() => setExpanded(false)); }
+    }}
     onCloseAutoFocus={event => {
       event.preventDefault();
       // The toolbar owns this dialog even when task details temporarily replace it.

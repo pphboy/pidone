@@ -78,24 +78,28 @@ export function Sheet({
   title,
   heading,
   headerActions,
+  headerActionsBeforeClose = false,
   headerClassName,
   children,
   wide = false,
   className,
   onCloseAutoFocus,
   onOpenAutoFocus,
+  onEscapeKeyDown,
 }: {
   open: boolean;
   onOpenChange(value: boolean): void;
   title: string;
   heading?: string;
   headerActions?: React.ReactNode;
+  headerActionsBeforeClose?: boolean;
   headerClassName?: string;
   children: React.ReactNode;
   wide?: boolean;
   className?: string;
   onCloseAutoFocus?: DialogPrimitive.DialogContentProps["onCloseAutoFocus"];
   onOpenAutoFocus?: DialogPrimitive.DialogContentProps["onOpenAutoFocus"];
+  onEscapeKeyDown?: DialogPrimitive.DialogContentProps["onEscapeKeyDown"];
 }) {
   const { t } = useI18n();
   const opener = React.useRef<HTMLElement | null>(null);
@@ -104,6 +108,7 @@ export function Sheet({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="sheet-overlay" />
         <DialogPrimitive.Content
+          onEscapeKeyDown={onEscapeKeyDown}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event);
             if (event.defaultPrevented) return;
@@ -129,10 +134,11 @@ export function Sheet({
           <DialogHeader className={headerClassName} title={heading === undefined
             ? <DialogPrimitive.Title title={title}>{title}</DialogPrimitive.Title>
             : <h2 title={heading}>{heading}</h2>}>
+            {headerActionsBeforeClose && headerActions}
             <DialogPrimitive.Close asChild>
               <DialogCloseButton className="sheet-close" label={t(m, "closeDetails")} title={t(m, "close")} />
             </DialogPrimitive.Close>
-            {headerActions}
+            {!headerActionsBeforeClose && headerActions}
           </DialogHeader>
           {children}
         </DialogPrimitive.Content>
