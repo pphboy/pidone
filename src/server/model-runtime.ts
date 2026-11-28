@@ -1,8 +1,32 @@
 import { createHash } from "node:crypto";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { streamSimple } from "@earendil-works/pi-ai/compat";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { StoredModel } from "./model-settings.js";
 import { registerSecret } from "./store.js";
+
+// This marker lives on the Main-only model copy, never on the shared registry model.
+const mainManaged = Symbol("mainManaged");
+type MainManagedModel = Model<Api> & { [mainManaged]?: true };
+
+export function mainManagedModel(model: Model<Api>): Model<Api> {
+  const map = model.thinkingLevelMap ?? {};
+  return {
+    ...model,
+    [mainManaged]: true,
+    thinkingLevelMap: {
+      ...map,
+      off: map.off ?? undefined,
+      minimal: model.api === "anthropic-messages" ? (map.minimal ?? undefined) : "minimal",
+      low: model.api === "anthropic-messages" ? (map.low ?? undefined) : "low",
+      medium: model.api === "anthropic-messages" ? (map.medium ?? undefined) : "medium",
+      high: model.api === "anthropic-messages" ? (map.high ?? undefined) : "high",
+      xhigh: model.api === "anthropic-messages" ? (map.xhigh ?? "xhigh") : "xhigh",
+      max: model.api === "anthropic-messages" ? (map.max ?? "max") : "max",
+    },
+  } as MainManagedModel;
+}
 
 export const supportedModelApis = new Set(["anthropic-messages", "openai-completions", "openai-responses"]);
 export const managedProviderId = (record: StoredModel) => `pidone-${record.id}`;
@@ -29,7 +53,19 @@ export async function createManagedModelRuntime(records: StoredModel[]) {
       authHeader: !!native,
       // The SDK's extension/native registration APIs replace each other. Delegate
       // transport explicitly so a private connection keeps native routing hooks.
-      streamSimple: native ? (model, context, options) => native.streamSimple(model, context, options) : undefined,
+      streamSimple: (model, context, options) => {
+        // SDK budget mode collapses xhigh/max to high before looking up budgets.
+        // Override that one lookup per request; the SDK still clamps against the
+        // model and estimated remaining context and reserves 1024 answer tokens.
+        if ((model as MainManagedModel)[mainManaged] && model.api === "anthropic-messages" && !(model as Model<"anthropic-messages">).compat?.forceAdaptiveThinking) {
+          const target = options?.reasoning === "high" ? 16_384
+            : options?.reasoning === "xhigh" ? 32_768
+            : options?.reasoning === "max" ? 65_536 : undefined;
+          if (target !== undefined)
+            options = { ...options, thinkingBudgets: { ...options?.thinkingBudgets, high: target } };
+        }
+        return native ? native.streamSimple(model, context, options) : streamSimple(model, context, options);
+      },
       models: [{
         id: record.modelId, name: record.modelId, api, reasoning: true, input: ["text", "image"],
         contextWindow: known?.contextWindow ?? 128_000, maxTokens: known?.maxTokens ?? 16_384,

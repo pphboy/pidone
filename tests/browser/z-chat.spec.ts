@@ -987,6 +987,37 @@ test("thinking menu protects pending writes and retains the confirmed value", as
   await expect(setting).toBeEnabled();
 });
 
+for (const protocol of ["openai", "anthropic"] as const) {
+  test(`managed ${protocol} exposes and saves every thinking level after refresh`, async ({ page, request }) => {
+    await request.post("/__test/models/reset", { data: {} });
+    await request.post("/__test/models/managed-thinking", { data: { enabled: true } });
+    try {
+      const fixture = await (await request.get("/__test/models/fixture")).json();
+      const settings = await (await request.get("/api/model-settings")).json();
+      const saved = await request.post("/api/models", { data: { ...fixture, protocol, baseUrl: fixture.baseUrl + (protocol === "openai" ? "/v1" : ""), modelId: `unknown-${protocol}`, expectedRevision: settings.revision } });
+      expect(saved.ok()).toBe(true);
+      await openMain(page, request);
+      const setting = thinkingButton(page), menu = page.getByRole("menu", { name: "Main 思考强度", exact: true });
+      const labels = ["关闭", "极简", "低", "中", "高", "更高", "最高"];
+      const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+      for (let i = 0; i < levels.length; i++) {
+        await setting.click();
+        const options = menu.getByRole("menuitemradio");
+        await expect(options).toHaveText(labels);
+        for (const option of await options.all()) await expect(option).toBeEnabled();
+        await options.nth(i).click();
+        await expect(setting).toHaveText(labels[i]!);
+        expect((await (await request.get("/api/main/settings")).json()).thinkingLevel).toBe(levels[i]);
+        await page.reload();
+        await expect(setting).toHaveText(labels[i]!);
+      }
+    } finally {
+      await request.post("/__test/models/managed-thinking", { data: { enabled: false } });
+      await request.post("/__test/models/reset", { data: {} });
+    }
+  });
+}
+
 test("seven thinking levels remain reachable without widening the narrow page", async ({
   page,
   request,

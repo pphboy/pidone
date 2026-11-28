@@ -15,7 +15,7 @@ import {
 } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
-import { createManagedModelRuntime, managedProviderId } from "../src/server/model-runtime.js";
+import { createManagedModelRuntime, mainManagedModel, managedProviderId } from "../src/server/model-runtime.js";
 import { tempDir, testConfig as serverConfig } from "./helpers.js";
 
 it("declares the confirmed demo model as image- and reasoning-capable and exposes usable Main levels", async () => {
@@ -171,6 +171,117 @@ it("sends accepted chat images through the configured profile and real SDK HTTP 
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.close();
   }
+});
+
+it.each(["openai", "anthropic"] as const)("exposes and persists all Main levels for managed %s connections", async (protocol) => {
+  const root = await tempDir(), config = serverConfig(root, root, 4310), store = new Store(":memory:");
+  await loadSettings(config);
+  const factory = new AgentFactory(config, store), runtime = new Runtime(config, store, factory);
+  try {
+    factory.modelSettingsStore.save({ protocol, baseUrl: "http://127.0.0.1:9", apiKey: "fixture-key", modelId: "unknown-fixture", expectedRevision: 0 });
+    const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+    for (const level of levels) {
+      const settings = await runtime.setMainThinkingLevel(level);
+      expect(settings.availableThinkingLevels).toEqual(levels);
+      expect(settings.effectiveThinkingLevel).toBe(level);
+      expect((await loadSettings(config)).roles.main.thinkingLevel).toBe(level);
+    }
+  } finally { await runtime.close(); factory.modelSettingsStore.close(); store.close(); }
+});
+
+it.each(["openai", "anthropic"] as const)("preserves managed %s high levels and surfaces rejection without fallback", async (protocol) => {
+  const requests: { path: string; body: Record<string, any>; auth: string | undefined }[] = [];
+  let reject = false;
+  const api = protocol === "openai" ? "openai-completions" : "anthropic-messages";
+  const server = createServer(async (request, reply) => {
+    const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    requests.push({ path: request.url!, body: JSON.parse(Buffer.concat(chunks).toString()), auth: request.headers.authorization ?? request.headers["x-api-key"] as string | undefined });
+    if (reject) { reply.writeHead(400, { "Content-Type": "application/json" }); reply.end(JSON.stringify({ error: { type: "invalid_request_error", message: "unsupported effort fixture" } })); return; }
+    reply.writeHead(200, { "Content-Type": "text/event-stream" }); reply.end(response(api));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const connection = { id: "high-managed", protocol, baseUrl: `http://127.0.0.1:${address.port}${protocol === "openai" ? "/v1" : ""}`, apiKey: "fixture-key", modelId: "unknown-fixture" };
+  try {
+    const runtime = await createManagedModelRuntime([connection]);
+    const model = mainManagedModel({ ...runtime.getModel(managedProviderId(connection), connection.modelId)!, maxTokens: 100_000, contextWindow: 200_000 });
+    const context = { messages: [{ role: "user" as const, content: "OK", timestamp: Date.now() }] };
+    for (const reasoning of ["high", "xhigh", "max"] as const) {
+      const result = await runtime.completeSimple(model, context, { reasoning, maxRetries: 0 });
+      expect(result.stopReason).toBe("stop");
+    }
+    expect(requests).toHaveLength(3);
+    expect(requests.every(({ body, path, auth }) => body.model === connection.modelId && path.includes(protocol === "openai" ? "/chat/completions" : "/messages") && !!auth?.includes("fixture-key"))).toBe(true);
+    if (protocol === "openai") expect(requests.map(({ body }) => body.reasoning_effort)).toEqual(["high", "xhigh", "max"]);
+    else {
+      expect(requests.map(({ body }) => body.thinking.type)).toEqual(["enabled", "enabled", "enabled"]);
+      expect(requests.map(({ body }) => body.thinking.budget_tokens)).toEqual([16384, 32768, 65536]);
+      expect(requests.every(({ body }) => body.output_config === undefined)).toBe(true);
+      await runtime.completeSimple({ ...model, maxTokens: 20_000 }, context, { reasoning: "max", maxRetries: 0 });
+      expect(requests.at(-1)!.body.thinking.budget_tokens).toBe(18_976);
+      await runtime.completeSimple({ ...model, contextWindow: 15_000 }, context, { reasoning: "max", maxRetries: 0 });
+      const capped = requests.at(-1)!.body;
+      expect(capped.max_tokens).toBeLessThan(15_000 - 4096);
+      expect(capped.thinking.budget_tokens).toBe(capped.max_tokens - 1024);
+    }
+    reject = true;
+    const before = requests.length;
+    const failed = await runtime.completeSimple(model, context, { reasoning: "max", maxRetries: 0 });
+    expect(failed.stopReason).toBe("error");
+    expect(failed.errorMessage).toContain("unsupported effort fixture");
+    expect(requests).toHaveLength(before + 1);
+    expect(requests.at(-1)!.body.model).toBe(connection.modelId);
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+it.each(["openai", "anthropic"] as const)("publishes managed %s upstream rejection through Runtime without fallback", async (protocol) => {
+  const requests: { path: string; body: Record<string, any> }[] = [];
+  const server = createServer(async (request, reply) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    requests.push({ path: request.url!, body: JSON.parse(Buffer.concat(chunks).toString()) });
+    reply.writeHead(400, { "Content-Type": "application/json" });
+    reply.end(JSON.stringify({ error: { type: "invalid_request_error", message: "unsupported effort fixture" } }));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const root = await tempDir(), config = serverConfig(root, root, 4310), store = new Store(":memory:");
+  await loadSettings(config);
+  const factory = new AgentFactory(config, store), runtime = new Runtime(config, store, factory);
+  try {
+    factory.modelSettingsStore.save({ protocol, baseUrl: `http://127.0.0.1:${address.port}${protocol === "openai" ? "/v1" : ""}`, apiKey: "fixture-key", modelId: "reject-fixture", expectedRevision: 0 });
+    await runtime.setMainThinkingLevel("max");
+    const session = store.sessions()[0]!;
+    expect(await runtime.send(session.id, "Test rejection", [])).toMatchObject({ accepted: true });
+    await expect.poll(() => store.messages(session.id).filter((message) => message.role === "system").map((message) => message.content), { timeout: 10_000 }).toEqual([expect.stringContaining("unsupported effort fixture")]);
+    expect(store.messages(session.id).find((message) => message.replyActivity?.status === "failed")).toBeDefined();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body.model).toBe("reject-fixture");
+    expect(requests[0]!.path).toContain(protocol === "openai" ? "/chat/completions" : "/messages");
+    if (protocol === "openai") expect(requests[0]!.body.reasoning_effort).toBe("max");
+    else expect(requests[0]!.body.thinking.type).toBe("enabled");
+  } finally {
+    await runtime.close(); factory.modelSettingsStore.close(); store.close();
+    server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("uses adaptive effort for managed Anthropic without changing request mode", async () => {
+  const connection = { id: "adaptive-managed", protocol: "anthropic" as const, baseUrl: "http://127.0.0.1:9", apiKey: "fixture-key", modelId: "adaptive-fixture" };
+  const runtime = await createManagedModelRuntime([connection]);
+  const model = mainManagedModel({ ...runtime.getModel(managedProviderId(connection), connection.modelId)!, compat: { forceAdaptiveThinking: true } });
+  const bodies: Record<string, any>[] = [];
+  for (const reasoning of ["high", "xhigh", "max"] as const) {
+    const result = await runtime.completeSimple(model, { messages: [{ role: "user", content: "OK", timestamp: Date.now() }] }, {
+      reasoning, maxRetries: 0, fetch: async (input, init) => {
+        bodies.push(await new Request(input, init).json() as Record<string, any>);
+        return new Response(response("anthropic-messages"), { headers: { "Content-Type": "text/event-stream" } });
+      },
+    });
+    expect(result.stopReason).toBe("stop");
+  }
+  expect(bodies.map((body) => body.thinking.type)).toEqual(["adaptive", "adaptive", "adaptive"]);
+  expect(bodies.map((body) => body.output_config.effort)).toEqual(["high", "xhigh", "max"]);
 });
 
 interface Payload {

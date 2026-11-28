@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
 import { AppError, newId, now, redactText, errorText, Store } from "./store.js";
 import { ModelSettingsStore, type ModelConfiguration } from "./model-settings.js";
-import { createManagedModelRuntime, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
+import { createManagedModelRuntime, mainManagedModel, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
 import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
@@ -164,7 +164,7 @@ export class AgentFactory {
       const connection = global.models.find((item) => item.id === (global.roles[modelRole] ?? global.defaultModelId))!;
       const modelRuntime = await this.managedModels(global);
       const model = modelRuntime.getModel(managedProviderId(connection), connection.modelId)!;
-      return { profile, defaults: {}, modelRuntime, model, key: modelConnectionKey(connection) };
+      return { profile, defaults: {}, modelRuntime, model: modelRole === "main" ? mainManagedModel(model) : model, key: modelConnectionKey(connection) };
     }
     let defaults: { defaultProvider?: string; defaultModel?: string } = {};
     try {
