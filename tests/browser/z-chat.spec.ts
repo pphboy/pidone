@@ -1997,6 +1997,10 @@ test("board scroll remains local and reachable with a long task list", async ({ 
   await expect.poll(() => board.evaluate(el => Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft))).toBeLessThanOrEqual(1);
   for (let i = 0; i < 50; i++) await page.keyboard.press("ArrowLeft");
   await expect.poll(() => board.evaluate(el => el.scrollLeft)).toBe(0);
+  await board.hover();
+  await page.mouse.wheel(2000, 0);
+  await expect.poll(() => board.evaluate(el => Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft))).toBeLessThanOrEqual(1);
+  expect(await board.evaluate(el => el.scrollTop)).toBe(0);
   expect(await page.locator(".task-toolbar").boundingBox()).toEqual(toolbarBefore);
   expect(await page.locator(".command-deck").boundingBox()).toEqual(deckBefore);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
