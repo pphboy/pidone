@@ -1,0 +1,51 @@
+{
+  "count": 30,
+  "repeats": 1,
+  "samples": [
+    {
+      "totalMs": 460.38,
+      "gitMs": 452.81,
+      "calls": 114,
+      "distribution": {
+        "rev-parse": 62,
+        "show": 18,
+        "merge-base": 17,
+        "log": 17
+      },
+      "nodes": 48,
+      "tasks": 30,
+      "unavailable": 0
+    }
+  ],
+  "browserSamples": [
+    {
+      "clickToRequestMs": 2,
+      "requestMs": 442.4,
+      "responseToPaintMs": 43.4,
+      "clickToPaintMs": 487.8,
+      "evolutionRequests": 1
+    }
+  ],
+  "refreshSamples": [
+    {
+      "triggerToRequestMs": 2.4,
+      "requestMs": 468.4,
+      "responseToPaintMs": 23.5,
+      "triggerToPaintMs": 494.3,
+      "evolutionRequests": 1
+    }
+  ],
+  "outputSamples": [
+    {
+      "frames": 118,
+      "p95Ms": 50.000000000000455,
+      "maxMs": 50.09999999999991,
+      "over33ms": 41,
+      "requests": 0,
+      "evolutionRequests": 0,
+      "gitCalls": 0,
+      "workers": 12,
+      "intendedEvents": 720
+    }
+  ]
+}

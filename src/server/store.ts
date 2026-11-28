@@ -247,7 +247,7 @@ export class Store {
   private replyActivityListeners = new Set<(event: ReplyActivity) => void>();
   private activeReplyActivities = new Map<string, ReplyActivity>();
   // Ephemeral execution identities, never restored from historical records.
-  private activeWorkers = new Map<string, { id: string; name: string }>();
+  private activeWorkers = new Map<string, { id: string; name: string; taskId: string | null }>();
   private activeWorkerListeners = new Set<(event: import("../shared/contracts.js").ActiveWorkersEvent) => void>();
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -350,7 +350,17 @@ export class Store {
     return this.messages(sessionId).find((message) => message.id === messageId);
   }
   currentActiveWorkers() {
-    return [...this.activeWorkers.values()];
+    return [...this.activeWorkers.values()].map(({ id, name }) => ({ id, name }));
+  }
+  // Only live, public output from a known active implementation Worker belongs
+  // on the evolution canvas. Never infer identity from a historical event.
+  publicWorkerOutput(event: TaskEvent) {
+    const worker = event.actorId && this.activeWorkers.get(event.actorId);
+    if (!worker || !event.taskId || worker.taskId !== event.taskId || event.role !== "worker" ||
+        event.data.hideFromLog || (event.kind !== "message" && event.kind !== "tool") ||
+        !(event.data.phase === "update" || (event.kind === "tool" && event.data.phase === "end" && !event.data.streamed)) ||
+        typeof event.data.output !== "string" || !event.data.output.trim()) return undefined;
+    return { taskId: event.taskId, workerId: worker.id, text: event.data.output };
   }
   onActiveWorkers(fn: (event: import("../shared/contracts.js").ActiveWorkersEvent) => void) {
     this.activeWorkerListeners.add(fn);
@@ -1047,7 +1057,7 @@ export class Store {
     });
     const active = this.activeWorkers.has(value.id);
     if (value.role === "worker" && startsImplementation && value.status === "running")
-      this.activeWorkers.set(value.id, { id: value.id, name: value.name });
+      this.activeWorkers.set(value.id, { id: value.id, name: value.name, taskId: value.taskId });
     else if (active && value.status !== "running")
       this.activeWorkers.delete(value.id);
     if (active !== this.activeWorkers.has(value.id)) this.publishActiveWorkers();

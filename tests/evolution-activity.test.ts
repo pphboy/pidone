@@ -1,0 +1,31 @@
+import { expect, it, vi } from "vitest";
+import { getEvolutionActivity, openEvolutionActivitySession, receiveEvolutionWorkerOutput, setEvolutionConnected, subscribeEvolutionActivity } from "../src/web/evolution-activity.js";
+
+it("batches only live output per task, isolates subscriptions and drops pending work on disconnect or close", () => {
+  vi.useFakeTimers();
+  const a = vi.fn(), b = vi.fn();
+  const offA = subscribeEvolutionActivity("A", a), offB = subscribeEvolutionActivity("B", b);
+  setEvolutionConnected(true);
+  const send = (taskId: string, text: string) => receiveEvolutionWorkerOutput({ taskId, workerId: "W", text });
+  send("A", "closed");
+  vi.advanceTimersByTime(500);
+  expect(a).not.toHaveBeenCalled();
+  const close = openEvolutionActivitySession();
+  send("A", "first"); send("A", "first\n latest ");
+  vi.advanceTimersByTime(400);
+  expect(getEvolutionActivity("A")).toEqual({ workerId: "W", text: "latest", pulse: 1 });
+  expect(a).toHaveBeenCalledTimes(1); expect(b).not.toHaveBeenCalled();
+  send("B", "pending");
+  setEvolutionConnected(false);
+  vi.advanceTimersByTime(400);
+  expect(getEvolutionActivity("B")).toBeUndefined();
+  setEvolutionConnected(true);
+  vi.advanceTimersByTime(400);
+  expect(b).not.toHaveBeenCalled();
+  send("B", "pending again");
+  close();
+  vi.advanceTimersByTime(400);
+  expect(getEvolutionActivity("A")).toBeUndefined();
+  expect(getEvolutionActivity("B")).toBeUndefined();
+  offA(); offB(); setEvolutionConnected(false); vi.useRealTimers();
+});

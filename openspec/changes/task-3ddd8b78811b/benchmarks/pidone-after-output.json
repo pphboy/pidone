@@ -1,0 +1,197 @@
+{
+  "count": 30,
+  "repeats": 5,
+  "samples": [
+    {
+      "totalMs": 413.74,
+      "gitMs": 406.28,
+      "calls": 114,
+      "distribution": {
+        "rev-parse": 62,
+        "show": 18,
+        "merge-base": 17,
+        "log": 17
+      },
+      "nodes": 48,
+      "tasks": 30,
+      "unavailable": 0
+    },
+    {
+      "totalMs": 407.69,
+      "gitMs": 402.36,
+      "calls": 114,
+      "distribution": {
+        "rev-parse": 62,
+        "show": 18,
+        "merge-base": 17,
+        "log": 17
+      },
+      "nodes": 48,
+      "tasks": 30,
+      "unavailable": 0
+    },
+    {
+      "totalMs": 400.94,
+      "gitMs": 396.01,
+      "calls": 114,
+      "distribution": {
+        "rev-parse": 62,
+        "show": 18,
+        "merge-base": 17,
+        "log": 17
+      },
+      "nodes": 48,
+      "tasks": 30,
+      "unavailable": 0
+    },
+    {
+      "totalMs": 408.83,
+      "gitMs": 403.76,
+      "calls": 114,
+      "distribution": {
+        "rev-parse": 62,
+        "show": 18,
+        "merge-base": 17,
+        "log": 17
+      },
+      "nodes": 48,
+      "tasks": 30,
+      "unavailable": 0
+    },
+    {
+      "totalMs": 404.65,
+      "gitMs": 399.75,
+      "calls": 114,
+      "distribution": {
+        "rev-parse": 62,
+        "show": 18,
+        "merge-base": 17,
+        "log": 17
+      },
+      "nodes": 48,
+      "tasks": 30,
+      "unavailable": 0
+    }
+  ],
+  "browserSamples": [
+    {
+      "clickToRequestMs": 2,
+      "requestMs": 340.2,
+      "responseToPaintMs": 37.8,
+      "clickToPaintMs": 380
+    },
+    {
+      "clickToRequestMs": 2.7,
+      "requestMs": 327,
+      "responseToPaintMs": 47.2,
+      "clickToPaintMs": 376.9
+    },
+    {
+      "clickToRequestMs": 3,
+      "requestMs": 330.1,
+      "responseToPaintMs": 38.8,
+      "clickToPaintMs": 371.9
+    },
+    {
+      "clickToRequestMs": 3.6,
+      "requestMs": 340.2,
+      "responseToPaintMs": 46.4,
+      "clickToPaintMs": 390.2
+    },
+    {
+      "clickToRequestMs": 3.1,
+      "requestMs": 324.2,
+      "responseToPaintMs": 35.6,
+      "clickToPaintMs": 362.9
+    }
+  ],
+  "refreshSamples": [
+    {
+      "triggerToRequestMs": 2.8,
+      "requestMs": 333,
+      "responseToPaintMs": 33.8,
+      "triggerToPaintMs": 369.6
+    },
+    {
+      "triggerToRequestMs": 2.5,
+      "requestMs": 331,
+      "responseToPaintMs": 34.5,
+      "triggerToPaintMs": 368
+    },
+    {
+      "triggerToRequestMs": 3,
+      "requestMs": 337.8,
+      "responseToPaintMs": 24.2,
+      "triggerToPaintMs": 365
+    },
+    {
+      "triggerToRequestMs": 2.7,
+      "requestMs": 335.3,
+      "responseToPaintMs": 36.6,
+      "triggerToPaintMs": 374.6
+    },
+    {
+      "triggerToRequestMs": 2.5,
+      "requestMs": 324.9,
+      "responseToPaintMs": 40,
+      "triggerToPaintMs": 367.4
+    }
+  ],
+  "outputSamples": [
+    {
+      "frames": 127,
+      "p95Ms": 50,
+      "maxMs": 66.69999999999993,
+      "over33ms": 35,
+      "requests": 0,
+      "evolutionRequests": 0,
+      "gitCalls": 0,
+      "workers": 12,
+      "intendedEvents": 720
+    },
+    {
+      "frames": 94,
+      "p95Ms": 50.100000000000364,
+      "maxMs": 116.59999999999991,
+      "over33ms": 52,
+      "requests": 0,
+      "evolutionRequests": 0,
+      "gitCalls": 0,
+      "workers": 12,
+      "intendedEvents": 720
+    },
+    {
+      "frames": 67,
+      "p95Ms": 133.30000000000007,
+      "maxMs": 333.29999999999995,
+      "over33ms": 34,
+      "requests": 0,
+      "evolutionRequests": 0,
+      "gitCalls": 0,
+      "workers": 12,
+      "intendedEvents": 720
+    },
+    {
+      "frames": 42,
+      "p95Ms": 283.3000000000002,
+      "maxMs": 866.5999999999999,
+      "over33ms": 18,
+      "requests": 0,
+      "evolutionRequests": 0,
+      "gitCalls": 0,
+      "workers": 12,
+      "intendedEvents": 720
+    },
+    {
+      "frames": 45,
+      "p95Ms": 183.4000000000001,
+      "maxMs": 899.9000000000001,
+      "over33ms": 17,
+      "requests": 0,
+      "evolutionRequests": 0,
+      "gitCalls": 0,
+      "workers": 12,
+      "intendedEvents": 720
+    }
+  ]
+}

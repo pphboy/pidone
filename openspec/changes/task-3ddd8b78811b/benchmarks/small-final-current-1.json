@@ -1,0 +1,95 @@
+{
+  "count": 3,
+  "repeats": 3,
+  "samples": [
+    {
+      "totalMs": 77.51,
+      "gitMs": 74.8,
+      "calls": 18,
+      "distribution": {
+        "rev-parse": 8,
+        "show": 4,
+        "merge-base": 3,
+        "log": 3
+      },
+      "nodes": 8,
+      "tasks": 3,
+      "unavailable": 0
+    },
+    {
+      "totalMs": 70.22,
+      "gitMs": 69.08,
+      "calls": 18,
+      "distribution": {
+        "rev-parse": 8,
+        "show": 4,
+        "merge-base": 3,
+        "log": 3
+      },
+      "nodes": 8,
+      "tasks": 3,
+      "unavailable": 0
+    },
+    {
+      "totalMs": 72.19,
+      "gitMs": 71.05,
+      "calls": 18,
+      "distribution": {
+        "rev-parse": 8,
+        "show": 4,
+        "merge-base": 3,
+        "log": 3
+      },
+      "nodes": 8,
+      "tasks": 3,
+      "unavailable": 0
+    }
+  ],
+  "browserSamples": [
+    {
+      "clickToRequestMs": 1.2,
+      "requestMs": 71,
+      "responseToPaintMs": 41.8,
+      "clickToPaintMs": 114,
+      "evolutionRequests": 1
+    },
+    {
+      "clickToRequestMs": 1.4,
+      "requestMs": 61.5,
+      "responseToPaintMs": 28.8,
+      "clickToPaintMs": 91.7,
+      "evolutionRequests": 1
+    },
+    {
+      "clickToRequestMs": 1.4,
+      "requestMs": 76.6,
+      "responseToPaintMs": 32.3,
+      "clickToPaintMs": 110.3,
+      "evolutionRequests": 1
+    }
+  ],
+  "refreshSamples": [
+    {
+      "triggerToRequestMs": 3.1,
+      "requestMs": 63.1,
+      "responseToPaintMs": 27.8,
+      "triggerToPaintMs": 94,
+      "evolutionRequests": 1
+    },
+    {
+      "triggerToRequestMs": 2.7,
+      "requestMs": 65.6,
+      "responseToPaintMs": 28.6,
+      "triggerToPaintMs": 96.9,
+      "evolutionRequests": 1
+    },
+    {
+      "triggerToRequestMs": 2.7,
+      "requestMs": 61.6,
+      "responseToPaintMs": 32.4,
+      "triggerToPaintMs": 96.7,
+      "evolutionRequests": 1
+    }
+  ],
+  "outputSamples": []
+}

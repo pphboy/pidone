@@ -452,6 +452,23 @@ app.post<{ Body: ModelSave }>("/__test/models/external", async (request) => {
   const external = new ModelSettingsStore(config.globalModelSettingsFile);
   try { return external.save(request.body); } finally { external.close(); }
 });
+// Force an actual SSE transport loss, without mocking its events in the browser.
+let evolutionEventsBlocked = false;
+const evolutionEventSockets = new Set<import("node:net").Socket>();
+app.addHook("onRequest", (request, reply, done) => {
+  if (request.url.startsWith("/api/events?")) {
+    if (evolutionEventsBlocked) { void reply.code(503).send(); return; }
+    const socket = request.raw.socket;
+    evolutionEventSockets.add(socket);
+    socket.once("close", () => evolutionEventSockets.delete(socket));
+  }
+  done();
+});
+app.post<{ Body: { blocked: boolean } }>("/__test/evolution/connection", request => {
+  evolutionEventsBlocked = request.body.blocked;
+  if (evolutionEventsBlocked) for (const socket of evolutionEventSockets) socket.destroy();
+  return { ok: true };
+});
 const evolutionContexts = new Map<string, { task: Awaited<ReturnType<typeof evolutionFixture>>["a"]; save: Awaited<ReturnType<typeof evolutionFixture>>["save"] }>();
 const evolutionTasks = new Set<string>();
 app.post("/__test/evolution/single", async () => {
@@ -479,13 +496,26 @@ app.post("/__test/evolution/setup", async () => {
   await writeFile(plan, "- [x] 追踪任务起点\n- [ ] 连接实际更新\n");
   store.patchTask(active.id, { relatedTaskId: graph.a.id, artifacts: { tasks: [plan] }, phase: "正在连接任务更新" });
   const session = store.createSession(active.title, active.id);
-  store.putExecution({ id: `${active.id}-worker`, taskId: active.id, sessionId: session.id, role: "worker", name: "演进界面实现", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "构建任务关系", result: null, createdAt: now(), updatedAt: now() });
+  store.putExecution({ id: `${active.id}-worker`, taskId: active.id, sessionId: session.id, role: "worker", name: "演进界面实现", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "构建任务关系", result: null, createdAt: now(), updatedAt: now() }, true);
   store.event({ taskId: active.id, actorId: `${active.id}-worker`, kind: "tool", summary: "已连接实际任务更新", data: { output: "保留真实父节点关系" } });
+  const freshSession = store.createSession(fresh.title, fresh.id);
+  store.putExecution({ id: `${fresh.id}-worker`, taskId: fresh.id, sessionId: freshSession.id, role: "worker", name: "无轨道成员", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "准备实施", result: null, createdAt: now(), updatedAt: now() }, true);
   evolutionContexts.set(active.id, { task: active, save: graph.save });
   return { a: graph.a.id, b: graph.b.id, active: active.id, paused: paused.id, fresh: fresh.id, queued: queued.id, broken: broken.id, base: graph.base, a1: graph.a1, mergedA: graph.mergedA };
   } finally {
     for (const task of store.listTasks()) if (!previous.has(task.id)) evolutionTasks.add(task.id);
   }
+});
+app.post<{ Params: { id: string }; Body: { text: string; unknown?: boolean; hidden?: boolean } }>("/__test/evolution/:id/output", request => {
+  const { id } = request.params;
+  if (!evolutionTasks.has(id)) throw new Error("Unknown graph fixture");
+  store.event({ taskId: id, actorId: request.body.unknown ? `${id}-unknown` : `${id}-worker`, role: "worker", kind: "message", summary: "fixture output", data: { phase: "update", output: request.body.text, hideFromLog: request.body.hidden ?? false } });
+  return { ok: true };
+});
+app.post<{ Params: { id: string } }>("/__test/evolution/:id/pausing", request => {
+  if (!evolutionContexts.has(request.params.id)) throw new Error("Unknown graph fixture");
+  store.patchTask(request.params.id, { status: "pausing", phase: "正在暂停" });
+  return { ok: true };
 });
 app.post<{ Params: { id: string } }>("/__test/evolution/:id/update", async request => {
   const context = evolutionContexts.get(request.params.id);
@@ -501,7 +531,7 @@ app.post("/__test/evolution/cleanup", async () => {
     store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
     store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
   }
-  evolutionTasks.clear(); evolutionContexts.clear();
+  evolutionTasks.clear(); evolutionContexts.clear(); evolutionEventsBlocked = false;
   return { removed: true };
 });
 // Test-only monitor fixtures. Usage values are seeded facts, never model calls.
