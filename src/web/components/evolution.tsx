@@ -45,11 +45,11 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
     onClick={() => open(task)}
   >
     <span className="evolution-task-content">
-      <strong>{task.title}</strong>
-      <span className="evolution-task-meta">
-        {history?.historyUnavailable && <span className="evolution-task-warning">{t(m, "historyUnavailable")}</span>}
+      <span className="evolution-task-heading">
+        <strong>{task.title}</strong>
         <span className="evolution-task-status">{active && <i aria-hidden="true" />}{evolutionStatus(task, locale)}</span>
       </span>
+      {history?.historyUnavailable && <span className="evolution-task-warning">{t(m, "historyUnavailable")}</span>}
       <span className="evolution-task-log">{activity ? <><span className="active-worker-face evolution-worker-face" ref={face} aria-hidden="true"><Avatar seed={activity.workerId} small /></span><span className="evolution-task-log-text">{activity.text}</span></> : <span className="evolution-task-log-placeholder">{t(m, "evolutionNoOutput")}</span>}</span>
     </span>
   </button>;
@@ -142,7 +142,7 @@ export function Evolution({ data }: { data: Snapshot }) {
     const value = size.width > 600 ? Math.max(.82, fitted) : 1;
     setZoom(value);
     saved.current = {
-      left: layout.width * value <= size.width - 30 ? size.width / 2 + layout.width * value / 2 : size.width,
+      left: layout.width * value <= size.width - 30 ? size.width / 2 + layout.width * value / 2 : size.width + (size.width <= 600 ? Math.min(96, Math.max(0, (layout.cards.find(card => card.task.status === "running" && card.task.implementationStarted)?.x ?? 0) - 16)) : 0),
       top: size.height / 2 + layout.height * value / 2,
     };
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
@@ -203,7 +203,7 @@ export function Evolution({ data }: { data: Snapshot }) {
                     return first && <path key={`stem:${card.task.id}`} d={`M${card.x + 20} ${card.laneY}V${card.y < card.laneY ? card.y + EVOLUTION_CARD_HEIGHT : card.y}`} stroke={evolutionColor(card.task)} />;
                   })}
                 </svg>
-                {connected && layout.cards.map(card => {
+                {connected && layout.cards.map((card, index) => {
                   if (card.task.status !== "running" || card.task.implementationStarted !== true) return null;
                   const edge = [...layout.edges].reverse().find(item => item.to === card.history.tipId && card.history.updateIds.includes(item.to));
                   const from = layout.updates.find(node => node.id === edge?.from);
@@ -218,7 +218,7 @@ export function Evolution({ data }: { data: Snapshot }) {
                   const length = Math.min(36, Math.hypot(dx, dy));
                   if (!length) return null;
                   const angle = Math.atan2(dy, dx);
-                  return <span key={`flow:${card.task.id}`} className="evolution-flow" aria-hidden="true" style={{ left: to.x - length * Math.cos(angle), top: to.y - length * Math.sin(angle), width: length, transform: `rotate(${angle}rad)` }}><i /></span>;
+                  return <span key={`flow:${card.task.id}`} className="evolution-flow" aria-hidden="true" style={{ left: to.x - length * Math.cos(angle), top: to.y - length * Math.sin(angle), width: length, transform: `rotate(${angle}rad)` }}><i style={{ animationDelay: `${-index * 253}ms` }} /></span>;
                 })}
                 {timeMarkers.map(node => <span className="evolution-time" key={node.id}
                   data-time-id={node.id} style={{ left: node.x - 24, top: layout.projectY + 10 }}>

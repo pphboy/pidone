@@ -480,7 +480,7 @@ app.post("/__test/evolution/single", async () => {
     for (const task of store.listTasks()) if (!previous.has(task.id)) evolutionTasks.add(task.id);
   }
 });
-app.post("/__test/evolution/setup", async () => {
+async function setupEvolution() {
   const previous = new Set(store.listTasks().map(task => task.id));
   try {
   const graph = await evolutionFixture(root, store);
@@ -498,6 +498,8 @@ app.post("/__test/evolution/setup", async () => {
   const session = store.createSession(active.title, active.id);
   store.putExecution({ id: `${active.id}-worker`, taskId: active.id, sessionId: session.id, role: "worker", name: "演进界面实现", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "构建任务关系", result: null, createdAt: now(), updatedAt: now() }, true);
   store.event({ taskId: active.id, actorId: `${active.id}-worker`, kind: "tool", summary: "已连接实际任务更新", data: { output: "保留真实父节点关系" } });
+  const secondSession = store.createSession(graph.b.title, graph.b.id);
+  store.putExecution({ id: `${graph.b.id}-worker`, taskId: graph.b.id, sessionId: secondSession.id, role: "worker", name: "并行轨道成员", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "验证并行轨道", result: null, createdAt: now(), updatedAt: now() }, true);
   const freshSession = store.createSession(fresh.title, fresh.id);
   store.putExecution({ id: `${fresh.id}-worker`, taskId: fresh.id, sessionId: freshSession.id, role: "worker", name: "无轨道成员", model: "fixture/model", thinkingLevel: "high", status: "running", assignment: "准备实施", result: null, createdAt: now(), updatedAt: now() }, true);
   evolutionContexts.set(active.id, { task: active, save: graph.save });
@@ -505,7 +507,8 @@ app.post("/__test/evolution/setup", async () => {
   } finally {
     for (const task of store.listTasks()) if (!previous.has(task.id)) evolutionTasks.add(task.id);
   }
-});
+}
+app.post("/__test/evolution/setup", setupEvolution);
 app.post<{ Params: { id: string }; Body: { text: string; unknown?: boolean; hidden?: boolean } }>("/__test/evolution/:id/output", request => {
   const { id } = request.params;
   if (!evolutionTasks.has(id)) throw new Error("Unknown graph fixture");
@@ -1323,7 +1326,15 @@ app.post<{ Body: { sessionId: string } }>(
     return { accepted: true };
   },
 );
-await app.listen({ host: process.env.HOST ?? "127.0.0.1", port });
+// This server exposes powerful test controls; never bind it to a network interface.
+const host = process.env.HOST ?? "127.0.0.1";
+if (host !== "127.0.0.1" && host !== "localhost") throw new Error("E2E server requires loopback HOST");
+if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
+  const seeded = await setupEvolution();
+  app.get("/__test/evolution/preview", () => seeded);
+  console.log(`Evolution fixture: ${JSON.stringify(seeded)}`);
+}
+await app.listen({ host, port });
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
     void app.close().then(() => process.exit(0));
