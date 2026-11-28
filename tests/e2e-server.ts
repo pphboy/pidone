@@ -23,7 +23,8 @@ import type { ModelSave } from "../src/shared/model-settings.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
 initializeAgentProcessEnvironment();
-const port = Number(process.env.PIDONE_E2E_PORT ?? 4410);
+// PIDONE_E2E_PORT remains the Playwright override; PORT/HOST allow managed previews.
+const port = Number(process.env.PIDONE_E2E_PORT ?? process.env.PORT ?? 4410);
 const root = await gitProject(),
   data = await tempDir(),
   config = serverConfig(root, data, port),
@@ -273,8 +274,11 @@ const fixture = controlledFactory(
   },
 );
 let modelUnconfigured = false;
+let managedThinkingFixture = false;
+const managedThinkingFactory = new AgentFactory(config, store);
 const resolveFixture = fixture.factory.resolveModel.bind(fixture.factory);
 fixture.factory.resolveModel = async (name, role, configuration) => {
+  if (managedThinkingFixture) return managedThinkingFactory.resolveModel(name, role, configuration);
   if (modelUnconfigured && !fixture.factory.modelSettingsStore.read().defaultModelId)
     throw new AppError(400, "MODEL_CONFIGURATION_REQUIRED", "请先配置默认模型");
   return resolveFixture(name, role, configuration);
@@ -404,10 +408,15 @@ const app = await buildServer(config, store, {
     monitorProvider.closeAllConnections();
     await new Promise<void>((resolve) => monitorProvider.close(() => resolve()));
     await runtime.close();
+    managedThinkingFactory.modelSettingsStore.close();
     store.close();
   },
 });
 registerRuntimeRoutes(app, runtime);
+app.post<{ Body: { enabled: boolean } }>("/__test/models/managed-thinking", async (request) => {
+  managedThinkingFixture = request.body.enabled;
+  return { enabled: managedThinkingFixture };
+});
 app.get("/__test/models/fixture", () => ({ protocol: "anthropic", baseUrl: `http://127.0.0.1:${modelAddress.port}`, modelId: "fixture-model", apiKey: "browser-test-model-key" }));
 app.post<{ Body: { unconfigured?: boolean; mode?: "success" | "auth" | "slow" } }>("/__test/models/reset", async (request) => {
   fixture.factory.modelSettingsStore.public();
@@ -1284,7 +1293,7 @@ app.post<{ Body: { sessionId: string } }>(
     return { accepted: true };
   },
 );
-await app.listen({ host: "127.0.0.1", port });
+await app.listen({ host: process.env.HOST ?? "127.0.0.1", port });
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
     void app.close().then(() => process.exit(0));
