@@ -76,6 +76,22 @@ for (const width of [1280, 360]) {
   });
 }
 
+test("burst output updates the latest log without replacing the graph or requesting history", async ({ page, request }) => {
+  const f = await setup(request);
+  await page.goto("/");
+  let reads = 0;
+  page.on("request", req => { if (new URL(req.url()).pathname === "/api/evolution") reads++; });
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const card = page.locator(`.tree-task[data-task-id="${f.active}"]`);
+  await expect(card).toBeAttached();
+  await page.locator(".evolution-world").evaluate(el => { (window as any).__graphNode = el; });
+  const initialReads = reads;
+  for (let i = 0; i < 50; i++) await output(request, f.active, `burst-${i}`);
+  await expect(card.locator(".evolution-task-log")).toContainText("burst-49");
+  expect(reads).toBe(initialReads);
+  expect(await page.locator(".evolution-world").evaluate(el => el === (window as any).__graphNode)).toBe(true);
+});
+
 test("disconnect stops motion and does not replay output on reconnect", async ({ page, request }) => {
   const f = await setup(request);
   await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
