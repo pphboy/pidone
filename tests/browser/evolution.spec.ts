@@ -10,6 +10,41 @@ async function setup(request: APIRequestContext): Promise<Fixture> {
 test.afterEach(async ({ request }) => { await request.post("/__test/evolution/cleanup"); });
 
 for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 }]) {
+  test(`unlinked execution is readable on first open at ${viewport.width}px`, async ({ page, request }, testInfo) => {
+    const response = await request.post("/__test/evolution/unlinked-first", { data: { active: true } });
+    expect(response.ok()).toBeTruthy();
+    const fixture: Fixture = await response.json();
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.getByRole("button", { name: "任务演进", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const card = sheet.locator(`.evolution-unlinked .tree-task[data-task-id="${fixture.queued}"]`);
+    await expect(card).toContainText("执行中");
+    const fullyVisible = await card.evaluate(el => {
+      const r = el.getBoundingClientRect(), list = el.closest(".evolution-unlinked")!.getBoundingClientRect();
+      return r.top >= list.top && r.bottom <= list.bottom && r.left >= list.left && r.right <= list.right && r.width >= 180 && r.height >= 65;
+    });
+    expect(fullyVisible).toBe(true);
+    await expect(sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`)).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`unlinked-first-${viewport.width}.png`) });
+  });
+
+  test(`without execution first view shows a real recent result at ${viewport.width}px`, async ({ page, request }) => {
+    const response = await request.post("/__test/evolution/unlinked-first", { data: { active: false } });
+    expect(response.ok()).toBeTruthy();
+    const fixture: Fixture = await response.json();
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.getByRole("button", { name: "任务演进", exact: true }).click();
+    const canvas = page.locator(".evolution-canvas");
+    const card = canvas.locator(`.tree-task[data-task-id="${fixture.a}"]`);
+    await expect(card).toBeAttached();
+    await expect.poll(() => card.evaluate(el => {
+      const r = el.getBoundingClientRect(), c = el.closest(".evolution-canvas")!.getBoundingClientRect();
+      return r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom;
+    })).toBe(true);
+  });
+
   test(`initial history waits without temporary cards at ${viewport.width}px`, async ({ page, request }, testInfo) => {
     const fixture = await setup(request);
     await page.setViewportSize(viewport);
@@ -401,13 +436,14 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
     const card = sheet.locator(`.tree-task[data-task-id="${fixture.paused}"]`);
     await expect(card).toBeAttached();
+    // Initial framing must expose a complete executing card without a pan.
+    await expect.poll(() => sheet.locator('.evolution-world .tree-task[data-active="true"]').evaluateAll(nodes => nodes.some(el => {
+      const r = el.getBoundingClientRect(), canvas = el.closest('.evolution-canvas')!.getBoundingClientRect();
+      return r.left >= canvas.left && r.right <= canvas.right && r.top >= canvas.top && r.bottom <= canvas.bottom;
+    }))).toBe(true);
     if (viewport.width === 360) await expect(page.getByLabel("演进图缩放")).toHaveText("100%");
     else {
       await expect.poll(async () => parseInt(await page.getByLabel("演进图缩放").innerText(), 10)).toBeGreaterThanOrEqual(82);
-      await expect.poll(() => card.evaluate(el => {
-        const r = el.getBoundingClientRect(), canvas = el.closest(".evolution-canvas")!.getBoundingClientRect();
-        return r.top >= canvas.top && r.bottom <= canvas.bottom && r.left >= canvas.left && r.right <= canvas.right;
-      })).toBe(true);
     }
     await page.screenshot({ path: testInfo.outputPath(`parallel-default-${viewport.width}.png`) });
     const times = await sheet.locator(".evolution-time time").evaluateAll(nodes => nodes.map(node => {
@@ -430,6 +466,36 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     await page.screenshot({ path: testInfo.outputPath(`evolution-${viewport.width}.png`) });
   });
 }
+
+test("parallel merged lanes do not cross cards on the way back to the project", async ({ page, request }, testInfo) => {
+  const fixture = await setup(request);
+  const node = (id: string, parentIds: string[], project = false) => ({ id, parentIds, project, createdAt: "2026-11-10T00:00:00Z" });
+  const updates = [node("base", [], true), node("outer", ["base"])];
+  for (let i = 1; i <= 16; i++) updates.push(node(`p${i}`, [i === 1 ? "base" : `p${i - 1}`], true));
+  updates.push(node("inner", ["p14"]), node("mergeOuter", ["p16", "outer"], true), node("mergeInner", ["mergeOuter", "inner"], true));
+  const graph: EvolutionView = { projectTipId: "mergeInner", updates, tasks: [
+    { taskId: fixture.a, baseId: "base", tipId: "outer", integrationId: "mergeOuter", updateIds: ["outer"], historyUnavailable: false },
+    { taskId: fixture.b, baseId: "p14", tipId: "inner", integrationId: "mergeInner", updateIds: ["inner"], historyUnavailable: false },
+  ] };
+  await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await expect(page.locator(".evolution-world .tree-task")).toHaveCount(2);
+  await page.getByRole("button", { name: "适应画布" }).click();
+  await page.screenshot({ path: testInfo.outputPath("parallel-merges.png") });
+  const hits = await page.locator(".evolution-world").evaluate(element => {
+    const cards = [...element.querySelectorAll<HTMLElement>(".tree-task")].map(card => ({ id: card.dataset.taskId, rect: card.getBoundingClientRect() }));
+    return [...element.querySelectorAll<SVGPathElement>("path[data-from]")].flatMap(path => {
+      const matrix = path.getScreenCTM()!, length = path.getTotalLength(), hit = new Set<string>();
+      for (let distance = 0; distance <= length; distance += .5) {
+        const point = path.getPointAtLength(distance).matrixTransform(matrix);
+        for (const card of cards) if (point.x > card.rect.left + .5 && point.x < card.rect.right - .5 && point.y > card.rect.top + .5 && point.y < card.rect.bottom - .5) hit.add(card.id!);
+      }
+      return [...hit].map(card => ({ from: path.dataset.from, to: path.dataset.to, card }));
+    });
+  });
+  expect(hits).toEqual([]);
+});
 
 test("failed history keeps task entries and empty projects never show demonstration data", async ({ page, request }) => {
   const fixture = await setup(request);

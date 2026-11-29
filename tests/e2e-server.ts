@@ -512,6 +512,14 @@ async function setupEvolution() {
   }
 }
 app.post("/__test/evolution/setup", setupEvolution);
+app.post<{ Body: { active: boolean } }>("/__test/evolution/unlinked-first", async request => {
+  const graph = await setupEvolution();
+  for (const id of [graph.active, graph.b]) store.patchTask(id, { status: "paused" });
+  store.patchTask(graph.fresh, { status: "paused" });
+  if (request.body.active) store.patchTask(graph.queued, { status: "running", implementationStarted: true });
+  else store.raw.prepare("UPDATE tasks SET updatedAt = ? WHERE id = ?").run("9999-01-01T00:00:00.000Z", graph.a);
+  return graph;
+});
 app.post<{ Params: { id: string }; Body: { text: string; unknown?: boolean; hidden?: boolean } }>("/__test/evolution/:id/output", request => {
   const { id } = request.params;
   if (!evolutionTasks.has(id)) throw new Error("Unknown graph fixture");

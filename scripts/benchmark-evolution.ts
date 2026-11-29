@@ -62,7 +62,7 @@ try {
     const view = await readEvolution(testConfig(project, root, 4310), store, runner);
     samples.push({ totalMs: +(performance.now() - start).toFixed(2), gitMs: +gitMs.toFixed(2), calls: Object.values(distribution).reduce((a, b) => a + b, 0), distribution, nodes: view.updates.length, tasks: view.tasks.length, unavailable: view.tasks.filter(row => row.historyUnavailable).length });
   }
-  const browserSamples = [], refreshSamples = [], outputSamples = [];
+  const browserSamples = [], refreshSamples = [], outputSamples = [], collisionSamples = [];
   if (process.argv.includes("--browser")) {
     const port = Number(process.env.PIDONE_BENCH_PORT ?? 4499);
     const config = testConfig(project, root, port);
@@ -124,6 +124,18 @@ try {
           if (!request) throw new Error("No evolution request");
           return { click: performance.getEntriesByName("evolution-click")[0]!.startTime, requestStart: request.startTime, responseEnd: request.responseEnd, rendered };
         });
+        collisionSamples.push(await page.evaluate(() => {
+          const cards = [...document.querySelectorAll<HTMLElement>('.evolution-world .tree-task')].map(card => ({ id: card.dataset.taskId, rect: card.getBoundingClientRect() }));
+          return [...document.querySelectorAll<SVGPathElement>('path[data-from]')].flatMap(path => {
+            const matrix = path.getScreenCTM()!, length = path.getTotalLength();
+            const hits = new Set<string>();
+            for (let distance = 0; distance <= length; distance += 1) {
+              const point = path.getPointAtLength(distance).matrixTransform(matrix);
+              for (const card of cards) if (point.x > card.rect.left + 1 && point.x < card.rect.right - 1 && point.y > card.rect.top + 1 && point.y < card.rect.bottom - 1) hits.add(card.id!);
+            }
+            return [...hits].map(card => ({ from: path.dataset.from, to: path.dataset.to, card }));
+          });
+        }));
         browserSamples.push({ clickToRequestMs: +(timings.requestStart - timings.click).toFixed(2), requestMs: +(timings.responseEnd - timings.requestStart).toFixed(2), responseToPaintMs: +(timings.rendered - timings.responseEnd).toFixed(2), clickToPaintMs: +(timings.rendered - timings.click).toFixed(2), evolutionRequests: evolutionCount });
         evolutionCount = 0;
         await writeFile(join(project, "project-update"), `refresh-${i}`);
@@ -156,31 +168,33 @@ try {
           const onRequest = (request: import("playwright").Request) => { if (request.url().includes("/api/")) requests++; if (request.url().endsWith("/api/evolution")) evolutionRequests++; };
           page.on("request", onRequest);
           outputGitCalls = 0;
-          const frames = await page.evaluate(async () => {
-            const canvas = document.querySelector<HTMLElement>(".evolution-canvas")!;
-            // Synthetic pointer events have no browser-managed capture; handlers still receive the drag.
-            canvas.setPointerCapture = () => {};
-            const rect = canvas.getBoundingClientRect();
-            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-            const intervals: number[] = [];
-            let previous = 0, frame = 0;
-            const start = performance.now();
-            const response = await fetch("/__bench/output", { method: "POST" });
-            if (!response.ok) throw new Error("output trigger failed");
-            await new Promise<void>(resolve => {
-              const tick = (time: number) => {
-                if (previous) intervals.push(time - previous);
-                previous = time;
-                if (frame === 0) canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }));
-                canvas.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, buttons: 1, clientX: x + Math.sin(frame / 10) * 40, clientY: y + Math.cos(frame / 10) * 20 }));
-                if (frame % 10 === 0) canvas.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: frame % 20 ? 20 : -20, clientX: x, clientY: y }));
-                frame++;
-                if (time - start < 3500) requestAnimationFrame(tick);
-                else { canvas.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 })); resolve(); }
-              };
-              requestAnimationFrame(tick);
-            });
-            intervals.sort((a, b) => a - b);
+          await page.evaluate(() => {
+            const state = { intervals: [] as number[], previous: 0, active: true };
+            (window as unknown as { benchFrames: typeof state }).benchFrames = state;
+            const tick = (time: number) => {
+              if (state.previous) state.intervals.push(time - state.previous);
+              state.previous = time;
+              if (state.active) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          await page.evaluate(async () => { const response = await fetch('/__bench/output', { method: 'POST' }); if (!response.ok) throw new Error('output trigger failed'); });
+          const rect = (await page.locator('.evolution-canvas').boundingBox())!;
+          const x = rect.x + 20, y = rect.y + 20;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          const until = Date.now() + 3500;
+          let step = 0;
+          while (Date.now() < until) {
+            await page.mouse.move(x + Math.sin(step / 5) * 15, y + Math.cos(step / 5) * 10);
+            if (step % 8 === 0) await page.mouse.wheel(0, step % 16 ? 20 : -20);
+            step++;
+          }
+          await page.mouse.up();
+          const frames = await page.evaluate(() => {
+            const state = (window as unknown as { benchFrames: { intervals: number[]; active: boolean } }).benchFrames;
+            state.active = false;
+            const intervals = state.intervals.sort((a, b) => a - b);
             return { frames: intervals.length, p95Ms: intervals[Math.floor(intervals.length * .95)], maxMs: intervals.at(-1), over33ms: intervals.filter(n => n > 33.4).length };
           });
           page.off("request", onRequest);
@@ -190,5 +204,5 @@ try {
       }
     } finally { await browser.close(); await app.close(); await runtime.close(); }
   }
-  console.log(JSON.stringify({ count, repeats, samples, browserSamples, refreshSamples, outputSamples }, null, 2));
+  console.log(JSON.stringify({ count, repeats, samples, browserSamples, refreshSamples, outputSamples, collisionSamples }, null, 2));
 } finally { await runner.close(); store.close(); await rm(root, { recursive: true, force: true }); }

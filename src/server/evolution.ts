@@ -17,6 +17,7 @@ export async function readEvolution(
   store: Store,
   runner: CommandRunner,
 ): Promise<EvolutionView> {
+  const outputs = store.currentWorkerOutputs();
   const tasks = store.listTasks().sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const rows: EvolutionTask[] = tasks.map(task => ({
     taskId: task.id,
@@ -25,6 +26,7 @@ export async function readEvolution(
     integrationId: null,
     updateIds: [],
     historyUnavailable: false,
+    ...(outputs.has(task.id) ? { latestWorkerOutput: outputs.get(task.id)! } : {}),
   }));
   if (!tasks.some(task => task.baseSha)) {
     rows.forEach((row, index) => { row.historyUnavailable = !!(tasks[index]?.worktree || tasks[index]?.commitSha || tasks[index]?.mergeSha); });

@@ -84,9 +84,10 @@ it("compacts consecutive updates and separates overlapping same-side rails witho
     expect(cards.get(a.id)!.laneY).not.toBe(cards.get(b.id)!.laneY);
     expect(nodes.get("a3")!.x - nodes.get("a1")!.x).toBeLessThan(120);
     expect(cards.get(a.id)!.x + EVOLUTION_CARD_WIDTH).toBeLessThanOrEqual(nodes.get("a1")!.x);
+    expect(cards.get(a.id)!.x).toBeGreaterThanOrEqual(nodes.get("base")!.x + 120);
     const forks = layout.edges.filter(edge => edge.from === "base");
     expect(forks).toHaveLength(2);
-    expect(forks.every(edge => edge.path.startsWith(`M${nodes.get("base")!.x} ${layout.projectY}L`))).toBe(true);
+    expect(forks.every(edge => edge.path.startsWith(`M${nodes.get("base")!.x} ${layout.projectY}C`))).toBe(true);
     expect(layout.edges.some(edge => edge.from === "b1" && edge.to === "base")).toBe(false);
   } finally { store.close(); }
 });
