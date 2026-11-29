@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { readFile, readdir, chmod, writeFile, symlink } from "node:fs/promises";
+import { readFile, readdir, chmod, writeFile, symlink, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -729,6 +729,13 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
       f.controlled.runs.some((run) => run.text.includes("new.md")),
     );
     expect(f.store.listTasks()).toHaveLength(0);
+    const original = join(f.config.dataDir, "attachments", file.id);
+    await rename(original, original + ".moved");
+    await expect(f.runtime.confirm(a.id, proposal.id)).rejects.toMatchObject({
+      code: "ATTACHMENT_UNAVAILABLE", message: file.name,
+    });
+    expect(f.store.session(a.id).pendingProposal?.id).toBe(proposal.id);
+    await rename(original + ".moved", original);
     await f.runtime.confirm(a.id, proposal.id);
     await waitFor(() => seen.length === 2);
     expect(seen).toEqual(["original reference", "original reference"]);
@@ -743,14 +750,14 @@ it("scopes Main previews and their questions to the originating message and sess
     {
       id: "a",
       label: "侧栏",
-      format: "html" as const,
-      content: "<p>unique visual body A</p>",
+      format: "svg" as const,
+      content: '<svg xmlns="http://www.w3.org/2000/svg"><text>unique visual body A</text></svg>',
     },
     {
       id: "b",
       label: "页面",
-      format: "html" as const,
-      content: "<p>unique visual body B</p>",
+      format: "svg" as const,
+      content: '<svg xmlns="http://www.w3.org/2000/svg"><text>unique visual body B</text></svg>',
     },
   ];
   const options = variants.map(({ id, label }) => ({ id, label }));
@@ -773,7 +780,7 @@ it("scopes Main previews and their questions to the originating message and sess
         ...input,
         messageId,
         variants: [
-          { ...variants[0]!, content: "<p>revised visual body A</p>" },
+          { ...variants[0]!, content: '<svg xmlns="http://www.w3.org/2000/svg"><text>revised visual body A</text></svg>' },
           variants[1]!,
         ],
       });
@@ -897,4 +904,25 @@ it("scopes Main previews and their questions to the originating message and sess
   } finally {
     await f.close();
   }
+});
+
+it("prepares the exact historical HTML variant for adoption only when requested", async () => {
+  const f=await fixture(async()=>"Ready");
+  try {
+    const session=f.store.createSession("Historical");
+    const legacy=await f.store.publishPreview(session.id,{title:"Old",defaultVariantId:"a",variants:[
+      {id:"a",label:"Default",format:"html",content:"<p>default</p>"},
+      {id:"b",label:"Chosen",format:"html",content:"<p>legacy selection</p>"},
+    ]});
+    await f.runtime.send(session.id,"Discuss");
+    await waitFor(()=>f.controlled.inputs.some(input=>input.sessionId===session.id));
+    const actor=f.controlled.inputs.find(input=>input.sessionId===session.id)!;
+    const args={slug:"historic-log",title:"Selected",legacy:{messageId:legacy.messageId,variantId:"b",revision:legacy.revision}};
+    await expect(invoke(actor,"prepare_prototype",{...args,legacy:{...args.legacy,revision:99}})).rejects.toThrow();
+    const result=await invoke(actor,"prepare_prototype",args);
+    const receipt=(result.content[0] as {text:string}).text;
+    expect(receipt).not.toContain("legacy selection");
+    expect(await readFile(join(JSON.parse(receipt).writeDirectory,"index.html"),"utf8")).toBe("<p>legacy selection</p>");
+    expect(f.store.listTasks()).toHaveLength(0);
+  } finally {await f.close();}
 });

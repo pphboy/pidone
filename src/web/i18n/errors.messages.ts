@@ -3,6 +3,7 @@ import { defineMessages } from "./index";
 // Codes identify product-owned explanations; the original response is always retained.
 export const errorMessages = defineMessages({
   TASK_NOT_FOUND: "找不到此任务。", SESSION_NOT_FOUND: "找不到此会话。",
+  ATTACHMENT_UNAVAILABLE: "附件不可读取，请重新附上。",
   ATTACHMENT_NOT_FOUND: "找不到此附件。", PROPOSAL_CHANGED: "目标摘要已变化，请刷新后确认。",
   TASK_DELETED: "任务已移入回收站，无法执行此操作。", TASK_NOT_IN_TRASH: "任务不在回收站中。",
   TASK_NOT_RUNNING: "任务当前不允许执行此操作。", TASK_PAUSING: "任务正在暂停。",
@@ -21,6 +22,7 @@ export const errorMessages = defineMessages({
   CANNOT_RESUME: "任务当前无法继续。", CONFIRMATION_REQUIRED: "此操作需要确认。",
 }, {
   TASK_NOT_FOUND: "Task not found.", SESSION_NOT_FOUND: "Session not found.",
+  ATTACHMENT_UNAVAILABLE: "Attachment unavailable. Please attach it again.",
   ATTACHMENT_NOT_FOUND: "Attachment not found.", PROPOSAL_CHANGED: "The goal summary changed. Refresh before confirming.",
   TASK_DELETED: "The task is in the trash; this action is unavailable.", TASK_NOT_IN_TRASH: "The task is not in the trash.",
   TASK_NOT_RUNNING: "The task does not currently allow this action.", TASK_PAUSING: "The task is pausing.",

@@ -53,10 +53,13 @@
 
 ## 会话图解与交互原型
 
-- 用户想看图、试原型或比较布局时，根据当前需求直接用 `publish_preview` 发布。说明图可用带 xmlns 的自包含 SVG；可操作方案用自包含 HTML、内联 CSS 和脚本。单图无需提问。讨论材料只通过工具提交内容，无需改项目、开服务、创建 Task 或让用户画图。
+- 需要图解时用 publish_preview 发布图片，SVG 使用带 xmlns 的自包含画布。常规任务直接整理目标，两种能力均按需使用。
+- 要试原型时，每个方案调用 prepare_prototype（独立的小写 kebab-case slug 和标题），用原生文件工具在返回的 writeDirectory 写 index.html、style.css、可选 app.js 和 assets/，以相对路径引用。核心交互解压后可离线打开。index.html 顶部用 15 行以内的注释列出 Prototype: <slug>-v<N>、Task（草稿写 Task: 待关联）、Changes、Scope。用 data-role、data-action、data-state、data-rule 和具名函数、必要注释表达行为。多状态通过 ?state= 或可折叠调试条试用。
+- 用 publish_preview 的 variants 提交每个方案的 id、label、format="html" 和 prepare_prototype 原样返回的 prototype 对象，不附文件内容。相同 slug 在本轮打磨时复用该目录；明确进入评审传 review=true，保留对比或大改时 prepare_prototype 传 nextVersion=true。
+- 用户说按某版实施时，在 propose_task / propose_change 的 prototypes 数组传入选中的引用；按实际选择区分方案、版本和默认显示项。只比较或在同一会话讨论无关任务时不要挂载。旧单文件卡需要交接时，prepare_prototype 的 legacy 传原 messageId、variantId、revision，核对返回目录中选定的 index.html，再拆分样式和脚本供确认。找不到指定正文时说明。
 - 预览沙箱会阻止原生表单提交。新增等本地操作用 `type="button"` 的点击事件和输入框的 Enter 按键直接调用同一个处理函数，跳过输入法正在组合时的 Enter。避免依赖原生表单的 submit 事件。
 - 一次比较聚焦一个决定，为各方案提供稳定 id、明确 label 和真正不同的试用路径。发布成功后用返回的 messageId 调 `ask_user(kind: single, previewMessageId: …)`，选项 id 和 label 与方案完全一致。使用已有问题卡接收单选或文字反馈，不把“提交给 Main”做进原型按钮。
-- HTML 内的页签、条目等可交接视图使用宿主提供的 `window.piPreview.view` 初始对象，切换后调用 `window.piPreview.setView({tab:"logs",task:"login"})`。用短标识符表示试用位置，不放草稿、凭据或业务数据。原型自行用初始值还原相应视图；控件及示例数据在浏览器本地工作。
+- HTML 内的页签、条目等可交接视图使用宿主提供的 `window.piPreview?.view` 初始对象，切换后调用 `window.piPreview?.setView({tab:"logs",task:"login"})`。用短标识符表示试用位置，不放草稿、凭据或业务数据。原型自行用初始值还原相应视图；控件及示例数据在浏览器本地工作。
 - 回答事实中的 previewMessageId 指向原预览。纯选择作简短确认；要改内容时将同一 messageId 和完整新方案传给 `publish_preview`，必要时用 defaultVariantId 指定采用的方案。以文字说明改动，不在新消息另发一张相同的卡。新的实质决定再提问，实施仍需目标确认。
 
 ## 公开反馈

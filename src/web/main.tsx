@@ -1,3 +1,4 @@
+import { PrototypeAttachments } from "./components/prototype-attachment";
 import { trashMessages } from "./i18n/trash-settings.messages";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -491,6 +492,7 @@ function TaskDetails() {
               </Button>
             </div>
             <TaskTagList tags={task.tags} className="detail-tags" />
+            <PrototypeAttachments items={task.prototypes} />
             <p>{presentRuntimeFact(locale, task.phase)}</p>
             {task.pauseReason && (
               <p className="pause-reason">{presentRuntimeFact(locale, task.pauseReason)}</p>
@@ -660,6 +662,13 @@ function TaskDetails() {
 
 // Resolve the viewer's conversation link after loading this tab's current
 // preferences, so a detached window never writes an older composer draft.
+const linkedTask = new URLSearchParams(location.search).get("task");
+if (location.pathname === "/" && linkedTask && /^T-[a-z0-9-]+$/i.test(linkedTask)) {
+  useUI.getState().set({selectedTask:linkedTask});
+  const url = new URL(location.href);
+  url.searchParams.delete("task");
+  history.replaceState(null, "", url);
+}
 const chatLink = new URLSearchParams(location.search).get("chat");
 if (location.pathname === "/" && chatLink && /^S-[a-zA-Z0-9-]+$/.test(chatLink)) {
   useUI.getState().set({ sessionId: chatLink, expanded: true });

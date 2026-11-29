@@ -85,12 +85,34 @@ const fixture = controlledFactory(
         );
         return "已在原预览更新。";
       }
+      if (text.includes("fixture:adopt-second")) {
+        const ref = [
+          ...store.prototypeSources(input.sessionId).refs.values(),
+        ].find((p) => p.path.endsWith("/details-b-v1/"));
+        await invoke(
+          input,
+          "propose_task",
+          {
+            title: "按第二版实施",
+            goal: "打开第二版",
+            criteria: ["可见日志"],
+            prototypes: [ref],
+          },
+          signal,
+        );
+        return "请确认目标";
+      }
       if (text.includes("fixture:visual-preview")) {
+        if (text.includes(":with-history")) {
+          // Persist the original single-file shape found in existing conversations.
+          await store.publishPreview(input.sessionId, {
+            title: "早期单文件原型",
+            variants: [{id: "early", label: "早期预览", format: "html", content: "<p>早期方案正文</p>"}],
+          });
+        }
         const single = text.includes(":image");
-        const sample = `<main><button id="logs">查看日志</button><p id="view"></p></main><script>
-          function show(tab) {document.getElementById("view").textContent=tab==="logs"?"测试已通过":"任务概览"}
-          show(piPreview.view.tab);document.getElementById("logs").onclick=()=>{show("logs");piPreview.setView({tab:"logs"})};
-          </script>`;
+        const script = `function show(tab) {document.getElementById("view").textContent=tab==="logs"?"测试已通过":"任务概览"}
+          show(window.piPreview?.view?.tab);document.getElementById("logs").onclick=()=>{show("logs");window.piPreview?.setView({tab:"logs"})};`;
         const variants = single
           ? [
               {
@@ -101,12 +123,42 @@ const fixture = controlledFactory(
                   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120"><text x="20" y="55">提交 → 审核 → 上线</text></svg>',
               },
             ]
-          : ["a", "b"].map((id, i) => ({
-              id,
-              label: i ? "独立页面" : "右侧抽屉",
-              format: "html",
-              content: sample,
-            }));
+          : await Promise.all(
+              ["a", "b"].map(async (id, i) => {
+                const label = i ? "独立页面" : "右侧抽屉";
+                const prepared = await invoke(
+                  input,
+                  "prepare_prototype",
+                  { slug: "details-" + id, title: label },
+                  signal,
+                );
+                const { prototype, writeDirectory } = JSON.parse(
+                  (prepared.content[0] as { text: string }).text,
+                );
+                await writeFile(
+                  join(writeDirectory, "index.html"),
+                  "<!-- Prototype: " +
+                    id +
+                    '-v1\nTask: 待关联\nChanges: 日志交互\nScope: 本地\n-->\n<!doctype html><meta charset=utf-8><link rel="stylesheet" href="style.css"><main><img alt="示例" src="assets/pixel.png"><button id="logs">查看日志</button><p id="view"></p></main><script src="app.js"></script>',
+                );
+                await writeFile(
+                  join(writeDirectory, "style.css"),
+                  "main { color: rgb(33, 44, 55) }",
+                );
+                await writeFile(join(writeDirectory, "app.js"), script);
+                await mkdir(join(writeDirectory, "assets"), {
+                  recursive: true,
+                });
+                await writeFile(
+                  join(writeDirectory, "assets/pixel.png"),
+                  Buffer.from(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                    "base64",
+                  ),
+                );
+                return { id, label, format: "html", prototype };
+              }),
+            );
         const result = await invoke(
           input,
           "publish_preview",
@@ -400,6 +452,51 @@ const app = await buildServer(config, store, {
   },
 });
 registerRuntimeRoutes(app, runtime);
+app.post<{ Params: { session: string } }>(
+  "/__test/prototype-style/:session",
+  async (req) => {
+    const ref = [
+      ...store.prototypeSources(req.params.session).refs.values(),
+    ].find((v) => v.path.endsWith("/details-b-v1/"));
+    if (!ref || !ref.path.startsWith("sessions/"))
+      throw new Error("Missing draft");
+    const { writeDirectory } = runtime.prototypeFiles.prepare(
+      req.params.session,
+      "details-b",
+      ref.title,
+      [ref],
+      new Set(),
+      false,
+    );
+    await writeFile(
+      join(writeDirectory, "style.css"),
+      "main { color: rgb(45, 67, 89) }",
+    );
+    const card = store.messages(req.params.session).find((m) => m.preview)!;
+    const current = store.visualPreview(req.params.session, card.id);
+    await store.publishPreview(
+      req.params.session,
+      { ...current, messageId: card.id },
+      undefined,
+      runtime.prototypeFiles,
+    );
+    return { ok: true };
+  },
+);
+app.post<{ Params: { session: string } }>(
+  "/__test/prototype-missing/:session",
+  async (req) => {
+    const task = store
+      .listTasks()
+      .find((t) => t.originMainSessionId === req.params.session);
+    const ref = task?.prototypes?.find((r) =>
+      r.path.endsWith("/details-b-v1/"),
+    );
+    if (!ref) throw new Error("Missing fixture prototype");
+    await rm(join(runtime.prototypeFiles.absolute(ref), "index.html"));
+    return { ok: true };
+  },
+);
 app.get("/__test/models/fixture", () => ({ protocol: "anthropic", baseUrl: `http://127.0.0.1:${modelAddress.port}`, modelId: "fixture-model", apiKey: "browser-test-model-key" }));
 app.post<{ Body: { unconfigured?: boolean; mode?: "success" | "auth" | "slow" } }>("/__test/models/reset", async (request) => {
   fixture.factory.modelSettingsStore.public();

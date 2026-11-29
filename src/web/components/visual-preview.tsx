@@ -9,6 +9,7 @@ import type { Message } from "../../shared/contracts";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { chatMessages as m } from "../i18n/chat.messages";
+import { ChatPrototype, PrototypeAttachment } from "./prototype-attachment";
 import "./visual-preview.css";
 
 type View = Record<string, string>;
@@ -46,15 +47,18 @@ function PreviewFrame({
   initial,
   onView,
   onEscape,
+  source,
 }: {
   variant: PreviewVariant;
   initial: View;
   onView(value: View): void;
   onEscape?(): void;
+  source?: string;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   // Freeze the bootstrap document for the lifetime of this variant. Reporting a tab
   // change must not reload the frame which just reported it.
+  const [initialView] = useState(initial);
   const [doc] = useState(() => {
     const policy =
       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
@@ -84,7 +88,8 @@ function PreviewFrame({
       title={variant.label}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      srcDoc={doc}
+      srcDoc={source ? undefined : doc}
+      src={source ? source + "#" + encodeURIComponent(JSON.stringify(initialView)) : undefined}
     />
   );
 }
@@ -156,7 +161,11 @@ function PreviewDisplay({
     </div>
   );
   const content =
-    variant.format === "html" ? (
+    variant.prototype ? (
+      <PrototypeAttachment key={variant.prototype.path} item={variant.prototype} inline linkTask
+        frame={src => <PreviewFrame key={src} source={src} variant={variant} initial={view} onView={setView}
+          onEscape={detached && expanded ? fold : undefined} />} />
+    ) : variant.format === "html" ? (
       <PreviewFrame
         key={variant.id}
         variant={variant}
@@ -268,13 +277,15 @@ function PreviewResource({
   );
 }
 export function MessagePreview({ message }: { message: Message }) {
-  return (
+  const resource = (
     <PreviewResource
       sessionId={message.sessionId}
       messageId={message.id}
       revision={message.preview?.revision}
     />
   );
+  if (!message.preview?.variants.some(variant => variant.format === "html")) return resource;
+  return <ChatPrototype title={message.preview.title}>{resource}</ChatPrototype>;
 }
 export function PreviewWindow() {
   const params = new URLSearchParams(location.search);

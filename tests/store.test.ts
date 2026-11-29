@@ -767,3 +767,24 @@ it("rejects previews containing a registered credential before publishing anythi
     store.close();
   }
 });
+
+it("opens legacy preview bodies and ordinary tasks without creating prototype directories", async () => {
+  const root = await tempDir();
+  const file = join(root, "old.sqlite");
+  let db = new Store(file);
+  try {
+    const task = db.insertTask(taskFixture(db));
+    const session = db.createSession("Old prototypes");
+    const variants = [
+      { id: "old", label: "Old", format: "html" as const, content: "<p>old</p>" },
+      { id: "image", label: "Image", format: "svg" as const, content: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+    ];
+    const card = await db.publishPreview(session.id, { title: "Legacy", variants });
+    db.raw.exec("ALTER TABLE tasks DROP COLUMN prototypes");
+    db.close();
+    db = new Store(file);
+    expect(db.task(task.id).prototypes).toEqual([]);
+    expect(db.visualPreview(session.id, card.messageId).variants).toEqual(variants);
+    expect((await import("node:fs")).existsSync(join(root, "tasks"))).toBe(false);
+  } finally { db.close(); }
+});

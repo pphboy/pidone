@@ -1,3 +1,8 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { prototypePath } from "../shared/prototype.js";
 import type { ActivityData, TaskEvent } from "../shared/contracts.js";
 import { publicChunk, Store } from "./store.js";
 
@@ -81,6 +86,27 @@ export function toolText(result: unknown): string {
     )
     .map((part) => part.text)
     .join("\n");
+}
+
+// Only the public activity stream needs filtering; the SDK still returns
+// the original file to the agent. Resolve aliases to the managed directory.
+export function readsPrototypeFile(dataDir: string, cwd: string, input: unknown): boolean {
+  if (typeof input !== "string") return false;
+  let path = input.replace(/^@/, "");
+  if (path.startsWith("~/")) path = join(homedir(), path.slice(2));
+  if (path.startsWith("file://")) {
+    try { path = fileURLToPath(path); } catch { return false; }
+  }
+  const isManaged = (root: string, file: string) => {
+    const parts = relative(root, file).split(sep);
+    if (parts.length < 5 || parts[2] !== "attachments") return false;
+    const directory = parts[3]!.replace(/^\.edit-/, "");
+    return prototypePath.safeParse(parts.slice(0, 3).join("/") + "/" + directory + "/").success;
+  };
+  const absolute = resolve(cwd, path);
+  if (isManaged(dataDir, absolute)) return true;
+  try { return isManaged(realpathSync.native(dataDir), realpathSync.native(absolute)); }
+  catch { return false; }
 }
 
 export function toolAction(name: string, args: Record<string, unknown>) {

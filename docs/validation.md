@@ -81,6 +81,12 @@ PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.
 pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'Main previews hand off|a single picture'
 ```
 
+### Main 原型作为可选 Task 材料
+
+运行 `pnpm exec vitest run tests/prototype.test.ts tests/chat.test.ts tests/store.test.ts tests/agents.test.ts tests/harness.test.ts tests/i18n.test.ts`，覆盖普通目标从确认到完成、非默认方案交接、版本更新和失败恢复。前端构建后运行 `pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'expanded history leaves offscreen|chosen prototype|ordinary task details|Main previews hand off|a single picture'`，核对双入口、只读源码、手动刷新、离线解压交互以及无原型时的页面请求。
+
+真实模型使用上面的独立项目和数据目录。给 Main 两个带不同可见交互的原型，要求默认展示 A，选择 B 并确认按 B 实施。对照目标卡、Task 附件目录及新 Worker 的公开读取记录，核对一个只有 B 的源码中才有的函数和文案。真实接入验证与受控接线分别记录。
+
 ### 首次完整交付
 
 在独立、尚无 Task 的验证实例中运行。默认目录为 `.demo/project` 和 `.pidone/demo`；已有 Task 时选择新的空验证仓库及独立数据目录，不把旧交付当作首次交付重跑。
@@ -199,3 +205,15 @@ Vitest 和工作台 Playwright 另有受控 SDK 边界测试，用于验证路�
 - **回归命令。** `pnpm typecheck` 和 `pnpm build` 通过；`OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 pnpm test --maxWorkers=2` 通过 31 个文件的 268 项测试。以 `PIDONE_E2E_PORT=4436` 运行完整 `tests/browser/z-chat.spec.ts`，66 项通过。另用 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness"` 验证构建包，4 项通过。
 - **归档前修复复验。** 合成凭据用例验证拒绝首次发布与修订，旧预览和待答问题可继续使用。Chat 用例覆盖改标题、改默认方案后仍可作答，以及改方案正文后拒绝旧答案。再次运行类型检查、构建、全量 Vitest、完整 Chat 浏览器用例和构建包 Harness 检查。Vitest 269 项、Chat 66 项、构建包 Harness 4 项通过。
 - **真实 TODO 复验。** 用构建后的默认 Main Harness 和本机已配置的 `gpt-6.2-sol` 在隔离项目中发送一条 TODO 原型需求。两种方案的新增按钮和回车均生效，新窗口中的回车也通过，Task 数为 0。证据位于 `.pidone/main-visual-acceptance/todo-fix-3953YR/`。
+
+### 2026-11-29 · Main 原型目录交给新 Worker
+
+隔离验证项目通过 `scripts/serve-cc.ts` 启动，角色使用本机已配置的模型。Main（gpt-6.2-sol）在会话 S-65d5472cd526 发布卡片 msg-dfbd3e99c9a9，包含默认 avatar 和另选 log。提交 log 后，一次确认提案 P-6d65b0601e19。Task T-6d65b0601e19 只挂载了 `tasks/T-6d65b0601e19/attachments/log-v1/`，index.html 的 Task 行指向该任务，avatar-v1 留在原会话。
+
+该 Task 的公开工具记录显示 Worker W-57df0e510605（gpt-6.1-terra）读取了所挂载的 app.js。其结果指出函数 `replaceLatestLog` 并引用“已读取输入”，与磁盘原件相符。此记录验证真实角色从选择到读文件的行为，浏览器交互和文件隔离另由受控 Playwright 验证。Worker 在验证项目里尝试启动系统 Chromium 时收到 SIGTRAP，本条证据不用于证明该示例页面完成交付。
+
+同次工作区的受控检查使用 Node 24.2.0、pnpm 10.29.2，并将 `TMPDIR` 指向独立的本机目录。`pnpm typecheck`、`pnpm build` 和 `pnpm test` 通过，37 个 Vitest 文件共 383 项。构建后运行 `PIDONE_E2E_PORT=4483 pnpm exec playwright test tests/browser/z-chat.spec.ts`，80 项通过，其中包括缺失附件、离线解压操作及普通任务无原型请求。
+
+本变更收窄为按目标卡附件开工后，在仓库外副本、只读挂载实际仓库的独立网络沙箱中复核。类型检查、构建、7 个相关 Vitest 文件的 146 项用例、5 项原型专项 Playwright 用例及变更严格校验通过。混合会话样例包含旧单文件原型、目录原型和曾带原型的目标卡；打开无关 Task 时，屏幕外卡片的资源请求为 0，滚动到目录原型后可正常交互。受控 SDK 用例分别检查原型和普通文件的公开读取事件；此轮复核未调用真实模型。
+
+交接失败回归覆盖混合附件在工作区准备期间被移走、TaskLead 因实际读取失败而中断规划、附件完好时保留规划错误、最终挂载失效、恢复后同卡重试，以及期间修改计划或提出后续目标的情况。可用 `pnpm exec vitest run tests/prototype.test.ts -t "mixed card|appropriate goal card|when planning stops before verification"` 单独复验。此组使用隔离目录与受控 SDK。

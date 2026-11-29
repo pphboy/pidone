@@ -2640,3 +2640,182 @@ test("a single picture opens fitted to the viewport and missing previews report 
   await viewer.goto("/preview?session=S-missing&message=msg-dead");
   await expect(viewer.getByRole("status")).toHaveText("此会话的预览不可用。");
 });
+
+test("the chosen prototype is readable in its goal card, downloaded folder and task detail", async ({
+  page,
+  request,
+  context,
+}, testInfo) => {
+  const { writeFile, mkdir } = await import("node:fs/promises");
+  const { join, dirname } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const { unzipSync } = await import("fflate");
+  const session = await openMain(page, request);
+  const questionId = await sendQuestion(
+    page,
+    request,
+    session,
+    "fixture:visual-preview",
+  );
+  const question = page.locator(`[data-question-id="${questionId}"]`);
+  await question.getByRole("radio", { name: "独立页面" }).check();
+  await question.getByRole("button", { name: "确认发送" }).click();
+  await expect(
+    page.locator(".vp-card").getByText("已调整的详情"),
+  ).toBeVisible();
+  const draft = page.locator(".vp-card");
+  await draft.getByRole("button", { name: "独立页面" }).click();
+  await request.post("/__test/prototype-style/" + session.id);
+  await draft.getByRole("button", { name: "独立页面" }).click();
+  await draft.getByRole("button", { name: "刷新" }).click();
+  await expect(draft.frameLocator("iframe").locator("main")).toHaveCSS(
+    "color",
+    "rgb(45, 67, 89)",
+  );
+  await expect
+    .poll(() =>
+      draft
+        .frameLocator("iframe")
+        .getByAltText("示例")
+        .evaluate((img) => (img as HTMLImageElement).naturalWidth),
+    )
+    .toBe(1);
+  await request.post("/api/sessions/" + session.id + "/messages", {
+    data: { content: "fixture:adopt-second" },
+  });
+  const goalCard = page
+    .locator(".goal-question")
+    .filter({ hasText: "按第二版实施" })
+    .last();
+  const file = goalCard.locator(".prototype-attachment");
+  await file.getByRole("button", { name: "只读源码" }).click();
+  await file
+    .getByRole("group", { name: "源文件" })
+    .getByRole("button", { name: "app.js" })
+    .click();
+  await expect(file.locator("pre")).toContainText("function show");
+  await goalCard.getByRole("button", { name: "确认目标并执行" }).click();
+  await expect
+    .poll(
+      async () =>
+        (
+          (await (await request.get("/api/snapshot")).json()) as Snapshot
+        ).tasks.find((t) => t.originMainSessionId === session.id)
+          ?.prototypes?.[0]?.path,
+    )
+    .toMatch(/^tasks\/T-.*\/details-b-v1\/$/);
+  const card = page.locator(".vp-card");
+  await card.getByRole("button", { name: "独立页面" }).click();
+  await card.getByRole("link", { name: "查看关联 Task" }).click();
+  const detail = page.locator(".task-details-sheet .prototype-attachment");
+  await expect(detail.locator(".prototype-path")).toContainText(
+    "details-b-v1/",
+  );
+  await detail.getByRole("button", { name: "渲染效果" }).click();
+  await detail
+    .frameLocator("iframe")
+    .getByRole("button", { name: "查看日志" })
+    .click();
+  await expect(
+    detail.frameLocator("iframe").getByText("测试已通过"),
+  ).toBeVisible();
+  const downloading = page.waitForEvent("download");
+  await detail.getByRole("button", { name: "导出 ZIP" }).click();
+  const dl = await downloading;
+  const { readFile } = await import("node:fs/promises");
+  const zip = unzipSync(await readFile((await dl.path())!));
+  for (const [name, bytes] of Object.entries(zip)) {
+    const path = testInfo.outputPath("offline", name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes);
+  }
+  const offline = await context.browser()!.newContext({ offline: true });
+  try {
+    const standalone = await offline.newPage();
+    await standalone.goto(
+      pathToFileURL(
+        join(testInfo.outputPath("offline"), "details-b-v1", "index.html"),
+      ).href,
+    );
+    await standalone.getByRole("button", { name: "查看日志" }).click();
+    await expect(standalone.getByText("测试已通过")).toBeVisible();
+    await expect(standalone.locator("main")).toHaveCSS(
+      "color",
+      "rgb(45, 67, 89)",
+    );
+    await expect
+      .poll(() =>
+        standalone
+          .getByAltText("示例")
+          .evaluate((img) => (img as HTMLImageElement).naturalWidth),
+      )
+      .toBe(1);
+  } finally {
+    await offline.close();
+  }
+  await request.post("/__test/prototype-missing/" + session.id);
+  await detail.getByRole("button", { name: "刷新" }).click();
+  await expect(detail.getByRole("status")).toContainText("不可用");
+  await expect(detail.getByRole("button", { name: "渲染效果" })).toBeDisabled();
+  await expect(detail.getByRole("button", { name: "导出 ZIP" })).toBeDisabled();
+});
+
+
+test("ordinary task details and confirmation make no prototype requests",async({page,request})=>{
+  const resources:string[]=[];
+  page.on("request",req=>{if(req.url().includes("/api/prototypes/")) resources.push(req.url());});
+  const session=await openMain(page,request);
+  await request.post("/api/sessions/"+session.id+"/messages",{data:{content:"修正日志排序"}});
+  const card=page.locator(".goal-question").last();
+  await expect(card).toBeVisible();
+  await expect(card.locator(".prototype-list")).toHaveCount(0);
+  await card.getByRole("button",{name:"确认目标并执行"}).click();
+  const task=async()=>((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(t=>t.originMainSessionId===session.id);
+  await expect.poll(async()=>(await task())?.id).toBeTruthy();
+  await page.goto("/?task="+(await task())!.id);
+  await expect(page.locator(".task-details-sheet h2").filter({hasText:"工作台验收任务"})).toBeVisible();
+  await expect(page.locator(".task-details-sheet .prototype-list")).toHaveCount(0);
+  expect(resources).toEqual([]);
+});
+
+test("opening an unrelated task with expanded history leaves offscreen prototype files unloaded", async ({page, request}) => {
+  const session = await openMain(page, request);
+  const id = await sendQuestion(page, request, session, "fixture:visual-preview:with-history");
+  const question = page.locator(`[data-question-id="${id}"]`);
+  await question.getByRole("radio", {name:"独立页面"}).check();
+  await question.getByRole("button", {name:"确认发送"}).click();
+  await expect(page.locator(".vp-card").getByText("已调整的详情")).toBeVisible();
+
+  const send = (content: string) => request.post("/api/sessions/"+session.id+"/messages", {data:{content}});
+  await send("fixture:adopt-second");
+  const selected = page.locator(".goal-question").filter({hasText:"按第二版实施"}).last();
+  await selected.getByRole("button",{name:"暂不创建任务"}).click();
+
+  // Long ordinary history puts both the old preview and its old goal card
+  // above the scrollport when the same conversation is opened again.
+  await send(Array.from({length: 45}, (_,i) => "日志排序讨论 " + i).join("\n\n"));
+  const ordinary = page.locator(".goal-question").filter({hasText:"工作台验收任务"}).last();
+  await ordinary.getByRole("button",{name:"确认目标并执行"}).click();
+  const findTask = async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot)
+    .tasks.find(t => t.originMainSessionId === session.id);
+  await expect.poll(async () => (await findTask())?.id).toBeTruthy();
+
+  const requests: string[] = [];
+  page.on("request", req => {
+    if (/\/api\/(prototypes\/|sessions\/[^/]+\/previews\/)/.test(req.url())) requests.push(req.url());
+  });
+  await page.goto("/?task="+(await findTask())!.id);
+  await expect(page.locator(".task-details-sheet h2").filter({hasText:"工作台验收任务"})).toBeVisible();
+  const placeholder = page.locator(".messages .prototype-attachment").filter({hasText:"已调整的详情"}).first();
+  await expect(placeholder).toHaveCount(1);
+  await expect(placeholder).not.toBeInViewport();
+  await page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(requests).toEqual([]);
+
+  await page.keyboard.press("Escape");
+  await placeholder.scrollIntoViewIfNeeded();
+  const preview = page.getByRole("region", {name: "已调整的详情", exact: true});
+  await expect(preview.frameLocator("iframe").getByRole("button",{name:"查看日志"})).toBeVisible();
+  expect(requests.some(url=>url.includes("/files/index.html"))).toBe(true);
+});

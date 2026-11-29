@@ -1,5 +1,7 @@
 import type { PreviewInput, PreviewSummary, VisualPreview, PreviewVariant } from "../shared/visual-preview.js";
 import { prepareVisualPreview } from "./visual-preview.js";
+import { FileMoves, type PrototypeFiles } from "./prototype-files.js";
+import type { PrototypeReference } from "../shared/prototype.js";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
@@ -39,6 +41,7 @@ const tasks = sqliteTable("tasks", {
   title: text().notNull(),
   confirmedGoal: text().notNull(),
   criteria: text({ mode: "json" }).$type<string[]>().notNull(),
+  prototypes: text({ mode: "json" }).$type<PrototypeReference[]>().notNull().default([]),
   attachmentIds: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   tags: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   originMainSessionId: text().notNull(),
@@ -296,6 +299,10 @@ export class Store {
       "CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id), name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS attachment_message ON attachments(messageId)",
     );
     const columns = this.raw.pragma("table_info(tasks)") as { name: string }[];
+    if (!columns.some((column) => column.name === "prototypes"))
+      this.raw.exec(
+        "ALTER TABLE tasks ADD COLUMN prototypes TEXT NOT NULL DEFAULT '[]'",
+      );
     if (!columns.some((column) => column.name === "attachmentIds"))
       this.raw.exec(
         "ALTER TABLE tasks ADD COLUMN attachmentIds TEXT NOT NULL DEFAULT '[]'",
@@ -477,11 +484,12 @@ export class Store {
     this.publish(this.db.transaction(() => this.writeNewTask(task)));
     return task;
   }
-  insertConfirmedTask(task: Task, proposal: Proposal) {
+  insertConfirmedTask(task: Task, proposal: Proposal, beforeWrite?: () => void) {
     const events = this.db.transaction(() => {
       const session = this.session(task.originMainSessionId);
       if (session.target !== "main" || session.pendingProposal?.id !== proposal.id)
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+      beforeWrite?.();
       const confirmation = this.newMessage(session.id, "user", "确认目标并执行", { proposal });
       const created = this.newMessage(session.id, "system",
         `已创建 ${task.id} · ${task.title}，TaskLead 将自动推进。`, { taskId: task.id });
@@ -495,7 +503,7 @@ export class Store {
     for (const event of events) this.publish(event);
     return task;
   }
-  patchTask(id: string, patch: Partial<Omit<Task, "id" | "createdAt">>) {
+  patchTask(id: string, patch: Partial<Omit<Task, "id" | "createdAt">>, beforeWrite?: () => void) {
     const previous = this.task(id);
     if (
       Object.entries(patch).every(
@@ -507,6 +515,7 @@ export class Store {
     const task: Task = { ...previous, ...patch, id, updatedAt: now() };
     let event: TaskEvent;
     this.db.transaction(() => {
+      beforeWrite?.();
       this.db.update(tasks).set(task).where(eq(tasks.id, id)).run();
       event = this.insertEvent({
         taskId: id,
@@ -649,6 +658,36 @@ export class Store {
       .where(eq(sessions.id, id))
       .run();
     return this.session(id);
+  }
+  confirmedGoalChange(sessionId: string, taskId: string, proposalId: string): Proposal | undefined {
+    // A retry notice keeps the original approval in history but requires a fresh one.
+    const decision = this.raw.prepare(`
+      SELECT role, proposal FROM messages WHERE sessionId = ? AND role IN ('user', 'system')
+        AND json_extract(proposal, '$.taskId') = ? AND json_extract(proposal, '$.id') = ?
+      ORDER BY rowid DESC LIMIT 1
+    `).get(sessionId, taskId, proposalId) as {role: string; proposal: string} | undefined;
+    return decision?.role === "user" ? JSON.parse(decision.proposal) as Proposal : undefined;
+  }
+  restoreGoalCard(sessionId: string, card: Proposal, reason: string, retryPlanDigest?: string) {
+    const event = this.db.transaction(() => {
+      const session = this.session(sessionId);
+      if (session.pendingProposal || !card.taskId) return;
+      const task = this.task(card.taskId);
+      if (task.goalRevision !== card.baseRevision || task.deletedAt || task.status === "completed") return;
+      // A newer card can already have been confirmed or rejected, leaving an empty slot.
+      const row = this.raw.prepare(`
+        SELECT proposal FROM messages WHERE sessionId = ? AND role = 'assistant'
+          AND proposal IS NOT NULL ORDER BY rowid DESC LIMIT 1
+      `).get(sessionId) as {proposal: string} | undefined;
+      const latest: Proposal | undefined = row && JSON.parse(row.proposal);
+      if (latest?.id !== card.id) return;
+      const pendingProposal = {...latest, retryPlanDigest};
+      const notice = this.newMessage(sessionId, "system",
+        `附件交接未完成：${reason}。请核对附件后在原目标卡重新确认。`,
+        {proposal: pendingProposal, taskId: task.id});
+      return this.writeMessage(notice, session.name, {}, {pendingProposal});
+    }, {behavior: "immediate"});
+    if (event) this.publish(event);
   }
   messages(id: string): Message[] {
     this.session(id);
@@ -796,20 +835,179 @@ export class Store {
     return { ...row.summary, variants: row.variants };
   }
 
+  recoverPrototypeMoves(files: PrototypeFiles) {
+    const candidates = this.raw
+      .prepare(
+        "SELECT sessionId, proposal FROM messages WHERE proposal IS NOT NULL AND json_type(proposal,'$.prototypeDigests')='object' ORDER BY rowid DESC",
+      )
+      .all() as { sessionId: string; proposal: string }[];
+    for (const row of candidates) {
+      const proposal = JSON.parse(row.proposal) as Proposal;
+      const taskId = proposal.taskId ?? "T-" + proposal.id.slice(2);
+      for (const [path, digest] of Object.entries(
+        proposal.prototypeDigests ?? {},
+      )) {
+        const committed = !!proposal.prototypes?.some(
+          (ref) =>
+            ref.path === path.replace(/^sessions\/[^/]+/, "tasks/" + taskId),
+        );
+        try {
+          files.recover(
+            { type: "prototype", path, title: proposal.title },
+            taskId,
+            digest,
+            committed,
+          );
+        } catch (error) {
+          this.message(
+            row.sessionId,
+            "system",
+            `原型交接需要核对：${path} · ${errorText(error)}`,
+          );
+        }
+      }
+    }
+  }
+
+  taskPrototype(path: string) {
+    // Confirmed goal cards outlive removal of a task's management record.
+    const result = this.raw
+      .prepare(
+        `
+      SELECT item.value AS ref FROM tasks, json_each(tasks.prototypes) item
+      WHERE json_extract(item.value,'$.path')=? UNION ALL
+      SELECT item.value AS ref FROM messages, json_each(messages.proposal,'$.prototypes') item
+      WHERE json_extract(item.value,'$.path')=? LIMIT 1
+    `,
+      )
+      .get(path, path) as { ref: string } | undefined;
+    return result && (JSON.parse(result.ref) as PrototypeReference);
+  }
+
+  sessionTaskPrototype(sessionId: string, path: string) {
+    // A directory already handed to a task is reusable by the originating
+    // conversation, even if its management record was later removed.
+    const result = this.raw.prepare(`
+      SELECT item.value AS ref FROM messages, json_each(messages.proposal,'$.prototypes') item
+      WHERE messages.sessionId=? AND json_extract(item.value,'$.path')=? LIMIT 1
+    `).get(sessionId, path) as {ref: string} | undefined;
+    return result && (JSON.parse(result.ref) as PrototypeReference);
+  }
+
+  prototypeSources(sessionId: string) {
+    const refs = new Map<string, PrototypeReference>();
+    const frozen = new Set<string>();
+    const reviewedDigests = new Map<string, string>();
+    for (const row of this.db
+      .select({ preview: messages.preview, proposal: messages.proposal })
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .all()) {
+      for (const variant of row.preview?.variants ?? []) {
+        if (!variant.prototype) continue;
+        refs.set(variant.prototype.path, variant.prototype);
+        if (variant.reviewed) {
+          frozen.add(variant.prototype.path);
+          if (variant.digest) reviewedDigests.set(variant.prototype.path, variant.digest);
+        }
+      }
+      for (const ref of row.proposal?.prototypes ?? []) {
+        refs.set(ref.path, ref);
+        frozen.add(ref.path);
+        const digest = row.proposal?.prototypeDigests?.[ref.path];
+        if (digest) reviewedDigests.set(ref.path, digest);
+      }
+    }
+    return { refs, frozen, reviewedDigests };
+  }
+
+  // Called inside the same SQLite transaction that adopts the task materials.
+  relocatePrototype(
+    sessionId: string,
+    before: string,
+    after: PrototypeReference,
+    digest: string,
+  ) {
+    if (before === after.path) return;
+    function relocatedGoal(proposal: Proposal | null) {
+      if (!proposal?.prototypes?.some(ref => ref.path === before)) return;
+      return {
+        ...proposal,
+        prototypeDigests: { ...proposal.prototypeDigests, [after.path]: digest },
+        prototypes: proposal.prototypes.map(ref => ref.path === before ? after : ref),
+      };
+    }
+    const pending = relocatedGoal(this.session(sessionId).pendingProposal);
+    if (pending) this.db.update(sessions).set({pendingProposal: pending}).where(eq(sessions.id,sessionId)).run();
+    const rows = this.db
+      .select({
+        id: messages.id,
+        preview: messages.preview,
+        proposal: messages.proposal,
+      })
+      .from(messages)
+      .where(eq(messages.sessionId, sessionId))
+      .all();
+    for (const row of rows) {
+      if (row.preview?.variants.some((v) => v.prototype?.path === before)) {
+        const doc = this.visualPreview(sessionId, row.id);
+        const variants = doc.variants.map((v) =>
+          v.prototype?.path === before ? { ...v, prototype: after, digest, reviewed: true } : v,
+        );
+        const summary = {
+          ...row.preview,
+          revision: doc.revision + 1,
+          defaultVariantId: variants.find(v => v.prototype?.path === after.path)!.id,
+          variants: variants.map(({ content, ...meta }) => meta),
+        };
+        this.db
+          .update(messages)
+          .set({ preview: summary })
+          .where(eq(messages.id, row.id))
+          .run();
+        this.db
+          .update(visualPreviews)
+          .set({ variants })
+          .where(eq(visualPreviews.messageId, row.id))
+          .run();
+      }
+      const proposal = relocatedGoal(row.proposal);
+      if (proposal) {
+        this.db
+          .update(messages)
+          .set({ proposal })
+          .where(eq(messages.id, row.id))
+          .run();
+      }
+    }
+  }
+
   async publishPreview(
     sessionId: string,
     input: PreviewInput,
     signal?: AbortSignal,
+    directories?: PrototypeFiles,
   ) {
     if (this.session(sessionId).target !== "main")
       throw new AppError(403, "MAIN_ONLY", "仅 Main 会话可以发布讨论预览");
-    const { title, variants, messageId, defaultVariantId } =
-      await prepareVisualPreview(input);
+    const {
+      title,
+      variants: inputVariants,
+      messageId,
+      defaultVariantId,
+    } = await prepareVisualPreview(input);
     signal?.throwIfAborted();
     if (
       hasRegisteredSecret(title) ||
-      variants.some(({ id, label, description, content }) =>
-        [id, label, description ?? "", content].some(hasRegisteredSecret),
+      inputVariants.some(({ id, label, description, content, prototype }) =>
+        [
+          id,
+          label,
+          description ?? "",
+          content,
+          prototype?.title ?? "",
+          prototype?.path ?? "",
+        ].some(hasRegisteredSecret),
       )
     )
       throw new AppError(
@@ -818,85 +1016,131 @@ export class Store {
         "预览包含已登记的凭据，请移除后重试",
       );
     const id = messageId ?? newId("msg");
-    const { event, summary } = this.db.transaction(() => {
-      const session = this.session(sessionId);
-      const old = messageId ? this.visualPreview(sessionId, messageId) : null;
-      const summary: PreviewSummary = {
-        title,
-        revision: (old?.revision ?? 0) + 1,
-        defaultVariantId: defaultVariantId ?? variants[0]!.id,
-        variants: variants.map(({ content: _body, ...meta }) => meta),
-      };
-      let event: TaskEvent;
-      if (old) {
-        const variantsChanged =
-          JSON.stringify(old.variants) !== JSON.stringify(variants);
-        if (
-          old.title === title &&
-          old.defaultVariantId === summary.defaultVariantId &&
-          !variantsChanged
-        )
-          return {
-            event: null,
-            summary: { ...summary, revision: old.revision },
-          };
-        this.db
-          .update(messages)
-          .set({ content: title, preview: summary })
-          .where(eq(messages.id, id))
-          .run();
-        if (variantsChanged && session.pendingQuestionId) {
-          const pending = this.db
-            .select({ question: messages.question })
-            .from(messages)
-            .where(eq(messages.id, session.pendingQuestionId))
-            .get();
-          if (pending?.question?.previewMessageId === id)
-            this.db
-              .update(sessions)
-              .set({ pendingQuestionId: null })
-              .where(eq(sessions.id, sessionId))
-              .run();
-        }
-        event = this.insertEvent({
-          sessionId,
-          kind: "message",
-          summary: "预览已更新",
-          data: { previewUpdated: id },
-        });
-      } else {
-        event = this.writeMessage(
-          {
-            id,
+    const moves = new FileMoves();
+    const publish = () =>
+      this.db.transaction(() => {
+        const session = this.session(sessionId);
+        const old = messageId ? this.visualPreview(sessionId, messageId) : null;
+        const state = inputVariants.some((v) => v.prototype)
+          ? this.prototypeSources(sessionId)
+          : undefined;
+        const variants: PreviewVariant[] = inputVariants.map((v) => {
+          if (!v.prototype) return v;
+          if (!directories || !state)
+            throw new AppError(400, "INVALID_PROTOTYPE", "需要已准备的目录");
+          if (v.prototype.path.startsWith("tasks/")) {
+            const previous = old?.variants.find(
+              (item) => item.prototype?.path === v.prototype!.path,
+            );
+            if (!previous?.prototype)
+              throw new AppError(400, "INVALID_PROTOTYPE", "目录不属于此预览");
+            return {
+              ...previous,
+              id: v.id,
+              label: v.label,
+              description: v.description,
+            };
+          }
+          const digest = directories.publish(
+            v.prototype,
             sessionId,
-            role: "assistant",
-            type: "normal",
-            content: title,
-            preview: summary,
-            proposal: null,
-            question: null,
-            replyToQuestionId: null,
-            delivery: null,
-            taskId: null,
-            attachments: [],
-            createdAt: now(),
-          },
-          session.name,
-          { role: "main" },
-        );
-      }
-      this.db
-        .insert(visualPreviews)
-        .values({ messageId: id, variants })
-        .onConflictDoUpdate({
-          target: visualPreviews.messageId,
-          set: { variants },
-        })
-        .run();
-      return { event, summary };
-    });
-    if (event) this.publish(event);
-    return { messageId: id, ...summary };
+            state.frozen,
+            moves,
+          );
+          const reviewed = state.reviewedDigests.get(v.prototype.path);
+          if (reviewed && digest !== reviewed) throw new AppError(409, "PROTOTYPE_CHANGED", "已评审的原型内容已变化");
+          return {
+            ...v,
+            digest,
+            ...(input.review || state.frozen.has(v.prototype.path)
+              ? { reviewed: true }
+              : {}),
+          };
+        });
+        const summary: PreviewSummary = {
+          title,
+          revision: (old?.revision ?? 0) + 1,
+          defaultVariantId: defaultVariantId ?? variants[0]!.id,
+          variants: variants.map(({ content: _body, ...meta }) => meta),
+        };
+        let event: TaskEvent;
+        if (old) {
+          const variantsChanged =
+            JSON.stringify(old.variants) !== JSON.stringify(variants);
+          if (
+            old.title === title &&
+            old.defaultVariantId === summary.defaultVariantId &&
+            !variantsChanged
+          )
+            return {
+              event: null,
+              summary: { ...summary, revision: old.revision },
+            };
+          this.db
+            .update(messages)
+            .set({ content: title, preview: summary })
+            .where(eq(messages.id, id))
+            .run();
+          if (variantsChanged && session.pendingQuestionId) {
+            const pending = this.db
+              .select({ question: messages.question })
+              .from(messages)
+              .where(eq(messages.id, session.pendingQuestionId))
+              .get();
+            if (pending?.question?.previewMessageId === id)
+              this.db
+                .update(sessions)
+                .set({ pendingQuestionId: null })
+                .where(eq(sessions.id, sessionId))
+                .run();
+          }
+          event = this.insertEvent({
+            sessionId,
+            kind: "message",
+            summary: "预览已更新",
+            data: { previewUpdated: id },
+          });
+        } else {
+          event = this.writeMessage(
+            {
+              id,
+              sessionId,
+              role: "assistant",
+              type: "normal",
+              content: title,
+              preview: summary,
+              proposal: null,
+              question: null,
+              replyToQuestionId: null,
+              delivery: null,
+              taskId: null,
+              attachments: [],
+              createdAt: now(),
+            },
+            session.name,
+            { role: "main" },
+          );
+        }
+        this.db
+          .insert(visualPreviews)
+          .values({ messageId: id, variants })
+          .onConflictDoUpdate({
+            target: visualPreviews.messageId,
+            set: { variants },
+          })
+          .run();
+        return { event, summary };
+      });
+    let result: ReturnType<typeof publish>;
+    try {
+      result = publish();
+    } catch (error) {
+      moves.rollback();
+      throw error;
+    }
+    moves.finish();
+    if (result.event) this.publish(result.event);
+    return { messageId: id, ...result.summary };
   }
 
   // Publishing a question makes it the only submittable question in the
@@ -1229,7 +1473,7 @@ const privateValues = new Set<string>();
 export function registerSecret(value: string) {
   if (value) privateValues.add(value);
 }
-function hasRegisteredSecret(value: string) {
+export function hasRegisteredSecret(value: string) {
   for (const secret of privateValues) {
     if (value.includes(secret)) return true;
   }

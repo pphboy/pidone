@@ -31,6 +31,7 @@ import { ChatEditor } from "./chat-editor";
 import { ChatMarkdown } from "./chat-markdown";
 import { ReplyActivityLine } from "./reply-activity";
 import { TaskTagList } from "./task-tags";
+import { PrototypeAttachments } from "./prototype-attachment";
 import { MessagePreview } from "./visual-preview";
 import { UserQuestion } from "./user-question";
 import { useModelConfiguration } from "./model-settings";
@@ -1508,6 +1509,7 @@ function ChatMessage({
               </ul>
             </fieldset>
             <Attachments files={proposal.attachments ?? []} compact />
+            <PrototypeAttachments items={proposal.prototypes} inChat />
           </div>
           <div className="question-footer action-footer">
             <span className="selection-hint">

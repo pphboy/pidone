@@ -163,7 +163,9 @@ Runtime 在 TaskLead 整次调用结束、用户问题及回答已按原规则�
 
 ## Main 会话预览
 
-默认 Main 用 `publish_preview` 在自己的会话发布图解或自包含原型。工具返回预览所属消息的 ID，可用于关联 `ask_user` 或定点修订。单图解释可独立发布。多个方案用相同的方案 ID、名称关联单选问题；回答事实将原预览 ID 一并交回。要调整原型时提交完整修订，单纯选择用文字确认。这个沟通工具不产生工程 Task。
+默认 Main 用 `publish_preview` 在自己的会话发布图解或原型。说明图可独立发布；需要可操作方案时先用 `prepare_prototype` 取得工作目录，用原生工具编写文件，再把目录引用传给 `publish_preview`。工具返回消息 ID；多个方案的 ID、名称与 `ask_user` 单选选项对应，回答事实会带回原预览 ID。调整目录后可定点更新原卡，单纯选择用文字确认。讨论可以在创建 Task 前结束。
+
+用户明确采用某个方案时，Main 在目标卡的 `prototypes` 中列出对应版本。确认后 TaskLead 与 Worker 从任务共享信息里的实际路径按需读文件，普通任务沿用既有流程。 原型文件的 read 事件公开记录读取路径和结果状态；源码按需交给实际执行读取的 Agent。
 
 HTML 试用位置通过 `window.piPreview.view` 读取初值，`setView` 接受带短标识符的局部视图对象，例如 `window.piPreview.setView({tab:"logs"})`。Main 的默认方法随 Harness package 加载，服务端负责归属与输入校验。
 
