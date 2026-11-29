@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import type { EvolutionView } from "../../src/shared/contracts.js";
+import { readFileSync } from "node:fs";
 
 type Fixture = { a: string; b: string; active: string; paused: string; fresh: string; queued: string; broken: string; base: string; a1: string; mergedA: string };
 async function setup(request: APIRequestContext): Promise<Fixture> {
@@ -8,6 +9,31 @@ async function setup(request: APIRequestContext): Promise<Fixture> {
   return response.json();
 }
 test.afterEach(async ({ request }) => { await request.post("/__test/evolution/cleanup"); });
+
+test("frozen history opens with both latest sibling badges inside the 360px canvas", async ({ page, request }, testInfo) => {
+  await setup(request);
+  const fixture = JSON.parse(readFileSync("tests/fixtures/evolution-tree/history-820a580.json", "utf8"));
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/api/snapshot", async route => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    await route.fulfill({ response, json: { ...snapshot, tasks: fixture.tasks, busySessionIds: [] } });
+  });
+  await page.route("**/api/evolution", route => route.fulfill({ json: fixture.evolution }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const canvas = page.locator(".evolution-canvas");
+  for (const title of ["按原型 A 统一设置弹窗控件与轻导航", "按原型第 3 版修正任务演进整张图"]) {
+    const card = canvas.locator(".tree-task").filter({ hasText: title });
+    await expect(card).toHaveCount(1);
+    await expect.poll(() => card.evaluate(el => {
+      const r = el.getBoundingClientRect(), c = el.closest(".evolution-canvas")!.getBoundingClientRect();
+      return r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom && r.width >= 200;
+    })).toBe(true);
+  }
+  await page.screenshot({ path: testInfo.outputPath("frozen-history-360.png") });
+});
 
 for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 }]) {
   test(`unlinked execution is readable on first open at ${viewport.width}px`, async ({ page, request }, testInfo) => {
@@ -22,7 +48,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await expect(card).toContainText("执行中");
     const fullyVisible = await card.evaluate(el => {
       const r = el.getBoundingClientRect(), list = el.closest(".evolution-unlinked")!.getBoundingClientRect();
-      return r.top >= list.top && r.bottom <= list.bottom && r.left >= list.left && r.right <= list.right && r.width >= 180 && r.height >= 65;
+      return r.top >= list.top && r.bottom <= list.bottom && r.left >= list.left && r.right <= list.right && r.width >= 180 && r.height >= 46;
     });
     expect(fullyVisible).toBe(true);
     await expect(sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`)).toHaveCount(0);

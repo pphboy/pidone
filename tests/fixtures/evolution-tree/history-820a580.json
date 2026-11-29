@@ -1,0 +1,1251 @@
+{
+  "tasks": [
+    {
+      "id": "T-07e4a7a05b86",
+      "title": "按原型第 3 版修正任务演进整张图",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-29T01:20:28.739Z",
+      "updatedAt": "2026-11-29T02:44:16.585Z"
+    },
+    {
+      "id": "T-1d02e9690428",
+      "title": "按原型 A 统一设置弹窗控件与轻导航",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-29T01:10:33.748Z",
+      "updatedAt": "2026-11-29T02:44:16.581Z"
+    },
+    {
+      "id": "T-b98123f177bd",
+      "title": "按已确认原型修正任务演进的视觉与动效",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-28T21:03:42.073Z",
+      "updatedAt": "2026-11-29T00:37:57.099Z"
+    },
+    {
+      "id": "T-fb9b9c139c6e",
+      "title": "为任务演进加入窗口放大与应用内全屏",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-28T20:57:27.008Z",
+      "updatedAt": "2026-11-29T00:37:57.098Z"
+    },
+    {
+      "id": "T-3ddd8b78811b",
+      "title": "优化任务演进连线，加入 Worker 动态和单行日志",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-28T19:26:33.835Z",
+      "updatedAt": "2026-11-28T20:43:23.719Z"
+    },
+    {
+      "id": "T-7c8612083d58",
+      "title": "放宽左侧 Chat 拖动上限，保留看板独立横向滚动",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-28T18:43:06.936Z",
+      "updatedAt": "2026-11-28T20:43:23.720Z"
+    },
+    {
+      "id": "T-d35801390377",
+      "title": "为 OpenAI 和 Anthropic 兼容连接开放全部思考档位",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-28T18:00:45.083Z",
+      "updatedAt": "2026-11-28T18:22:36.735Z"
+    },
+    {
+      "id": "T-62ffc2892b4c",
+      "title": "按原型 A 修复任务演进首次打开时的卡片闪现",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-27T04:07:08.439Z",
+      "updatedAt": "2026-11-27T13:48:27.096Z"
+    },
+    {
+      "id": "T-96c127093200",
+      "title": "在设置中查看末尾日志、完整导出并自动轮转",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-27T02:18:16.697Z",
+      "updatedAt": "2026-11-27T02:43:13.885Z"
+    },
+    {
+      "id": "T-a3876d2ba09a",
+      "title": "加快 Task Evolution（任务演进）首次打开和刷新",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-27T01:09:41.023Z",
+      "updatedAt": "2026-11-27T01:25:19.541Z"
+    },
+    {
+      "id": "T-c57bf32f360c",
+      "title": "用完整 Logo 替换 PiDone 顶栏的 P，并接入 favicon 和 README",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-27T00:52:59.462Z",
+      "updatedAt": "2026-11-27T01:06:54.734Z"
+    },
+    {
+      "id": "T-07ef54819a8c",
+      "title": "按确认原型修复 Skills 删除菜单与目录折叠",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-27T00:33:06.465Z",
+      "updatedAt": "2026-11-27T01:06:54.735Z"
+    },
+    {
+      "id": "T-b26f2c1592c0",
+      "title": "已完成列默认显示最近 5 条，旧任务在列底展开",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-26T13:52:32.777Z",
+      "updatedAt": "2026-11-26T14:06:06.603Z"
+    },
+    {
+      "id": "T-e19841657ffa",
+      "title": "统一修整设置中 Agent 和 Skills 的说明排版",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-26T02:15:48.607Z",
+      "updatedAt": "2026-11-26T02:32:04.556Z"
+    },
+    {
+      "id": "T-da78581d514a",
+      "title": "按选定原型整理设置面板并改用语言 Select",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T23:33:41.702Z",
+      "updatedAt": "2026-11-25T23:54:40.728Z"
+    },
+    {
+      "id": "T-e2b075c55315",
+      "title": "在 Agent Chat 中显示实时滚动的执行日志",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T15:42:09.182Z",
+      "updatedAt": "2026-11-25T22:51:16.416Z"
+    },
+    {
+      "id": "T-a22cf32749bb",
+      "title": "简化聊天里的 $ Skill 候选浮层",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T15:17:36.136Z",
+      "updatedAt": "2026-11-25T22:51:16.415Z"
+    },
+    {
+      "id": "T-824348d797e7",
+      "title": "聊天图片附件改为当前页面弹窗预览",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T15:05:07.460Z",
+      "updatedAt": "2026-11-25T22:51:16.414Z"
+    },
+    {
+      "id": "T-7197394831ee",
+      "title": "Skills 改为 PiDone 全局安装，Agent 仍按项目配置",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T14:50:42.947Z",
+      "updatedAt": "2026-11-25T22:51:16.416Z"
+    },
+    {
+      "id": "T-6ecc01386530",
+      "title": "为 PiDone 工作台加入中英文界面与语言设置",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T14:45:24.554Z",
+      "updatedAt": "2026-11-25T22:51:16.407Z"
+    },
+    {
+      "id": "T-683d0ab88056",
+      "title": "聊天输入框随内容自动增高",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T11:45:10.294Z",
+      "updatedAt": "2026-11-25T14:16:56.607Z"
+    },
+    {
+      "id": "T-d3be7a0f66a5",
+      "title": "重做任务演进的多任务轨道图",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T11:44:29.069Z",
+      "updatedAt": "2026-11-25T14:16:56.615Z"
+    },
+    {
+      "id": "T-ecf6d8a1e60b",
+      "title": "在看板 Header 显示活跃 Worker 头像与人数",
+      "status": "completed",
+      "implementationStarted": true,
+      "createdAt": "2026-11-25T11:05:27.657Z",
+      "updatedAt": "2026-11-25T11:31:12.957Z"
+    }
+  ],
+  "evolution": {
+    "projectTipId": "820a5800bd56118ed56b6d67335db6098b5a8e77",
+    "updates": [
+      {
+        "id": "820a5800bd56118ed56b6d67335db6098b5a8e77",
+        "parentIds": [
+          "e2c02fd81712691bd05eda1de7a50875eb66231c",
+          "7edf46dd14f669000f084ce5def6a5e1f9994b0b"
+        ],
+        "createdAt": "2026-11-29T10:04:48+08:00",
+        "project": true
+      },
+      {
+        "id": "f66740bb061e9cc649b6845bb74776566a0e70ca",
+        "parentIds": [
+          "42adc6b3b9979ddd75b1ed80e6dc087a8cf78276",
+          "c1f7cb963cad58aa44341cb8912b1d3280b85163"
+        ],
+        "createdAt": "2026-11-25T18:20:27+08:00",
+        "project": true
+      },
+      {
+        "id": "5e97fd3354283704fe6b2211fff2793eb5d526ad",
+        "parentIds": [
+          "f66740bb061e9cc649b6845bb74776566a0e70ca",
+          "c2814d01cb7265ee946f392c57f3a8acb7ed4789"
+        ],
+        "createdAt": "2026-11-25T19:27:21+08:00",
+        "project": true
+      },
+      {
+        "id": "27bdc3079209d9cf42bab23e110b438698db45f0",
+        "parentIds": [
+          "f66740bb061e9cc649b6845bb74776566a0e70ca"
+        ],
+        "createdAt": "2026-11-25T19:26:35+08:00",
+        "project": false
+      },
+      {
+        "id": "c2814d01cb7265ee946f392c57f3a8acb7ed4789",
+        "parentIds": [
+          "27bdc3079209d9cf42bab23e110b438698db45f0"
+        ],
+        "createdAt": "2026-11-25T19:27:21+08:00",
+        "project": false
+      },
+      {
+        "id": "fb92209c1579e75afcfa97dce4965bfdf2a8f01a",
+        "parentIds": [
+          "5e97fd3354283704fe6b2211fff2793eb5d526ad",
+          "b3efbe9311652d51a5058ac69ad32a8b1e0bf7da"
+        ],
+        "createdAt": "2026-11-25T20:09:30+08:00",
+        "project": true
+      },
+      {
+        "id": "4725d3bb8ed98f1d88b53ceaf371f3dd9f727cd6",
+        "parentIds": [
+          "5e97fd3354283704fe6b2211fff2793eb5d526ad"
+        ],
+        "createdAt": "2026-11-25T20:07:49+08:00",
+        "project": false
+      },
+      {
+        "id": "08aa84faaf7139b71de135eb7f731394ac136af2",
+        "parentIds": [
+          "4725d3bb8ed98f1d88b53ceaf371f3dd9f727cd6"
+        ],
+        "createdAt": "2026-11-25T20:08:57+08:00",
+        "project": false
+      },
+      {
+        "id": "b3efbe9311652d51a5058ac69ad32a8b1e0bf7da",
+        "parentIds": [
+          "08aa84faaf7139b71de135eb7f731394ac136af2"
+        ],
+        "createdAt": "2026-11-25T20:09:30+08:00",
+        "project": false
+      },
+      {
+        "id": "c4f5916c8e763e2e03151f38bbd18cef20f5b557",
+        "parentIds": [
+          "fb92209c1579e75afcfa97dce4965bfdf2a8f01a",
+          "b736ed2855b6a6a64e3f6d73a819fa1c3aa89f8b"
+        ],
+        "createdAt": "2026-11-25T20:45:14+08:00",
+        "project": true
+      },
+      {
+        "id": "d6488f72c1917d5e935d80a9c4b85eefb2c401ec",
+        "parentIds": [
+          "5e97fd3354283704fe6b2211fff2793eb5d526ad"
+        ],
+        "createdAt": "2026-11-25T20:27:05+08:00",
+        "project": false
+      },
+      {
+        "id": "d1cffacabba9c2897b8851884e8f1545df73a7b3",
+        "parentIds": [
+          "d6488f72c1917d5e935d80a9c4b85eefb2c401ec"
+        ],
+        "createdAt": "2026-11-25T20:44:45+08:00",
+        "project": false
+      },
+      {
+        "id": "b736ed2855b6a6a64e3f6d73a819fa1c3aa89f8b",
+        "parentIds": [
+          "d1cffacabba9c2897b8851884e8f1545df73a7b3"
+        ],
+        "createdAt": "2026-11-25T20:45:14+08:00",
+        "project": false
+      },
+      {
+        "id": "770a3a3c49cb5b84478f82145de0db80852509a6",
+        "parentIds": [
+          "c4f5916c8e763e2e03151f38bbd18cef20f5b557",
+          "bd9af668c992aaafbefeb01b8d117a811b34e3bf"
+        ],
+        "createdAt": "2026-11-25T22:22:36+08:00",
+        "project": true
+      },
+      {
+        "id": "fc8515823a705e60657212d4f347609ccf353747",
+        "parentIds": [
+          "a592583633461c04154fb941f430a0d6bd1a503f",
+          "aba44134b925c354753b6972d7de4631e6184626"
+        ],
+        "createdAt": "2026-11-26T00:15:48+08:00",
+        "project": true
+      },
+      {
+        "id": "e839beefdb746a6b6ba07ff602fa9ec1f4426b86",
+        "parentIds": [
+          "770a3a3c49cb5b84478f82145de0db80852509a6"
+        ],
+        "createdAt": "2026-11-26T00:05:54+08:00",
+        "project": false
+      },
+      {
+        "id": "90a17a88463793754ca92d1804be251b6ca02c41",
+        "parentIds": [
+          "e839beefdb746a6b6ba07ff602fa9ec1f4426b86"
+        ],
+        "createdAt": "2026-11-26T00:09:22+08:00",
+        "project": false
+      },
+      {
+        "id": "c23ecd15225f4c849eb9defc4b6dd49c53b493ba",
+        "parentIds": [
+          "90a17a88463793754ca92d1804be251b6ca02c41",
+          "a592583633461c04154fb941f430a0d6bd1a503f"
+        ],
+        "createdAt": "2026-11-26T00:15:16+08:00",
+        "project": false
+      },
+      {
+        "id": "aba44134b925c354753b6972d7de4631e6184626",
+        "parentIds": [
+          "c23ecd15225f4c849eb9defc4b6dd49c53b493ba"
+        ],
+        "createdAt": "2026-11-26T00:15:48+08:00",
+        "project": false
+      },
+      {
+        "id": "a592583633461c04154fb941f430a0d6bd1a503f",
+        "parentIds": [
+          "24a639b29b72bd6ee848cfb81094bd9775078f4b",
+          "664e2a166acf02ad99421a65431f35f53a8b2d86"
+        ],
+        "createdAt": "2026-11-25T23:23:58+08:00",
+        "project": true
+      },
+      {
+        "id": "51a0dc83c49881421998a7272bf0850e6727bdfa",
+        "parentIds": [
+          "770a3a3c49cb5b84478f82145de0db80852509a6",
+          "882bd125e917a7cc639b9025781c371fe9bd8698"
+        ],
+        "createdAt": "2026-11-25T23:19:49+08:00",
+        "project": true
+      },
+      {
+        "id": "400c1d4a317bf3e4ccb749e84a7ba50dce88f80d",
+        "parentIds": [
+          "770a3a3c49cb5b84478f82145de0db80852509a6"
+        ],
+        "createdAt": "2026-11-25T23:14:27+08:00",
+        "project": false
+      },
+      {
+        "id": "a7397219ae848f73d9cd215961936c7a2ccee60f",
+        "parentIds": [
+          "400c1d4a317bf3e4ccb749e84a7ba50dce88f80d"
+        ],
+        "createdAt": "2026-11-25T23:17:31+08:00",
+        "project": false
+      },
+      {
+        "id": "cced7e288b6aeaae29a507e4a486d867aeccf9c7",
+        "parentIds": [
+          "a7397219ae848f73d9cd215961936c7a2ccee60f"
+        ],
+        "createdAt": "2026-11-25T23:19:13+08:00",
+        "project": false
+      },
+      {
+        "id": "882bd125e917a7cc639b9025781c371fe9bd8698",
+        "parentIds": [
+          "cced7e288b6aeaae29a507e4a486d867aeccf9c7"
+        ],
+        "createdAt": "2026-11-25T23:19:49+08:00",
+        "project": false
+      },
+      {
+        "id": "24a639b29b72bd6ee848cfb81094bd9775078f4b",
+        "parentIds": [
+          "51a0dc83c49881421998a7272bf0850e6727bdfa",
+          "9822edc2182233e696fdfdb0c9854136b9ff740e"
+        ],
+        "createdAt": "2026-11-25T23:23:31+08:00",
+        "project": true
+      },
+      {
+        "id": "5c5e5bd953795045d982e9d8d753560ac86e7777",
+        "parentIds": [
+          "770a3a3c49cb5b84478f82145de0db80852509a6"
+        ],
+        "createdAt": "2026-11-25T23:23:03+08:00",
+        "project": false
+      },
+      {
+        "id": "9822edc2182233e696fdfdb0c9854136b9ff740e",
+        "parentIds": [
+          "5c5e5bd953795045d982e9d8d753560ac86e7777"
+        ],
+        "createdAt": "2026-11-25T23:23:31+08:00",
+        "project": false
+      },
+      {
+        "id": "72679c1fa7ad2888c236ad5b40fdd36a0cf96b20",
+        "parentIds": [
+          "770a3a3c49cb5b84478f82145de0db80852509a6"
+        ],
+        "createdAt": "2026-11-25T23:23:07+08:00",
+        "project": false
+      },
+      {
+        "id": "3913a9b064e471ef317ac74cbec6f26ac734466e",
+        "parentIds": [
+          "72679c1fa7ad2888c236ad5b40fdd36a0cf96b20"
+        ],
+        "createdAt": "2026-11-25T23:23:36+08:00",
+        "project": false
+      },
+      {
+        "id": "664e2a166acf02ad99421a65431f35f53a8b2d86",
+        "parentIds": [
+          "3913a9b064e471ef317ac74cbec6f26ac734466e"
+        ],
+        "createdAt": "2026-11-25T23:23:58+08:00",
+        "project": false
+      },
+      {
+        "id": "b3928e220755d6f9e307ee1f334522cedd0a5db2",
+        "parentIds": [
+          "fc8515823a705e60657212d4f347609ccf353747",
+          "a940835f49d432a072585e236eb6da2b43a7c4fe"
+        ],
+        "createdAt": "2026-11-26T00:24:21+08:00",
+        "project": true
+      },
+      {
+        "id": "979481da66100f9a015e4673454f4532e40a8ff6",
+        "parentIds": [
+          "a592583633461c04154fb941f430a0d6bd1a503f"
+        ],
+        "createdAt": "2026-11-26T00:01:16+08:00",
+        "project": false
+      },
+      {
+        "id": "4d0d19be1236827d976cfc4d85b0bc936a66eb87",
+        "parentIds": [
+          "979481da66100f9a015e4673454f4532e40a8ff6"
+        ],
+        "createdAt": "2026-11-26T00:16:31+08:00",
+        "project": false
+      },
+      {
+        "id": "27210f1db838e5832fd8730d929288b1f6e915b9",
+        "parentIds": [
+          "4d0d19be1236827d976cfc4d85b0bc936a66eb87",
+          "fc8515823a705e60657212d4f347609ccf353747"
+        ],
+        "createdAt": "2026-11-26T00:22:51+08:00",
+        "project": false
+      },
+      {
+        "id": "a940835f49d432a072585e236eb6da2b43a7c4fe",
+        "parentIds": [
+          "27210f1db838e5832fd8730d929288b1f6e915b9"
+        ],
+        "createdAt": "2026-11-26T00:24:21+08:00",
+        "project": false
+      },
+      {
+        "id": "73296e808a3e9d69d29a677bdfc9f79561997cd8",
+        "parentIds": [
+          "b3928e220755d6f9e307ee1f334522cedd0a5db2",
+          "bdf0504aaf63b91e2c14bf04a0e6c234a5737fca"
+        ],
+        "createdAt": "2026-11-26T07:45:07+08:00",
+        "project": true
+      },
+      {
+        "id": "9ddf92d16cab4984da10c8732808d65bf1033740",
+        "parentIds": [
+          "b3928e220755d6f9e307ee1f334522cedd0a5db2"
+        ],
+        "createdAt": "2026-11-26T07:43:31+08:00",
+        "project": false
+      },
+      {
+        "id": "39b17cf41f8b6bf24c38a088120f6d65dff5908b",
+        "parentIds": [
+          "9ddf92d16cab4984da10c8732808d65bf1033740"
+        ],
+        "createdAt": "2026-11-26T07:44:25+08:00",
+        "project": false
+      },
+      {
+        "id": "bdf0504aaf63b91e2c14bf04a0e6c234a5737fca",
+        "parentIds": [
+          "39b17cf41f8b6bf24c38a088120f6d65dff5908b"
+        ],
+        "createdAt": "2026-11-26T07:45:07+08:00",
+        "project": false
+      },
+      {
+        "id": "d98cf572aac78e2760cae6b5d81df7f35bd6adff",
+        "parentIds": [
+          "73296e808a3e9d69d29a677bdfc9f79561997cd8",
+          "2c8a7a28b4a36f4ea371e3338a1a0457b6c3007a"
+        ],
+        "createdAt": "2026-11-26T10:29:11+08:00",
+        "project": true
+      },
+      {
+        "id": "fc985411c264af188b1d9e062487b6885c3025eb",
+        "parentIds": [
+          "73296e808a3e9d69d29a677bdfc9f79561997cd8"
+        ],
+        "createdAt": "2026-11-26T10:28:32+08:00",
+        "project": false
+      },
+      {
+        "id": "2c8a7a28b4a36f4ea371e3338a1a0457b6c3007a",
+        "parentIds": [
+          "fc985411c264af188b1d9e062487b6885c3025eb"
+        ],
+        "createdAt": "2026-11-26T10:29:10+08:00",
+        "project": false
+      },
+      {
+        "id": "69b090b6dd4bb445bb3ed4c36126e21864927e18",
+        "parentIds": [
+          "d98cf572aac78e2760cae6b5d81df7f35bd6adff",
+          "2628dc3957e916d83f4ec56f5667c1b490d4eae5"
+        ],
+        "createdAt": "2026-11-26T22:01:23+08:00",
+        "project": true
+      },
+      {
+        "id": "499302e876c430c6941de044fcee39d7a026c8a9",
+        "parentIds": [
+          "d98cf572aac78e2760cae6b5d81df7f35bd6adff"
+        ],
+        "createdAt": "2026-11-26T22:00:52+08:00",
+        "project": false
+      },
+      {
+        "id": "2628dc3957e916d83f4ec56f5667c1b490d4eae5",
+        "parentIds": [
+          "499302e876c430c6941de044fcee39d7a026c8a9"
+        ],
+        "createdAt": "2026-11-26T22:01:23+08:00",
+        "project": false
+      },
+      {
+        "id": "00a54a20076432b73e7cc7b68706ace7187ed796",
+        "parentIds": [
+          "69b090b6dd4bb445bb3ed4c36126e21864927e18",
+          "0ad336a1075dcaf1fd2a5d7505d3eb567a277e9b"
+        ],
+        "createdAt": "2026-11-27T08:08:16+08:00",
+        "project": true
+      },
+      {
+        "id": "bda2fe8d7d1a137b2f240369b075eb3ca1310f57",
+        "parentIds": [
+          "00a54a20076432b73e7cc7b68706ace7187ed796",
+          "32f203c29d1fdce0955720d65509c0f6e3f12b75"
+        ],
+        "createdAt": "2026-11-27T08:51:00+08:00",
+        "project": true
+      },
+      {
+        "id": "9430e1faaede25a9a4d39f55c6db73e565fefeb0",
+        "parentIds": [
+          "00a54a20076432b73e7cc7b68706ace7187ed796"
+        ],
+        "createdAt": "2026-11-27T08:49:40+08:00",
+        "project": false
+      },
+      {
+        "id": "d63a33b5bd9911a266c82a981d7f9047b3178388",
+        "parentIds": [
+          "9430e1faaede25a9a4d39f55c6db73e565fefeb0"
+        ],
+        "createdAt": "2026-11-27T08:50:23+08:00",
+        "project": false
+      },
+      {
+        "id": "32f203c29d1fdce0955720d65509c0f6e3f12b75",
+        "parentIds": [
+          "d63a33b5bd9911a266c82a981d7f9047b3178388"
+        ],
+        "createdAt": "2026-11-27T08:51:00+08:00",
+        "project": false
+      },
+      {
+        "id": "9c782311789887326621fb85e4108bb5773df27c",
+        "parentIds": [
+          "bda2fe8d7d1a137b2f240369b075eb3ca1310f57",
+          "284728510895775b94abfbca503fa38735bf2255"
+        ],
+        "createdAt": "2026-11-27T09:01:01+08:00",
+        "project": true
+      },
+      {
+        "id": "8c929c18a6451dbfd9541f6fff2ca94b35604c8e",
+        "parentIds": [
+          "bda2fe8d7d1a137b2f240369b075eb3ca1310f57"
+        ],
+        "createdAt": "2026-11-27T08:59:17+08:00",
+        "project": false
+      },
+      {
+        "id": "284728510895775b94abfbca503fa38735bf2255",
+        "parentIds": [
+          "8c929c18a6451dbfd9541f6fff2ca94b35604c8e"
+        ],
+        "createdAt": "2026-11-27T09:01:01+08:00",
+        "project": false
+      },
+      {
+        "id": "aa99a41f9abba703db458853616457d54ffe3579",
+        "parentIds": [
+          "9c782311789887326621fb85e4108bb5773df27c",
+          "ebad6e5e3317b28e78bbc0fb740777ed4e26db97"
+        ],
+        "createdAt": "2026-11-27T09:22:00+08:00",
+        "project": true
+      },
+      {
+        "id": "954896032289e31bc3cea97d1a887b7884f8ee2a",
+        "parentIds": [
+          "9c782311789887326621fb85e4108bb5773df27c"
+        ],
+        "createdAt": "2026-11-27T09:21:30+08:00",
+        "project": false
+      },
+      {
+        "id": "ebad6e5e3317b28e78bbc0fb740777ed4e26db97",
+        "parentIds": [
+          "954896032289e31bc3cea97d1a887b7884f8ee2a"
+        ],
+        "createdAt": "2026-11-27T09:22:00+08:00",
+        "project": false
+      },
+      {
+        "id": "7c881082aa159314ae8288afda3c0808dfd5c168",
+        "parentIds": [
+          "aa99a41f9abba703db458853616457d54ffe3579",
+          "ab2c989e4a7ea3982ee277ff6e1b9e1a7266fcd9"
+        ],
+        "createdAt": "2026-11-27T10:41:13+08:00",
+        "project": true
+      },
+      {
+        "id": "2f16f3af4cbf39c074fdaccbfee90805692f1930",
+        "parentIds": [
+          "aa99a41f9abba703db458853616457d54ffe3579"
+        ],
+        "createdAt": "2026-11-27T10:39:20+08:00",
+        "project": false
+      },
+      {
+        "id": "6751b7af9f6660dbd359e58a816a8bdf037090dc",
+        "parentIds": [
+          "2f16f3af4cbf39c074fdaccbfee90805692f1930"
+        ],
+        "createdAt": "2026-11-27T10:41:01+08:00",
+        "project": false
+      },
+      {
+        "id": "ab2c989e4a7ea3982ee277ff6e1b9e1a7266fcd9",
+        "parentIds": [
+          "6751b7af9f6660dbd359e58a816a8bdf037090dc"
+        ],
+        "createdAt": "2026-11-27T10:41:13+08:00",
+        "project": false
+      },
+      {
+        "id": "e5eddf35c28d3e8988e49c2a6f9672f953ca01bc",
+        "parentIds": [
+          "7c881082aa159314ae8288afda3c0808dfd5c168",
+          "271c6d62cbbb216604e6adc6725c793ab9525a50"
+        ],
+        "createdAt": "2026-11-27T11:36:09+08:00",
+        "project": true
+      },
+      {
+        "id": "42499ca44dc727ff7644f31068bb1eeffa046900",
+        "parentIds": [
+          "e5eddf35c28d3e8988e49c2a6f9672f953ca01bc",
+          "3b64a028538b1dc197a2405473b2797487f09294"
+        ],
+        "createdAt": "2026-11-27T12:15:45+08:00",
+        "project": true
+      },
+      {
+        "id": "0af6be5cffc8d509e4ac8a08229a8a397bd567b6",
+        "parentIds": [
+          "e5eddf35c28d3e8988e49c2a6f9672f953ca01bc"
+        ],
+        "createdAt": "2026-11-27T12:14:55+08:00",
+        "project": false
+      },
+      {
+        "id": "c08bfea72d448235246008961e4ff3bcf39ec863",
+        "parentIds": [
+          "0af6be5cffc8d509e4ac8a08229a8a397bd567b6"
+        ],
+        "createdAt": "2026-11-27T12:15:30+08:00",
+        "project": false
+      },
+      {
+        "id": "3b64a028538b1dc197a2405473b2797487f09294",
+        "parentIds": [
+          "c08bfea72d448235246008961e4ff3bcf39ec863"
+        ],
+        "createdAt": "2026-11-27T12:15:45+08:00",
+        "project": false
+      },
+      {
+        "id": "ec94b6b95c98f027484d3f2f91d83610a9748b74",
+        "parentIds": [
+          "42499ca44dc727ff7644f31068bb1eeffa046900",
+          "d3f6beadfb91b03c28dd11612fac1f2e91dce320"
+        ],
+        "createdAt": "2026-11-29T02:19:56+08:00",
+        "project": true
+      },
+      {
+        "id": "4bb2a30fe8ef439a6f519705adad9ab4015716bd",
+        "parentIds": [
+          "42499ca44dc727ff7644f31068bb1eeffa046900"
+        ],
+        "createdAt": "2026-11-29T02:19:10+08:00",
+        "project": false
+      },
+      {
+        "id": "2bb61990c46497a8e370cd7effbb3b9d1815a62a",
+        "parentIds": [
+          "4bb2a30fe8ef439a6f519705adad9ab4015716bd"
+        ],
+        "createdAt": "2026-11-29T02:19:40+08:00",
+        "project": false
+      },
+      {
+        "id": "d3f6beadfb91b03c28dd11612fac1f2e91dce320",
+        "parentIds": [
+          "2bb61990c46497a8e370cd7effbb3b9d1815a62a"
+        ],
+        "createdAt": "2026-11-29T02:19:56+08:00",
+        "project": false
+      },
+      {
+        "id": "172f84d8ccb00abc6e8ca1858c89a25269fb0268",
+        "parentIds": [
+          "ec94b6b95c98f027484d3f2f91d83610a9748b74",
+          "04532a7c50dcb448d8735f59e59bf8774468cbf5"
+        ],
+        "createdAt": "2026-11-29T03:01:43+08:00",
+        "project": true
+      },
+      {
+        "id": "ada2de5a909fa44c5f10912c507214ffe1371a42",
+        "parentIds": [
+          "ec94b6b95c98f027484d3f2f91d83610a9748b74"
+        ],
+        "createdAt": "2026-11-29T02:58:12+08:00",
+        "project": false
+      },
+      {
+        "id": "a28730fed1efc018391ad900255b4110981d361d",
+        "parentIds": [
+          "ada2de5a909fa44c5f10912c507214ffe1371a42"
+        ],
+        "createdAt": "2026-11-29T02:59:21+08:00",
+        "project": false
+      },
+      {
+        "id": "04532a7c50dcb448d8735f59e59bf8774468cbf5",
+        "parentIds": [
+          "a28730fed1efc018391ad900255b4110981d361d"
+        ],
+        "createdAt": "2026-11-29T03:01:43+08:00",
+        "project": false
+      },
+      {
+        "id": "293e42593214308630d380e98722dcbc6e07c088",
+        "parentIds": [
+          "172f84d8ccb00abc6e8ca1858c89a25269fb0268",
+          "2c91188d2e0594b28b1175c83893de36bc52677c"
+        ],
+        "createdAt": "2026-11-29T03:58:17+08:00",
+        "project": true
+      },
+      {
+        "id": "5276cc7e6af9d18bb3a954fd7e02dee6486bdfc2",
+        "parentIds": [
+          "172f84d8ccb00abc6e8ca1858c89a25269fb0268"
+        ],
+        "createdAt": "2026-11-29T03:57:04+08:00",
+        "project": false
+      },
+      {
+        "id": "2a6db54b458f977806700d641d10bb327e4e66e7",
+        "parentIds": [
+          "5276cc7e6af9d18bb3a954fd7e02dee6486bdfc2"
+        ],
+        "createdAt": "2026-11-29T03:57:57+08:00",
+        "project": false
+      },
+      {
+        "id": "2c91188d2e0594b28b1175c83893de36bc52677c",
+        "parentIds": [
+          "2a6db54b458f977806700d641d10bb327e4e66e7"
+        ],
+        "createdAt": "2026-11-29T03:58:17+08:00",
+        "project": false
+      },
+      {
+        "id": "ffee97ec6763f18d6a7644e561ff68d3440d4102",
+        "parentIds": [
+          "293e42593214308630d380e98722dcbc6e07c088",
+          "c2f0310d199faca63a231a6d5868bd47daeb8075"
+        ],
+        "createdAt": "2026-11-29T05:06:47+08:00",
+        "project": true
+      },
+      {
+        "id": "d3b7bfd260bee0890bb19ef5e6143c855782dedf",
+        "parentIds": [
+          "293e42593214308630d380e98722dcbc6e07c088"
+        ],
+        "createdAt": "2026-11-29T05:05:59+08:00",
+        "project": false
+      },
+      {
+        "id": "c2f0310d199faca63a231a6d5868bd47daeb8075",
+        "parentIds": [
+          "d3b7bfd260bee0890bb19ef5e6143c855782dedf"
+        ],
+        "createdAt": "2026-11-29T05:06:47+08:00",
+        "project": false
+      },
+      {
+        "id": "75c0fc67f2916ac2e8ff79a35dd28892f8c6731c",
+        "parentIds": [
+          "ffee97ec6763f18d6a7644e561ff68d3440d4102",
+          "af214671c5e8438c1818e431bb2e74cd39414e7a"
+        ],
+        "createdAt": "2026-11-29T05:16:17+08:00",
+        "project": true
+      },
+      {
+        "id": "63b71d6051dd21d6b7e32706138048bfd45fb000",
+        "parentIds": [
+          "293e42593214308630d380e98722dcbc6e07c088"
+        ],
+        "createdAt": "2026-11-29T05:14:56+08:00",
+        "project": false
+      },
+      {
+        "id": "6358b16b0daf28107eb81667e5f285174a2886b9",
+        "parentIds": [
+          "63b71d6051dd21d6b7e32706138048bfd45fb000",
+          "ffee97ec6763f18d6a7644e561ff68d3440d4102"
+        ],
+        "createdAt": "2026-11-29T05:14:56+08:00",
+        "project": false
+      },
+      {
+        "id": "c109dddbcc7ac29a8fb8a3b18f3413de1416a343",
+        "parentIds": [
+          "6358b16b0daf28107eb81667e5f285174a2886b9"
+        ],
+        "createdAt": "2026-11-29T05:15:07+08:00",
+        "project": false
+      },
+      {
+        "id": "af214671c5e8438c1818e431bb2e74cd39414e7a",
+        "parentIds": [
+          "c109dddbcc7ac29a8fb8a3b18f3413de1416a343"
+        ],
+        "createdAt": "2026-11-29T05:16:17+08:00",
+        "project": false
+      },
+      {
+        "id": "39d052bf2dc219300a45135221c066ba2eebef90",
+        "parentIds": [
+          "75c0fc67f2916ac2e8ff79a35dd28892f8c6731c",
+          "a3cbbe31961a397318865f8e87e50f82c818bf8d"
+        ],
+        "createdAt": "2026-11-29T05:21:42+08:00",
+        "project": true
+      },
+      {
+        "id": "a3cbbe31961a397318865f8e87e50f82c818bf8d",
+        "parentIds": [
+          "75c0fc67f2916ac2e8ff79a35dd28892f8c6731c"
+        ],
+        "createdAt": "2026-11-29T05:21:01+08:00",
+        "project": false
+      },
+      {
+        "id": "e2c02fd81712691bd05eda1de7a50875eb66231c",
+        "parentIds": [
+          "39d052bf2dc219300a45135221c066ba2eebef90",
+          "3dc79f9f286d02aefb58bdabb411efa2dfa2e3cc"
+        ],
+        "createdAt": "2026-11-29T09:24:04+08:00",
+        "project": true
+      },
+      {
+        "id": "caee3139a8f87229e4545bfb4f38c300345b77dc",
+        "parentIds": [
+          "39d052bf2dc219300a45135221c066ba2eebef90"
+        ],
+        "createdAt": "2026-11-29T09:22:17+08:00",
+        "project": false
+      },
+      {
+        "id": "3dc79f9f286d02aefb58bdabb411efa2dfa2e3cc",
+        "parentIds": [
+          "caee3139a8f87229e4545bfb4f38c300345b77dc"
+        ],
+        "createdAt": "2026-11-29T09:24:03+08:00",
+        "project": false
+      },
+      {
+        "id": "01907c413f0142b75cfc567b67f8f3497c06575c",
+        "parentIds": [
+          "39d052bf2dc219300a45135221c066ba2eebef90"
+        ],
+        "createdAt": "2026-11-29T10:00:01+08:00",
+        "project": false
+      },
+      {
+        "id": "1d58716b70d5a7f13137ecf93ce5cea2b4472558",
+        "parentIds": [
+          "01907c413f0142b75cfc567b67f8f3497c06575c"
+        ],
+        "createdAt": "2026-11-29T10:04:35+08:00",
+        "project": false
+      },
+      {
+        "id": "7edf46dd14f669000f084ce5def6a5e1f9994b0b",
+        "parentIds": [
+          "1d58716b70d5a7f13137ecf93ce5cea2b4472558"
+        ],
+        "createdAt": "2026-11-29T10:04:48+08:00",
+        "project": false
+      }
+    ],
+    "tasks": [
+      {
+        "taskId": "T-ecf6d8a1e60b",
+        "baseId": "f66740bb061e9cc649b6845bb74776566a0e70ca",
+        "tipId": "5e97fd3354283704fe6b2211fff2793eb5d526ad",
+        "integrationId": "5e97fd3354283704fe6b2211fff2793eb5d526ad",
+        "updateIds": [
+          "27bdc3079209d9cf42bab23e110b438698db45f0",
+          "c2814d01cb7265ee946f392c57f3a8acb7ed4789"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-d3be7a0f66a5",
+        "baseId": "5e97fd3354283704fe6b2211fff2793eb5d526ad",
+        "tipId": "fb92209c1579e75afcfa97dce4965bfdf2a8f01a",
+        "integrationId": "fb92209c1579e75afcfa97dce4965bfdf2a8f01a",
+        "updateIds": [
+          "4725d3bb8ed98f1d88b53ceaf371f3dd9f727cd6",
+          "08aa84faaf7139b71de135eb7f731394ac136af2",
+          "b3efbe9311652d51a5058ac69ad32a8b1e0bf7da"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-683d0ab88056",
+        "baseId": "5e97fd3354283704fe6b2211fff2793eb5d526ad",
+        "tipId": "c4f5916c8e763e2e03151f38bbd18cef20f5b557",
+        "integrationId": "c4f5916c8e763e2e03151f38bbd18cef20f5b557",
+        "updateIds": [
+          "d6488f72c1917d5e935d80a9c4b85eefb2c401ec",
+          "d1cffacabba9c2897b8851884e8f1545df73a7b3",
+          "b736ed2855b6a6a64e3f6d73a819fa1c3aa89f8b"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-6ecc01386530",
+        "baseId": "770a3a3c49cb5b84478f82145de0db80852509a6",
+        "tipId": "fc8515823a705e60657212d4f347609ccf353747",
+        "integrationId": "fc8515823a705e60657212d4f347609ccf353747",
+        "updateIds": [
+          "e839beefdb746a6b6ba07ff602fa9ec1f4426b86",
+          "90a17a88463793754ca92d1804be251b6ca02c41",
+          "c23ecd15225f4c849eb9defc4b6dd49c53b493ba",
+          "aba44134b925c354753b6972d7de4631e6184626"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-7197394831ee",
+        "baseId": "770a3a3c49cb5b84478f82145de0db80852509a6",
+        "tipId": "51a0dc83c49881421998a7272bf0850e6727bdfa",
+        "integrationId": "51a0dc83c49881421998a7272bf0850e6727bdfa",
+        "updateIds": [
+          "400c1d4a317bf3e4ccb749e84a7ba50dce88f80d",
+          "a7397219ae848f73d9cd215961936c7a2ccee60f",
+          "cced7e288b6aeaae29a507e4a486d867aeccf9c7",
+          "882bd125e917a7cc639b9025781c371fe9bd8698"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-824348d797e7",
+        "baseId": "770a3a3c49cb5b84478f82145de0db80852509a6",
+        "tipId": "24a639b29b72bd6ee848cfb81094bd9775078f4b",
+        "integrationId": "24a639b29b72bd6ee848cfb81094bd9775078f4b",
+        "updateIds": [
+          "5c5e5bd953795045d982e9d8d753560ac86e7777",
+          "9822edc2182233e696fdfdb0c9854136b9ff740e"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-a22cf32749bb",
+        "baseId": "770a3a3c49cb5b84478f82145de0db80852509a6",
+        "tipId": "a592583633461c04154fb941f430a0d6bd1a503f",
+        "integrationId": "a592583633461c04154fb941f430a0d6bd1a503f",
+        "updateIds": [
+          "72679c1fa7ad2888c236ad5b40fdd36a0cf96b20",
+          "3913a9b064e471ef317ac74cbec6f26ac734466e",
+          "664e2a166acf02ad99421a65431f35f53a8b2d86"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-e2b075c55315",
+        "baseId": "a592583633461c04154fb941f430a0d6bd1a503f",
+        "tipId": "b3928e220755d6f9e307ee1f334522cedd0a5db2",
+        "integrationId": "b3928e220755d6f9e307ee1f334522cedd0a5db2",
+        "updateIds": [
+          "979481da66100f9a015e4673454f4532e40a8ff6",
+          "4d0d19be1236827d976cfc4d85b0bc936a66eb87",
+          "27210f1db838e5832fd8730d929288b1f6e915b9",
+          "a940835f49d432a072585e236eb6da2b43a7c4fe"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-da78581d514a",
+        "baseId": "b3928e220755d6f9e307ee1f334522cedd0a5db2",
+        "tipId": "73296e808a3e9d69d29a677bdfc9f79561997cd8",
+        "integrationId": "73296e808a3e9d69d29a677bdfc9f79561997cd8",
+        "updateIds": [
+          "9ddf92d16cab4984da10c8732808d65bf1033740",
+          "39b17cf41f8b6bf24c38a088120f6d65dff5908b",
+          "bdf0504aaf63b91e2c14bf04a0e6c234a5737fca"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-e19841657ffa",
+        "baseId": "73296e808a3e9d69d29a677bdfc9f79561997cd8",
+        "tipId": "d98cf572aac78e2760cae6b5d81df7f35bd6adff",
+        "integrationId": "d98cf572aac78e2760cae6b5d81df7f35bd6adff",
+        "updateIds": [
+          "fc985411c264af188b1d9e062487b6885c3025eb",
+          "2c8a7a28b4a36f4ea371e3338a1a0457b6c3007a"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-b26f2c1592c0",
+        "baseId": "d98cf572aac78e2760cae6b5d81df7f35bd6adff",
+        "tipId": "69b090b6dd4bb445bb3ed4c36126e21864927e18",
+        "integrationId": "69b090b6dd4bb445bb3ed4c36126e21864927e18",
+        "updateIds": [
+          "499302e876c430c6941de044fcee39d7a026c8a9",
+          "2628dc3957e916d83f4ec56f5667c1b490d4eae5"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-07ef54819a8c",
+        "baseId": "00a54a20076432b73e7cc7b68706ace7187ed796",
+        "tipId": "bda2fe8d7d1a137b2f240369b075eb3ca1310f57",
+        "integrationId": "bda2fe8d7d1a137b2f240369b075eb3ca1310f57",
+        "updateIds": [
+          "9430e1faaede25a9a4d39f55c6db73e565fefeb0",
+          "d63a33b5bd9911a266c82a981d7f9047b3178388",
+          "32f203c29d1fdce0955720d65509c0f6e3f12b75"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-c57bf32f360c",
+        "baseId": "bda2fe8d7d1a137b2f240369b075eb3ca1310f57",
+        "tipId": "9c782311789887326621fb85e4108bb5773df27c",
+        "integrationId": "9c782311789887326621fb85e4108bb5773df27c",
+        "updateIds": [
+          "8c929c18a6451dbfd9541f6fff2ca94b35604c8e",
+          "284728510895775b94abfbca503fa38735bf2255"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-a3876d2ba09a",
+        "baseId": "9c782311789887326621fb85e4108bb5773df27c",
+        "tipId": "aa99a41f9abba703db458853616457d54ffe3579",
+        "integrationId": "aa99a41f9abba703db458853616457d54ffe3579",
+        "updateIds": [
+          "954896032289e31bc3cea97d1a887b7884f8ee2a",
+          "ebad6e5e3317b28e78bbc0fb740777ed4e26db97"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-96c127093200",
+        "baseId": "aa99a41f9abba703db458853616457d54ffe3579",
+        "tipId": "7c881082aa159314ae8288afda3c0808dfd5c168",
+        "integrationId": "7c881082aa159314ae8288afda3c0808dfd5c168",
+        "updateIds": [
+          "2f16f3af4cbf39c074fdaccbfee90805692f1930",
+          "6751b7af9f6660dbd359e58a816a8bdf037090dc",
+          "ab2c989e4a7ea3982ee277ff6e1b9e1a7266fcd9"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-62ffc2892b4c",
+        "baseId": "e5eddf35c28d3e8988e49c2a6f9672f953ca01bc",
+        "tipId": "42499ca44dc727ff7644f31068bb1eeffa046900",
+        "integrationId": "42499ca44dc727ff7644f31068bb1eeffa046900",
+        "updateIds": [
+          "0af6be5cffc8d509e4ac8a08229a8a397bd567b6",
+          "c08bfea72d448235246008961e4ff3bcf39ec863",
+          "3b64a028538b1dc197a2405473b2797487f09294"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-d35801390377",
+        "baseId": "42499ca44dc727ff7644f31068bb1eeffa046900",
+        "tipId": "ec94b6b95c98f027484d3f2f91d83610a9748b74",
+        "integrationId": "ec94b6b95c98f027484d3f2f91d83610a9748b74",
+        "updateIds": [
+          "4bb2a30fe8ef439a6f519705adad9ab4015716bd",
+          "2bb61990c46497a8e370cd7effbb3b9d1815a62a",
+          "d3f6beadfb91b03c28dd11612fac1f2e91dce320"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-7c8612083d58",
+        "baseId": "ec94b6b95c98f027484d3f2f91d83610a9748b74",
+        "tipId": "172f84d8ccb00abc6e8ca1858c89a25269fb0268",
+        "integrationId": "172f84d8ccb00abc6e8ca1858c89a25269fb0268",
+        "updateIds": [
+          "ada2de5a909fa44c5f10912c507214ffe1371a42",
+          "a28730fed1efc018391ad900255b4110981d361d",
+          "04532a7c50dcb448d8735f59e59bf8774468cbf5"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-3ddd8b78811b",
+        "baseId": "172f84d8ccb00abc6e8ca1858c89a25269fb0268",
+        "tipId": "293e42593214308630d380e98722dcbc6e07c088",
+        "integrationId": "293e42593214308630d380e98722dcbc6e07c088",
+        "updateIds": [
+          "5276cc7e6af9d18bb3a954fd7e02dee6486bdfc2",
+          "2a6db54b458f977806700d641d10bb327e4e66e7",
+          "2c91188d2e0594b28b1175c83893de36bc52677c"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-fb9b9c139c6e",
+        "baseId": "293e42593214308630d380e98722dcbc6e07c088",
+        "tipId": "ffee97ec6763f18d6a7644e561ff68d3440d4102",
+        "integrationId": "ffee97ec6763f18d6a7644e561ff68d3440d4102",
+        "updateIds": [
+          "d3b7bfd260bee0890bb19ef5e6143c855782dedf",
+          "c2f0310d199faca63a231a6d5868bd47daeb8075"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-b98123f177bd",
+        "baseId": "293e42593214308630d380e98722dcbc6e07c088",
+        "tipId": "39d052bf2dc219300a45135221c066ba2eebef90",
+        "integrationId": "39d052bf2dc219300a45135221c066ba2eebef90",
+        "updateIds": [
+          "63b71d6051dd21d6b7e32706138048bfd45fb000",
+          "6358b16b0daf28107eb81667e5f285174a2886b9",
+          "c109dddbcc7ac29a8fb8a3b18f3413de1416a343",
+          "af214671c5e8438c1818e431bb2e74cd39414e7a",
+          "a3cbbe31961a397318865f8e87e50f82c818bf8d"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-1d02e9690428",
+        "baseId": "39d052bf2dc219300a45135221c066ba2eebef90",
+        "tipId": "e2c02fd81712691bd05eda1de7a50875eb66231c",
+        "integrationId": "e2c02fd81712691bd05eda1de7a50875eb66231c",
+        "updateIds": [
+          "caee3139a8f87229e4545bfb4f38c300345b77dc",
+          "3dc79f9f286d02aefb58bdabb411efa2dfa2e3cc"
+        ],
+        "historyUnavailable": false
+      },
+      {
+        "taskId": "T-07e4a7a05b86",
+        "baseId": "39d052bf2dc219300a45135221c066ba2eebef90",
+        "tipId": "820a5800bd56118ed56b6d67335db6098b5a8e77",
+        "integrationId": "820a5800bd56118ed56b6d67335db6098b5a8e77",
+        "updateIds": [
+          "01907c413f0142b75cfc567b67f8f3497c06575c",
+          "1d58716b70d5a7f13137ecf93ce5cea2b4472558",
+          "7edf46dd14f669000f084ce5def6a5e1f9994b0b"
+        ],
+        "historyUnavailable": false
+      }
+    ]
+  }
+}
