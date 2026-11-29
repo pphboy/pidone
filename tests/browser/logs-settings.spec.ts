@@ -14,8 +14,8 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
     await page.goto("/");
     await page.getByRole("button", { name: "设置", exact: true }).click();
     if (language === "en") {
-      await page.getByRole("tab", { name: "语言 / Language" }).click();
-      await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("en");
+      await page.getByRole("tab", { name: "语言" }).click();
+      await page.getByRole("combobox", { name: "语言" }).selectOption("en");
     }
     expect(reads).toBe(0);
     const tab = page.getByRole("tab", { name: language === "en" ? "Logs" : "日志", exact: true });
@@ -38,7 +38,7 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
     expect(download.suggestedFilename()).toBe("pidone.log");
     expect(await readFile((await download.path())!, "utf8")).toBe("browser fixture old output\n");
     await page.screenshot({ path: info.outputPath(`logs-${width}-${language}.png`) });
-    await page.getByRole("tab", { name: "语言 / Language" }).click();
+    await page.getByRole("tab", { name: language === "en" ? "Language" : "语言", exact: true }).click();
     await page.waitForTimeout(300);
     expect(reads).toBe(2);
     await page.keyboard.press("Escape");
