@@ -18,8 +18,8 @@ test("board and task details display both languages",  async ({ page, request })
     await expect(detail.getByRole("button", { name: "Move task to trash" })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("tab", { name: "语言 / Language" }).click();
-    await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("zh-CN");
+    await page.getByRole("tab", { name: "Language" }).click();
+    await page.getByRole("combobox", { name: "Language" }).selectOption("zh-CN");
     await page.keyboard.press("Escape");
     await expect(card).toHaveAttribute("aria-label", `查看任务 ${task.title}`);
     await card.click();

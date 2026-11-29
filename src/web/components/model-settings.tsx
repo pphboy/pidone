@@ -32,7 +32,7 @@ const categories = [
   { id: "notifications", name: "通知", icon: Bell },
   { id: "trash", name: "回收站", icon: Trash2 },
   { id: "logs", name: "日志", icon: Activity },
-  { id: "language", name: "语言 / Language", icon: Languages },
+  { id: "language", name: "语言", icon: Languages },
 ] as const;
 const languageChoices = [
   ["auto", "followBrowser"],
@@ -311,7 +311,7 @@ function ModelForm({ editor, existing, saving, onSave, onCancel }: {
     {test.state !== "idle" && <p className={`model-settings-test-result ${test.state}`} role={test.state === "error" ? "alert" : "status"}>{test.state === "testing" ? t(m, "testingConnection") : test.cause != null ? presentError(getLocale(), test.cause) : test.message}</p>}
     <div className="model-settings-form-actions"><Button variant="outline" size="small" type="button" disabled={saving || test.state === "testing"} onClick={(event) => { if (event.currentTarget.form) void connectionTest(event.currentTarget.form); }}>{test.state === "testing" ? t(m, "testing") : t(m, "test")}</Button>
       <Button variant="primary" size="small" type="submit" disabled={saving || test.state === "testing"}>{saving ? t(m, "saving") : onCancel ? t(m, "save") : t(m, "saveDefault")}</Button>
-      {onCancel && <button type="button" disabled={saving} onClick={onCancel}> {t(m, "cancel")}</button>}
+      {onCancel && <Button type="button" variant="ghost" size="small" disabled={saving} onClick={onCancel}>{t(m, "cancel")}</Button>}
     </div>
   </form>;
 }

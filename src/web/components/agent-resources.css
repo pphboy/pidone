@@ -42,12 +42,13 @@
 .ar-agent-instructions > span { flex:1; }
 .ar-agent-instructions small { display:block; font-size:10px; font-weight:400; color:#99a6af; margin-top:3px; }
 .ar-project-library { display:flex; flex:1; min-width:0; min-height:0; }
-.ar-explorer { display:flex; flex:0 0 256px; flex-direction:column; min-width:0; min-height:0; background:var(--aw-sidebar); border-right:1px solid var(--aw-line); }
+.ar-explorer { display:flex; flex:0 0 256px; flex-direction:column; min-width:0; min-height:0; background:var(--aw-canvas); border-right:1px solid var(--aw-line); }
 .ar-search { display:flex; align-items:center; gap:7px; color:#97a5af; }
 .ar-explorer > .ar-search { margin:9px 11px; flex-shrink:0; }
 .ar-project-skills .ar-search > input,.ar-agent-page .ar-search > input { flex:1; display:block; min-width:0; border:0; border-radius:3px; min-height:29px; padding:5px 2px; background:transparent; font-size:11px; }
 .ar-explorer-list { overflow:auto; flex:1; min-height:0; padding:0 0 8px; }
 .ar-directory-heading { display:flex; align-items:center; min-width:0; }
+.ar-directory-heading:hover:not(.is-selected) { background:var(--aw-hover); }
 .ar-directory-heading.is-selected { background:var(--aw-selected); }
 .ar-directory-name { display:flex; align-items:center; gap:5px; flex:1; min-width:0; padding:9px 10px 9px 10px; text-align:left; color:#586f82; }
 .ar-directory-name > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
@@ -60,6 +61,7 @@
 .ar-file-tree button { display:flex; align-items:center; gap:5px; padding:7px 6px; width:100%; min-width:0; color:#7b8e9d; text-align:left; cursor:pointer; line-height:1.5; }
 .ar-file-tree button > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ar-file-tree button > svg { flex-shrink:0; }
+.ar-file-tree button:hover:not([aria-pressed=true]) { background:var(--aw-hover); }
 .ar-file-tree button[aria-pressed=true] { color:var(--aw-accent); background:var(--aw-selected); }
 .ar-tree-file-row,.ar-tree-folder-row { display:flex; align-items:center; min-width:0; }
 .ar-tree-file-row > .ar-tree-file,.ar-tree-folder-row > .ar-tree-folder { flex:1; min-width:0; width:auto; }

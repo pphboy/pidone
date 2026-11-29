@@ -13,8 +13,8 @@ for (const locale of ["zh-CN", "en-US"]) {
       // Set the browser preference before opening settings, without relying on saved state.
       if (locale === "en-US") {
         await page.getByRole("button", { name: "设置", exact: true }).click();
-        await page.getByRole("tab", { name: "语言 / Language" }).click();
-        await page.getByRole("combobox", { name: "语言 / Language" }).selectOption("en");
+        await page.getByRole("tab", { name: "语言", exact: true }).click();
+        await page.getByRole("combobox", { name: "语言", exact: true }).selectOption("en");
         await page.keyboard.press("Escape");
       }
       const trigger = page.getByRole("button", { name: locale === "en-US" ? "Settings" : "设置", exact: true });
@@ -23,7 +23,9 @@ for (const locale of ["zh-CN", "en-US"]) {
       const nav = dialog.getByRole("tablist");
       const tabs = nav.getByRole("tab");
       const supportsCustomPicker = await page.evaluate(() => CSS.supports("appearance: base-select") && CSS.supports("selector(::picker(select))"));
-      await expect(tabs).toHaveCount(7);
+      await expect(tabs).toHaveText(locale === "en-US"
+        ? ["Models", "Skills", "Agent", "Notifications", "Trash", "Logs", "Language"]
+        : ["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言"]);
       await expect(dialog.locator(".model-settings-columns")).toBeVisible();
       await expect(dialog.locator(".model-settings-library-list")).toContainText(model.modelId);
       await expect(dialog.locator(".model-settings-assignment select").first()).toBeVisible();
@@ -102,6 +104,8 @@ for (const locale of ["zh-CN", "en-US"]) {
         await page.mouse.wheel(-500, 0);
         await expect.poll(() => nav.evaluate(el => el.scrollLeft)).toBe(0);
       }
+      await tabs.nth(3).click();
+      await page.screenshot({ path: info.outputPath(`settings-notifications-${locale}-${width}.png`) });
       for (let i = 0; i < 7; i++) {
         await tabs.nth(i).click();
         expect(await Promise.all([dialog.boundingBox(), heading.boundingBox(), close.boundingBox(), nav.boundingBox()])).toEqual(baseline);
@@ -120,8 +124,11 @@ for (const locale of ["zh-CN", "en-US"]) {
         });
         expect(visibility).toBe(true);
       }
-      const language = dialog.getByRole("combobox", { name: "语言 / Language" });
+      const language = dialog.getByRole("combobox", { name: locale === "en-US" ? "Language" : "语言", exact: true });
       await expect(language).toBeVisible();
+      await expect(dialog.getByRole("heading", { name: locale === "en-US" ? "Language" : "语言", exact: true })).toBeVisible();
+      await expect(language.locator("option")).toHaveText(locale === "en-US"
+        ? ["Follow browser", "简体中文", "English"] : ["跟随浏览器", "简体中文", "English"]);
       await language.focus();
       await expect(language).toBeFocused();
       await page.screenshot({ path: info.outputPath(`settings-language-${locale}-${width}.png`) });
