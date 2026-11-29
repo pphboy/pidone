@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>选定拓扑独立参考（非原型）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e9eef2;color:#344456;font:14px system-ui,sans-serif}.window{position:absolute;inset:48px 4%;background:#f8fafb;border:1px solid #c5d1d9;border-radius:12px;box-shadow:0 12px 32px #8294a433;overflow:hidden}.header{height:56px;border-bottom:1px solid #dce5ea;padding:18px 22px;font-size:16px;font-weight:600}.canvas{height:calc(100% - 56px);overflow:hidden;background:#f8fafb}.canvas svg{width:100%;height:100%}.footer{position:absolute;bottom:16px;right:20px;background:white;border:1px solid #dbe4e9;border-radius:8px;padding:8px;color:#687a89}.card-title{font-size:13px;fill:#334859}.card-state{font-size:11px;fill:#688575}.label{font-size:13px;fill:#566a7b}@media(max-width:600px){.window{inset:24px 8px}.header{height:52px}.canvas{height:calc(100% - 52px)}}
+</style><div class="window"><div class="header">任务演进 <span style="float:right;color:#91a0ac">×</span></div><div class="canvas"><svg id="tree" preserveAspectRatio="xMidYMid meet"></svg></div><div class="footer">−　<span id="zoom"></span>　＋　适应画布</div></div>
+<script>
+// Coordinates are manually assigned to selected endpoints, not obtained from product layout.
+const data=window.referenceData, scene=window.referenceScene, mobile=innerWidth<600, svg=document.querySelector('#tree'), NS='http://www.w3.org/2000/svg';
+if(scene==='active'){const canvas=document.querySelector('.canvas');canvas.style.height='calc(100% - 170px)';const area=document.createElement('div');area.style.cssText='padding:10px 24px;color:#879ba9;font-size:12px';area.textContent='尚未接入演进记录';const card=document.createElement('div');card.style.cssText='margin-top:8px;padding:12px;background:#eaf6ed;border:1px solid #b5d6c0;border-radius:7px;color:#344c3e';const task=data.tasks.find(t=>t.id==='T-active-unlinked');card.textContent=task.title+'　执行中';area.append(card);canvas.after(area)}
+const el=(tag,attrs,parent=svg)=>{const e=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);parent.append(e);return e};
+const text=(x,y,value,cls,parent=svg)=>{const e=el('text',{x,y,class:cls},parent);e.textContent=value;return e};
+const pos={};
+if(scene==='history'){
+ const columns={'293e425':[80,380],'ffee97e':[230,380],'75c0fc6':[455,380],'39d052b':[570,380],'e2c02fd':[900,380],'820a580':[1060,380],'63b71d6':[155,250],'6358b16':[310,250],'c109ddd':[360,250],'af21467':[405,250],'a3cbbe3':[510,330],'caee313':[670,270],'3dc79f9':[795,270],'01907c4':[650,165],'1d58716':[735,165],'7edf46d':[900,165]};
+ for(const n of data.nodes){const p=columns[n.id.slice(0,7)];if(!p)throw Error('Missing manual coordinate '+n.id);pos[n.id]=p}
+}else{
+ const main=data.nodes.filter(n=>n.project);const mx=[80,280,360,440,520,600];main.forEach((n,i)=>pos[n.id]=[mx[i],350]);
+ const lanes={'T-active-done':[180,180],'T-active-drag':[820,440],'T-active-browser':[820,530],'T-active-worker':[700,620],'T-active-model':[650,700],'T-active-receipt':[600,780]};
+ for(const t of data.tasks)for(const id of t.updateIds)pos[id]=lanes[t.id];
+}
+for(const n of data.nodes)if(!pos[n.id])throw Error('Missing position '+n.id);
+const view=scene==='history'?(mobile?[615,120,420,500]:[0,60,1150,600]):(mobile?[650,340,420,500]:[0,100,1120,680]);
+svg.setAttribute('viewBox',view.join(' '));document.querySelector('#zoom').textContent=mobile?'局部':'参考';
+text(view[0]+25,view[1]+36,'项目成果','label');
+for(const edge of data.edges){const a=pos[edge.from],b=pos[edge.to];if(!a||!b)throw Error('Invalid edge');const mid=(a[0]+b[0])/2;const project=data.nodes.find(n=>n.id===edge.from).project&&data.nodes.find(n=>n.id===edge.to).project;el('path',{'data-edge':edge.from+'→'+edge.to,'data-from':edge.from,'data-to':edge.to,d:`M ${a[0]} ${a[1]} C ${mid} ${a[1]} ${mid} ${b[1]} ${b[0]} ${b[1]}`,fill:'none',stroke:project?'#627789':'#9aafbd','stroke-width':project?4:3,'stroke-linecap':'round'});}
+for(const n of data.nodes)el('circle',{cx:pos[n.id][0],cy:pos[n.id][1],r:3.5,fill:n.project?'#657c8d':'#9bb0bd','data-node':n.id});
+const historyCards={'T-b98123f177bd':[160,204], 'T-1d02e9690428':[660,224], 'T-07e4a7a05b86':[700,119]};
+for(const t of data.tasks){let p;if(scene==='history')p=historyCards[t.id];else if(t.id==='T-active-unlinked')continue;else if(t.id==='T-active-done')p=[100,134];else {const q=pos[t.updateIds[0]];p=[q[0],q[1]-32]};if(!p)continue;
+ const [x,y]=p,w=scene==='history'?240:220,h=t.status==='running'?54:34;const g=el('g',{'data-task':t.id,class:'card'});el('rect',{x,y,width:w,height:h,rx:7,fill:t.status==='running'?'#eaf6ed':'#fff',stroke:t.status==='running'?'#b5d6c0':'#c9d7de'},g);const limit=mobile?10:15;const title=t.title.length>limit?t.title.slice(0,limit-1)+'…':t.title;text(x+10,y+21,title,'card-title',g);text(x+w-42,y+21,({completed:'已交付',running:'执行中',paused:'已暂停',failed:'失败'})[t.status]||t.status,'card-state',g);
+}
+window.referenceReady=true;
+</script></html>

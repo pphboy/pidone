@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Maximize, Maximize2, Minimize, Minus, Plus, Square, Copy } from "lucide-react";
 import type { EvolutionTask, Snapshot, Task } from "../../shared/contracts";
 import { useEvolution } from "../api";
-import { EVOLUTION_CARD_HEIGHT, EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, layoutEvolution } from "../evolution";
+import { EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, initialEvolutionFrame, layoutEvolution } from "../evolution";
 import { useEvolutionActivity, useEvolutionActivitySession } from "../evolution-activity";
 import { useUI } from "../state";
 import { Avatar, Button, Sheet } from "./ui";
@@ -22,10 +22,10 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
   const { t, locale } = useI18n();
   const live = useEvolutionActivity(task.id);
   const baseline = history?.latestWorkerOutput;
+  const active = task.status === "running" && task.implementationStarted === true;
   const activity = live && (!baseline || live.seq >= baseline.seq) ? live : baseline;
   const face = useRef<HTMLSpanElement>(null);
   const lastPulse = useRef(live?.pulse ?? 0);
-  const active = task.status === "running" && task.implementationStarted === true;
   useEffect(() => {
     if (!live || activity !== live || live.pulse === lastPulse.current) return;
     lastPulse.current = live.pulse;
@@ -39,6 +39,7 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
   return <button
     className="tree-task evolution-task"
     data-active={active}
+    data-has-output={!!activity}
     data-task-id={task.id}
     data-status={task.status}
     aria-label={`${t(m, "viewTask", { title: task.title })}, ${evolutionStatus(task, locale)}${history?.historyUnavailable ? `, ${t(m, "historyUnavailable")}` : ""}`} title={task.title}
@@ -49,10 +50,10 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
     <span className="evolution-task-content">
       <span className="evolution-task-heading">
         <strong>{task.title}</strong>
+        {history?.historyUnavailable && <span className="evolution-task-warning" title={t(m, "historyUnavailable")} aria-hidden="true">!</span>}
         <span className="evolution-task-status">{active && <i aria-hidden="true" />}{evolutionStatus(task, locale)}</span>
       </span>
-      {history?.historyUnavailable && <span className="evolution-task-warning">{t(m, "historyUnavailable")}</span>}
-      <span className="evolution-task-log">{activity ? <><span className="active-worker-face evolution-worker-face" ref={face} aria-hidden="true"><Avatar seed={activity.workerId} small /></span><span className="evolution-task-log-text">{activity.text}</span></> : <span className="evolution-task-log-placeholder">{t(m, "evolutionNoOutput")}</span>}</span>
+      {(active || activity) && <span className="evolution-task-log">{activity && <><span className="active-worker-face evolution-worker-face" ref={face} aria-hidden="true"><Avatar seed={activity.workerId} small /></span><span className="evolution-task-log-text">{activity.text}</span></>}</span>}
     </span>
   </button>;
 }, (a, b) => a.task === b.task && a.history === b.history && a.open === b.open && a.connected === b.connected &&
@@ -157,20 +158,12 @@ export function Evolution({ data }: { data: Snapshot }) {
   useLayoutEffect(() => {
     if (!open || !history.data || !size.width || !size.height || initialFit.current) return;
     initialFit.current = true;
-    // Prefer an executing task; otherwise enter at the newest real task.
-    // Apply only on first load, never on background history refresh.
-    const recent = [...layout.cards].sort((a, b) => b.task.updatedAt.localeCompare(a.task.updatedAt));
-    const target = recent.find(card => card.task.status === "running" && card.task.implementationStarted) ?? recent.find(card => card.history.updateIds.length > 0) ?? recent[0];
-    const fitted = Math.min(1, (size.width - 30) / layout.width, (size.height - 24) / layout.height);
-    const value = size.width > 600 ? Math.max(.82, fitted) : 1;
-    setZoom(value);
-    const centerX = target ? target.x + EVOLUTION_CARD_WIDTH / 2 : layout.width;
-    // Include the main line when it fits alongside the selected card.
-    const centerY = target ? (size.width > 600 && Math.abs(target.laneY - layout.projectY) * value < size.height - EVOLUTION_CARD_HEIGHT * value - 32
-      ? (target.y + EVOLUTION_CARD_HEIGHT / 2 + layout.projectY) / 2 : target.y + EVOLUTION_CARD_HEIGHT / 2) : layout.projectY;
+    // Apply the local frame only on first load, never on background refresh.
+    const frame = initialEvolutionFrame(layout, size);
+    setZoom(frame.zoom);
     saved.current = {
-      left: size.width + centerX * value - size.width / 2,
-      top: size.height + centerY * value - size.height / 2,
+      left: size.width + frame.x * frame.zoom - size.width / 2,
+      top: size.height + frame.y * frame.zoom - size.height / 2,
     };
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   }, [open, history.data, size.width, size.height, layout.width, layout.height]);
@@ -242,7 +235,7 @@ export function Evolution({ data }: { data: Snapshot }) {
                   if (!from || !to) return null;
                   // Use only the final straight segment of the real edge. Transforming a
                   // small overlay avoids repainting the full SVG on every animation frame.
-                  const turn = Math.min(60, (to.x - from.x) / 2);
+                  const turn = edge!.turn;
                   let startX = from.y === to.y ? from.x : to.project ? to.x : from.x + turn * 2;
                   let startY = to.y;
                   // Short branch edges can consist entirely of a curve. Use a
@@ -266,7 +259,7 @@ export function Evolution({ data }: { data: Snapshot }) {
                   data-time-id={node.id} style={{ left: node.x - 24, top: layout.projectY + 10 }}>
                   <i aria-hidden="true" /><time dateTime={node.createdAt}>{updateTime(node.createdAt, locale)}</time>
                 </span>)}
-                {layout.cards.map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} connected={connected} style={{ position: "absolute", left: card.x, top: card.y, width: EVOLUTION_CARD_WIDTH, height: EVOLUTION_CARD_HEIGHT }} />)}
+                {layout.cards.map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} connected={connected} style={{ position: "absolute", left: card.x, top: card.y, width: EVOLUTION_CARD_WIDTH, height: card.height }} />)}
               </div>
             </div>
           </div>

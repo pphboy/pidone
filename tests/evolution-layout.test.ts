@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { EVOLUTION_CARD_HEIGHT, EVOLUTION_CARD_WIDTH, layoutEvolution, evolutionStatus } from "../src/web/evolution.js";
+import { EVOLUTION_CARD_WIDTH, layoutEvolution, evolutionStatus } from "../src/web/evolution.js";
 import { Store } from "../src/server/store.js";
 import { taskFixture } from "./helpers.js";
 import type { EvolutionView } from "../src/shared/contracts.js";
@@ -33,8 +33,8 @@ it("uses real ancestry, shares forks, separates overlaps and reuses lanes", () =
     expect(cards.get(c.id)!.anchorX).toBe(nodes.get("merge")!.x);
     for (const card of layout.cards) {
       expect(card.x + EVOLUTION_CARD_WIDTH).toBeLessThanOrEqual(layout.width);
-      if (card.laneY < layout.projectY) expect(card.y + EVOLUTION_CARD_HEIGHT).toBeLessThan(card.laneY);
-      else expect(card.y).toBeGreaterThan(card.laneY);
+      if (card.merged) expect(card.y + card.height).toBeLessThan(card.laneY);
+      else expect(card.x).toBe(card.endX);
     }
     expect(evolutionStatus({ ...a, status: "running", implementationStarted: true, mergeSha: "end" })).toBe("执行中");
   } finally { store.close(); }
@@ -53,9 +53,9 @@ it("keeps unavailable history disconnected and uses compact bounds for a single 
       ],
     };
     const layout = layoutEvolution([a, b], graph);
-    expect(layout.unlinked).toEqual([b]);
+    expect(layout.unlinked).toEqual(expect.arrayContaining([a, b]));
     expect(layout.edges).toEqual([]);
-    expect(layout.cards).toHaveLength(1);
+    expect(layout.cards).toHaveLength(0);
     expect(layout.height).toBeLessThan(340);
     expect(layout.width).toBeLessThan(400);
     expect(layoutEvolution([a, b], { ...graph, updates: [] }).unlinked).toHaveLength(2);
@@ -83,8 +83,8 @@ it("compacts consecutive updates and separates overlapping same-side rails witho
     expect(cards.get(b.id)!.laneY).toBeGreaterThan(layout.projectY);
     expect(cards.get(a.id)!.laneY).not.toBe(cards.get(b.id)!.laneY);
     expect(nodes.get("a3")!.x - nodes.get("a1")!.x).toBeLessThan(120);
-    expect(cards.get(a.id)!.x + EVOLUTION_CARD_WIDTH).toBeLessThanOrEqual(nodes.get("a1")!.x);
-    expect(cards.get(a.id)!.x).toBeGreaterThanOrEqual(nodes.get("base")!.x + 120);
+    expect(cards.get(a.id)!.x).toBe(nodes.get("a3")!.x);
+    expect(cards.get(a.id)!.x).toBeGreaterThan(nodes.get("base")!.x);
     const forks = layout.edges.filter(edge => edge.from === "base");
     expect(forks).toHaveLength(2);
     expect(forks.every(edge => edge.path.startsWith(`M${nodes.get("base")!.x} ${layout.projectY}C`))).toBe(true);
