@@ -473,6 +473,22 @@ it("publishes live Worker text and tool output with identity, without leaking th
     };
     emit({ type: "tool_execution_start", ...tool });
     const result = (text: string) => ({ content: [{ type: "text", text }] });
+    const prototypeFile = join(config.dataDir, "tasks", task.id, "attachments", "sample-v1", "app.js");
+    // Interleave reads so suppression is associated with the correct SDK call.
+    const privateRead = {toolName: "read", toolCallId: "sample-read", args: {path: prototypeFile}};
+    const ordinaryRead = {toolName: "read", toolCallId: "project-read", args: {path: join(root, "README.md")}};
+    emit({type: "tool_execution_start", ...privateRead});
+    emit({type: "tool_execution_start", ...ordinaryRead});
+    emit({type: "tool_execution_update", ...privateRead, partialResult: result("PROTOTYPE_SOURCE_CHUNK")});
+    emit({type: "tool_execution_end", ...ordinaryRead, result: result("PROJECT_READ_OK"), isError: false});
+    emit({type: "tool_execution_end", ...privateRead, result: result("PROTOTYPE_SOURCE_END"), isError: false});
+    const reads = store.eventList(task.id).filter(e => e.data.activityId === "sample-read");
+    expect(reads.map(e => e.data.phase)).toEqual(["start", "end"]);
+    expect(reads[0]?.summary).toContain(prototypeFile);
+    expect(reads[1]?.summary).toContain("完成");
+    expect(JSON.stringify(store.eventList(task.id))).not.toContain("PROTOTYPE_SOURCE");
+    expect(store.eventList(task.id).findLast(e => e.data.activityId === "project-read")?.data.output).toBe("PROJECT_READ_OK");
+
     emit({
       type: "tool_execution_update",
       ...tool,
@@ -516,7 +532,7 @@ it("publishes live Worker text and tool output with identity, without leaking th
       serialized = JSON.stringify(events);
     expect(serialized).not.toContain("PRIVATE_SCRATCHPAD");
     expect(serialized).not.toContain(key);
-    const live = events.filter((e) => e.data.phase === "update");
+    const live = events.filter((e) => e.data.phase === "update" && e.data.activityId !== "project-read");
     expect(live.map((e) => e.data.output).join("")).toBe(
       "Reading the app.step one\n[REDACTED]\nstep two\nfinal-tail\ntail before release",
     );

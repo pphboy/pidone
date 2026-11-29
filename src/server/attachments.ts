@@ -1,3 +1,4 @@
+import { accessSync, constants, lstatSync } from "node:fs";
 import { mkdir, open, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
@@ -89,6 +90,22 @@ export function attachmentPath(dataDir: string, id: string) {
     throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该附件");
   return join(dataDir, "attachments", id);
 }
+// Keep the final availability check in the same synchronous turn as the Task write.
+export function requireReadableAttachments(dataDir: string, files: Attachment[]) {
+  for (const file of files) {
+    const path = attachmentPath(dataDir, file.id);
+    try {
+      if (lstatSync(path).isFile()) {
+        accessSync(path, constants.R_OK);
+        continue;
+      }
+    } catch {
+      // A moved or unreadable file is reported by its name on the goal card.
+    }
+    throw new AppError(404, "ATTACHMENT_UNAVAILABLE", file.name);
+  }
+}
+
 export async function saveAttachmentFiles(
   dataDir: string,
   files: PreparedAttachment[],
@@ -145,9 +162,9 @@ export async function attachmentPrompt(
       images.push({
         type: "image",
         mimeType: file.mimeType,
-        data: (await readFile(attachmentPath(dataDir, file.id))).toString(
-          "base64",
-        ),
+        data: await readFile(attachmentPath(dataDir, file.id), "base64").catch(() => {
+          throw new AppError(404, "ATTACHMENT_UNAVAILABLE", file.name);
+        }),
       });
   return { text: materialPrompt(dataDir, content, files), images };
 }

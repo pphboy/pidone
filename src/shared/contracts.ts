@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { attachmentLimits } from "./chat.js";
 import type { PreviewSummary } from "./visual-preview.js";
+import { prototypeReference, type PrototypeReference } from "./prototype.js";
 import { tagListSchema } from "./tags.js";
 export { attachmentLimits, attachmentKind, imageMimeTypes } from "./chat.js";
 export {
@@ -126,6 +127,7 @@ export const goalSchema = z.object({
   goal: z.string().min(1).max(30_000),
   criteria: z.array(z.string().min(1).max(1000)).min(1).max(30),
   relatedTaskId: z.string().optional(),
+  prototypes: z.array(prototypeReference).max(20).optional(),
   attachmentIds: z
     .array(z.string().regex(/^A-[a-f0-9]+$/))
     .max(50)
@@ -137,6 +139,10 @@ export interface Proposal extends Goal {
   id: string;
   taskId?: string;
   baseRevision?: number;
+  /** Identifies interrupted directory moves for recovery. The input is the attachment reference. */
+  prototypeDigests?: Record<string, string>;
+  /** A verified plan can be reused when this same goal card retries its attachment handoff. */
+  retryPlanDigest?: string;
   attachments?: Attachment[];
 }
 export interface Delivery {
@@ -156,6 +162,7 @@ export interface Task {
   confirmedGoal: string;
   criteria: string[];
   attachmentIds: string[];
+  prototypes?: PrototypeReference[];
   tags: string[];
   originMainSessionId: string;
   relatedTaskId: string | null;

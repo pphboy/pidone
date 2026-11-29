@@ -25,7 +25,7 @@ import { AppError, newId, now, redactText, errorText, Store } from "./store.js";
 import { ModelSettingsStore, type ModelConfiguration } from "./model-settings.js";
 import { createManagedModelRuntime, mainManagedModel, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
 import type { ModelSettings } from "../shared/model-settings.js";
-import { ActivityOutput, toolAction, toolText } from "./activity.js";
+import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
 import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
@@ -474,7 +474,9 @@ export class AgentFactory {
         addReplyEvent("tool_start", toolCategory(event.toolName));
         messageOutput?.flush();
         const action = redactText(toolAction(event.toolName, event.args));
-        if (!hiddenTools.has(event.toolName))
+        const prototypeRead = event.toolName === "read" &&
+          readsPrototypeFile(this.config.dataDir, input.cwd, event.args.path ?? event.args.file_path);
+        if (!prototypeRead && !hiddenTools.has(event.toolName))
           outputs.set(
             event.toolCallId,
             new ActivityOutput(
@@ -512,7 +514,7 @@ export class AgentFactory {
             toolName: event.toolName,
             phase: "end",
             streamed: output?.emitted,
-            ...(!hiddenTools.has(event.toolName)
+            ...(output
               ? { output: redactText(toolText(event.result)).slice(-16_000) }
               : {}),
           },

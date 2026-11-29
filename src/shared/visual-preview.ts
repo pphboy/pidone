@@ -1,15 +1,17 @@
 import { z } from "zod";
 import { attachmentLimits } from "./chat.js";
 
+import { prototypeReference } from "./prototype.js";
+
 const variantSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
   label: z.string().trim().min(1).max(200),
   description: z.string().trim().max(500).optional(),
   format: z.enum(["html", "svg", "png", "jpeg", "webp"]),
+  prototype: prototypeReference.optional(),
   content: z
     .string()
-    .min(1)
-    .max(Math.ceil(attachmentLimits.imageBytes / 3) * 4),
+    .max(Math.ceil(attachmentLimits.imageBytes / 3) * 4).default(""),
 });
 
 export const publishPreviewSchema = z
@@ -21,6 +23,7 @@ export const publishPreviewSchema = z
     title: z.string().trim().min(1).max(200),
     variants: z.array(variantSchema).min(1).max(20),
     defaultVariantId: variantSchema.shape.id.optional(),
+    review: z.boolean().optional(),
   })
   .superRefine(({ variants, defaultVariantId }, context) => {
     const ids = new Set(variants.map((v) => v.id));
@@ -34,8 +37,8 @@ export const publishPreviewSchema = z
       });
   });
 
-export type PreviewInput = z.infer<typeof publishPreviewSchema>;
-export type PreviewVariant = z.infer<typeof variantSchema>;
+export type PreviewInput = z.input<typeof publishPreviewSchema>;
+export type PreviewVariant = z.output<typeof variantSchema> & { digest?: string; reviewed?: boolean };
 export interface VisualPreview {
   title: string;
   revision: number;

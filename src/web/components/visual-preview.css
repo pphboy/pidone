@@ -142,3 +142,30 @@
 .vp-panel p {
   padding: 8px 0;
 }
+
+.prototype-list { margin-block: 8px; }
+.prototype-list h3 { font-size: 13px; margin: 0 0 6px; }
+.prototype-attachment { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 8px 10px; background: #fff; border: 1px solid #d9e0e5; border-radius: 7px; }
+.prototype-path, .prototype-attachment time { overflow-wrap: anywhere; font-size: 12px; color: #536673; }
+.prototype-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.prototype-actions button, .prototype-actions a { border-radius: 4px; padding: 3px 7px; font-size: 12px; color: #354e61; cursor: pointer; }
+.prototype-actions button:hover, .prototype-actions button[aria-pressed="true"] { background: #e9f0f4; }
+.prototype-actions button:disabled { opacity: .55; cursor: default; }
+.prototype-attachment iframe, .prototype-attachment pre { border: 0; width: 100%; min-height: 130px; height: 220px; margin: 0; }
+.prototype-attachment pre { overflow: auto; font-size: 12px; }
+.vp-surface:has(.prototype-attachment) { overflow: auto; }
+.vp-surface > .prototype-attachment { height: 100%; }
+.vp-surface .prototype-attachment iframe, .vp-surface .prototype-attachment pre { flex: 1; min-height: 90px; }
+.vp-window .prototype-attachment iframe, .vp-window .prototype-attachment pre {
+  position: fixed; inset: 0; width: 100%; height: 100%; background: #fff;
+}
+.vp-window .prototype-actions, .vp-window .prototype-file-list {
+  position: fixed; z-index: 1; bottom: 12px; left: 12px; max-width: calc(100% - 24px);
+  background: #fff; padding: 4px; border: 1px solid #d9e0e5; border-radius: 6px;
+}
+.vp-window .prototype-file-list { bottom: 52px; }
+.vp-window:has(.vp-trigger[aria-expanded="false"]) .prototype-actions { display: none; }
+
+.prototype-file-list { display:flex; gap:4px; overflow-x:auto; flex-shrink:0; }
+.prototype-file-list button { white-space:nowrap; padding:3px 6px; cursor:pointer; }
+.prototype-file-list button:hover, .prototype-file-list button[aria-pressed="true"] { background:#e9f0f4; }

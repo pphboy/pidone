@@ -1,5 +1,8 @@
+import { PrototypeFiles, FileMoves, fingerprint } from "./prototype-files.js";
+import { prototypeSlug, type PrototypeReference } from "../shared/prototype.js";
 import { publishPreviewSchema } from "../shared/visual-preview.js";
 import { basename } from "node:path";
+import { createHash } from "node:crypto";
 import { aborted } from "node:util";
 import { realpath, rename } from "node:fs/promises";
 import { z } from "zod";
@@ -18,13 +21,14 @@ import {
 } from "./engineering.js";
 import { Previews } from "./preview.js";
 import { buildMonitorView, deliveryEvidence } from "./monitor.js";
-import { AppError, errorText, newId, now, redactText, Store } from "./store.js";
+import { AppError, errorText, hasRegisteredSecret, newId, now, redactText, Store } from "./store.js";
 import {
   loadSettings,
   saveMainThinkingLevel,
   type ServerConfig,
 } from "./config.js";
 import {
+  requireReadableAttachments,
   prepareAttachments,
   saveAttachmentFiles,
   removeAttachmentFiles,
@@ -41,6 +45,7 @@ import {
   mainQuestionInputSchema,
   type AnswerInput,
   type AttachmentInput,
+  type Attachment,
   type ChatReference,
   type Check,
   thinkingLevelSchema,
@@ -54,6 +59,10 @@ import {
   type TaskView,
   type ThinkingLevel,
 } from "../shared/contracts.js";
+
+function planDigest(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
 
 function deliveryBlock(error: unknown, step: string): IntegrationBlocked {
   if (error instanceof IntegrationBlocked) return error;
@@ -176,6 +185,7 @@ const browserInput = z.object({
 });
 
 export class Runtime {
+  readonly prototypeFiles: PrototypeFiles;
   readonly mainLayer = new MainLayer();
   readonly taskLayer = new TaskLayer();
   readonly runner: CommandRunner;
@@ -196,6 +206,8 @@ export class Runtime {
     readonly store: Store,
     readonly factory = new AgentFactory(config, store),
   ) {
+    this.prototypeFiles = new PrototypeFiles(config.dataDir);
+    store.recoverPrototypeMoves(this.prototypeFiles);
     this.runner = new CommandRunner(store);
     this.engineering = new Engineering(config, store, this.runner);
     this.previews = new Previews(store, config.dataDir);
@@ -259,12 +271,13 @@ export class Runtime {
     return buildMonitorView(this.store, task, delivery);
   }
   readScope(taskId: string) {
-    const task = this.store.task(taskId);
+    const {prototypes, ...task} = this.store.task(taskId);
     const scope = this.taskLayer.scopes.get(taskId);
     const control = scope?.control;
     const block = scope?.integrationBlock;
     return {
-      task,
+      task: prototypes?.length ? { ...task, prototypes } : task,
+      ...(prototypes?.length ? { prototypes: this.prototypePaths(prototypes) } : {}),
       control: control ? {
         kind: "goal_update", goal: control.goal, attachments: control.attachments,
       } : undefined,
@@ -312,9 +325,13 @@ export class Runtime {
       );
     if (goal.relatedTaskId) this.store.task(goal.relatedTaskId);
     const materials = this.goalMaterials(sessionId, goal, change?.taskId);
+    const prototypes = this.goalPrototypes(sessionId, goal, change?.taskId);
     const proposal: Proposal = {
       ...goal,
       ...change,
+      ...(prototypes.length
+        ? { prototypes, prototypeDigests: this.prototypeDigests(prototypes) }
+        : {}),
       ...(goal.tags === undefined ? {} : { tags: normalizeTagList(goal.tags) }),
       id: newId("P"),
       attachmentIds: materials.map((file) => file.id),
@@ -330,28 +347,119 @@ export class Runtime {
     );
     return { proposalId: proposal.id, awaitingUserConfirmation: true };
   }
+  private prototypePaths(refs: PrototypeReference[]) {
+    return refs.map((ref) => ({
+      title: ref.title,
+      path: this.prototypeFiles.absolute(ref),
+    }));
+  }
+
+  private prototypeDigests(refs: PrototypeReference[]) {
+    return Object.fromEntries(
+      refs.map((ref) => [ref.path, fingerprint(this.prototypeFiles.readAttachment(ref))]),
+    );
+  }
+
+  private goalPrototypes(sessionId: string, goal: Goal, taskId?: string) {
+    const current = taskId ? (this.store.task(taskId).prototypes ?? []) : [];
+    const selected = goal.prototypes ?? current;
+    if (!selected.length) return [];
+    const related = goal.relatedTaskId ? this.store.task(goal.relatedTaskId).prototypes ?? [] : [];
+    const inherited = [...current, ...related];
+    const unique = new Map(selected.map(ref => [ref.path, ref]));
+    return Array.from(unique.values(), ref => {
+      // The named directory under this Main session is the attachment.
+      // Its presence on a particular revision of a chat preview is irrelevant.
+      if (hasRegisteredSecret(ref.title) || hasRegisteredSecret(ref.path))
+        throw new AppError(400, "INVALID_MATERIAL", "附件引用含受保护的数据");
+      if (ref.path.startsWith(`sessions/${sessionId}/attachments/`))
+        return ref;
+      if (ref.path.startsWith("tasks/")) {
+        const known = inherited.find(item => item.path === ref.path) ??
+          this.store.sessionTaskPrototype(sessionId, ref.path);
+        if (known) return known;
+      }
+      throw new AppError(400, "INVALID_MATERIAL", "目标附件不属于此会话或任务");
+    });
+  }
+
+  private commitTaskMaterials<T>(
+    sessionId: string,
+    taskId: string,
+    files: Attachment[],
+    refs: PrototypeReference[],
+    digests: Record<string, string> | undefined,
+    save: (refs: PrototypeReference[], beforeWrite?: () => void) => T,
+  ) {
+    const checkFiles = files.length ? () => requireReadableAttachments(this.config.dataDir, files) : undefined;
+    if (!refs.length) return save([], checkFiles);
+    const moves = new FileMoves();
+    let result: T;
+    try {
+      const attached = refs.map((ref) =>
+        this.prototypeFiles.attach(ref, taskId, digests?.[ref.path], moves),
+      );
+      result = save(attached, () => {
+        for (const [i, ref] of refs.entries()) {
+          const target = attached[i]!;
+          if (ref.path !== target.path) {
+            const digest = fingerprint(this.prototypeFiles.read(target));
+            this.store.relocatePrototype(sessionId, ref.path, target, digest);
+          }
+        }
+        checkFiles?.();
+      });
+    } catch (error) {
+      moves.rollback();
+      throw error;
+    }
+    moves.finish();
+    this.store.event({
+      sessionId,
+      kind: "message",
+      summary: "原型附件已关联",
+      data: { previewUpdated: true },
+    });
+    return result;
+  }
+
   private goalMaterials(sessionId: string, goal: Goal, taskId?: string) {
     const task = taskId ? this.store.task(taskId) : undefined;
     const related = goal.relatedTaskId
       ? this.store.task(goal.relatedTaskId)
       : undefined;
-    const allowed = new Set([
-      ...this.store.sessionAttachments(sessionId).map((file) => file.id),
-      ...(task?.attachmentIds ?? []),
-      ...(related?.attachmentIds ?? []),
-    ]);
-    return [...new Set(goal.attachmentIds ?? task?.attachmentIds ?? [])].map(
-      (id) => {
-        if (!allowed.has(id))
-          throw new AppError(
-            400,
-            "INVALID_MATERIAL",
-            "目标包含不存在或未关联的附件",
-          );
-        return this.store.attachment(id);
-      },
-    );
+    const selected = goal.attachmentIds ?? task?.attachmentIds ?? [];
+    if (!selected.length) return [];
+    const inherited = new Set([...(task?.attachmentIds ?? []), ...(related?.attachmentIds ?? [])]);
+    return [...new Set(selected)].map(id => {
+      const file = this.store.attachment(id);
+      if (file.sessionId !== sessionId && !inherited.has(id))
+        throw new AppError(400, "INVALID_MATERIAL", "目标包含不存在或未关联的附件");
+      return file;
+    });
   }
+  private readableCardMaterials(sessionId: string, proposal: Proposal) {
+    const materials = this.goalMaterials(sessionId, proposal, proposal.taskId);
+    requireReadableAttachments(this.config.dataDir, materials);
+    // This server-owned card was authorized when Main proposed it. Opening a
+    // task does not select another attachment from the conversation.
+    for (const ref of proposal.prototypes ?? []) this.prototypeFiles.readAttachment(ref);
+    return materials;
+  }
+
+  private diagnosePlanningFailure(sessionId: string, card: Proposal, cause: unknown) {
+    if ((!card.attachmentIds?.length && !card.prototypes?.length) ||
+        (cause instanceof AppError && cause.code === "ATTACHMENT_UNAVAILABLE")) return cause;
+    // The lead can stop planning after an unsuccessful native read. Diagnose
+    // that from the card's files rather than interpreting the agent's reply.
+    try {
+      this.readableCardMaterials(sessionId, card);
+    } catch (error) {
+      if (error instanceof AppError && error.code === "ATTACHMENT_UNAVAILABLE") return error;
+    }
+    return cause;
+  }
+
   async confirm(
     sessionId: string,
     proposalId: string,
@@ -388,7 +496,7 @@ export class Runtime {
       );
       return { rejected: true, accepted: true };
     }
-    this.goalMaterials(sessionId, proposal, proposal.taskId);
+    const materials = this.readableCardMaterials(sessionId, proposal);
     const checkModels = () => Promise.all([
       this.factory.resolveModel("taskLead"), this.factory.resolveModel("worker"),
     ]);
@@ -407,7 +515,7 @@ export class Runtime {
         this.store.message(sessionId, "user", "确认目标并执行", { proposal });
         this.store.patchSession(sessionId, { pendingProposal: null });
       };
-      const update = this.startGoalUpdate(sessionId, taskId, proposal.baseRevision, proposal, accept);
+      const update = this.startGoalUpdate(sessionId, taskId, proposal.baseRevision, proposal, accept, proposal);
       await update.authorization;
       void update.done.catch((error) => {
         this.tellMain(
@@ -425,7 +533,7 @@ export class Runtime {
       signal.throwIfAborted();
       if (this.store.session(sessionId).pendingProposal?.id !== proposalId)
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
-      return this.createConfirmedTask(sessionId, proposal, signal);
+      return this.createConfirmedTask(sessionId, proposal, materials, signal);
     });
     this.taskConfirmations.set(proposalId, { controller, done });
     try {
@@ -434,7 +542,7 @@ export class Runtime {
       this.taskConfirmations.delete(proposalId);
     }
   }
-  private async createConfirmedTask(sessionId: string, proposal: Proposal, signal: AbortSignal) {
+  private async createConfirmedTask(sessionId: string, proposal: Proposal, materials: Attachment[], signal: AbortSignal) {
     // Retrying a pending proposal must target the same branch and checkout.
     const id = `T-${proposal.id.slice(2)}`;
     const prepared = await this.engineering.prepareWorkspace(id, signal).catch((error: unknown) => {
@@ -469,7 +577,21 @@ export class Runtime {
     };
     try {
       signal.throwIfAborted();
-      this.store.insertConfirmedTask(task, proposal);
+      this.commitTaskMaterials(
+        sessionId,
+        id,
+        materials,
+        proposal.prototypes ?? [],
+        proposal.prototypeDigests,
+        (refs, beforeWrite) => {
+          if (refs.length) task.prototypes = refs;
+          this.store.insertConfirmedTask(
+            task,
+            refs.length ? { ...proposal, prototypes: refs } : proposal,
+            beforeWrite,
+          );
+        },
+      );
     } catch (error) {
       try {
         if (prepared.discard && !this.store.listTasks().some(saved => saved.id === task.id))
@@ -516,10 +638,58 @@ export class Runtime {
         (args) => this.proposal(sessionId, args),
       ),
       tool(
+        "prepare_prototype",
+        "仅在需要制作原型时使用：准备当前会话的可写目录，返回 writeDirectory 和 prototype 引用。slug 用小写 kebab-case；相同 slug 续改，已进入评审自动升版，保留对比可传 nextVersion。",
+        z.object({
+          slug: prototypeSlug,
+          title: z.string().trim().min(1).max(200),
+          nextVersion: z.boolean().optional(),
+          legacy: z.object({
+            messageId: z.string().regex(/^msg-[a-f0-9]+$/),
+            variantId: z.string(),
+            revision: z.number().int().positive(),
+          }).optional().describe("仅在用户明确采用当前会话的旧单文件原型时传入其确切版本和方案。"),
+
+        }),
+        ({ slug, title, nextVersion, legacy }) => {
+          let html: string | undefined;
+          if (legacy) {
+            const card = this.store.visualPreview(sessionId, legacy.messageId);
+            const selected = card.variants.find(v => v.id === legacy.variantId);
+            if (card.revision !== legacy.revision || selected?.format !== "html" || selected.prototype || !selected.content)
+              throw new AppError(409, "PROTOTYPE_CHANGED", "找不到指定版本的旧单文件方案");
+            html = selected.content;
+          }
+          const { refs, frozen } = this.store.prototypeSources(sessionId);
+          return this.prototypeFiles.prepare(
+            sessionId,
+            slug,
+            title,
+            [...refs.values()],
+            frozen,
+            !!nextVersion,
+            html,
+          );
+        },
+      ),
+      tool(
         "publish_preview",
-        "在当前 Main 会话发布自包含 HTML 原型或图像。每项含 id、label、format 和 content（HTML/SVG 源文或位图 base64）。修订传原 messageId，返回摘要。",
+        "发布当前会话的原型目录或说明图。目录方案传 id、label、format=html 和 prepare_prototype 的 prototype 引用。图片传 format 和 content。修订传原 messageId；明确提交评审可传 review=true。返回摘要。",
         publishPreviewSchema,
-        (args, signal) => this.store.publishPreview(sessionId, args, signal),
+        (args, signal) => {
+          if (args.variants.some((v) => v.format === "html" && !v.prototype))
+            throw new AppError(
+              400,
+              "INVALID_PROTOTYPE",
+              "请先用 prepare_prototype 写入目录，再发布其引用",
+            );
+          return this.store.publishPreview(
+            sessionId,
+            args,
+            signal,
+            this.prototypeFiles,
+          );
+        },
       ),
       tool(
         "ask_user",
@@ -627,26 +797,25 @@ export class Runtime {
           proposalId: z.string(),
         }),
         async (args) => {
-          const approval = this.store
-            .messages(sessionId)
-            .find(
-              (m) =>
-                m.role === "user" &&
-                m.proposal?.id === args.proposalId &&
-                m.proposal.taskId === args.taskId,
-            );
-          if (!approval)
+          const confirmed = this.store.confirmedGoalChange(sessionId, args.taskId, args.proposalId);
+          if (!confirmed)
+            throw new AppError(403, "CONFIRMATION_REQUIRED", "找不到该变更的有效用户确认");
+          if (
+            args.prototypes !== undefined &&
+            JSON.stringify(args.prototypes) !==
+              JSON.stringify(confirmed.prototypes)
+          )
             throw new AppError(
-              403,
-              "CONFIRMATION_REQUIRED",
-              "找不到该变更的用户确认",
+              409,
+              "PROTOTYPE_CHANGED",
+              "原型材料与已确认目标不一致",
             );
-          return this.changeGoal(
-            sessionId,
-            args.taskId,
-            args.baseRevision,
-            args,
-          );
+          return this.startGoalUpdate(sessionId, args.taskId, args.baseRevision, {
+            ...args,
+            id: confirmed.id,
+            prototypes: confirmed.prototypes,
+            prototypeDigests: confirmed.prototypeDigests,
+          } as Proposal, undefined, confirmed).done;
         },
       ),
       tool(
@@ -2359,6 +2528,7 @@ export class Runtime {
   private startGoalUpdate(
     sessionId: string, taskId: string, baseRevision: number, goal: Goal,
     authorize?: (signal: AbortSignal) => Promise<void>,
+    card?: Proposal,
   ) {
     const previous = this.mutations.get(taskId);
     // A stop cancels every revision already queued for this Task. A later
@@ -2368,6 +2538,7 @@ export class Runtime {
     const { signal } = controller;
     const authorization = authorize?.(signal);
     let updating = false;
+    let verifiedHandoffPlan: string | undefined;
     let goalResources: RoleResourcesLease | undefined;
     const operation = (previous?.done ?? Promise.resolve())
       .catch(() => {})
@@ -2393,6 +2564,10 @@ export class Runtime {
             `目标已更新到版本 ${task.goalRevision}，请读取后判断兼容性`,
           );
         const materials = this.goalMaterials(sessionId, goal, taskId);
+        const prototypeRefs = card ? (card.prototypes ?? []) : this.goalPrototypes(sessionId, goal, taskId);
+        const digests =
+          (goal as Proposal).prototypeDigests ??
+          this.prototypeDigests(prototypeRefs);
         this.ensureNotRemoving(taskId);
         // A user-approved goal change restores the task before execution
         // starts; it still follows the original authorization and artifacts.
@@ -2487,7 +2662,14 @@ export class Runtime {
           control.signal.throwIfAborted();
           const prompt = await attachmentPrompt(
             this.config.dataDir,
-            JSON.stringify({ event: "goal_update", goal, oldScope: this.readScope(taskId) }),
+            JSON.stringify({
+              event: "goal_update",
+              goal,
+              ...(prototypeRefs.length
+                ? { prototypes: this.prototypePaths(prototypeRefs) }
+                : {}),
+              oldScope: this.readScope(taskId),
+            }),
             materials,
           );
           control.signal.throwIfAborted();
@@ -2511,33 +2693,52 @@ export class Runtime {
               "PLAN_NOT_CONFIRMED",
               "工件更新未确认完成，Task 保持暂停",
             );
-          if ((await this.engineering.planContent(task, control.signal)) === previousPlan)
+          control.signal.throwIfAborted();
+          await this.engineering.refresh(taskId, control.signal, "ready");
+          // The Lead could edit the change after complete_plan_update returned.
+          // Validate the final files after its last turn, immediately before publishing.
+          await validateGoalPlan();
+          const finalPlan = await this.engineering.planContent(task, control.signal);
+          // Only an explicit retry of the same card can reuse its already verified plan.
+          const retryDigest = authorize && card?.baseRevision === baseRevision ? card.retryPlanDigest : undefined;
+          if (finalPlan === previousPlan && (!retryDigest || planDigest(finalPlan) !== retryDigest))
             throw new AppError(
               409,
               "PLAN_UNCHANGED",
               "目标变更尚未实际更新工件，Task 保持暂停",
             );
           control.signal.throwIfAborted();
-          await this.engineering.refresh(taskId, control.signal, "ready");
-          // The Lead could edit the change after complete_plan_update returned.
-          // Validate the final files after its last turn, immediately before publishing.
-          await validateGoalPlan();
-          control.signal.throwIfAborted();
           this.ensureNotRemoving(taskId);
-          this.store.patchTask(taskId, {
-            title: goal.title,
-            confirmedGoal: goal.goal,
-            criteria: goal.criteria,
-            attachmentIds: materials.map((file) => file.id),
-            ...(goal.tags === undefined
-              ? {}
-              : { tags: normalizeTagList(goal.tags) }),
-            goalRevision: task.goalRevision + 1,
-            mergeSha: null,
-            result: null,
-            phase: "目标工件已更新",
-            pauseReason: null,
-          });
+          if (materials.length || prototypeRefs.length) verifiedHandoffPlan = finalPlan;
+          this.commitTaskMaterials(
+            sessionId,
+            taskId,
+            materials,
+            prototypeRefs,
+            digests,
+            (prototypes, beforeWrite) =>
+              this.store.patchTask(
+                taskId,
+                {
+                  ...(goal.prototypes !== undefined || prototypes.length
+                    ? { prototypes }
+                    : {}),
+                  title: goal.title,
+                  confirmedGoal: goal.goal,
+                  criteria: goal.criteria,
+                  attachmentIds: materials.map((file) => file.id),
+                  ...(goal.tags === undefined
+                    ? {}
+                    : { tags: normalizeTagList(goal.tags) }),
+                  goalRevision: task.goalRevision + 1,
+                  mergeSha: null,
+                  result: null,
+                  phase: "目标工件已更新",
+                  pauseReason: null,
+                },
+                beforeWrite,
+              ),
+          );
           updating = false;
         } finally {
           control.signal.removeEventListener("abort", cancel);
@@ -2562,13 +2763,22 @@ export class Runtime {
         this.queueTask(taskId);
         return this.store.task(taskId);
       });
-    const guarded = operation.catch((error) => {
-      if (updating && !this.removals.has(taskId))
+    const guarded = operation.catch((cause: unknown) => {
+      let error = cause;
+      if (updating && !this.removals.has(taskId)) {
+        if (card && !signal.aborted) {
+          if (verifiedHandoffPlan === undefined) error = this.diagnosePlanningFailure(sessionId, card, cause);
+          if (verifiedHandoffPlan !== undefined || (error instanceof AppError && error.code === "ATTACHMENT_UNAVAILABLE")) {
+            const digest = verifiedHandoffPlan === undefined ? card.retryPlanDigest : planDigest(verifiedHandoffPlan);
+            this.store.restoreGoalCard(sessionId, card, errorText(error), digest);
+          }
+        }
         this.store.patchTask(taskId, {
           status: "paused",
           phase: "工件更新未完成",
           pauseReason: `目标工件更新未完成：${errorText(error)}`,
         });
+      }
       throw error;
     }).finally(() => {
       goalResources?.release();

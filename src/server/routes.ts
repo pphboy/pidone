@@ -1,3 +1,4 @@
+import { registerPrototypeRoutes } from "./prototype-routes.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
@@ -33,6 +34,7 @@ import { roleSchema } from "../shared/contracts.js";
 
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
+  registerPrototypeRoutes(app, runtime);
   const store = runtime.store;
   const resources = runtime.factory.resources;
   const settingsChanged = () => store.event({ kind: "system", summary: "全局模型配置已更新",

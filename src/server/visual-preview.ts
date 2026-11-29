@@ -33,7 +33,11 @@ function validateSvg(source: string) {
 export async function prepareVisualPreview(input: PreviewInput) {
   const parsed = publishPreviewSchema.parse(input);
   let total = 0;
-  for (const { format, content } of parsed.variants) {
+  for (const { format, content, prototype } of parsed.variants) {
+    if (prototype) {
+      if (format !== "html" || content) throw new AppError(400, "INVALID_PREVIEW", "目录原型仅传引用");
+      continue;
+    }
     if (format === "html" || format === "svg") {
       const bytes = Buffer.byteLength(content);
       if (bytes > attachmentLimits.textBytes || content.includes("\0"))

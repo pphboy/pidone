@@ -1,0 +1,672 @@
+import { expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { unzipSync } from "fflate";
+import { Store } from "../src/server/store.js";
+import { Runtime } from "../src/server/runtime.js";
+import { loadSettings } from "../src/server/config.js";
+import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
+import { tempDir, testConfig } from "./helpers.js";
+import type { Goal } from "../src/shared/contracts.js";
+import type { PrototypeReference } from "../src/shared/prototype.js";
+import { buildServer } from "../src/server/app.js";
+import { registerRuntimeRoutes } from "../src/server/routes.js";
+
+const goal = {
+  title: "Goal",
+  goal: "Implement the chosen behavior",
+  criteria: ["Click the avatar"],
+};
+async function fixture(behavior: Behavior = async () => "") {
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  await loadSettings(config);
+  const dbPath = join(config.dataDir, "test.sqlite");
+  const store = new Store(dbPath);
+  const controlled = controlledFactory(config, store, behavior);
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "prepareWorkspace").mockResolvedValue({
+    workspace: {
+      worktree: config.project,
+      baseSha: "base",
+      baseBranch: "main",
+    },
+  });
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async (task) =>
+    store.patchTask(task.id, { changeRoot: join(config.project, "change") }),
+  );
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const session = store.sessions()[0]!.id;
+  const app = await buildServer(config, store, { logger: false });
+  registerRuntimeRoutes(app, runtime);
+  const prepare = (slug: string) => {
+    const { refs, frozen } = store.prototypeSources(session);
+    return runtime.prototypeFiles.prepare(
+      session,
+      slug,
+      slug,
+      [...refs.values()],
+      frozen,
+      false,
+    );
+  };
+  async function draft(slug: string) {
+    const { prototype, writeDirectory } = prepare(slug);
+    await writeFile(
+      join(writeDirectory, "index.html"),
+      "<!-- Prototype: " +
+        slug +
+        '\nTask: 待关联\nChanges: test\nScope: fixture\n-->\n<!doctype html><link rel="stylesheet" href="style.css"><button>Run</button><script src="app.js"></script>',
+    );
+    await writeFile(join(writeDirectory, "style.css"), "button {color: red}");
+    await writeFile(
+      join(writeDirectory, "app.js"),
+      "function show" + slug + '(){return "private implementation detail";}',
+    );
+    return prototype;
+  }
+  const publish = (
+    refs: PrototypeReference[],
+    messageId?: string,
+    review = false,
+  ) =>
+    store.publishPreview(
+      session,
+      {
+        title: "Options",
+        messageId,
+        review,
+        variants: refs.map((ref) => ({
+          id: ref.title,
+          label: ref.title,
+          prototype: ref,
+          format: "html",
+        })),
+      },
+      undefined,
+      runtime.prototypeFiles,
+    );
+  return {
+    config,
+    store,
+    runtime,
+    session,
+    dbPath,
+    controlled,
+    app,
+    prepare,
+    draft,
+    publish,
+    close: async () => {
+      await runtime.close();
+      await app.close();
+      store.close();
+    },
+  };
+}
+
+it("publishes atomic edits, freezes reviewed versions and only exports authorized files", async () => {
+  const f = await fixture();
+  try {
+    const a = await f.draft("avatar"),
+      b = await f.draft("log");
+    const card = await f.publish([a, b]);
+    expect(card.defaultVariantId).toBe("avatar");
+    expect(JSON.stringify(card)).not.toContain("private implementation detail");
+    const editing = f.prepare("log");
+    expect(editing.prototype.path).toBe(b.path);
+    await writeFile(
+      join(editing.writeDirectory, "style.css"),
+      "button {color: blue}",
+    );
+    await writeFile(join(editing.writeDirectory, "other.txt"), "unrelated");
+    await expect(f.publish([b], card.messageId)).rejects.toThrow();
+    expect(
+      await readFile(join(f.config.dataDir, b.path, "style.css"), "utf8"),
+    ).toContain("red");
+    await rm(join(editing.writeDirectory, "other.txt"));
+    await f.publish([a, b], card.messageId, true);
+    expect(f.prepare("log").prototype.path).toMatch(/log-v2\/$/);
+    const url = "/api/prototypes/sessions/" + f.session + "/log-v1";
+    const get = (path: string) =>
+      f.app.inject({ url: path, headers: { host: "127.0.0.1:4310" } });
+    expect((await get(url + "/source/style.css")).json().text).toContain(
+      "blue",
+    );
+    const html = await get(url + "/files/index.html");
+    expect(html.headers["content-security-policy"]).toContain(
+      "sandbox allow-scripts",
+    );
+    expect(html.body).toContain("piPreview");
+    const zip = unzipSync((await get(url + "/archive")).rawPayload);
+    expect(Object.keys(zip).sort()).toEqual([
+      "log-v1/app.js",
+      "log-v1/index.html",
+      "log-v1/style.css",
+    ]);
+    expect(Buffer.from(zip["log-v1/index.html"]!).toString()).not.toContain(
+      "piPreview",
+    );
+    expect(
+      (
+        await get(
+          url.replace(f.session, f.store.createSession("Other").id) + "/info",
+        )
+      ).statusCode,
+    ).toBe(404);
+    await rename(
+      join(f.config.dataDir, b.path),
+      join(f.config.dataDir, "moved"),
+    );
+    for (const endpoint of ["info", "archive", "files/index.html"])
+      expect((await get(url + "/" + endpoint)).statusCode).toBe(404);
+    const reopened = new Store(f.dbPath);
+    try {
+      expect(
+        reopened.visualPreview(f.session, card.messageId).variants[1]
+          ?.prototype,
+      ).toEqual(b);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+it("moves only log on successful confirmation, rolls back failed writes and delivers the actual directory to a fresh Worker", async () => {
+  let source = "";
+  const f = await fixture(async (actor, text, signal) => {
+    if (actor.role === "taskLead" && !text.includes("goal_update")) {
+      await invoke(
+        actor,
+        "delegate_worker",
+        { name: "Coder", assignment: "Read the input", thinkingLevel: "low" },
+        signal,
+      );
+    } else if (actor.role === "worker") {
+      source = await readFile(
+        join(JSON.parse(text).scope.prototypes[0].path, "app.js"),
+        "utf8",
+      );
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    }
+    return "";
+  });
+  try {
+    const a = await f.draft("avatar"),
+      b = await f.draft("log");
+    const card = await f.publish([a, b]);
+    expect(() =>
+      f.runtime.proposal(f.store.createSession("Other").id, {
+        ...goal,
+        prototypes: [b],
+      }),
+    ).toThrow();
+    const reject = f.runtime.proposal(f.session, { ...goal, prototypes: [b] });
+    await f.runtime.confirm(f.session, reject.proposalId, "reject");
+    expect(f.store.listTasks()).toHaveLength(0);
+    const proposal = f.runtime.proposal(f.session, {
+      ...goal,
+      prototypes: [b],
+    });
+    const taskId = "T-" + proposal.proposalId.slice(2);
+    const target = join(
+      f.config.dataDir,
+      "tasks",
+      taskId,
+      "attachments",
+      "log-v1",
+    );
+    const old = join(f.config.dataDir, b.path);
+    const fail = vi
+      .spyOn(f.store, "insertConfirmedTask")
+      .mockImplementationOnce(() => {
+        throw new Error("simulated write failure");
+      });
+    await expect(
+      f.runtime.confirm(f.session, proposal.proposalId),
+    ).rejects.toThrow("simulated");
+    expect(await readFile(join(old, "index.html"), "utf8")).toContain(
+      "Task: 待关联",
+    );
+    expect(existsSync(target)).toBe(false);
+    fail.mockRestore();
+    await f.runtime.confirm(f.session, proposal.proposalId);
+    await expect(
+      f.runtime.confirm(f.session, proposal.proposalId),
+    ).rejects.toThrow();
+    await waitFor(() => source.includes("showlog"));
+    const worker = f.controlled.runs.find((r) => r.input.role === "worker")!;
+    expect(worker.text).not.toContain("private implementation detail");
+    expect(worker.text).not.toContain("avatar-v1");
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(join(f.config.dataDir, a.path))).toBe(true);
+    expect(await readFile(join(target, "index.html"), "utf8")).toContain(
+      "Task: " + taskId,
+    );
+    const adopted = f.store.task(taskId).prototypes![0]!;
+    expect(f.store.visualPreview(f.session,card.messageId).defaultVariantId).toBe("log");
+    expect(
+      f.store.visualPreview(f.session, card.messageId).variants[1]!.prototype,
+    ).toEqual(adopted);
+    expect(
+      f.store
+        .messages(f.session)
+        .find((m) => m.proposal?.id === proposal.proposalId)?.proposal
+        ?.prototypes,
+    ).toEqual([adopted]);
+    f.runtime.proposal(f.session, { ...goal, title: "Unrelated" });
+    expect(
+      f.store.session(f.session).pendingProposal?.prototypes,
+    ).toBeUndefined();
+    f.runtime.proposal(f.session, goal, { taskId, baseRevision: 1 });
+    expect(f.store.session(f.session).pendingProposal?.prototypes).toEqual([
+      adopted,
+    ]);
+    const later = await f.draft("log");
+    expect(later.path).toMatch(/log-v2\/$/);
+    await f.publish([later], card.messageId);
+    const reopened = new Store(f.dbPath);
+    try {
+      expect(reopened.task(taskId).prototypes).toEqual([adopted]);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+it("preserves an adopted version until the revised goal and its planning artifacts succeed", async () => {
+  let planned = 0;
+  const f = await fixture(async (actor, _text, signal) => {
+    if (actor.name.includes("目标更新")) {
+      planned++;
+      await invoke(
+        actor,
+        "complete_plan_update",
+        { summary: "Updated" },
+        signal,
+      );
+    }
+    return "";
+  });
+  try {
+    vi.spyOn(
+      f.runtime as unknown as { schedule(): void },
+      "schedule",
+    ).mockImplementation(() => {});
+    const first = await f.draft("log"),
+      card = await f.publish([first]);
+    const { proposalId } = f.runtime.proposal(f.session, {
+      ...goal,
+      prototypes: [first],
+    });
+    await f.runtime.confirm(f.session, proposalId);
+    const task = f.store.listTasks()[0]!,
+      v1 = task.prototypes![0]!;
+    const changeRoot = join(
+      f.config.project,
+      "openspec",
+      "changes",
+      task.changeName,
+    );
+    await mkdir(changeRoot, { recursive: true });
+    f.store.patchTask(task.id, { status: "paused", changeRoot });
+    const v2 = await f.draft("log");
+    await f.publish([v2], card.messageId);
+    vi.spyOn(f.runtime.engineering, "planContent").mockImplementation(
+      async () => String(planned),
+    );
+    vi.spyOn(f.runtime.engineering, "refresh").mockImplementation(async () =>
+      f.store.task(task.id),
+    );
+    const cli = vi
+      .spyOn(f.runtime.engineering, "cli")
+      .mockRejectedValueOnce(new Error("plan verification failed"))
+      .mockResolvedValue("{}");
+    const next = { ...goal, title: "Updated", prototypes: [v2] };
+    await expect(
+      f.runtime.changeGoal(f.session, task.id, 1, next),
+    ).rejects.toThrow("plan verification failed");
+    expect(f.store.task(task.id).prototypes).toEqual([v1]);
+    expect(existsSync(join(f.config.dataDir, v2.path))).toBe(true);
+    const accepted = f.runtime.proposal(f.session, next, {
+      taskId: task.id,
+      baseRevision: 1,
+    });
+    await f.runtime.confirm(f.session, accepted.proposalId);
+    await waitFor(() => f.store.task(task.id).goalRevision === 2);
+    expect(cli).toHaveBeenCalled();
+    expect(f.store.task(task.id).prototypes?.[0]?.path).toMatch(
+      /tasks\/T-.*\/log-v2\/$/,
+    );
+    expect(existsSync(join(f.config.dataDir, v1.path, "index.html"))).toBe(
+      true,
+    );
+    const db = new Store(f.dbPath);
+    try {
+      expect(db.task(task.id).prototypes).toEqual(
+        f.store.task(task.id).prototypes,
+      );
+    } finally {
+      db.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+it("completes an unrelated confirmed goal with its original engineering gates and no prototype input", async () => {
+  const f = await fixture(async (actor, _text, signal) => {
+    if (actor.role === "taskLead")
+      await invoke(
+        actor,
+        "finish_task",
+        { summary: "Verified ordinary goal" },
+        signal,
+      );
+    return "";
+  });
+  try {
+    const ref = await f.draft("log");
+    await f.publish([ref]);
+    const prepare = vi
+      .spyOn(f.runtime.engineering, "prepare")
+      .mockImplementation(async (task) => {
+        for (const kind of ["test", "browser"] as const)
+          f.store.check({
+            id: "check-" + kind,
+            taskId: task.id,
+            name: kind,
+            kind,
+            command: "controlled",
+            codeSha: "current",
+            goalRevision: 1,
+            exitCode: 0,
+            output: "passed",
+            createdAt: new Date().toISOString(),
+          });
+        return f.store.patchTask(task.id, {
+          changeRoot: f.config.project,
+          commitSha: "current",
+          mergeSha: "current",
+        });
+      });
+    vi.spyOn(f.runtime.engineering, "git").mockImplementation(
+      async (_id, _cwd, args) => (args[0] === "rev-parse" ? "current" : ""),
+    );
+    vi.spyOn(f.runtime.engineering, "todos").mockResolvedValue([
+      { id: "1", text: "Original requirement", done: true },
+    ]);
+    vi.spyOn(f.runtime.previews, "get").mockReturnValue({
+      ready: true,
+      goalRevision: 1,
+      codeSha: "current",
+      url: "http://127.0.0.1:9999",
+    } as never);
+    const read = vi.spyOn(f.runtime.prototypeFiles, "read");
+    const { proposalId } = f.runtime.proposal(f.session, goal);
+    await f.runtime.confirm(f.session, proposalId);
+    const id = "T-" + proposalId.slice(2);
+    await waitFor(() => f.store.task(id).status === "completed");
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    expect(existsSync(join(f.config.dataDir, "tasks", id, "attachments"))).toBe(
+      false,
+    );
+    const leads = f.controlled.runs.filter((r) => r.input.role === "taskLead");
+    expect(leads).toHaveLength(1);
+    expect(leads[0]!.text).not.toContain("prototypes");
+    expect(f.store.task(id).result?.checks).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it("restores a draft after restart if its directory moved before its SQLite confirmation committed", async () => {
+  const f = await fixture();
+  try {
+    const ref = await f.draft("log");
+    await f.publish([ref]);
+    const { proposalId } = f.runtime.proposal(f.session, {
+      ...goal,
+      prototypes: [ref],
+    });
+    const pending = f.store.session(f.session).pendingProposal!;
+    const { FileMoves } = await import("../src/server/prototype-files.js");
+    await writeFile(join(f.config.dataDir, ref.path, "style.css"), "p { color: green }");
+    const target = f.runtime.prototypeFiles.attach(
+      ref,
+      "T-" + proposalId.slice(2),
+      pending.prototypeDigests![ref.path],
+      new FileMoves(),
+    );
+    expect(existsSync(join(f.config.dataDir, ref.path))).toBe(false);
+    const db = new Store(f.dbPath);
+    try {
+      db.recoverPrototypeMoves(f.runtime.prototypeFiles);
+      expect(db.listTasks()).toHaveLength(0);
+      expect(existsSync(join(f.config.dataDir, target.path))).toBe(false);
+      expect(
+        await readFile(join(f.config.dataDir, ref.path, "index.html"), "utf8"),
+      ).toContain("Task: 待关联");
+      db.recoverPrototypeMoves(f.runtime.prototypeFiles);
+      expect(db.session(f.session).pendingProposal?.id).toBe(proposalId);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+it("starts from the goal card's attachment list and identifies a missing attachment before starting", async () => {
+  const f = await fixture();
+  try {
+    vi.spyOn(f.runtime as unknown as {schedule(): void}, "schedule").mockImplementation(() => {});
+    const item = await f.draft("log");
+    await f.publish([item]);
+    const history = vi.spyOn(f.store, "prototypeSources");
+    const {proposalId} = f.runtime.proposal(f.session, {...goal, prototypes: [item]});
+    const original = join(f.config.dataDir, item.path);
+    const moved = join(f.config.dataDir, "unavailable-draft");
+    await rename(original, moved);
+    const confirm = () => f.app.inject({
+      method: "POST", url: "/api/sessions/" + f.session + "/confirm",
+      headers: {host: "127.0.0.1:4310"}, payload: {proposalId, action: "confirm"},
+    });
+    const failed = await confirm();
+    expect(failed.statusCode).toBe(404);
+    expect(failed.json()).toMatchObject({code: "ATTACHMENT_UNAVAILABLE", message: expect.stringContaining(item.title)});
+    expect(f.store.session(f.session).pendingProposal?.id).toBe(proposalId);
+    expect(f.store.listTasks()).toHaveLength(0);
+
+    await rename(moved, original);
+    await writeFile(join(original,"style.css"), "button {color: green}");
+    expect((await confirm()).statusCode).toBe(202);
+    const [task] = f.store.listTasks();
+    const attached = task?.prototypes?.[0];
+    expect(attached?.title).toBe(item.title);
+    expect(await readFile(join(f.config.dataDir, attached!.path, "style.css"), "utf8")).toContain("green");
+    expect(history).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it("rechecks a mixed card after workspace preparation and retries without starting an incomplete task", async () => {
+  const f = await fixture();
+  try {
+    const ref = await f.draft("log");
+    await f.publish([ref]);
+    const sent = await f.app.inject({
+      method: "POST", url: "/api/sessions/" + f.session + "/messages",
+      headers: {host: "127.0.0.1:4310"},
+      payload: {attachments: [{name: "requirements.txt", mimeType: "text/plain", data: Buffer.from("example").toString("base64")}]},
+    });
+    const file = sent.json().message.attachments[0];
+    const {proposalId} = f.runtime.proposal(f.session, {...goal, attachmentIds: [file.id], prototypes: [ref]});
+    const original = join(f.config.dataDir, "attachments", file.id);
+    const discard = vi.fn(async () => {});
+    vi.mocked(f.runtime.engineering.prepareWorkspace).mockImplementationOnce(async () => {
+      await rename(original, original + ".moved");
+      return {workspace: {worktree: f.config.project, baseSha: "base", baseBranch: "main"}, discard};
+    });
+    await expect(f.runtime.confirm(f.session, proposalId)).rejects.toMatchObject({
+      code: "ATTACHMENT_UNAVAILABLE", message: file.name,
+    });
+    expect(discard).toHaveBeenCalledOnce();
+    expect(f.store.listTasks()).toHaveLength(0);
+    expect(f.controlled.inputs.some(input => input.role !== "main")).toBe(false);
+    expect(f.store.session(f.session).pendingProposal?.id).toBe(proposalId);
+    expect(existsSync(join(f.config.dataDir, ref.path, "index.html"))).toBe(true);
+
+    await rename(original + ".moved", original);
+    await f.runtime.confirm(f.session, proposalId);
+    const [task] = f.store.listTasks();
+    expect(task?.attachmentIds).toEqual([file.id]);
+    expect(task?.prototypes?.[0]?.title).toBe(ref.title);
+  } finally { await f.close(); }
+});
+
+async function pausedTaskForPlanning(f: Awaited<ReturnType<typeof fixture>>, getPlan: () => string) {
+  vi.spyOn(f.runtime as unknown as {schedule(): void}, "schedule").mockImplementation(() => {});
+  const first = f.runtime.proposal(f.session, goal);
+  await f.runtime.confirm(f.session, first.proposalId);
+  const task = f.store.listTasks()[0]!;
+  const changeRoot = join(f.config.project, "openspec", "changes", task.changeName);
+  await mkdir(changeRoot, {recursive: true});
+  f.store.patchTask(task.id, {status: "paused", changeRoot});
+  vi.spyOn(f.runtime.engineering, "planContent").mockImplementation(async () => getPlan());
+  vi.spyOn(f.runtime.engineering, "refresh").mockImplementation(async () => f.store.task(task.id));
+  vi.spyOn(f.runtime.engineering, "cli").mockResolvedValue("{}");
+  return task;
+}
+
+it.each(["retry", "modified plan", "new pending goal", "new rejected goal"] as const)(
+  "keeps the appropriate goal card when a prototype disappears during planning (%s)", async (scenario) => {
+    let plan = "original";
+    let started!: () => void;
+    const planning = new Promise<void>(resolve => { started = resolve; });
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const f = await fixture(async (actor, _text, signal) => {
+      if (actor.name.includes("目标更新")) {
+        if (plan === "original") plan = "updated";
+        started();
+        await gate;
+        await invoke(actor, "complete_plan_update", {summary: "Updated"}, signal);
+      }
+      return "";
+    });
+    try {
+      const task = await pausedTaskForPlanning(f, () => plan);
+
+      const ref = await f.draft("selected");
+      await f.publish([ref]);
+      const update = f.runtime.proposal(f.session, {...goal, title: "Revised", prototypes: [ref]},
+        {taskId: task.id, baseRevision: task.goalRevision});
+      await f.runtime.confirm(f.session, update.proposalId);
+      await planning;
+      const entry = join(f.config.dataDir, ref.path, "index.html");
+      await rename(entry, entry + ".moved");
+      let newer: string | undefined;
+      if (scenario === "new pending goal" || scenario === "new rejected goal") {
+        newer = f.runtime.proposal(f.session, {...goal, title: "Later request"}).proposalId;
+        if (scenario === "new rejected goal") await f.runtime.confirm(f.session, newer, "reject");
+      }
+      finish();
+      await waitFor(() => !!f.store.task(task.id).pauseReason?.includes(ref.title));
+      expect(f.store.task(task.id)).toMatchObject({status: "paused", goalRevision: task.goalRevision, title: task.title});
+      const pending = f.store.session(f.session).pendingProposal;
+      if (scenario === "retry" || scenario === "modified plan") {
+        expect(pending?.id).toBe(update.proposalId);
+        expect(f.store.confirmedGoalChange(f.session, task.id, update.proposalId)).toBeUndefined();
+        await rename(entry + ".moved", entry);
+        if (scenario === "modified plan") plan = "other edits";
+        await f.runtime.confirm(f.session, update.proposalId);
+        if (scenario === "modified plan") {
+          await waitFor(() => !!f.store.task(task.id).pauseReason?.includes("尚未实际更新工件"));
+          expect(f.store.task(task.id).goalRevision).toBe(task.goalRevision);
+          return;
+        }
+        await waitFor(() => f.store.task(task.id).goalRevision === task.goalRevision + 1);
+        expect(f.store.task(task.id).prototypes?.[0]?.path).toContain("tasks/" + task.id + "/");
+        expect(f.store.session(f.session).pendingProposal).toBeNull();
+        expect(f.store.confirmedGoalChange(f.session, task.id, update.proposalId)?.id).toBe(update.proposalId);
+      } else {
+        expect(pending?.id).toBe(scenario === "new pending goal" ? newer : undefined);
+      }
+    } finally { finish(); await f.close(); }
+  },
+);
+
+it.each(["missing prototype", "missing text", "readable materials"] as const)(
+  "checks the card attachments when planning stops before verification (%s)", async scenario => {
+    let source: string;
+    let plan = "original";
+    let firstRead = true;
+    const f = await fixture(async (actor, _text, signal) => {
+      if (!actor.name.includes("目标更新")) return "";
+      if (firstRead && scenario !== "readable materials") await rename(source, source + ".moved");
+      firstRead = false;
+      try {
+        await readFile(source, "utf8");
+      } catch (error) {
+        if (scenario === "missing prototype" && (error as NodeJS.ErrnoException).code === "ENOENT")
+          return "读不到原型，无法完成规划";
+        throw error;
+      }
+      if (scenario === "readable materials") return "计划尚未完成";
+      plan = "updated";
+      await invoke(actor, "complete_plan_update", {summary: "Updated"}, signal);
+      return "";
+    });
+    try {
+      const task = await pausedTaskForPlanning(f, () => plan);
+      const revised: Goal = {...goal, title: "Revised"};
+      let materialName: string;
+      if (scenario === "missing text") {
+        const sent = await f.app.inject({
+          method: "POST", url: "/api/sessions/" + f.session + "/messages",
+          headers: {host: "127.0.0.1:4310"},
+          payload: {attachments: [{name: "requirements.txt", mimeType: "text/plain", data: Buffer.from("Read me").toString("base64")}]},
+        });
+        expect(sent.statusCode).toBe(202);
+        const file = sent.json().message.attachments[0];
+        revised.attachmentIds = [file.id];
+        source = join(f.config.dataDir, "attachments", file.id);
+        materialName = file.name;
+      } else {
+        const ref = await f.draft("selected");
+        await f.publish([ref]);
+        revised.prototypes = [ref];
+        source = join(f.config.dataDir, ref.path, "index.html");
+        materialName = ref.title;
+      }
+      const {proposalId} = f.runtime.proposal(f.session, revised, {taskId: task.id, baseRevision: task.goalRevision});
+
+      await f.runtime.confirm(f.session, proposalId);
+      await waitFor(() => f.store.task(task.id).phase === "工件更新未完成");
+      const failed = f.store.task(task.id);
+      expect(failed).toMatchObject({status: "paused", title: task.title, goalRevision: task.goalRevision});
+      const pending = f.store.session(f.session).pendingProposal;
+      if (scenario === "readable materials") {
+        expect(failed.pauseReason).toContain("工件更新未确认完成");
+        expect(pending).toBeNull();
+        return;
+      }
+
+      expect(failed.pauseReason).toContain(materialName);
+      expect(pending?.id).toBe(proposalId);
+      expect(pending?.retryPlanDigest).toBeUndefined();
+      await rename(source + ".moved", source);
+      await f.runtime.confirm(f.session, proposalId);
+      await waitFor(() => f.store.task(task.id).goalRevision === task.goalRevision + 1);
+      expect(f.store.task(task.id).title).toBe("Revised");
+      expect(f.store.session(f.session).pendingProposal).toBeNull();
+    } finally { await f.close(); }
+  },
+);
