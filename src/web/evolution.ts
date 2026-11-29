@@ -55,7 +55,7 @@ export function layoutEvolution(tasks: Task[], view: EvolutionView) {
     const owner = owners.get(id);
     const base = owner && records.get(owner.id)?.baseId;
     // The first actual edge out of the base must accommodate the label.
-    if (base && parents.includes(base)) value = Math.max(value, rank(base) + Math.ceil((CARD_OFFSET + EVOLUTION_CARD_WIDTH) / COLUMN));
+    if (base && parents.includes(base)) value = Math.max(value, rank(base) + Math.ceil((CARD_OFFSET + EVOLUTION_CARD_WIDTH + 60) / COLUMN));
     const lane = node.project ? "project" : owner?.id ?? `unowned:${id}`;
     const used = columns.get(lane) ?? new Set<number>();
     while (used.has(value)) value++;
@@ -105,15 +105,19 @@ export function layoutEvolution(tasks: Task[], view: EvolutionView) {
   const points = new Map(placed.map(node => [node.id, node]));
   const cards: PlacedTask[] = intervals.map(({ task, history, base }) => {
     const y = laneY(laneIndex.get(task.id)!);
-    return { task, history, anchorX: LEFT + base * COLUMN, laneY: y, x: LEFT + base * COLUMN + CARD_OFFSET, y: y < projectY ? y - EVOLUTION_CARD_HEIGHT - 8 : y + 8 };
+    const first = history.updateIds.map(id => points.get(id)).filter((node): node is PlacedUpdate => !!node && owners.get(node.id)?.id === task.id).sort((a, b) => a.x - b.x)[0];
+    // The first real branch edge reserves a horizontal stretch for the card.
+    // When no update is available, keep the disconnected label near its base.
+    const x = first ? Math.max(LEFT + base * COLUMN + CARD_OFFSET, first.x - EVOLUTION_CARD_WIDTH) : LEFT + base * COLUMN + CARD_OFFSET;
+    return { task, history, anchorX: LEFT + base * COLUMN, laneY: y, x, y: y < projectY ? y - EVOLUTION_CARD_HEIGHT - 8 : y + 8 };
   });
   const edges = placed.flatMap(to => to.parentIds.flatMap(parent => {
     const from = points.get(parent);
     if (!from) return [];
-    const diagonal = Math.min(60, (to.x - from.x) / 2);
+    const turn = Math.min(60, (to.x - from.x) / 2);
     const path = from.y === to.y ? `M${from.x} ${from.y}H${to.x}`
-      : to.project ? `M${from.x} ${from.y}H${to.x - diagonal}L${to.x} ${to.y}`
-      : `M${from.x} ${from.y}L${from.x + diagonal} ${to.y}H${to.x}`;
+      : to.project ? `M${from.x} ${from.y}H${to.x - turn * 2}C${to.x - turn} ${from.y} ${to.x - turn} ${to.y} ${to.x} ${to.y}`
+      : `M${from.x} ${from.y}C${from.x + turn} ${from.y} ${from.x + turn} ${to.y} ${from.x + turn * 2} ${to.y}H${to.x}`;
     return [{ from: from.id, to: to.id, color: to.project ? from.color : to.color, path }];
   }));
   return {

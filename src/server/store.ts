@@ -248,6 +248,8 @@ export class Store {
   private activeReplyActivities = new Map<string, ReplyActivity>();
   // Ephemeral execution identities, never restored from historical records.
   private activeWorkers = new Map<string, { id: string; name: string; taskId: string | null }>();
+  // Only outputs verified while their Worker was live; never infer identity from old events.
+  private latestWorkerOutputs = new Map<string, { taskId: string; workerId: string; text: string; seq: number }>();
   private activeWorkerListeners = new Set<(event: import("../shared/contracts.js").ActiveWorkersEvent) => void>();
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -360,7 +362,10 @@ export class Store {
         event.data.hideFromLog || (event.kind !== "message" && event.kind !== "tool") ||
         !(event.data.phase === "update" || (event.kind === "tool" && event.data.phase === "end" && !event.data.streamed)) ||
         typeof event.data.output !== "string" || !event.data.output.trim()) return undefined;
-    return { taskId: event.taskId, workerId: worker.id, text: event.data.output };
+    return { taskId: event.taskId, workerId: worker.id, text: event.data.output, seq: event.seq };
+  }
+  currentWorkerOutputs() {
+    return new Map(this.latestWorkerOutputs);
   }
   onActiveWorkers(fn: (event: import("../shared/contracts.js").ActiveWorkersEvent) => void) {
     this.activeWorkerListeners.add(fn);
@@ -371,6 +376,11 @@ export class Store {
     for (const fn of this.activeWorkerListeners) fn(event);
   }
   private publish(event: TaskEvent) {
+    const output = this.publicWorkerOutput(event);
+    if (output) {
+      const text = output.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1);
+      if (text) this.latestWorkerOutputs.set(output.taskId, { ...output, text: text.slice(0, 12_000) });
+    }
     for (const fn of this.listeners) fn(event);
     if (event.actorId && this.activeWorkers.has(event.actorId) &&
         (event.kind === "message" || event.kind === "tool") &&
@@ -577,6 +587,7 @@ export class Store {
     let event: TaskEvent;
     this.db.transaction(() => {
       this.db.delete(events).where(eq(events.taskId, id)).run();
+      this.latestWorkerOutputs.delete(id);
       this.db.delete(checks).where(eq(checks.taskId, id)).run();
       this.db.delete(executions).where(eq(executions.taskId, id)).run();
       this.raw

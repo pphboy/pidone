@@ -41,7 +41,10 @@ it("attributes evolution output only to the active worker and its own task", () 
   const worker: Execution = { id: "W-owned", taskId: task.id, sessionId: "S-1", role: "worker", name: "Coder", model: "fixture", thinkingLevel: null, status: "running", assignment: "work", result: null, createdAt: now(), updatedAt: now() };
   store.putExecution(worker, true);
   const event = store.event({ taskId: task.id, actorId: worker.id, role: "worker", kind: "tool", summary: "output", data: { phase: "update", output: "visible" } });
-  expect(store.publicWorkerOutput(event)).toEqual({ taskId: task.id, workerId: worker.id, text: "visible" });
+  expect(store.publicWorkerOutput(event)).toEqual({ taskId: task.id, workerId: worker.id, text: "visible", seq: event.seq });
+  expect(store.currentWorkerOutputs().get(task.id)).toEqual({ taskId: task.id, workerId: worker.id, text: "visible", seq: event.seq });
+  store.event({ taskId: task.id, actorId: "unknown", role: "worker", kind: "message", summary: "unknown", data: { phase: "update", output: "not public" } });
+  expect(store.currentWorkerOutputs().get(task.id)?.text).toBe("visible");
   expect(store.publicWorkerOutput({ ...event, taskId: "T-other" })).toBeUndefined();
   expect(store.publicWorkerOutput({ ...event, actorId: "unknown" })).toBeUndefined();
   expect(store.publicWorkerOutput({ ...event, role: "task_lead" as never })).toBeUndefined();
@@ -73,9 +76,9 @@ it("sends an authoritative initial snapshot on every SSE connection, without rep
       expect(first).toContain('event: active-workers\ndata: {"workers":[{"id":"W-live","name":"Coder"}]}');
       expect(first).not.toContain("outputWorkerId");
       expect(first).not.toContain("event: worker-output");
-      store.event({ taskId: task.id, actorId: worker.id, role: "worker", kind: "message", summary: "output", data: { phase: "update", output: "new" } });
+      const emitted = store.event({ taskId: task.id, actorId: worker.id, role: "worker", kind: "message", summary: "output", data: { phase: "update", output: "new" } });
       const live = new TextDecoder().decode((await reader.read()).value);
-      expect(live).toContain(`event: worker-output\ndata: {"taskId":"${task.id}","workerId":"W-live","text":"new"}`);
+      expect(live).toContain(`event: worker-output\ndata: {"taskId":"${task.id}","workerId":"W-live","text":"new","seq":${emitted.seq}}`);
       controller.abort();
     }
   } finally { await app.close(); store.close(); }

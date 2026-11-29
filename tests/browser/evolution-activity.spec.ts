@@ -14,6 +14,7 @@ test.afterEach(async ({ request }) => { await request.post("/__test/evolution/cl
 for (const width of [1280, 360]) {
   test(`live worker output stays on its card at ${width}px`, async ({ page, request }) => {
     const f = await setup(request);
+    await output(request, f.active, "打开前的公开输出");
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/");
     let graphReads = 0;
@@ -23,6 +24,7 @@ for (const width of [1280, 360]) {
     const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
     const fresh = sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`);
     await expect(card).toBeAttached();
+    await expect(card.locator(".evolution-task-log")).toContainText("打开前的公开输出");
     await expect(sheet.locator('.evolution-content')).toHaveAttribute('data-motion', 'on');
     await expect(card).toHaveAttribute("data-active", "true");
     await expect(fresh).toHaveAttribute("data-active", "true");
@@ -67,7 +69,7 @@ for (const width of [1280, 360]) {
     await card.focus(); await page.keyboard.press("Enter");
     await expect(page.locator(".task-details-sheet")).toBeVisible();
     await page.keyboard.press("Escape"); await expect(card).toBeFocused();
-    await expect(card.locator(".evolution-task-log")).not.toContainText(text);
+    await expect(card.locator(".evolution-task-log")).toContainText(text);
     await output(request, f.active, "重新打开后的新输出");
     await expect(card.locator(".evolution-task-log")).toContainText("重新打开后的新输出");
     await request.post(`/__test/evolution/${f.active}/update`);
@@ -112,23 +114,32 @@ test("burst output updates the latest log without replacing the graph or request
   expect(await page.locator(".evolution-world").evaluate(el => el === (window as any).__graphNode)).toBe(true);
 });
 
-test("disconnect stops motion and does not replay output on reconnect", async ({ page, request }) => {
+test("disconnect stops motion and restores a static baseline without replay on reconnect", async ({ page, request }) => {
   const f = await setup(request);
   await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
   const content = sheet.locator(".evolution-content");
   const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
   await expect(content).toHaveAttribute("data-motion", "on");
+  await page.evaluate(() => {
+    const original = Element.prototype.animate;
+    Element.prototype.animate = function (...args: Parameters<typeof original>) {
+      if (this.classList.contains("evolution-worker-face")) (window as any).__reconnectPulses = ((window as any).__reconnectPulses ?? 0) + 1;
+      return original.apply(this, args);
+    };
+  });
   await request.post("/__test/evolution/connection", { data: { blocked: true } });
   await expect(content).toHaveAttribute("data-motion", "off");
   await expect(sheet.locator(".evolution-flow")).toHaveCount(0);
   await output(request, f.active, "断线期间输出");
   await request.post("/__test/evolution/connection", { data: { blocked: false } });
   await expect(content).toHaveAttribute("data-motion", "on", { timeout: 20_000 });
+  await expect(card.locator(".evolution-task-log")).toContainText("断线期间输出");
   await page.waitForTimeout(600);
-  await expect(card.locator(".evolution-task-log")).not.toContainText("断线期间输出");
+  expect(await page.evaluate(() => (window as any).__reconnectPulses ?? 0)).toBe(0);
   await output(request, f.active, "连接恢复后输出");
   await expect(card.locator(".evolution-task-log")).toContainText("连接恢复后输出");
+  await expect.poll(() => page.evaluate(() => (window as any).__reconnectPulses ?? 0)).toBe(1);
 });
 
 test("pausing stops task motion and does not animate subsequent output", async ({ page, request }) => {

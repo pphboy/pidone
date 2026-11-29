@@ -386,6 +386,7 @@ export interface EvolutionTask {
   integrationId: string | null;
   updateIds: string[];
   historyUnavailable: boolean;
+  latestWorkerOutput?: { workerId: string; text: string; seq: number };
 }
 export interface EvolutionView {
   projectTipId: string | null;

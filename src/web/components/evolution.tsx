@@ -20,20 +20,22 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
   style?: React.CSSProperties;
 }) {
   const { t, locale } = useI18n();
-  const activity = useEvolutionActivity(task.id);
+  const live = useEvolutionActivity(task.id);
+  const baseline = history?.latestWorkerOutput;
+  const activity = live && (!baseline || live.seq >= baseline.seq) ? live : baseline;
   const face = useRef<HTMLSpanElement>(null);
-  const lastPulse = useRef(0);
+  const lastPulse = useRef(live?.pulse ?? 0);
   const active = task.status === "running" && task.implementationStarted === true;
   useEffect(() => {
-    if (!activity || activity.pulse === lastPulse.current) return;
-    lastPulse.current = activity.pulse;
+    if (!live || activity !== live || live.pulse === lastPulse.current) return;
+    lastPulse.current = live.pulse;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     if (!connected || !active || !face.current || motion.matches) return;
     const animation = face.current.animate([{ transform: "scale(1)" }, { transform: "translateY(-2px) scale(1.2)", offset: .4 }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
     const stopForReducedMotion = (event: MediaQueryListEvent) => { if (event.matches) animation.cancel(); };
     motion.addEventListener("change", stopForReducedMotion);
     return () => { motion.removeEventListener("change", stopForReducedMotion); animation.cancel(); };
-  }, [activity, connected, active]);
+  }, [activity, live, connected, active]);
   return <button
     className="tree-task evolution-task"
     data-active={active}
@@ -74,6 +76,10 @@ export function Evolution({ data }: { data: Snapshot }) {
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const layout = useMemo(() => layoutEvolution(data.tasks, history.data ?? { projectTipId: null, updates: [], tasks: [] }), [data.tasks, history.data, history.isError]);
   const records = new Map(history.data?.tasks.map(row => [row.taskId, row]));
+  // Keep an executing unlinked task in the visible first row of the separate
+  // list, without inventing a branch or moving it onto the graph.
+  const unlinked = [...layout.unlinked].sort((a, b) =>
+    Number(b.status === "running" && b.implementationStarted) - Number(a.status === "running" && a.implementationStarted));
   // Keep labels near the main line, but omit ones that would collide with
   // another label. Offset left of the point to clear departing branches.
   const timeMarkers = layout.updates.filter(node => node.project && (
@@ -151,14 +157,20 @@ export function Evolution({ data }: { data: Snapshot }) {
   useLayoutEffect(() => {
     if (!open || !history.data || !size.width || !size.height || initialFit.current) return;
     initialFit.current = true;
-    // On wider canvases show as much as possible without shrinking labels too far.
-    // Narrow screens retain a readable starting point; full fit remains available.
+    // Prefer an executing task; otherwise enter at the newest real task.
+    // Apply only on first load, never on background history refresh.
+    const recent = [...layout.cards].sort((a, b) => b.task.updatedAt.localeCompare(a.task.updatedAt));
+    const target = recent.find(card => card.task.status === "running" && card.task.implementationStarted) ?? recent.find(card => card.history.updateIds.length > 0) ?? recent[0];
     const fitted = Math.min(1, (size.width - 30) / layout.width, (size.height - 24) / layout.height);
     const value = size.width > 600 ? Math.max(.82, fitted) : 1;
     setZoom(value);
+    const centerX = target ? target.x + EVOLUTION_CARD_WIDTH / 2 : layout.width;
+    // Include the main line when it fits alongside the selected card.
+    const centerY = target ? (size.width > 600 && Math.abs(target.laneY - layout.projectY) * value < size.height - EVOLUTION_CARD_HEIGHT * value - 32
+      ? (target.y + EVOLUTION_CARD_HEIGHT / 2 + layout.projectY) / 2 : target.y + EVOLUTION_CARD_HEIGHT / 2) : layout.projectY;
     saved.current = {
-      left: layout.width * value <= size.width - 30 ? size.width / 2 + layout.width * value / 2 : size.width + (size.width <= 600 ? Math.min(96, Math.max(0, (layout.cards.find(card => card.task.status === "running" && card.task.implementationStarted)?.x ?? 0) - 16)) : 0),
-      top: size.height / 2 + layout.height * value / 2,
+      left: size.width + centerX * value - size.width / 2,
+      top: size.height + centerY * value - size.height / 2,
     };
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   }, [open, history.data, size.width, size.height, layout.width, layout.height]);
@@ -221,10 +233,6 @@ export function Evolution({ data }: { data: Snapshot }) {
                 <svg className="evolution-lines" width={layout.width} height={layout.height} aria-hidden="true">
                   {projectNodes.length === 1 && <path className="evolution-project-line evolution-project-anchor" d={`M${projectNodes[0]!.x - 28} ${layout.projectY}h56`} stroke="var(--aw-secondary)" />}
                   {layout.edges.map(edge => <path key={`${edge.from}:${edge.to}`} data-from={edge.from} data-to={edge.to} className={layout.updates.find(node => node.id === edge.from)?.project && layout.updates.find(node => node.id === edge.to)?.project ? "evolution-project-line" : undefined} d={edge.path} stroke={edge.color} />)}
-                  {layout.cards.map(card => {
-                    const first = layout.updates.find(node => card.history.updateIds.includes(node.id) && node.parentIds.includes(card.history.baseId!) && node.x >= card.x + 20);
-                    return first && <path key={`stem:${card.task.id}`} d={`M${card.x + 20} ${card.laneY}V${card.y < card.laneY ? card.y + EVOLUTION_CARD_HEIGHT : card.y}`} stroke={evolutionColor(card.task)} />;
-                  })}
                 </svg>
                 {connected && layout.cards.map((card, index) => {
                   if (card.task.status !== "running" || card.task.implementationStarted !== true) return null;
@@ -234,9 +242,20 @@ export function Evolution({ data }: { data: Snapshot }) {
                   if (!from || !to) return null;
                   // Use only the final straight segment of the real edge. Transforming a
                   // small overlay avoids repainting the full SVG on every animation frame.
-                  const diagonal = Math.min(60, (to.x - from.x) / 2);
-                  const startX = from.y === to.y ? from.x : to.project ? to.x - diagonal : from.x + diagonal;
-                  const startY = from.y === to.y || !to.project ? to.y : from.y;
+                  const turn = Math.min(60, (to.x - from.x) / 2);
+                  let startX = from.y === to.y ? from.x : to.project ? to.x : from.x + turn * 2;
+                  let startY = to.y;
+                  // Short branch edges can consist entirely of a curve. Use a
+                  // short chord at its end rather than dropping the flow.
+                  if (startX === to.x && from.y !== to.y) {
+                    const t = .8, u = 1 - t;
+                    const c1x = to.project ? to.x - turn : from.x + turn;
+                    const c2x = c1x;
+                    const endX = to.project ? to.x : from.x + turn * 2;
+                    const beginX = to.project ? to.x - turn * 2 : from.x;
+                    startX = u ** 3 * beginX + 3 * u ** 2 * t * c1x + 3 * u * t ** 2 * c2x + t ** 3 * endX;
+                    startY = u ** 3 * from.y + 3 * u ** 2 * t * from.y + 3 * u * t ** 2 * to.y + t ** 3 * to.y;
+                  }
                   const dx = to.x - startX, dy = to.y - startY;
                   const length = Math.min(36, Math.hypot(dx, dy));
                   if (!length) return null;
@@ -259,7 +278,7 @@ export function Evolution({ data }: { data: Snapshot }) {
           </div>
         </div>}
         {!!layout.unlinked.length && <div className={`evolution-unlinked${!layout.updates.length ? " only" : ""}`}>
-          <p>{t(m, "unlinked")}</p><div className="evolution-task-list">{layout.unlinked.map(task => <EvolutionCard key={task.id} task={task} history={records.get(task.id)} open={openTask} connected={connected} />)}</div>
+          <p>{t(m, "unlinked")}</p><div className="evolution-task-list">{unlinked.map(task => <EvolutionCard key={task.id} task={task} history={records.get(task.id)} open={openTask} connected={connected} />)}</div>
         </div>}
       </>}
     </div>
