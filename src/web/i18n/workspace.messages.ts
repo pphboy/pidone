@@ -3,6 +3,7 @@ import { defineMessages } from "./index";
 export const workspaceMessages = defineMessages({
   project: "当前项目：{project}", localWorkbench: "本地工作台", local: "本地",
   workers: "{count} 个 Worker 正在工作", workersUnavailable: "Worker 状态不可用",
+  navigation: "工作区导航", chat: "Chat", files: "项目文件", splitBoard: "与任务看板并排", splitFiles: "与项目文件并排", exitSplit: "退出并排",
   board: "任务看板", statistics: "任务统计", all: "全部", running: "执行中", completed: "已完成",
   searchTasks: "搜索任务", searchPlaceholder: "搜索标题、ID 或标签", clearSearch: "清空搜索", collapseSearch: "收起搜索", expandSearch: "展开任务搜索", evolution: "任务演进",
   taskCount: "{visible} / {total} 个任务", noMatches: "没有符合条件的任务", removeTag: "移除标签筛选：{tag}", tag: "标签 · {tag}", search: "搜索 · {search}", clearSearchText: "清除搜索文字", clearAll: "清除全部",
@@ -15,6 +16,7 @@ export const workspaceMessages = defineMessages({
 }, {
   project: "Current project: {project}", localWorkbench: "Local workbench", local: "Local",
   workers: "{count} Workers active", workersUnavailable: "Worker status unavailable",
+  navigation: "Workspace navigation", chat: "Chat", files: "Project files", splitBoard: "Split with task board", splitFiles: "Split with project files", exitSplit: "Exit split view",
   board: "Task board", statistics: "Task statistics", all: "All", running: "Running", completed: "Completed",
   searchTasks: "Search tasks", searchPlaceholder: "Search title, ID or tag", clearSearch: "Clear search", collapseSearch: "Close search", expandSearch: "Open task search", evolution: "Task evolution",
   taskCount: "{visible} / {total} tasks", noMatches: "No matching tasks", removeTag: "Remove tag filter: {tag}", tag: "Tag · {tag}", search: "Search · {search}", clearSearchText: "Clear search text", clearAll: "Clear all",

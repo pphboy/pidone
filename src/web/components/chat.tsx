@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { workspaceMessages } from "../i18n/workspace.messages";
 import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -9,10 +10,6 @@ import {
   ChevronDown,
   ChartNoAxesColumnIncreasing,
   FileText,
-  GripHorizontal,
-  GripVertical,
-  PanelLeftClose,
-  PanelLeftOpen,
   PanelsTopLeft,
   List,
   Maximize2,
@@ -500,30 +497,8 @@ function SessionPicker({
   );
 }
 
-function windowBounds(element: HTMLElement, offset: { x: number; y: number }) {
-  const rect = element.getBoundingClientRect();
-  const top = Math.max(8, (document.querySelector(".project-header")?.getBoundingClientRect().bottom ?? 0) + 8);
-  return {
-    minX: offset.x + 8 - rect.left,
-    maxX: offset.x + window.innerWidth - 8 - rect.right,
-    minY: offset.y + top - rect.top,
-    maxY: offset.y + window.innerHeight - 8 - rect.bottom,
-    maxHeight: Math.max(0, rect.bottom - top),
-  };
-}
 function focusChat() {
   requestAnimationFrame(() => document.getElementById("chat-draft")?.focus({ preventScroll: true }));
-}
-function placeChat(placement: "floating" | "left") {
-  useUI.getState().set({ chatPlacement: placement, expanded: true, showSessions: false });
-  focusChat();
-}
-function PlacementButton() {
-  const { t, locale } = useI18n();
-  const docked = useUI(state => state.chatPlacement === "left");
-  return <Button type="button" className="chat-placement-button" aria-label={docked ? t(uiMessages, "uiSwitchToFloating") : t(uiMessages, "uiDockLeft")} title={docked ? t(uiMessages, "uiSwitchToFloating") : t(uiMessages, "uiDockLeft")} onClick={() => placeChat(docked ? "floating" : "left")}>
-    {docked ? <PanelsTopLeft size={15} /> : <PanelLeftOpen size={15} />}
-  </Button>;
 }
 class FileReadError extends Error {}
 function encodeFile(file: File): Promise<string> {
@@ -653,8 +628,6 @@ export function Chat({ data }: { data: Snapshot }) {
   const ui = useUI(),
     query = useQueryClient();
   const models = useModelConfiguration();
-  const docked = ui.chatPlacement === "left";
-  const compact = !docked && !ui.expanded;
   const session = ui.sessionId
     ? data.sessions.find((row) => row.id === ui.sessionId)
     : data.sessions[0];
@@ -688,15 +661,10 @@ export function Chat({ data }: { data: Snapshot }) {
     [creatingMain, setCreatingMain] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
   const [inputExpanded, setInputExpanded] = useState(false);
-  const [movingWindow, setMovingWindow] = useState(false);
   const [viewport, setViewport] = useState({
     width: window.innerWidth,
     height: window.innerHeight,
   });
-  const drag = useRef<{ x: number; y: number; ox: number; oy: number; pointerId: number } | null>(
-    null,
-  );
-  const resize = useRef<{ y: number; height: number } | null>(null);
   const sessionId = session?.id ?? "",
     draft = ui.drafts[sessionId] ?? "",
     references = ui.references[sessionId] ?? [],
@@ -729,12 +697,11 @@ export function Chat({ data }: { data: Snapshot }) {
   }, [
     messages.length,
     ui.streams[sessionId],
-    ui.expanded,
     ui.showSessions,
     sessionId,
   ]);
   useEffect(() => {
-    if (session?.pendingProposal) ui.set({ expanded: true });
+    if (session?.pendingProposal) ui.set({ view: "chat", split: false });
   }, [session?.pendingProposal?.id]);
   useEffect(() => {
     if (session?.target === "main")
@@ -743,76 +710,11 @@ export function Chat({ data }: { data: Snapshot }) {
   useEffect(() => {
     const onResize = () =>
       setViewport({ width: window.innerWidth, height: window.innerHeight });
-    const move = (event: PointerEvent) => {
-      if (!deck.current || (!drag.current && !resize.current)) return;
-      if (drag.current && event.pointerId !== drag.current.pointerId) return;
-      const { minX, maxX, minY, maxY, maxHeight } = windowBounds(deck.current, useUI.getState().offset);
-      if (drag.current)
-        ui.set({
-          offset: {
-            x: Math.max(
-              minX,
-              Math.min(maxX, drag.current.ox + event.clientX - drag.current.x),
-            ),
-            y: Math.max(minY, Math.min(maxY, drag.current.oy + event.clientY - drag.current.y)),
-          },
-        });
-      if (resize.current)
-        ui.set({
-          height: Math.max(
-            300,
-            Math.min(
-              maxHeight,
-              resize.current.height + resize.current.y - event.clientY,
-            ),
-          ),
-        });
-    };
-    const up = () => {
-      drag.current = null;
-      resize.current = null;
-      setMovingWindow(false);
-    };
     window.addEventListener("resize", onResize);
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
     return () => {
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
     };
   }, [ui.set]);
-  useLayoutEffect(() => {
-    if (docked) {
-      drag.current = null;
-      resize.current = null;
-      setMovingWindow(false);
-      return;
-    }
-    if (!deck.current) return;
-    const { minX, maxX, minY, maxY } = windowBounds(deck.current, ui.offset);
-    const x = Math.max(minX, Math.min(maxX, ui.offset.x));
-    const y = Math.max(minY, Math.min(maxY, ui.offset.y));
-    if (x !== ui.offset.x || y !== ui.offset.y) ui.set({ offset: { x, y } });
-  }, [
-    docked,
-    busy,
-    taskRunning,
-    ui.expanded,
-    ui.height,
-    viewport,
-    sessionId,
-    draft,
-    inputExpanded,
-    ui.files[sessionId],
-    error,
-    locale,
-    settings.isPending,
-    settings.error,
-    settings.data?.reason,
-  ]);
   const send = useMutation({
     mutationFn: async (value: {
       sessionId: string;
@@ -904,10 +806,7 @@ export function Chat({ data }: { data: Snapshot }) {
       total += file.size;
       accepted.push({ id: crypto.randomUUID(), file });
     }
-    if (accepted.length) {
-      ui.addFiles(session.id, accepted);
-      ui.set({ expanded: true });
-    }
+    if (accepted.length) ui.addFiles(session.id, accepted);
     setError(errors.length ? { kind: "files", value: errors } : "");
   };
   const submit = () => {
@@ -933,14 +832,13 @@ export function Chat({ data }: { data: Snapshot }) {
     }
     inFlight.current.add(session.id);
     setSending(new Set(inFlight.current));
-    ui.set({ expanded: true });
     send.mutate({ sessionId: session.id, content, files: pending, references: refs });
   };
   const stop = async () => {
     try {
       if (task && taskRunning) {
         await api(`/api/tasks/${task.id}/pause`, {});
-        ui.set({ sessionId: task.originMainSessionId, expanded: true });
+        ui.set({ sessionId: task.originMainSessionId });
       } else await api(`/api/sessions/${session.id}/stop`, {});
       ui.clearStream(session.id);
     } catch (error) {
@@ -958,7 +856,7 @@ export function Chat({ data }: { data: Snapshot }) {
           !(state.references[commandDraft.sessionId] ?? []).length && !(state.files[commandDraft.sessionId] ?? []).length)
           ui.editDraft(commandDraft.sessionId, "", []);
       }
-      ui.set({ sessionId: next.id, expanded: true, showSessions: false });
+      ui.set({ sessionId: next.id, showSessions: false });
       await query.invalidateQueries({ queryKey: ["snapshot"] });
       focusChat();
     } catch (error) {
@@ -978,7 +876,7 @@ export function Chat({ data }: { data: Snapshot }) {
       const control = deck.current?.querySelector<HTMLButtonElement>(".thinking-control");
       if (!control || control.disabled || control.getAttribute("aria-disabled") === "true") { setError({ kind: "key", value: "uiTheCurrentModelCannotAdjust" }); return; }
       control.click();
-    } else if (command === "resume") ui.set({ expanded: true, showSessions: true });
+    } else if (command === "resume") ui.set({ showSessions: true });
     else if (command === "model") models.openSettings(input.current ?? undefined);
     else if (command === "new") { setError(""); void makeMain({ sessionId: session.id, content }); return; }
     ui.editDraft(session.id, "", []);
@@ -992,49 +890,7 @@ export function Chat({ data }: { data: Snapshot }) {
     ui.set({ sessionId: id, showSessions: false });
     focusChat();
   };
-  const deckHeight = Math.min(ui.height, viewport.height - 90);
-  const beginDrag = (event: React.PointerEvent) => {
-    if (event.button !== 0 || docked) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setMovingWindow(true);
-    drag.current = {
-      x: event.clientX,
-      y: event.clientY,
-      ox: ui.offset.x,
-      oy: ui.offset.y,
-      pointerId: event.pointerId,
-    };
-  };
-  const beginTitleDrag = (event: React.PointerEvent) => {
-    if ((event.target as Element).closest("button, input, textarea, select, label, a, summary")) return;
-    beginDrag(event);
-  };
-  const nudgeWindow = (event: React.KeyboardEvent) => {
-    if (!deck.current || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault(); event.stopPropagation();
-    const offset = useUI.getState().offset, bounds = windowBounds(deck.current, offset);
-    ui.set({ offset: {
-      x: Math.max(bounds.minX, Math.min(bounds.maxX, offset.x + (event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0))),
-      y: Math.max(bounds.minY, Math.min(bounds.maxY, offset.y + (event.key === "ArrowUp" ? -10 : event.key === "ArrowDown" ? 10 : 0))),
-    } });
-  };
-  const collapse = () => {
-    ui.set({ expanded: false, showSessions: false });
-    if (docked) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.chat-rail button')?.focus());
-  };
   const mainSettings = settings.data;
-  const sessionControl = compact ? (<Button type="button" className="session-toggle" aria-label={t(uiMessages, "uiSessionList")}
-                aria-description={t(uiMessages, "currentSession", { name: session.name })} title={t(uiMessages, "switchSession", { name: session.name })}
-                aria-expanded={ui.showSessions} aria-controls="chat-sessions"
-                onClick={() => ui.set({ expanded: true, showSessions: true })}>
-                <SessionAvatar session={session} /><span>{task ? "TaskLead" : "Main"}</span><ChevronDown size={11} />
-              </Button>) : null;
-  const historyControl = (<Button type="button" className="history-toggle" aria-label={t(uiMessages, "uiViewConversation")} title={t(uiMessages, "uiExpandFullConversation")}
-                aria-expanded={false} onClick={() => ui.set({ expanded: true })}>
-                <MessageSquare size={15} /><span>{t(uiMessages, "uiViewConversation")}</span>
-              </Button>);
   const attachmentControl = <><input
               ref={fileInput}
               type="file"
@@ -1070,23 +926,11 @@ export function Chat({ data }: { data: Snapshot }) {
                     preference.mutate({ level, sessionId: session.id });
                 }}
               />) : null;
-  const moveControl = <Button type="button" className="chat-move" aria-label={t(uiMessages, "uiMoveChatWindow")} title={t(uiMessages, "uiDragTheChatWindowUse")} onPointerDown={beginDrag} onKeyDown={nudgeWindow}>{ui.expanded ? <GripVertical size={15} /> : <GripHorizontal size={16} />}</Button>;
   return (
     <section
       ref={deck}
-      className={cn(
-        "command-deck",
-        ui.expanded && "expanded",
-        draggingFiles && "dragging-files",
-        docked && "docked-chat",
-        compact && "compact-chat",
-        movingWindow && "moving-window",
-      )}
+      className={cn("command-deck", "docked-chat", draggingFiles && "dragging-files")}
       aria-label={t(uiMessages, "uiChatConsole")}
-      style={{
-        transform: docked ? undefined : `translate(calc(-50% + ${ui.offset.x}px), ${ui.offset.y}px)`,
-        height: !docked && ui.expanded ? deckHeight : undefined,
-      }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
@@ -1114,21 +958,8 @@ export function Chat({ data }: { data: Snapshot }) {
         }
       }}
     >
-      {ui.expanded && !docked && (
-        <div
-          className="deck-resize"
-          title={t(uiMessages, "uiAdjustChatHeight")}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            resize.current = { y: event.clientY, height: ui.height };
-          }}
-        >
-          <span />
-        </div>
-      )}
-      {ui.expanded && <div className="deck-head">
-        <div className={cn("deck-identity", !docked && "chat-title-drag")} onPointerDown={!docked ? beginTitleDrag : undefined} title={!docked ? t(uiMessages, "uiDragTitleToMoveWindow") : undefined}>
-          {!docked && moveControl}
+      <div className="deck-head">
+        <div className="deck-identity">
           <SessionAvatar session={session} />
           <div className="deck-context">
             <b title={targetName}>{targetName}</b>
@@ -1142,45 +973,23 @@ export function Chat({ data }: { data: Snapshot }) {
           )}
         </div>
         <div className="deck-controls">
-          <PlacementButton />
+          {viewport.width >= 970 && viewport.height >= 360 && <Button className="split-toggle" onClick={() => ui.view === "chat" ? ui.set({ view: ui.lastWork, split: true }) : ui.set({ split: false })}>
+            <PanelsTopLeft size={15} /> {t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : "splitBoard") : "exitSplit")}
+          </Button>}
           <Button
             aria-label={t(uiMessages, "uiSessionList")}
             title={t(uiMessages, "uiSessionList")}
-            aria-expanded={ui.expanded && ui.showSessions}
+            aria-expanded={ui.showSessions}
             aria-controls="chat-sessions"
             onClick={() =>
-              ui.set({ expanded: true, showSessions: !ui.showSessions })
+              ui.set({ showSessions: !ui.showSessions })
             }
           >
             <MessageSquare size={16} />
           </Button>
-          <Button
-            aria-label={docked ? t(uiMessages, "uiCollapseLeftConversation") : t(uiMessages, "uiCollapseChat")}
-            title={docked && viewport.width < 960 ? t(uiMessages, "uiBackToBoard") : docked ? t(uiMessages, "uiCollapseLeftConversation") : t(uiMessages, "uiCollapseChat")}
-            onClick={collapse}
-          >
-            {docked ? <PanelLeftClose size={17} /> : <ChevronDown size={17} />}
-          </Button>
-          {ui.expanded && !docked && (
-            <Button
-              aria-label={t(uiMessages, "uiMaximizeChat")}
-              title={t(uiMessages, "uiMaximizeChat")}
-              onClick={() =>
-                ui.set({
-                  height:
-                    ui.height > viewport.height - 150
-                      ? 420
-                      : viewport.height - 100,
-                  offset: { x: 0, y: 0 },
-                })
-              }
-            >
-              <Maximize2 size={15} />
-            </Button>
-          )}
+
         </div>
-      </div>}
-      {ui.expanded && (
+      </div>
         <div className="chat-body">
           {ui.showSessions ? (
             <SessionPicker
@@ -1249,7 +1058,6 @@ export function Chat({ data }: { data: Snapshot }) {
           </div>
           )}
         </div>
-      )}
       {error?.message && (
         <div className="chat-error" role="alert">
           <span>{typeof error.message === "string" ? error.message : error.message.kind === "raw" ? presentError(locale, error.message.value) : error.message.kind === "ambiguous" ? `${t(m, "ambiguous")} ${error.message.value}` : error.message.kind === "fileRead" ? t(uiMessages, "fileReadFailed", { name: error.message.value }) : error.message.kind === "key" ? t(uiMessages, error.message.value) : error.message.value.map((item) => `${item.name}：${t(uiMessages, item.reason)}`).join("；")}</span>
@@ -1265,7 +1073,6 @@ export function Chat({ data }: { data: Snapshot }) {
       )}
       <form
         className={cn("composer", inputExpanded && "input-expanded")}
-        style={compact ? { maxHeight: Math.max(80, viewport.height - 80 + Math.min(0, ui.offset.y)) } : undefined}
         onPointerDown={(event) => {
           if (event.button !== 0 || !(event.target instanceof Element) ||
               input.current?.contains(event.target) ||
@@ -1292,14 +1099,11 @@ export function Chat({ data }: { data: Snapshot }) {
         <ChatEditor key={session.id} sessionId={session.id} target={session.target} content={draft} references={references}
           editorRef={input} disabled={creatingMain} onChange={(value, refs) => ui.editDraft(session.id, value, refs)}
           onSubmit={submit} onCommand={runCommand} onFiles={addFiles} />
-        <div className="composer-toolbar" onPointerDown={compact ? beginTitleDrag : undefined}>
-          {compact && <div className="composer-window-tools">{moveControl}<PlacementButton /></div>}
+        <div className="composer-toolbar">
           <div className="composer-tools">
-            {sessionControl}
-            {compact ? historyControl : <>{attachmentControl}{thinkingControl}</>}
+            {attachmentControl}{thinkingControl}
           </div>
           <div className="composer-actions">
-            {compact && <>{attachmentControl}{thinkingControl}</>}
             <Button
               type="button"
               aria-label={inputExpanded ? t(uiMessages, "uiCollapseMultilineInput") : t(uiMessages, "uiExpandMultilineInput")}
@@ -1372,22 +1176,17 @@ export function Chat({ data }: { data: Snapshot }) {
   );
 }
 
-export function ChatSidebar({ width, maxWidth }: { width: number; maxWidth: number }) {
+export function ChatSidebar({ width, maxWidth, active }: { width: number; maxWidth: number; active: boolean }) {
   const { t, locale } = useI18n();
   const ui = useUI();
   const pointer = useRef<number | null>(null);
-  const docked = ui.chatPlacement === "left";
-  useEffect(() => () => { pointer.current = null; document.body.classList.remove("chat-resizing"); }, [docked, ui.expanded, maxWidth]);
+  useEffect(() => () => { pointer.current = null; document.body.classList.remove("chat-resizing"); }, [active, maxWidth]);
   const setWidth = (value: number) => ui.set({ sidebarWidth: Math.max(320, Math.min(maxWidth, value)) });
   const endResize = () => { pointer.current = null; document.body.classList.remove("chat-resizing"); };
-  if (!docked) return null;
-  if (!ui.expanded) return <aside className="chat-rail" aria-label={t(uiMessages, "uiCollapsedLeftConversation")}>
-    <Button aria-label={t(uiMessages, "uiExpandLeftConversation")} title={t(uiMessages, "uiExpandLeftConversation")} onClick={() => { ui.set({ expanded: true }); focusChat(); }}><PanelLeftOpen size={18} /></Button>
-    <Button className="rail-floating" aria-label={t(uiMessages, "uiOpenConversationAsFloating")} title={t(uiMessages, "uiOpenConversationAsFloating")} onClick={() => placeChat("floating")}><PanelsTopLeft size={17} /></Button>
-  </aside>;
+  if (!active) return null;
   return <div className="chat-sidebar-resize" role="separator" aria-label={t(uiMessages, "uiAdjustLeftChatWidth")} aria-orientation="vertical" aria-valuemin={320} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0}
     onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); document.body.classList.add("chat-resizing"); }}
-    onPointerMove={event => { if (pointer.current === event.pointerId) setWidth(event.clientX); }}
+    onPointerMove={event => { if (pointer.current === event.pointerId) setWidth(event.clientX - 54); }}
     onPointerUp={endResize} onPointerCancel={endResize} onLostPointerCapture={endResize}
     onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setWidth(width + (event.key === "ArrowLeft" ? -20 : 20)); } }}><span /></div>;
 }

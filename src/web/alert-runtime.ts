@@ -174,7 +174,8 @@ function deliverAlert(message: Message, sessionName: string) {
         window.focus();
         useUI.getState().set({
           sessionId: message.sessionId,
-          expanded: true,
+          view: "chat",
+          split: false,
           selectedTask: null,
         });
         liveNotifications.delete(notification);

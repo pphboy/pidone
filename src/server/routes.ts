@@ -1,4 +1,5 @@
 import { registerPrototypeRoutes } from "./prototype-routes.js";
+import { listProjectFiles, readProjectFile } from "./project-files.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
@@ -36,6 +37,18 @@ import { roleSchema } from "../shared/contracts.js";
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   registerPrototypeRoutes(app, runtime);
+  const projectWorktrees = () => [...runtime.store.listTasks(), ...runtime.store.listTrash()]
+    .flatMap(task => task.worktree ? [task.worktree] : []);
+  app.get("/api/project/files", (request, reply) => {
+    const { path } = z.object({ path: z.string().max(4096).default("") }).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return listProjectFiles(runtime.config, path, projectWorktrees());
+  });
+  app.get("/api/project/file", (request, reply) => {
+    const { path } = z.object({ path: z.string().max(4096) }).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return readProjectFile(runtime.config, path, projectWorktrees());
+  });
   const store = runtime.store;
   const resources = runtime.factory.resources;
   const settingsChanged = () => store.event({ kind: "system", summary: "全局模型配置已更新",

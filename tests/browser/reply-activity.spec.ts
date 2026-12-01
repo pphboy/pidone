@@ -3,6 +3,7 @@ import { test, expect, type Page, type APIRequestContext } from "@playwright/tes
 async function open(page: Page, sessionId: string) {
   await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), sessionId);
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 }
 async function start(page: Page, request: APIRequestContext, id: string) {
@@ -52,9 +53,11 @@ test("Main activity follows SDK events, preserves scroll and terminal history", 
   await expect(page.locator("body")).not.toContainText("SECRET_ARGUMENT");
   await expect(page.locator("body")).not.toContainText("SECRET_OUTPUT");
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.locator('.reply-activity[data-status="completed"]')).toBeVisible();
   await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
   await page.reload();
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
   const translated = page.locator('.reply-activity[data-status="completed"]');
   await expect(translated).toContainText("Reply completed");
   await translated.locator("button").click();

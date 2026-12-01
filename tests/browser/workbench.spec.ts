@@ -166,6 +166,7 @@ test("alerts once for typed Main messages and returns to the source conversation
     await request.get("/api/snapshot")
   ).json()) as Snapshot;
   const a = initial.sessions.find((session) => session.target === "main")!;
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   const textbox = page.getByRole("textbox", { name: "输入消息" });
   await textbox.fill("A 草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
@@ -226,8 +227,8 @@ test("alerts once for typed Main messages and returns to the source conversation
   fixture = await readFixture(page);
   expect(fixture.notifications[1]?.title).toContain("已完成");
   expect(fixture.beeps).toBe(3);
-  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
-  await page.getByRole("button", { name: "收起左侧对话", exact: true }).click();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
+  await expect(textbox).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem("pidone-alerts"))).toBe(enabledRecord);
   await page.evaluate(() => {
     (
@@ -264,7 +265,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications).toHaveLength(quiet.notifications.length);
   expect(fixture.beeps).toBe(quiet.beeps);
   await page.reload();
-  await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
     .toBe('{"state":{"enabled":false},"version":0}');
   await openReminders(page);

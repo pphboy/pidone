@@ -48,6 +48,7 @@ async function openMain(
     { id: session.id, preserveStored },
   );
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   return session;
 }
@@ -74,6 +75,7 @@ async function openStoredSession(
     { id: session.id, height },
   );
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 }
 async function choose(
@@ -157,6 +159,7 @@ test("Markdown pipe tables render during streaming and after history reload", as
   await request.post(messages, { data: { type: "normal", content: intro + divider + rows, finishStream: true } });
   await expect(stream).toHaveCount(0);
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   const saved = page.locator(".message.assistant").filter({ hasText: prose });
   await expect(saved.getByRole("table")).toHaveCount(1);
   await expect(saved.getByRole("columnheader")).toHaveText(["项目", "状态"]);
@@ -426,7 +429,8 @@ test("question controls keep keyboard names and avoid horizontal overflow in doc
         document.documentElement.clientWidth,
     ),
   ).toBe(true);
-  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板" }).click();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(card).toBeVisible();
   expect(
     await page.locator(".command-deck").evaluate(
@@ -464,6 +468,7 @@ for (const status of ["paused", "completed"] as const) {
       state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0,
     })), setup.session.id);
     await page.goto("/");
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:conversation:slow");
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
     const stop = page.getByRole("button", { name: "停止生成", exact: true });
@@ -891,6 +896,7 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await page.getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(setting).toHaveText("高");
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(setting).toHaveText("高");
   await page
     .getByRole("textbox", { name: "输入消息" })
@@ -946,6 +952,7 @@ test("Main thinking preference is shared, durable, honest while running and hand
     }),
   );
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(setting).toBeDisabled();
   await expect(setting).toHaveText("关闭");
   await expect(page.locator(".settings-note")).toContainText(
@@ -1009,6 +1016,7 @@ for (const protocol of ["openai", "anthropic"] as const) {
         await expect(setting).toHaveText(labels[i]!);
         expect((await (await request.get("/api/main/settings")).json()).thinkingLevel).toBe(levels[i]);
         await page.reload();
+        await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
         await expect(setting).toHaveText(labels[i]!);
       }
     } finally {
@@ -1402,14 +1410,8 @@ for (const width of [1280, 360]) {
     await expect(input).toHaveJSProperty("innerText", content);
     await expect.poll(() => input.evaluate((element) => element.clientHeight)).toBe(automaticHeight);
     expect(await input.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
-    await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
-    await page
-      .getByRole("button", { name: "展开多行输入", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "查看对话", exact: true }),
-    ).toBeVisible();
-    await expect(page.locator('[aria-label="聊天消息"]')).toHaveCount(0);
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板" }).click();
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     await expect(input).toHaveJSProperty("innerText", content);
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "会话列表", exact: true }).click();
@@ -1493,16 +1495,8 @@ for (const viewport of [
     await page.screenshot({
       path: info.outputPath(`chat-${viewport.width}.png`),
     });
-    await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
-    for (const name of ["会话列表", "移动聊天窗口", "查看对话", "停止生成", "收起多行输入", "发送消息"]) {
-      const box = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.y).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
-      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-    }
-    await page.screenshot({ path: info.outputPath(`collapsed-busy-${viewport.width}.png`) });
-    await page.getByRole("button", { name: "查看对话", exact: true }).click();
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板" }).click();
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     await page.getByRole("button", { name: "停止生成", exact: true }).click();
     const { task } = await (await request.post("/__test/live/setup")).json();
     const session = await (
@@ -1519,7 +1513,7 @@ for (const viewport of [
       .click();
     await choose(page, [file("task-reference.md"), file("task-source.ts")]);
     const pause = page.getByRole("button", { name: "暂停任务", exact: true });
-    for (const name of ["移动聊天窗口", "会话列表", "折叠聊天", "最大化聊天"]) {
+    for (const name of ["会话列表"]) {
       const control = page.getByRole("button", { name, exact: true });
       await expect(control).toBeVisible();
       const box = (await control.boundingBox())!;
@@ -2272,6 +2266,7 @@ test("inline file and Skill references survive reload and send together", async 
   await input.press("Enter");
   await expect(input.locator(".chat-reference")).toHaveCount(2);
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(input.locator(".chat-reference")).toHaveCount(2);
   await choose(page, [file("reference.txt")]);
   const posted = page.waitForRequest((event) => event.method() === "POST" && event.url().endsWith(`/sessions/${session.id}/messages`));
@@ -2378,12 +2373,10 @@ test("shortcut menu supports dismissal, commands, and legacy slash messages", as
   expect((await posted).postDataJSON().content).toBe("/custom-command");
 });
 
-for (const layout of ["compact", "expanded", "left"] as const) {
+for (const layout of ["chat"] as const) {
   test(`shortcut candidates remain usable at 360px in ${layout} layout`, async ({ page, request }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openMain(page, request);
-    if (layout === "compact") await page.getByRole("button", { name: "折叠聊天" }).click();
-    if (layout === "left") await page.getByRole("button", { name: "嵌入左侧" }).click();
     const input = page.getByRole("textbox", { name: "输入消息" });
     await input.fill("@READ");
     const option = page.getByRole("option", { name: /README.md/ });
@@ -2418,6 +2411,7 @@ for (const target of ["main", "taskLead"] as const) {
       session = setup.session; taskId = setup.task.id;
       await page.addInitScript((id) => { if (!localStorage.getItem("pidone-ui")) localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })); }, session.id);
       await page.goto("/");
+      await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     }
     const input = page.getByRole("textbox", { name: "输入消息" });
     await input.fill("请参考 "); await input.pressSequentially("@READ");
@@ -2433,6 +2427,7 @@ for (const target of ["main", "taskLead"] as const) {
     expect(run.text).toContain(`Acceptance instruction for ${target}`);
     expect(run.text).toContain(`acceptance-${target}.txt`);
     await page.reload();
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     await expect(page.locator(".message.user").last()).toContainText("@README.md");
     await expect(page.locator(".message.user").last()).toContainText(`$${skill.name}`);
     await expect(page.locator(".message.user").last()).toContainText(`acceptance-${target}.txt`);
@@ -2456,7 +2451,6 @@ test("multiline typing preserves the caret and supports a reference on the next 
 
 test("auto-growing floating Main composer follows wrapping, paste, deletion and send", async ({ page, request }) => {
   await openMain(page, request);
-  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
   const height = () => input.evaluate(element => element.getBoundingClientRect().height);
   const empty = await height();
@@ -2464,7 +2458,7 @@ test("auto-growing floating Main composer follows wrapping, paste, deletion and 
   expect(await height()).toBeCloseTo(empty, 0);
   await input.fill("自然折行内容".repeat(35));
   await expect.poll(height).toBeGreaterThan(empty * 2);
-  await expect(page.getByLabel("聊天消息", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("聊天消息", { exact: true })).toBeVisible();
   await input.fill("");
   await input.click();
   await input.evaluate(element => {
@@ -2493,7 +2487,6 @@ test("auto-growing narrow floating Main keeps scrolling and stop controls usable
   await input.fill("fixture:chat:slow");
   await input.press("Enter");
   await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "折叠聊天", exact: true }).click();
   await input.fill("长文内容\n".repeat(100));
   await expect.poll(() => input.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   await input.evaluate(element => { element.scrollTop = element.scrollHeight; });
@@ -2554,7 +2547,6 @@ test("narrow running Task sidebar keeps pause usable with a long draft", async (
   const { task } = await (await request.post("/__test/live/setup")).json();
   const session = await (await request.post("/api/sessions", { data: { taskId: task.id } })).json();
   await openStoredSession(page, session);
-  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
   const draft = "正在执行的任务补充内容\n".repeat(100);
   await input.fill(draft);
@@ -2592,6 +2584,7 @@ test("candidate menu stays visible at the top of the viewport and scrolls its ke
   await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: false, height: 420, drafts: {}, offset: { x: 0, y: -1000 } }, version: 0 })), session.id);
   await page.route("**/candidates?*", (route) => route.fulfill({ json: Array.from({ length: 15 }, (_, i) => ({ name: `file${i}`, path: `dir/file${i}`, workspace: "/tmp" })) }));
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("@");
   const menu = page.getByRole("listbox", { name: "输入候选" });
@@ -2641,6 +2634,7 @@ test("a draft ending with a newline can continue after reload", async ({ page, r
   await input.fill("first");
   await input.press("Shift+Enter");
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await input.focus();
   await input.evaluate((root) => {
     const selection = window.getSelection()!, range = document.createRange();

@@ -16,6 +16,9 @@ import {
   Copy,
   LoaderCircle,
   MessageSquare,
+  MessagesSquare,
+  PanelsTopLeft,
+  Folder,
   Pause,
   Plus,
   RotateCcw,
@@ -40,6 +43,8 @@ import type {
 } from "../shared/contracts";
 import { PreviewWindow } from "./components/visual-preview";
 import { Chat, ChatSidebar } from "./components/chat";
+import { ProjectFiles } from "./components/project-files";
+import { workspaceMessages } from "./i18n/workspace.messages";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
 import { filterTasks } from "./tags";
@@ -144,12 +149,16 @@ function App() {
     [selectedTag, setSelectedTag] = useState<string | null>(null),
     ui = useUI();
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
   const [completedExpanded, setCompletedExpanded] = useState(false);
   useEffect(() => {
-    const resize = () => setViewportWidth(window.innerWidth);
+    const resize = () => { setViewportWidth(window.innerWidth); setViewportHeight(window.innerHeight); };
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
+  useEffect(() => {
+    if (viewportWidth < 970 || viewportHeight < 360) useUI.getState().set({ split: false });
+  }, [viewportWidth, viewportHeight]);
   useEffect(() => {
     if (!CSS.supports("appearance: base-select") || !CSS.supports("selector(select:open)")) return;
     const preserveSelectEscape = (event: KeyboardEvent) => {
@@ -165,8 +174,11 @@ function App() {
     window.addEventListener("keydown", preserveSelectEscape, true);
     return () => window.removeEventListener("keydown", preserveSelectEscape, true);
   }, []);
-  const sidebarLimit = Math.max(320, Math.round(viewportWidth * 0.6));
-  const sidebarWidth = ui.expanded ? Math.min(ui.sidebarWidth, sidebarLimit) : 44;
+  const wide = viewportWidth >= 970 && viewportHeight >= 360;
+  useEffect(() => { if (!wide && useUI.getState().split) useUI.getState().set({ split: false }); }, [wide]);
+  const split = ui.split && wide && ui.view !== "chat";
+  const sidebarLimit = Math.max(320, Math.min(Math.round((viewportWidth - 54) * 0.6), viewportWidth - 54 - 360));
+  const sidebarWidth = Math.max(320, Math.min(ui.sidebarWidth, sidebarLimit));
   const cursor = useRef<number | undefined>(undefined);
   const restoredSelection = useRef(false);
   if (snapshot.data && cursor.current === undefined)
@@ -203,12 +215,18 @@ function App() {
       current && tagIdentity(current) === tagIdentity(tag) ? null : tag,
     );
   return (
-    <div className={cn("workbench", ui.chatPlacement === "left" && "chat-docked", ui.chatPlacement === "left" && !ui.expanded && "chat-collapsed")}
+    <div className={cn("workbench", "chat-docked", split && "workbench-split")}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
       <WorkspaceHeader project={data.project} />
-      <Chat data={data} />
-      <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} />
-      <main className="task-area">
+      <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
+        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["files", Folder] ] as const).map(([view, Icon]) => <div className="workspace-rail-entry" key={view}>
+          <button type="button" aria-label={t(workspaceMessages, view)} aria-current={ui.view === view ? "page" : undefined} onClick={() => { if (ui.view === view) return; ui.set(view === "chat" ? { view, split: false } : { view, lastWork: view }); }}><Icon size={19} aria-hidden="true" /></button>
+          <span className="workspace-rail-tip" aria-hidden="true">{t(workspaceMessages, view)}</span>
+        </div>)}
+      </nav>
+      <div className="workspace-chat" hidden={ui.view !== "chat" && !split}><Chat data={data} /></div>
+      <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} active={split} />
+      <main className="task-area" hidden={ui.view !== "board"}>
         <ModelSetupNotice />
         <TaskToolbar
           tasks={data.tasks}
@@ -288,6 +306,7 @@ function App() {
         </div>
         </div>
       </main>
+      <div className="workspace-files" hidden={ui.view !== "files"}><ProjectFiles active={ui.view === "files"} /></div>
       <TaskDetails />
       <Evolution data={data} />
       <TaskNotice />
@@ -487,7 +506,7 @@ function TaskDetails() {
     });
     cacheSession(query, session);
     await query.invalidateQueries({ queryKey: ["snapshot"] });
-    ui.set({ sessionId: session.id, expanded: true, selectedTask: null, tree: false });
+    ui.set({ sessionId: session.id, view: "chat", split: false, selectedTask: null, tree: false });
   };
   return (
     <Sheet
@@ -718,7 +737,7 @@ if (location.pathname === "/" && linkedTask && /^T-[a-z0-9-]+$/i.test(linkedTask
 }
 const chatLink = new URLSearchParams(location.search).get("chat");
 if (location.pathname === "/" && chatLink && /^S-[a-zA-Z0-9-]+$/.test(chatLink)) {
-  useUI.getState().set({ sessionId: chatLink, expanded: true });
+  useUI.getState().set({ sessionId: chatLink, view: "chat", split: false });
   const url = new URL(location.href);
   url.searchParams.delete("chat");
   history.replaceState(null, "", url);

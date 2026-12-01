@@ -730,8 +730,6 @@ svg.lucide {
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 80px);
-}
-.command-deck.expanded {
   background: var(--aw-canvas);
   border: 1px solid var(--aw-line);
   box-shadow: var(--aw-float);
@@ -938,13 +936,6 @@ svg.lucide {
   line-height: 1.6;
   color: #828d99;
 }
-.session-toggle.btn {
-  width: auto;
-  height: 28px;
-  padding: 0 2px 0 0;
-  gap: 4px;
-  font-size: 12px;
-}
 .session-avatar {
   display: inline-flex;
   flex-shrink: 0;
@@ -959,14 +950,6 @@ svg.lucide {
   background: var(--aw-well);
   border-radius: 5px;
 }
-.session-toggle .pixel-small {
-  width: 22px;
-  height: 22px;
-}
-.session-toggle .pixel-small svg {
-  width: 17px;
-  height: 17px;
-}
 .composer-actions {
   display: flex;
   gap: 3px;
@@ -977,19 +960,13 @@ svg.lucide {
   width: 28px;
   height: 28px;
 }
-.composer-actions .history-toggle {
-  width: auto;
-  padding: 0 4px;
-  gap: 3px;
-  font-size: 12px;
-}
 .settings-note {
   flex-shrink: 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--aw-secondary);
 }
-.expanded .composer {
+.command-deck .composer {
   margin: 0 7px 7px;
   box-shadow: none;
 }
@@ -1317,25 +1294,6 @@ svg.lucide {
   margin-left: 4px;
   color: var(--aw-accent);
   text-decoration: underline;
-}
-.deck-resize {
-  position: absolute;
-  top: 0;
-  height: 7px;
-  left: 80px;
-  right: 80px;
-  cursor: ns-resize;
-  z-index: 2;
-  display: flex;
-  justify-content: center;
-}
-.deck-resize > span {
-  display: block;
-  height: 2px;
-  width: 35px;
-  background: #d7dce3;
-  border-radius: 4px;
-  margin-top: 2px;
 }
 .chat-error {
   display: flex;
@@ -2547,12 +2505,8 @@ details[open] > summary > .disclosure-icon,
     gap: 1px;
   }
   .composer { padding: 9px 8px; }
-  .session-toggle.btn { gap: 3px; font-size: 11px; }
-  .session-toggle .pixel-small { width: 19px; height: 19px; }
-  .session-toggle .pixel-small svg { width: 15px; height: 15px; }
   .thinking-control { font-size: 11px; padding-inline: 3px; }
   .composer-actions .btn, .attach-button { width: 24px; }
-  .composer-actions .history-toggle { width: auto; padding: 0 2px; gap: 2px; font-size: 11px; }
   .desktop-word { display: none; }
   .message.user {
     margin-left: 12px;
