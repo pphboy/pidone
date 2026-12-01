@@ -8,6 +8,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { testModelConnection } from "../src/server/model-test.js";
+import { projectModelUsage } from "../src/server/model-usage.js";
 import { controlledFactory } from "./fakes.js";
 import { tempDir, testConfig } from "./helpers.js";
 import { anthropicTextResponse as success } from "./model-http.js";
@@ -70,6 +71,7 @@ it("tests a draft through real HTTP without changing settings or creating work, 
     expect(runtime.factory.modelSettingsStore.public()).toEqual(previous);
     expect({ events: store.eventList().length, sessions: store.sessions().length, tasks: store.listTasks().length, executions: store.executions().length }).toEqual(before);
     expect(controlled.inputs).toEqual([]);
+    expect(projectModelUsage(store, null)).toEqual({ total: null, models: [] });
     const saved = runtime.factory.modelSettingsStore.save({ ...draft, expectedRevision: 0 });
     result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: { id: saved.defaultModelId, protocol: draft.protocol, baseUrl: draft.baseUrl, modelId: draft.modelId } });
     expect(result.statusCode).toBe(200); expect(seenKeys.at(-1)).toBe(input.apiKey);
@@ -79,6 +81,7 @@ it("tests a draft through real HTTP without changing settings or creating work, 
       expect(result.statusCode).toBe(502); expect(result.json().code).toBe(failing === "auth" ? "MODEL_TEST_AUTH" : "MODEL_TEST_MODEL");
       expect(result.body).not.toContain(input.apiKey); expect(count).toBe(calls + 1);
     }
+    expect(projectModelUsage(store, null)).toEqual({ total: null, models: [] });
     expect(runtime.factory.modelSettingsStore.public()).toEqual(saved);
     expect(JSON.stringify(store.eventList())).not.toContain(input.apiKey);
     expect(errors).not.toHaveBeenCalled();

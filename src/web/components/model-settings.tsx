@@ -16,6 +16,7 @@ import { LogsSettings } from "./logs-settings";
 import { AgentSettings, SkillsSettings } from "./agent-resources";
 import type { ModelAssignments, ModelConnection, ModelSave, ModelSettings, ModelTest } from "../../shared/model-settings";
 import type { Role } from "../../shared/contracts";
+import { ModelUsage } from "./model-usage";
 import "./model-settings.css";
 
 const roles: { id: Role; name: string; description: "mainDesc" | "leadDesc" | "workerDesc" }[] = [
@@ -115,6 +116,7 @@ function ModelSettingsDialog() {
     [assigning, setAssigning] = useState(false), [error, setError] = useState<unknown>(null);
   const library = useRef<HTMLElement>(null);
   const [active, setActive] = useState<Category>("models");
+  const [modelView, setModelView] = useState<"config" | "usage">("config");
   const [vertical, setVertical] = useState(() => window.matchMedia("(min-width:701px)").matches);
   const categoryButtons = useRef<(HTMLButtonElement | null)[]>([]);
   useEffect(() => {
@@ -137,7 +139,7 @@ function ModelSettingsDialog() {
   const settings = query.data;
   const editor = selected;
   useEffect(() => {
-    if (!open) { setSelected(null); setError(""); setActive("models"); }
+    if (!open) { setSelected(null); setError(""); setActive("models"); setModelView("config"); }
     else if (settings && !settings.defaultModelId) setSelected((current) => current ?? { target: "default", revision: settings.revision });
   }, [open, settings?.defaultModelId, settings?.revision]);
   const accept = (value: ModelSettings) => {
@@ -202,6 +204,15 @@ function ModelSettingsDialog() {
         </nav>
         <div className="settings-content">
           <section role="tabpanel" className="settings-panel" id="settings-panel-models" aria-labelledby="settings-tab-models" hidden={active !== "models"}>
+            <div className="model-view-tabs" role="tablist" aria-label={t(settingsMessages, "models")}>
+              {(["config", "usage"] as const).map((view) => <button key={view} type="button" role="tab" id={`model-tab-${view}`} aria-controls={`model-panel-${view}`} aria-selected={modelView === view} tabIndex={modelView === view ? 0 : -1} onClick={() => setModelView(view)} onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === "Home" ? "config" : event.key === "End" ? "usage" : view === "config" ? "usage" : "config";
+                setModelView(next); document.getElementById(`model-tab-${next}`)?.focus();
+              }}>{t(m, view)}</button>)}
+            </div>
+            <div className="model-view-scroll" role="tabpanel" id="model-panel-config" aria-labelledby="model-tab-config" hidden={modelView !== "config"}>
             <p className="model-settings-scope"> {t(m, "scope")}</p>
             {query.error && <div className="model-settings-error" role="alert">{t(m, "readFailed")}{presentError(getLocale(), query.error)} <button onClick={() => void query.refetch()}> {t(m, "retry")}</button></div>}
             {!settings ? <p className="model-settings-loading" role="status">{query.isPending ? t(m, "loading") : t(m, "retrySettings")}</p> : <div className="model-settings-columns">
@@ -233,6 +244,8 @@ function ModelSettingsDialog() {
                 </footer>
               </section>
             </div>}
+            </div>
+            {open && <ModelUsage enabled={active === "models" && modelView === "usage"} hidden={modelView !== "usage"} />}
           </section>
           <section role="tabpanel" className="settings-panel settings-skills" id="settings-panel-skills" aria-labelledby="settings-tab-skills" hidden={active !== "skills"}>
             <SkillsSettings enabled={active === "skills"} />

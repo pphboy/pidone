@@ -1,3 +1,6 @@
+export const formatRate = (value: number | null | undefined, locale: string, unknown: string) =>
+  value == null ? unknown : `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+
 const tokenUnits = [
   { value: 1_000_000_000, suffix: "B" },
   { value: 1_000_000, suffix: "M" },

@@ -19,6 +19,7 @@ import { attachmentPath } from "./attachments.js";
 import { readEvolution } from "./evolution.js";
 import { modelAssignmentsSchema, modelSaveSchema, modelTestSchema } from "../shared/model-settings.js";
 import { testModelConnection } from "./model-test.js";
+import { projectModelUsage } from "./model-usage.js";
 import {
   fileCreateSchema,
   fileSaveSchema,
@@ -43,6 +44,12 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
     store.event({ kind: "system", summary, data: { agentResources: true } });
   const skillParams = z.object({ id: z.string().regex(/^S-[a-z0-9]+$/) });
   const roleParams = z.object({ role: roleSchema });
+  app.get("/api/model-usage", (request) => {
+    z.object({}).strict().parse(request.query);
+    let config = null;
+    try { config = runtime.factory.modelSettingsStore.read(); } catch { /* Usage remains independently available. */ }
+    return projectModelUsage(store, config);
+  });
   app.get("/api/model-settings", (request) => {
     z.object({}).strict().parse(request.query);
     return runtime.factory.modelSettings();

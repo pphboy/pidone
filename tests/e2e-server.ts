@@ -21,6 +21,7 @@ import { AppError } from "../src/server/store.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
 import type { ModelSave } from "../src/shared/model-settings.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
+import { recordModelUsage } from "../src/server/model-usage.js";
 
 initializeAgentProcessEnvironment();
 // PIDONE_E2E_PORT remains the Playwright override; PORT/HOST allow managed previews.
@@ -30,6 +31,20 @@ const root = await gitProject(),
   config = serverConfig(root, data, port),
   store = new Store(join(data, "test.sqlite"));
 await loadSettings(config);
+// Explicit opt-in: isolated, synthetic records consumed through the production API.
+if (process.env.PIDONE_USAGE_PREVIEW === "1") {
+  const settings = new ModelSettingsStore(config.globalModelSettingsFile);
+  const saved = settings.save({ expectedRevision: 0, protocol: "anthropic", modelId: "preview-sonnet", baseUrl: "https://preview.invalid", apiKey: "synthetic-preview-key" });
+  settings.close();
+  const current = { provider: `pidone-${saved.models[0]!.id}`, modelId: "preview-sonnet", api: "anthropic-messages", baseUrl: "https://preview.invalid" };
+  const historical = { provider: "pidone-preview-retired", modelId: "preview-retired", api: "openai-completions", baseUrl: "https://retired.invalid" };
+  for (let i = 0; i < 18; i++) {
+    const task = store.insertTask(taskFixture(store, { title: `受控用量示例 Task ${String(i + 1).padStart(2, "0")}`, status: "completed" }));
+    recordModelUsage(store, { ...current, sessionId: `preview-task-${i}`, entryId: "usage", executionId: `preview-execution-${i}`, taskId: task.id, input: 10000 - i * 300, output: 2000, cacheRead: 5000, cacheWrite: 1000 });
+  }
+  recordModelUsage(store, { ...current, sessionId: "preview-main", entryId: "usage", executionId: "preview-main", taskId: null, input: 5000, output: 1000, cacheRead: 2000, cacheWrite: 500 });
+  recordModelUsage(store, { ...historical, sessionId: "preview-old", entryId: "usage", executionId: "preview-old", taskId: null, input: 4000, output: 1000, cacheRead: 0, cacheWrite: 0 });
+}
 let runtime: Runtime;
 const fixture = controlledFactory(
   config,
