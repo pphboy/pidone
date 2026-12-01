@@ -27,6 +27,7 @@ import { createManagedModelRuntime, mainManagedModel, managedProviderId, modelCo
 import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
+import { ProjectUsageCollector } from "./model-usage.js";
 import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
@@ -387,6 +388,10 @@ export class AgentFactory {
     this.store.putExecution(record);
     // Main is not part of any task ledger. TaskLead/Worker usage is captured
     // from the entries appended after the saved-session baseline.
+    const usageModel = session.model ?? model;
+    const projectUsage = new ProjectUsageCollector(this.store, record.id, input.taskId,
+      { provider: usageModel.provider, modelId: usageModel.id, api: usageModel.api, baseUrl: usageModel.baseUrl },
+      { getEntries: () => session.sessionManager.getEntries(), getSessionId: () => session.sessionManager.getSessionId() });
     const monitor = input.taskId
       ? new ExecutionMonitorCollector(this.store, record, {
           getEntries: () => session.sessionManager.getEntries(),
@@ -394,6 +399,21 @@ export class AgentFactory {
           getContextUsage: () => session.getContextUsage(),
         })
       : undefined;
+    // SDK setModel appends model_change directly to SessionManager (it does
+    // not emit entry_appended for that entry). Capture the live endpoint at
+    // that exact boundary, before subsequent calls can change it again.
+    const appendModelChange = session.sessionManager.appendModelChange.bind(session.sessionManager);
+    session.sessionManager.appendModelChange = (provider, modelId) => {
+      const id = appendModelChange(provider, modelId);
+      const current = session.model;
+      if (current && current.provider === provider && current.id === modelId)
+        projectUsage.modelChanged(id, { provider, modelId, api: current.api, baseUrl: current.baseUrl });
+      return id;
+    };
+    const sampleProjectUsage = () => {
+      try { projectUsage.sample(); }
+      catch (error) { console.error("Project usage sampling failed:", error); }
+    };
     const saveSession = () => {
       const file = session.sessionManager.getSessionFile();
       if (input.persistConversation && file)
@@ -450,7 +470,10 @@ export class AgentFactory {
         event.type === "compaction_end" ||
         event.type === "agent_settled"
       )
-        monitor?.schedule();
+        {
+          monitor?.schedule();
+          queueMicrotask(sampleProjectUsage);
+        }
       if (event.type === "message_start" && event.message.role === "assistant")
         startMessage();
       if (
@@ -625,6 +648,7 @@ export class AgentFactory {
           }
           flushOutputs();
           monitor?.finishRun();
+          sampleProjectUsage();
           saveSession();
           record.updatedAt = now();
           this.store.putExecution(record);
@@ -647,6 +671,7 @@ export class AgentFactory {
       dispose: () => {
         flushOutputs();
         if (record.status === "running") monitor?.finishRun();
+        sampleProjectUsage();
         monitor?.stop();
         unsubscribe();
         session.dispose();

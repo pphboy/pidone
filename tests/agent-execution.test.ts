@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
+import { ProjectUsageCollector, projectModelUsage } from "../src/server/model-usage.js";
 import { exists } from "../src/server/engineering.js";
 import { tempDir, taskFixture, testConfig } from "./helpers.js";
 import { waitFor } from "./fakes.js";
@@ -100,7 +101,7 @@ async function fixture() {
     method: "POST", url: path, payload: payload as never,
     headers: { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" },
   });
-  return { config, store, runtime, factory, request, prompts,
+  return { config, store, runtime, factory, request, prompts, providerUrl: `http://127.0.0.1:${address.port}`,
     entryUrl: `http://127.0.0.1:${address.port}/delivered`,
     entryChecks: () => entryChecks,
     close: async () => {
@@ -125,6 +126,37 @@ it("retains real Main file/command tools when the controlled provider explicitly
     expect(f.store.listTasks()).toEqual([]);
     expect(f.store.session(session.id).pendingProposal).toBeNull();
   } finally { await f.close(); }
+});
+
+it("attributes usage after Runtime rebuilds Main for a changed model without recounting saved entries", async () => {
+  const f = await fixture();
+  try {
+    const session = f.store.sessions()[0]!;
+    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:first" });
+    await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
+    const before = projectModelUsage(f.store, null);
+    expect(before.total).toBe(6);
+    f.factory.modelSettingsStore.save({ protocol: "anthropic", baseUrl: f.providerUrl, apiKey: "offline", modelId: "second", expectedRevision: 0 });
+    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:second" });
+    await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
+    const after = projectModelUsage(f.store, null);
+    expect(after.total).toBe(12);
+    expect(after.models.map(row => [row.modelId, row.usage.total]).sort()).toEqual([["fixture", 6], ["second", 6]]);
+    expect(after.models.every(row => row.main?.total === 6 && row.tasks.length === 0)).toBe(true);
+  } finally { await f.close(); }
+});
+
+it("keeps the Runtime responsive if project usage sampling fails", async () => {
+  const f = await fixture();
+  const sample = vi.spyOn(ProjectUsageCollector.prototype, "sample").mockImplementation(() => { throw new Error("sampling failed"); });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const session = f.store.sessions()[0]!;
+    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary" });
+    await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
+    expect(f.store.messages(session.id).some(message => message.content === "Executed actual tools.")).toBe(true);
+    expect(log).toHaveBeenCalled();
+  } finally { await f.close(); sample.mockRestore(); log.mockRestore(); }
 });
 
 it.each([false, true])("cancels initialization without executing old work and accepts the next request (submitted while initializing: %s)", async (submitBeforeReady) => {

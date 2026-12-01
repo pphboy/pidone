@@ -8,7 +8,7 @@ import type {
   TokenUsage,
 } from "../../shared/contracts";
 import { useTaskMonitor } from "../api";
-import { formatToken } from "../tokens";
+import { formatRate as rate, formatToken } from "../tokens";
 import { useI18n } from "../i18n";
 import { monitorMessages as m } from "../i18n/monitor.messages";
 import { presentError } from "../presentation";
@@ -31,8 +31,6 @@ function TokenValue({ value }: { value: number }) {
     </span>
   );
 }
-const rate = (value: number | null | undefined, locale: string, unknown: string) =>
-  value == null ? unknown : `${value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 const duration = (value: number, locale: string, t: ReturnType<typeof useI18n>["t"]) => {
   const seconds = Math.max(0, Math.floor(value / 1000));
   const minutes = Math.floor(seconds / 60);
