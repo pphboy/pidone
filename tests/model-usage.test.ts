@@ -82,6 +82,53 @@ describe("project model usage", () => {
     expect(projectModelUsage(store, null).total).toBe(78);
     expect(projectModelUsage(store, null).models.map(m => m.modelId).sort()).toEqual(["model", "other"]);
   });
+  it("aggregates SDK-normalized OpenAI and Anthropic cache fixtures with weighted hit rates", () => {
+    // Raw API shapes: OpenAI prompt_tokens includes cached_tokens; Anthropic
+    // input_tokens excludes cache_read_input_tokens and cache_creation_input_tokens.
+    // See platform.openai.com/docs/api-reference/chat/object and
+    // platform.claude.com/docs/en/api/messages. Fixtures below represent the
+    // corresponding pi-ai normalized values, not a live SDK conversion.
+    const openaiRaw = { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 80 } };
+    const anthropicRaw = { input_tokens: 800, output_tokens: 30, cache_read_input_tokens: 100, cache_creation_input_tokens: 100 };
+    const normalized = [
+      { input: 20, output: 20, cacheRead: 80, cacheWrite: 0 },
+      { input: 800, output: 30, cacheRead: 100, cacheWrite: 100 },
+    ];
+    expect(normalized[0]!.input + normalized[0]!.cacheRead).toBe(openaiRaw.prompt_tokens);
+    expect(normalized[0]!.cacheRead).toBe(openaiRaw.prompt_tokens_details.cached_tokens);
+    expect(normalized[0]!.output).toBe(openaiRaw.completion_tokens);
+    expect(normalized[1]).toEqual({ input: anthropicRaw.input_tokens, output: anthropicRaw.output_tokens, cacheRead: anthropicRaw.cache_read_input_tokens, cacheWrite: anthropicRaw.cache_creation_input_tokens });
+    const store = new Store(":memory:");
+    try {
+      normalized.forEach((values, index) => recordModelUsage(store, { ...identity, ...values, sessionId: "s", entryId: String(index), executionId: "e", taskId: null }));
+      const result = projectModelUsage(store, null);
+      expect(result.total).toBe(1150);
+      expect(result.models[0]!.usage).toEqual({ total: 1150, cacheRead: 180, cacheWrite: 100, hitRate: 180 * 100 / 1100 });
+      expect(result.models[0]!.usage.hitRate).not.toBe((80 + 10) / 2);
+    } finally { store.close(); }
+  });
+  it("keeps Main separate from sorted tasks, retaining trash and purging deleted usage", () => {
+    const store = new Store(":memory:");
+    try {
+      const small = store.insertTask(taskFixture(store, { title: "small" }));
+      const large = store.insertTask(taskFixture(store, { title: "large" }));
+      const add = (id: string, taskId: string | null, input: number, cacheRead: number) => recordModelUsage(store, { ...identity, sessionId: "s", entryId: id, executionId: "e", taskId, input, output: 0, cacheRead, cacheWrite: 0 });
+      add("main", null, 900, 100);
+      add("small", small.id, 10, 10);
+      add("large", large.id, 90, 10);
+      recordModelUsage(store, { ...identity, modelId: "less", sessionId: "s", entryId: "other", executionId: "e", taskId: null, input: 1, output: 0, cacheRead: 0, cacheWrite: 0 });
+      store.setTaskDeleted(large.id, "2024-01-01");
+      let result = projectModelUsage(store, null);
+      expect(result.models.map(model => model.modelId)).toEqual(["model", "less"]);
+      expect(result.models[0]!.main?.total).toBe(1000);
+      expect(result.models[0]!.tasks.map(task => [task.title, task.usage.total])).toEqual([["large", 100], ["small", 20]]);
+      store.purgeTaskRecords(large.id);
+      result = projectModelUsage(store, null);
+      expect(result.models[0]!.tasks.map(task => task.title)).toEqual(["small"]);
+      expect(result.total).toBe(1021);
+      expect(store.raw.prepare("SELECT COUNT(*) AS n FROM project_model_usage WHERE taskId = ?").get(large.id)).toEqual({ n: 0 });
+    } finally { store.close(); }
+  });
   it("isolates stores, distinguishes endpoint versions, and does not expose endpoint", () => {
     const first = new Store(":memory:"); const second = new Store(":memory:");
     const record = { ...identity, sessionId: "s", entryId: "a", executionId: "e", taskId: null, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
