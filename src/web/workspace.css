@@ -145,6 +145,26 @@
 .docked-chat .composer-tools, .docked-chat .composer-actions { gap: 1px; }
 .docked-chat .composer-toolbar { gap: 4px; }
 .docked-chat .composer .btn-icon { width: 27px; height: 27px; }
+/* Standalone Chat shares one reading column without changing the scroll owner. */
+.workbench:not(.workbench-split) .docked-chat { container-type: inline-size; }
+.workbench:not(.workbench-split) .docked-chat .messages {
+  padding-inline: 0;
+  align-items: center;
+  text-align: left;
+  scrollbar-gutter: stable both-edges;
+}
+.workbench:not(.workbench-split) .docked-chat .messages > * {
+  width: min(768px, calc(100cqw - 22px));
+  min-width: 0;
+}
+.workbench:not(.workbench-split) .docked-chat .messages > .message.user {
+  width: calc(min(768px, 100cqw - 22px) - 28px);
+  align-self: center;
+}
+.workbench:not(.workbench-split) .docked-chat .composer {
+  width: min(768px, calc(100% - 22px));
+  margin-inline: auto;
+}
 .docked-chat .session-picker { padding: 12px; background: var(--aw-canvas); }
 .docked-chat .session-picker-head h2 { color: #647283; font-size: 13px; }
 .docked-chat .session-row { padding-block: 9px; }
