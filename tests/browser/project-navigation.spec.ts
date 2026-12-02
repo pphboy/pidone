@@ -1,13 +1,21 @@
 import { test, expect } from "@playwright/test";
 
 test("desktop navigation, split and real readonly project files preserve state", async ({ page }) => {
+  let historyReads = 0;
+  page.on("request", req => { if (new URL(req.url()).pathname === "/api/evolution") historyReads++; });
   await page.goto("/");
   const rail = page.getByRole("navigation", { name: "工作区导航" });
   const board = rail.getByRole("button", { name: "任务看板" });
   const chat = rail.getByRole("button", { name: "Chat" });
   const files = rail.getByRole("button", { name: "项目文件" });
+  const evolution = rail.getByRole("button", { name: "任务演进", exact: true });
   await expect(board).toHaveAttribute("aria-current", "page");
-  await expect(rail.getByRole("button")).toHaveCount(3);
+  await expect(rail.getByRole("button")).toHaveCount(4);
+  expect(await rail.getByRole("button").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))).toEqual(["Chat", "任务看板", "任务演进", "项目文件"]);
+  await expect(page.getByRole("button", { name: "任务演进", exact: true })).toHaveCount(1);
+  await evolution.hover();
+  await expect(rail.locator(".workspace-rail-tip").filter({ hasText: "任务演进" })).toBeVisible();
+  expect(historyReads).toBe(0);
   await chat.focus();
   await page.keyboard.press("Enter");
   await expect(chat).toHaveAttribute("aria-current", "page");
@@ -23,6 +31,14 @@ test("desktop navigation, split and real readonly project files preserve state",
   const search = page.getByRole("searchbox", { name: "搜索任务" });
   await search.fill("persistent filter");
   await expect(board).toHaveAttribute("aria-current", "page");
+  await expect(input).toHaveText("draft retained");
+  await evolution.focus();
+  await page.keyboard.press("Enter");
+  await expect(evolution).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  await expect(input).toBeVisible();
+  await expect.poll(() => historyReads).toBeGreaterThan(0);
+  await evolution.click();
   await expect(input).toHaveText("draft retained");
   await files.click();
   await expect(input).toBeVisible();
@@ -48,10 +64,26 @@ test("desktop navigation, split and real readonly project files preserve state",
   await chat.click();
   await expect(input).toHaveText("draft retained");
   await expect(page.getByRole("button", { name: "移除附件 retained.txt" })).toBeVisible();
+  await evolution.click();
+  await expect(input).toBeHidden();
+  await chat.click();
+  await expect(page.getByRole("button", { name: "与任务演进并排" })).toBeVisible();
+  await page.getByRole("button", { name: "与任务演进并排" }).click();
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  await expect(input).toBeVisible();
+  await page.getByRole("button", { name: "退出并排" }).click();
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  await expect(input).toBeHidden();
+  await files.click();
+  await chat.click();
   await expect(page.getByRole("button", { name: "与项目文件并排" })).toBeVisible();
   await page.getByRole("button", { name: "与项目文件并排" }).click();
+  await evolution.click();
+  await expect(input).toBeVisible();
   await page.setViewportSize({ width: 360, height: 800 });
-  await expect(files).toHaveAttribute("aria-current", "page");
+  await expect(evolution).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  await expect(input).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await chat.click();
   await expect(input).toHaveText("draft retained");
@@ -108,10 +140,25 @@ test("reading position, delayed selection and pending chat content stay isolated
   await expect(page.getByRole("button", { name: "移除附件 pending.txt" })).toBeVisible();
 });
 
+test("English navigation exposes the evolution entry once", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.goto("/");
+  const entry = page.getByRole("button", { name: "Task evolution", exact: true });
+  await expect(entry).toHaveCount(1);
+  await entry.focus();
+  await page.keyboard.press("Enter");
+  await expect(entry).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+});
+
 test("360px uses single view and returns from reading to directory", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/");
   const rail = page.getByRole("navigation", { name: "工作区导航" });
+  await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
+  await rail.getByRole("button", { name: "任务演进" }).click();
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await rail.getByRole("button", { name: "项目文件" }).click();
   await page.getByRole("button", { name: "preview-dir" }).click();
   await page.getByRole("button", { name: "sample.html" }).click();

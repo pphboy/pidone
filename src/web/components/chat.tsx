@@ -974,7 +974,7 @@ export function Chat({ data }: { data: Snapshot }) {
         </div>
         <div className="deck-controls">
           {viewport.width >= 970 && viewport.height >= 360 && <Button className="split-toggle" onClick={() => ui.view === "chat" ? ui.set({ view: ui.lastWork, split: true }) : ui.set({ split: false })}>
-            <PanelsTopLeft size={15} /> {t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : "splitBoard") : "exitSplit")}
+            <PanelsTopLeft size={15} /> {t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}
           </Button>}
           <Button
             aria-label={t(uiMessages, "uiSessionList")}

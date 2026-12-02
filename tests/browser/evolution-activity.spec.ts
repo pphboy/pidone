@@ -20,7 +20,7 @@ for (const width of [1280, 360]) {
     let graphReads = 0;
     page.on("request", req => { if (new URL(req.url()).pathname === "/api/evolution") graphReads++; });
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
-    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
     const fresh = sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`);
     await expect(card).toBeAttached();
@@ -72,6 +72,11 @@ for (const width of [1280, 360]) {
     await expect(card.locator(".evolution-task-log")).toContainText(text);
     await output(request, f.active, "重新打开后的新输出");
     await expect(card.locator(".evolution-task-log")).toContainText("重新打开后的新输出");
+    await page.getByRole("button", { name: "任务看板", exact: true }).click();
+    await expect(sheet).toBeHidden();
+    await expect(sheet.locator(".evolution-content")).toHaveAttribute("data-motion", "off");
+    await page.getByRole("button", { name: "任务演进", exact: true }).click();
+    await expect(sheet.locator(".evolution-content")).toHaveAttribute("data-motion", "on");
     await request.post(`/__test/evolution/${f.active}/update`);
     await expect(card).toHaveAttribute("data-active", "false");
     await expect(card.locator(".evolution-task-status i")).toHaveCount(0);
@@ -117,7 +122,7 @@ test("burst output updates the latest log without replacing the graph or request
 test("disconnect stops motion and restores a static baseline without replay on reconnect", async ({ page, request }) => {
   const f = await setup(request);
   await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const sheet = page.locator(".workspace-evolution");
   const content = sheet.locator(".evolution-content");
   const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
   await expect(content).toHaveAttribute("data-motion", "on");
@@ -145,7 +150,7 @@ test("disconnect stops motion and restores a static baseline without replay on r
 test("pausing stops task motion and does not animate subsequent output", async ({ page, request }) => {
   const f = await setup(request);
   await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const sheet = page.locator(".workspace-evolution");
   const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
   await expect(card).toHaveAttribute("data-active", "true");
   await page.evaluate(() => {
@@ -194,7 +199,7 @@ test("reduced motion keeps status and real log without animation", async ({ page
   const f = await setup(request);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const sheet = page.locator(".workspace-evolution");
   const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
   await expect(sheet.locator(".evolution-content")).toHaveAttribute("data-motion", "on");
   await expect(card.locator(".evolution-task-status i")).toHaveCSS("animation-name", "none");
