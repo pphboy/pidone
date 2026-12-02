@@ -8,6 +8,7 @@ import { AppError, Store } from "./store.js";
 import type { ServerConfig } from "./config.js";
 import type { Snapshot } from "../shared/contracts.js";
 import type { ServiceLogs } from "./logs.js";
+import { isSandboxedPrototypeRead } from "./prototype-routes.js";
 
 export async function buildServer(
   config: ServerConfig,
@@ -51,7 +52,11 @@ export async function buildServer(
     if (!host || !allowedHosts.has(host))
       throw new AppError(403, "INVALID_HOST", "服务只接受已配置的本机访问地址");
     const origin = request.headers.origin;
-    if (origin && !allowedOrigins.has(origin))
+    if (
+      origin &&
+      !allowedOrigins.has(origin) &&
+      !(origin === "null" && isSandboxedPrototypeRead(request))
+    )
       throw new AppError(403, "INVALID_ORIGIN", "请求来源不被允许");
   });
   app.setErrorHandler((error, request, reply) => {

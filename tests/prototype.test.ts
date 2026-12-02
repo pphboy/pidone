@@ -174,6 +174,54 @@ it("publishes atomic edits, freezes reviewed versions and only exports authorize
   }
 });
 
+it("admits opaque sandbox reads only for referenced prototype subresources", async () => {
+  const f = await fixture();
+  try {
+    const ref = await f.draft("sandbox");
+    const assets = join(f.prepare("sandbox").writeDirectory, "assets", "icons");
+    await mkdir(assets, { recursive: true });
+    await writeFile(join(assets, "图 标.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await f.publish([ref]);
+    const base = `/api/prototypes/sessions/${f.session}/sandbox-v1`;
+    const headers = { host: "127.0.0.1:4310", origin: "null" };
+
+    for (const [file, type] of [
+      ["style.css", "text/css"],
+      ["app.js", "text/javascript"],
+      [`assets/icons/${encodeURIComponent("图 标.svg")}`, "image/svg+xml"],
+    ] as const) {
+      const url = `${base}/files/${file}?reload=1`;
+      const get = await f.app.inject({ url, headers });
+      expect(get.statusCode).toBe(200);
+      expect(get.headers["content-type"]).toContain(type);
+      expect(get.headers["access-control-allow-origin"]).toBeUndefined();
+      const head = await f.app.inject({ method: "HEAD", url, headers });
+      expect(head.statusCode).toBe(200);
+      expect(head.body).toBe("");
+    }
+
+    for (const suffix of ["info", "source/style.css", "archive", "files/index.html", "files/notes.txt"]) {
+      const response = await f.app.inject({ url: `${base}/${suffix}`, headers });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().code).toBe("INVALID_ORIGIN");
+    }
+    const url = `${base}/files/app.js`;
+    for (const request of [
+      { url, headers: { ...headers, host: "untrusted.example" } },
+      { url, headers: { ...headers, origin: "https://untrusted.example" } },
+      { method: "POST" as const, url, headers },
+    ]) expect((await f.app.inject(request)).statusCode).toBe(403);
+
+    const other = f.store.createSession("Other").id;
+    for (const missingUrl of [
+      url.replace(f.session, other),
+      `${base}/files/assets/missing.png`,
+    ]) expect((await f.app.inject({ url: missingUrl, headers })).statusCode).toBe(404);
+  } finally {
+    await f.close();
+  }
+});
+
 it("moves only log on successful confirmation, rolls back failed writes and delivers the actual directory to a fresh Worker", async () => {
   let source = "";
   const f = await fixture(async (actor, text, signal) => {

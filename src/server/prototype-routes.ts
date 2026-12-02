@@ -1,15 +1,28 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { basename, extname } from "node:path";
 import { randomBytes } from "node:crypto";
-import { prototypePath } from "../shared/prototype.js";
+import { isPrototypeSubresource, prototypePath } from "../shared/prototype.js";
 import type { Runtime } from "./runtime.js";
 import { prototypeTypes } from "./prototype-files.js";
 import { AppError } from "./store.js";
 
 type Params = { owner: string; id: string; name: string; "*": string };
 const route = "/api/prototypes/:owner/:id/:name";
+const filesRoute = route + "/files/*";
 const missing = () =>
   new AppError(404, "PROTOTYPE_UNAVAILABLE", "原型目录或文件不可用");
+
+export function isSandboxedPrototypeRead(request: FastifyRequest): boolean {
+  if (
+    request.routeOptions.url !== filesRoute ||
+    (request.method !== "GET" && request.method !== "HEAD")
+  ) return false;
+  const { owner, id, name, "*": file } = request.params as Params;
+  return (
+    prototypePath.safeParse(`${owner}/${id}/attachments/${name}/`).success &&
+    isPrototypeSubresource(file)
+  );
+}
 
 export function registerPrototypeRoutes(
   app: FastifyInstance,
@@ -59,7 +72,7 @@ export function registerPrototypeRoutes(
       )
       .send(runtime.prototypeFiles.archive(ref));
   });
-  app.get<{ Params: Params }>(route + "/files/*", (req, reply) => {
+  app.get<{ Params: Params }>(filesRoute, (req, reply) => {
     const ref = reference(req);
     const file = runtime.prototypeFiles
       .read(ref)
@@ -79,12 +92,69 @@ export function registerPrototypeRoutes(
       )
       .type(prototypeTypes[extname(file.name).toLowerCase()]!);
     if (file.name !== "index.html") return reply.send(file.bytes);
-    // The optional view bridge exists only in the served response. The exported
+    // The preview bridge exists only in the served response. The exported
     // document runs independently; its authored doctype stays in first position.
     // A reverse proxy can change both origin and scheme. Bind the stricter
     // subresource policy to the document's real URL, before authored markup.
     const directoryPolicy = JSON.stringify(rules("DIRECTORY"));
-    const bridge = `<script nonce="${nonce}">(()=>{const policy=document.createElement("meta");policy.httpEquiv="Content-Security-Policy";policy.content=${directoryPolicy}.replaceAll("DIRECTORY",new URL(".",location.href).href);document.head.append(policy);let view={};try{view=JSON.parse(decodeURIComponent(location.hash.slice(1)))}catch{};window.piPreview={view,setView(value){this.view=value;parent.postMessage({type:"pidone-preview-view",view:value},"*")}};addEventListener("keydown",e=>{if(e.isTrusted&&e.key==="Escape")parent.postMessage({type:"pidone-preview-escape"},"*")});})();</script>`;
+    const bridge = `<script nonce="${nonce}">(() => {
+      const policy = document.createElement("meta");
+      policy.httpEquiv = "Content-Security-Policy";
+      policy.content = ${directoryPolicy}.replaceAll("DIRECTORY", new URL(".", location.href).href);
+      document.head.append(policy);
+
+      let view = {};
+      try { view = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch {}
+      window.piPreview = {
+        view,
+        setView(value) {
+          this.view = value;
+          parent.postMessage({ type: "pidone-preview-view", view: value }, "*");
+        },
+      };
+      addEventListener("keydown", (event) => {
+        if (event.isTrusted && event.key === "Escape")
+          parent.postMessage({ type: "pidone-preview-escape" }, "*");
+      });
+
+      let reported = false;
+      let observer;
+      function report(type) {
+        if (reported) return;
+        reported = true;
+        observer?.disconnect();
+        removeEventListener("error", startupError, true);
+        removeEventListener("unhandledrejection", fail);
+        parent.postMessage({ type }, "*");
+      }
+      function fail() { report("pidone-preview-error"); }
+      function startupError({ target }) {
+        if (target === window || target?.matches?.('script, link[rel~="stylesheet"], img, image')) fail();
+      }
+      addEventListener("error", startupError, true);
+      addEventListener("unhandledrejection", fail);
+
+      function checkContent() {
+        const body = document.body;
+        if (!body?.getClientRects().length) return;
+        const visible = (element) => {
+          const bounds = element.getBoundingClientRect();
+          return bounds.width > 0 && bounds.height > 0 &&
+            (element.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ??
+              getComputedStyle(element).visibility === "visible");
+        };
+        if ((visible(body) && body.innerText.trim()) ||
+            Array.from(body.querySelectorAll("img, svg, canvas, button, input, select, textarea, hr, progress, meter")).some(visible))
+          report("pidone-preview-ready");
+      }
+
+      addEventListener("load", () => {
+        if (reported) return;
+        observer = new MutationObserver(checkContent);
+        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true });
+        checkContent();
+      }, { once: true });
+    })();</script>`;
     return reply.send(
       file.bytes
         .toString("utf8")

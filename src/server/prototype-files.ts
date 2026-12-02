@@ -19,6 +19,8 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { zipSync } from "fflate";
 import { attachmentLimits } from "../shared/chat.js";
 import {
+  isPrototypeAsset,
+  prototypeFileSegment,
   prototypePath,
   prototypeSlug,
   type PrototypeReference,
@@ -160,8 +162,7 @@ export class PrototypeFiles {
         const name = prefix + entry.name;
         if (
           name.length > 240 ||
-          !/^[\p{L}\p{N}_. -]+$/u.test(entry.name) ||
-          entry.name.startsWith(".")
+          !prototypeFileSegment.test(entry.name)
         )
           throw invalid("原型包含不支持的文件名");
         const full = join(dir, entry.name);
@@ -173,9 +174,7 @@ export class PrototypeFiles {
           continue;
         }
         const ext = extname(name).toLowerCase();
-        const asset =
-          name.startsWith("assets/") &&
-          /\.(png|jpe?g|webp|svg|gif|woff2)$/i.test(name);
+        const asset = isPrototypeAsset(name);
         if (
           !entry.isFile() ||
           (!asset && !["index.html", "style.css", "app.js"].includes(name))

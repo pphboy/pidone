@@ -2257,6 +2257,103 @@ test("a draft ending with a newline can continue after reload", async ({ page, r
   await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id)).toBe("first\nsecond");
 });
 
+test("directory preview renders local styles, scripts and images from a sandbox", async ({ page, request, browserName }) => {
+  const session = await openMain(page, request);
+  const files = ["style.css", "app.js", "assets/pixel.png"];
+  const responses = Promise.all(files.map((file) => page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith(`/details-a-v1/files/${file}`),
+  )));
+  await sendQuestion(page, request, session, "fixture:visual-preview:script-shell");
+  for (const response of await responses) {
+    expect(response.status()).toBe(200);
+    if (browserName === "firefox") expect(await response.request().headerValue("origin")).toBe("null");
+  }
+  const card = page.locator(".vp-card");
+  await expect(card.locator(".prototype-render")).toHaveAttribute("data-state", "ready");
+  const frame = card.frameLocator("iframe");
+  await expect(frame.locator("main")).toHaveCSS("color", "rgb(33, 44, 55)");
+  await expect.poll(() => frame.getByAltText("示例").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+  await frame.getByRole("button", { name: "查看日志" }).click();
+  await expect(frame.getByText("测试已通过")).toBeVisible();
+});
+
+test("directory preview reports launch failures and refreshes the active iframe", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  let blockedStyle = true;
+  let script: "normal" | "blocked" | "throws" | "empty" | "wait" = "normal";
+  let resumeScript!: () => void;
+  const gate = new Promise<void>((resolve) => { resumeScript = resolve; });
+  await page.route("**/files/style.css", (route) => blockedStyle
+    ? route.fulfill({ status: 403, body: "" })
+    : route.continue());
+  await page.route("**/files/app.js", async (route) => {
+    if (script === "blocked") return route.fulfill({ status: 404, body: "" });
+    if (script === "throws" || script === "empty") return route.fulfill({
+      contentType: "text/javascript",
+      body: script === "throws"
+        ? 'document.querySelector("main").textContent = "Partial view"; throw new Error("Fixture startup error");'
+        : "",
+    });
+    if (script === "wait") await gate;
+    return route.continue();
+  });
+  try {
+    await sendQuestion(page, request, session, "fixture:visual-preview:script-shell");
+    const card = page.locator(".vp-card");
+    const status = card.getByRole("status");
+    const render = card.locator(".prototype-render");
+    const refresh = card.getByRole("button", { name: "刷新", exact: true });
+    const expectFailed = () => expect(status).toHaveText("原型渲染失败，请刷新后重试。");
+    await expectFailed();
+    await expect(card.getByRole("button", { name: "导出 ZIP" })).toBeEnabled();
+    const download = page.waitForEvent("download");
+    await card.getByRole("button", { name: "导出 ZIP" }).click();
+    expect((await download).suggestedFilename()).toBe("details-a-v1.zip");
+    await card.getByRole("button", { name: "只读源码" }).click();
+    await expect(card.locator("pre")).toContainText("<main></main>");
+
+    await card.getByRole("button", { name: "渲染效果" }).click();
+    await expectFailed();
+    blockedStyle = false;
+    const previousReady = await page.evaluateHandle(() => {
+      const captured: { event?: MessageEvent } = {};
+      function remember(event: MessageEvent) {
+        const frame = document.querySelector<HTMLIFrameElement>(".vp-card iframe");
+        if (event.data?.type !== "pidone-preview-ready" || event.source !== frame?.contentWindow) return;
+        captured.event = event;
+        window.removeEventListener("message", remember);
+      }
+      window.addEventListener("message", remember);
+      return captured;
+    });
+    await refresh.click();
+    await expect(render).toHaveAttribute("data-state", "ready");
+    for (const problem of ["blocked", "throws", "empty"] as const) {
+      script = problem;
+      await refresh.click();
+      if (problem === "empty") await expect(status).toHaveText("正在渲染原型…");
+      await expectFailed();
+    }
+
+    script = "wait";
+    await card.getByRole("button", { name: "独立页面" }).click();
+    await expect(card.locator("iframe")).toHaveAttribute("src", /details-b-v1/);
+    await page.evaluate(({ event }) => {
+      if (!event) throw new Error("Missing previous preview's ready event");
+      window.dispatchEvent(event);
+    }, previousReady);
+    await previousReady.dispose();
+    await expect(status).toHaveText("正在渲染原型…");
+    resumeScript();
+    await expect(render).toHaveAttribute("data-state", "ready");
+    const frame = card.frameLocator("iframe");
+    await frame.getByRole("button", { name: "查看日志" }).click();
+    await expect(frame.getByText("测试已通过")).toBeVisible();
+  } finally {
+    resumeScript();
+  }
+});
+
 test("Main previews hand off a local view and record only the explicit answer", async ({
   page,
   request,
@@ -2511,6 +2608,9 @@ test("ordinary task details and confirmation make no prototype requests",async({
 test("opening an unrelated task with expanded history leaves offscreen prototype files unloaded", async ({page, request}) => {
   const session = await openMain(page, request);
   const id = await sendQuestion(page, request, session, "fixture:visual-preview:with-history");
+  await page.getByText("早期单文件原型", { exact: true }).scrollIntoViewIfNeeded();
+  const legacy = page.getByRole("region", { name: "早期单文件原型" });
+  await expect(legacy.frameLocator("iframe").getByText("早期方案正文")).toBeVisible();
   const question = page.locator(`[data-question-id="${id}"]`);
   await question.getByRole("radio", {name:"独立页面"}).check();
   await question.getByRole("button", {name:"确认发送"}).click();
