@@ -44,14 +44,14 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await page.goto("/");
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
     const sheet = page.locator(".workspace-evolution");
-    const card = sheet.locator(`.evolution-unlinked .tree-task[data-task-id="${fixture.queued}"]`);
+    const card = sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`);
     await expect(card).toContainText("执行中");
     const fullyVisible = await card.evaluate(el => {
-      const r = el.getBoundingClientRect(), list = el.closest(".evolution-unlinked")!.getBoundingClientRect();
+      const r = el.getBoundingClientRect(), list = el.closest(".evolution-canvas")!.getBoundingClientRect();
       return r.top >= list.top && r.bottom <= list.bottom && r.left >= list.left && r.right <= list.right && r.width >= 180 && r.height >= 46;
     });
     expect(fullyVisible).toBe(true);
-    await expect(sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`)).toHaveCount(0);
+    await expect(sheet.locator('.evolution-unlinked')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`unlinked-first-${viewport.width}.png`) });
   });
 
@@ -112,7 +112,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     release();
     await expect(sheet.locator(".evolution-canvas")).toBeVisible();
     await expect(sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`)).toBeAttached();
-    await expect(sheet.locator(`.evolution-unlinked .tree-task[data-task-id="${fixture.queued}"]`)).toBeAttached();
+    await expect(sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`)).toBeAttached();
     await expect(sheet.locator(".evolution-loading")).toHaveCount(0);
     const canvas = sheet.locator(".evolution-canvas");
     const box = (await canvas.boundingBox())!;
@@ -122,6 +122,65 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await expect(page.getByLabel("演进图缩放")).not.toHaveText(before);
   });
 }
+
+test("first confirmed branch and integration grow once without replay", async ({ page, request }) => {
+  const f = await setup(request);
+  const graph: EvolutionView = await (await request.get("/api/evolution")).json();
+  const row = graph.tasks.find(task => task.taskId === f.fresh)!;
+  const node = (id: string, parentIds: string[], project = false) => ({ id, parentIds, project, createdAt: "2026-11-10T00:00:00Z" });
+  await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const sheet = page.locator(".workspace-evolution");
+  await expect(sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`)).toBeAttached();
+  await expect(sheet.locator("path[data-growing]")).toHaveCount(0);
+  graph.updates.push(node("first-fixture-update", [row.baseId!]));
+  row.tipId = "first-fixture-update"; row.updateIds = ["first-fixture-update"];
+  await request.post(`/__test/evolution/${f.active}/update`);
+  const branch = sheet.locator('path[data-to="first-fixture-update"]');
+  await expect(branch).toHaveAttribute("data-growing", "true");
+  await expect(branch).not.toHaveAttribute("data-growing", "true");
+  graph.updates.push(node("confirmed-fixture-merge", [f.mergedA, "first-fixture-update"], true));
+  graph.projectTipId = "confirmed-fixture-merge";
+  row.integrationId = "confirmed-fixture-merge"; row.tipId = "confirmed-fixture-merge";
+  await request.post(`/__test/evolution/${f.active}/pausing`);
+  const merge = sheet.locator('path[data-from="first-fixture-update"][data-to="confirmed-fixture-merge"]');
+  await expect(merge).toHaveAttribute("data-growing", "true");
+  await expect(sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`)).toContainText("执行中");
+  await expect(merge).not.toHaveAttribute("data-growing", "true");
+  await page.getByRole("button", { name: "任务看板", exact: true }).click();
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await expect(sheet.locator("path[data-growing]")).toHaveCount(0);
+});
+
+test("confirmed integration grows with a later unmerged tip and never replays after compression or motion changes", async ({ page, request }) => {
+  const f = await setup(request);
+  const graph: EvolutionView = await (await request.get("/api/evolution")).json();
+  const row = graph.tasks.find(task => task.taskId === f.fresh)!;
+  const node = (id: string, parentIds: string[], project = false) => ({ id, parentIds, project, createdAt: "2026-11-10T00:00:00Z" });
+  await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const sheet = page.locator(".workspace-evolution");
+  await expect(sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`)).toBeAttached();
+  graph.updates.push(node("growth-update", [row.baseId!]), node("growth-merge", [f.mergedA, "growth-update"], true), node("growth-later", ["growth-update"]));
+  row.updateIds = ["growth-update", "growth-later"]; row.integrationId = "growth-merge"; row.tipId = "growth-later";
+  await request.post(`/__test/evolution/${f.active}/pausing`);
+  const merge = sheet.locator('path[data-from="growth-update"][data-to="growth-merge"]');
+  await expect(merge).toHaveAttribute("data-growing", "true");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(merge).not.toHaveAttribute("data-growing", "true");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(merge).not.toHaveAttribute("data-growing", "true");
+  const updates = graph.updates;
+  graph.updates = updates.filter(update => !["growth-update", "growth-merge", "growth-later"].includes(update.id));
+  await request.post(`/__test/evolution/${f.active}/update`);
+  await expect(merge).toHaveCount(0);
+  graph.updates = updates;
+  await request.post(`/__test/evolution/${f.active}/pausing`);
+  await expect(merge).toBeAttached();
+  await expect(merge).not.toHaveAttribute("data-growing", "true");
+});
 
 test("background history refresh retains the existing view", async ({ page, request }) => {
   const fixture = await setup(request);
@@ -386,7 +445,7 @@ test("parallel merged lanes do not cross cards on the way back to the project", 
   await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
   await page.goto("/");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  await expect(page.locator(".evolution-world .tree-task")).toHaveCount(2);
+  await expect(page.locator(".evolution-world .tree-task")).toHaveCount(7);
   await page.getByRole("button", { name: "适应画布" }).click();
   await page.screenshot({ path: testInfo.outputPath("parallel-merges.png") });
   const hits = await page.locator(".evolution-world").evaluate(element => {
@@ -401,6 +460,30 @@ test("parallel merged lanes do not cross cards on the way back to the project", 
     });
   });
   expect(hits).toEqual([]);
+});
+
+test("history failure leaves a usable standalone canvas without invented rails", async ({ page, request }) => {
+  const f = await setup(request);
+  await page.route("**/api/evolution", route => route.fulfill({ status: 503, json: { message: "unavailable" } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const sheet = page.locator(".workspace-evolution"), canvas = sheet.locator(".evolution-canvas");
+  await expect(sheet.getByRole("alert")).toBeVisible();
+  await expect(sheet.locator(".evolution-world .tree-task")).toHaveCount(7);
+  await expect(sheet.locator(".evolution-lines path")).toHaveCount(0);
+  await page.getByRole("button", { name: "适应画布" }).click();
+  const zoom = await page.getByLabel("演进图缩放").innerText();
+  await page.getByRole("button", { name: "放大演进图" }).click();
+  await expect(page.getByLabel("演进图缩放")).not.toHaveText(zoom);
+  const box = (await canvas.boundingBox())!;
+  const before = await canvas.evaluate(el => el.scrollLeft);
+  await page.mouse.move(box.x + 10, box.y + 10); await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 10); await page.mouse.up();
+  await expect.poll(() => canvas.evaluate(el => el.scrollLeft)).not.toBe(before);
+  const card = sheet.locator(`.tree-task[data-task-id="${f.active}"]`);
+  await card.focus(); await page.keyboard.press("Enter");
+  await expect(page.locator(".task-details-sheet")).toBeVisible();
+  await page.keyboard.press("Escape"); await expect(card).toBeFocused();
 });
 
 test("failed history keeps task entries and empty projects never show demonstration data", async ({ page, request }) => {

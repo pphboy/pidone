@@ -116,7 +116,7 @@ function placeEvolution(tasks: Task[], view: EvolutionView, avoid: boolean) {
     orphanLanes.set(node.id, occupied.below.length + orphanLanes.size + 1);
   }
   const projectY = TOP + occupied.above.length * LANE;
-  const placed: PlacedUpdate[] = [...nodes.values()].map(node => {
+  const placed: PlacedUpdate[] = [...nodes.values()].filter(node => node.project || (owners.has(node.id) && joined.has(owners.get(node.id)!.id))).map(node => {
     const owner = owners.get(node.id), lane = owner && lanes.get(owner.id);
     return { ...node, x: LEFT + position(node.id), y: node.project ? projectY : projectY + (lane ?? orphanLanes.get(node.id) ?? 1) * LANE,
       color: node.project ? "var(--aw-secondary)" : owner ? evolutionColor(owner) : "var(--aw-muted)" };
@@ -205,14 +205,19 @@ function placeEvolution(tasks: Task[], view: EvolutionView, avoid: boolean) {
       card.x = x; fixed.push(card);
     }
   }
-  return { updates: placed, cards, edges, unlinked: ordered.filter(task => !joined.has(task.id)), projectY,
-    width: Math.max(LEFT * 2, ...placed.map(node => node.x + LEFT), ...cards.map(card => card.x + EVOLUTION_CARD_WIDTH + LEFT)),
-    height: Math.max(projectY + 32, ...placed.map(node => node.y + 32), ...cards.map(card => card.y + card.height + 24)) };
+  const unlinked = ordered.filter(task => !joined.has(task.id));
+  const graphBottom = Math.max(projectY + 32, ...placed.map(node => node.y + 32), ...cards.map(card => card.y + card.height + 24));
+  const standalone = unlinked.map((task, index) => ({ task, history: records.get(task.id), x: LEFT + (index % 3) * (EVOLUTION_CARD_WIDTH + 16), y: (placed.length || cards.length ? graphBottom + 24 : TOP) + Math.floor(index / 3) * (EVOLUTION_CARD_HEIGHT + 16), height: EVOLUTION_CARD_HEIGHT }));
+  return { updates: placed, cards, edges, unlinked, standalone, projectY,
+    width: Math.max(LEFT * 2, ...placed.map(node => node.x + LEFT), ...cards.map(card => card.x + EVOLUTION_CARD_WIDTH + LEFT), ...standalone.map(card => card.x + EVOLUTION_CARD_WIDTH + LEFT)),
+    height: Math.max(graphBottom, ...standalone.map(card => card.y + card.height + 24)) };
 }
 
 /** Default framing is local and stable; callers apply it only on first load. */
 export function initialEvolutionFrame(layout: ReturnType<typeof layoutEvolution>, viewport: { width: number; height: number }) {
   const running = layout.cards.filter(card => active(card.task));
+  const standaloneRunning = layout.standalone.find(card => active(card.task));
+  if (!running.length && standaloneRunning) return { x: standaloneRunning.x + EVOLUTION_CARD_WIDTH / 2, y: standaloneRunning.y + standaloneRunning.height / 2, zoom: 1 };
   const merged = layout.cards.filter(card => card.merged);
   const latest = [...merged].sort((a, b) => (layout.updates.find(node => node.id === b.history.integrationId)?.x ?? 0) - (layout.updates.find(node => node.id === a.history.integrationId)?.x ?? 0))[0];
   const fallback = [...layout.cards].sort((a, b) => b.endX - a.endX)[0];
@@ -221,7 +226,10 @@ export function initialEvolutionFrame(layout: ReturnType<typeof layoutEvolution>
   const runningTarget = [...running].sort((a, b) =>
     running.filter(card => card.anchorX === b.anchorX).length - running.filter(card => card.anchorX === a.anchorX).length || b.anchorX - a.anchorX)[0];
   const target = runningTarget ?? latest ?? fallback;
-  if (!target) return { x: layout.width / 2, y: layout.projectY, zoom: 1 };
+  if (!target) {
+    const card = layout.standalone[0];
+    return card ? { x: card.x + EVOLUTION_CARD_WIDTH / 2, y: card.y + card.height / 2, zoom: 1 } : { x: layout.width / 2, y: layout.projectY, zoom: 1 };
+  }
   const group = running.length ? running.filter(card => card.anchorX === target.anchorX) : target.merged ? merged.filter(card => card.anchorX === target.anchorX) : [target];
   const left = Math.min(...group.map(card => card.x)), right = Math.max(...group.map(card => card.x + EVOLUTION_CARD_WIDTH));
   const top = Math.min(layout.projectY, ...group.map(card => card.y)), bottom = Math.max(layout.projectY, ...group.map(card => card.y + card.height));

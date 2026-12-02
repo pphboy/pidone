@@ -57,7 +57,8 @@ it("keeps unavailable history disconnected and uses compact bounds for a single 
     expect(layout.edges).toEqual([]);
     expect(layout.cards).toHaveLength(0);
     expect(layout.height).toBeLessThan(340);
-    expect(layout.width).toBeLessThan(400);
+    expect(layout.standalone).toHaveLength(2);
+    for (const card of layout.standalone) expect(card.x + EVOLUTION_CARD_WIDTH).toBeLessThanOrEqual(layout.width);
     expect(layoutEvolution([a, b], { ...graph, updates: [] }).unlinked).toHaveLength(2);
   } finally { store.close(); }
 });
