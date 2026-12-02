@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Folder, GitBranch, Search, X } from "lucide-react";
+import { Folder, Search, X } from "lucide-react";
 import type { Task } from "../../shared/contracts";
 import { useUI } from "../state";
-import { Avatar, Button, cn } from "./ui";
+import { Avatar, cn } from "./ui";
 import { ModelSettingsButton } from "./model-settings";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
@@ -107,7 +107,6 @@ export function TaskToolbar({
   onClearTag(): void;
   onClearAll(): void;
 }) {
-  const ui = useUI();
   const { t } = useI18n();
   const [searchOpen, setSearchOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null), trigger = useRef<HTMLButtonElement>(null), toolbar = useRef<HTMLDivElement>(null);
@@ -153,7 +152,6 @@ export function TaskToolbar({
             <button className="close-task-search" aria-label={t(m, "collapseSearch")} onClick={closeSearch}><X size={14} /></button>
           </label>
           <button ref={trigger} className="btn btn-ghost btn-icon task-search-trigger" aria-label={t(m, "expandSearch")} aria-expanded={searchOpen} onClick={openSearch}><Search size={17} /></button>
-          <Button className="task-evolution" aria-label={t(m, "evolution")} title={t(m, "evolution")} onClick={() => ui.set({ tree: true })}><GitBranch size={15} /><span>{t(m, "evolution")}</span></Button>
         </div>
       </div>
       {hasFilter && (

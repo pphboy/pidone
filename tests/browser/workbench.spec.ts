@@ -877,7 +877,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
     page.getByRole("link", { name: "打开运行中的应用" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "任务演进" })).toBeVisible();
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
   await expect(page.locator(`.tree-task[data-task-id="${task.id}"]`)).toHaveCount(1);
   expect(errors).toEqual([]);
 });
@@ -1810,9 +1810,8 @@ test("compact header keeps search contextual and reminder details passive", asyn
   await expect(card).toBeFocused();
   const evolution = page.getByRole("button", { name: "任务演进", exact: true });
   await evolution.click();
-  await expect(page.getByRole("dialog", { name: "任务演进" })).toBeVisible();
-  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
-  await expect(evolution).toBeFocused();
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  await page.getByRole("button", { name: "任务看板", exact: true }).click();
 
   await page.setViewportSize({ width: 360, height: 720 });
   const trigger = page.getByRole("button", { name: "展开任务搜索", exact: true });
@@ -2168,9 +2167,9 @@ test("keeps planning in waiting and moves only on implementation and verified de
   const checkStatus = async (column: string, label: string) => {
     await expect(cardIn(column).locator(".badge")).toHaveText(label);
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
-    const tree = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const tree = page.locator(".workspace-evolution");
     await expect(tree.locator(`.tree-task[data-task-id="${task.id}"] .evolution-task-status`)).toHaveText(label);
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "任务看板", exact: true }).click();
     await expect(tree).toBeHidden();
   };
   const stage = async (value: string) => {

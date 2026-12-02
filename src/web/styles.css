@@ -2301,45 +2301,12 @@ details[open] > summary > .disclosure-icon,
   color: #a4aebb;
   font-size: 12px;
 }
-.sheet.evolution-sheet {
-  border: 1px solid var(--aw-line);
-}
-.sheet.evolution-sheet:not(.evolution-sheet-compact) {
-  width: min(1000px, calc(100vw - 2 * var(--aw-dialog-inset)));
-  height: min(630px, calc(100dvh - 2 * var(--aw-dialog-inset)));
-  top: 50%;
-  bottom: auto;
-  transform: translate(-50%, -50%);
-}
-.sheet.evolution-sheet-compact {
-  top: 50%;
-  bottom: auto;
-  height: min(380px, calc(100dvh - 2 * var(--aw-dialog-inset)));
-  width: min(620px, calc(100vw - 2 * var(--aw-dialog-inset)));
-  transform: translate(-50%, -50%);
-}
-.sheet.evolution-sheet.evolution-sheet-expanded {
-  width: calc(100vw - 2 * var(--aw-dialog-inset));
-  height: calc(100dvh - 2 * var(--aw-dialog-inset));
-  padding: 0;
-}
-.sheet.evolution-sheet.evolution-sheet-fullscreen {
-  inset: 0;
-  width: 100vw;
-  height: 100dvh;
-  max-width: 100vw;
-  padding: 0;
-  transform: none;
-  border: 0;
-  border-radius: 0;
-}
-.evolution-heading .evolution-window-action { width: 26px; height: 26px; flex: none; }
 .evolution-content { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 5px 12px 10px; }
 .evolution-legend { display: flex; gap: 18px; align-items: center; color: var(--aw-muted); font-size: 10px; padding: 9px 4px 13px; flex-shrink: 0; }
 .evolution-legend strong { margin-right: auto; color: #6e7f96; font-weight: 500; }
 .evolution-legend span:last-child { margin-left: auto; }
-.evolution-stage { position: relative; display: flex; flex: 1; min-height: 0; }
-.evolution-canvas { flex: 1; min-height: 0; overflow: auto; position: relative; border: 1px solid #dae4ef; border-radius: 9px; background: #f0f4fa; cursor: grab; touch-action: pan-x pan-y; scrollbar-width: none; }
+.evolution-stage { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.evolution-canvas { flex: 1; min-width: 0; min-height: 0; overflow: auto; position: relative; border: 1px solid #dae4ef; border-radius: 9px; background: #f0f4fa; cursor: grab; touch-action: pan-x pan-y; scrollbar-width: none; }
 .evolution-canvas::-webkit-scrollbar { display: none; }
 .evolution-canvas.dragging { cursor: grabbing; user-select: none; }
 .evolution-space { position: relative; }

@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Maximize, Maximize2, Minimize, Minus, Plus, Square, Copy } from "lucide-react";
+import { Maximize2, Minus, Plus } from "lucide-react";
 import type { EvolutionTask, Snapshot, Task } from "../../shared/contracts";
 import { useEvolution } from "../api";
 import { EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, initialEvolutionFrame, layoutEvolution } from "../evolution";
 import { useEvolutionActivity, useEvolutionActivitySession } from "../evolution-activity";
 import { useUI } from "../state";
-import { Avatar, Button, Sheet } from "./ui";
+import { Avatar, Button } from "./ui";
 import { useI18n, type Locale } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
 
@@ -59,19 +59,16 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
 }, (a, b) => a.task === b.task && a.history === b.history && a.open === b.open && a.connected === b.connected &&
   a.style?.left === b.style?.left && a.style?.top === b.style?.top && a.style?.width === b.style?.width && a.style?.height === b.style?.height && a.style?.position === b.style?.position);
 
-export function Evolution({ data }: { data: Snapshot }) {
+export function Evolution({ data, active }: { data: Snapshot; active: boolean }) {
   const { t, locale } = useI18n();
-  const ui = useUI(), history = useEvolution(ui.tree);
+  const ui = useUI(), history = useEvolution(active);
   const canvas = useRef<HTMLDivElement | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
   const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
   const saved = useRef({ left: 0, top: 0 });
-  const restoreTask = useRef<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
-  const pendingPosition = useRef<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const previousSize = useRef({ width: 0, height: 0 });
   const zoomRef = useRef(1);
   const initialFit = useRef(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
@@ -87,23 +84,11 @@ export function Evolution({ data }: { data: Snapshot }) {
     node.id === history.data?.projectTipId || history.data?.tasks.some(row => row.baseId === node.id || row.integrationId === node.id)
   )).sort((a, b) => a.x - b.x).filter((node, index, nodes) => !index || node.x - nodes[index - 1]!.x >= 48);
   const projectNodes = layout.updates.filter(node => node.project);
-  const open = ui.tree && !ui.selectedTask;
+  const open = active && !ui.selectedTask;
   const connected = useEvolutionActivitySession(open);
   zoomRef.current = zoom;
-  const changeMode = (change: () => void) => {
-    const element = canvas.current;
-    if (element) pendingPosition.current = { x: element.scrollLeft - element.clientWidth, y: element.scrollTop - element.clientHeight };
-    change();
-  };
-  useLayoutEffect(() => {
-    const element = canvas.current, position = pendingPosition.current;
-    if (!element || !position || element.clientWidth !== size.width || element.clientHeight !== size.height) return;
-    element.scrollTo(position.x + size.width, position.y + size.height);
-    saved.current = { left: element.scrollLeft, top: element.scrollTop };
-    pendingPosition.current = null;
-  }, [size.width, size.height, expanded, fullscreen]);
   const rememberPosition = () => {
-    if (canvas.current) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
+    if (canvas.current && canvas.current.clientWidth && canvas.current.clientHeight) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
   };
   const setCanvas = useCallback((element: HTMLDivElement | null) => {
     if (canvas.current) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
@@ -111,7 +96,9 @@ export function Evolution({ data }: { data: Snapshot }) {
     canvas.current = element;
     setCanvasElement(element);
     if (!element) return;
-    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
+    const measure = () => {
+      if (element.clientWidth && element.clientHeight) setSize({ width: element.clientWidth, height: element.clientHeight });
+    };
     measure();
     observer.current = new ResizeObserver(measure);
     observer.current.observe(element);
@@ -119,9 +106,18 @@ export function Evolution({ data }: { data: Snapshot }) {
       element.scrollTo(saved.current.left, saved.current.top);
     });
   }, []);
+  useLayoutEffect(() => {
+    const previous = previousSize.current;
+    previousSize.current = size;
+    if (!canvas.current || !initialFit.current || !previous.width || !previous.height) return;
+    canvas.current.scrollTo(saved.current.left + (size.width - previous.width) / 2, saved.current.top + (size.height - previous.height) / 2);
+    saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
+  }, [size.width, size.height]);
+  useLayoutEffect(() => {
+    if (active && canvas.current && initialFit.current) canvas.current.scrollTo(saved.current.left, saved.current.top);
+  }, [active]);
   const openTask = useCallback((task: Task) => {
     if (canvas.current) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
-    restoreTask.current = task.id;
     ui.set({ selectedTask: task.id });
   }, [ui.set]);
   const zoomAt = useCallback((requested: number, anchor?: { x: number; y: number }) => {
@@ -174,31 +170,8 @@ export function Evolution({ data }: { data: Snapshot }) {
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
   };
 
-  return <Sheet open={open} onOpenChange={tree => { if (!tree) { setExpanded(false); setFullscreen(false); pendingPosition.current = null; } ui.set({ tree }); }} title={t(m, "evolution")} wide headerClassName="evolution-heading" className={`evolution-sheet${layout.cards.length <= 1 && layout.height <= 280 && layout.unlinked.length <= 2 ? " evolution-sheet-compact" : ""}${fullscreen ? " evolution-sheet-fullscreen" : expanded ? " evolution-sheet-expanded" : ""}`}
-    headerActionsBeforeClose headerActions={<>
-      {!fullscreen && <Button className="evolution-window-action" aria-label={t(m, expanded ? "restoreWindow" : "expandWindow")} title={t(m, expanded ? "restoreWindow" : "expandWindow")} onClick={() => changeMode(() => setExpanded(!expanded))}>{expanded ? <Copy size={15} aria-hidden="true" /> : <Square size={15} aria-hidden="true" />}</Button>}
-      <Button className="evolution-window-action" aria-label={t(m, fullscreen ? "exitFullscreen" : "enterFullscreen")} title={t(m, fullscreen ? "exitFullscreen" : "enterFullscreen")} onClick={() => changeMode(() => setFullscreen(!fullscreen))}>{fullscreen ? <Minimize size={15} aria-hidden="true" /> : <Maximize size={15} aria-hidden="true" />}</Button>
-    </>}
-    onEscapeKeyDown={event => {
-      if (fullscreen) { event.preventDefault(); changeMode(() => setFullscreen(false)); }
-      else if (expanded) { event.preventDefault(); changeMode(() => setExpanded(false)); }
-    }}
-    onCloseAutoFocus={event => {
-      event.preventDefault();
-      // The toolbar owns this dialog even when task details temporarily replace it.
-      if (!useUI.getState().tree) {
-        document.querySelector<HTMLButtonElement>(".task-evolution")?.focus({ preventScroll: true });
-      }
-    }}
-    onOpenAutoFocus={event => {
-      if (!restoreTask.current) return;
-      event.preventDefault();
-      const id = restoreTask.current;
-      requestAnimationFrame(() => {
-        document.querySelector<HTMLButtonElement>(`.evolution-sheet button[data-task-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
-        restoreTask.current = null;
-      });
-    }}>
+  return <main className="workspace-evolution" hidden={!active} aria-label={t(m, "evolution")}>
+    <h1>{t(m, "evolution")}</h1>
     <div className="evolution-content" data-motion={open && connected ? "on" : "off"}>
       {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : history.isPending && !history.data ?
         <div className="evolution-loading" role="status"><span className="evolution-loading-indicator" aria-hidden="true" />{t(m, "evolutionLoading")}</div> : <>
@@ -275,5 +248,5 @@ export function Evolution({ data }: { data: Snapshot }) {
         </div>}
       </>}
     </div>
-  </Sheet>;
+  </main>;
 }
