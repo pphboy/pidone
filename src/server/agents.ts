@@ -17,7 +17,7 @@ import {
   getSupportedThinkingLevels,
 } from "@earendil-works/pi-ai/compat";
 import { z } from "zod";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
@@ -46,6 +46,7 @@ export interface Actor {
     behavior?: "steer" | "followUp",
     images?: ImageContent[],
   ): Promise<string>;
+  trackSkillPrompt(text: string, skills: { id: string; name: string }[]): void;
   abort(): Promise<void>;
   dispose(): void;
 }
@@ -462,7 +463,52 @@ export class AgentFactory {
       for (const output of outputs.values()) output.flush();
       outputs.clear();
     };
+    const skillReadCalls = new Map<string, string>();
+    const skillPrompts = new Map<string, { id: string; name: string }[]>();
     const onEvent = (event: AgentSessionEvent) => {
+      if (event.type === "agent_settled") {
+        skillPrompts.clear();
+        skillReadCalls.clear();
+      }
+      if (input.taskId && input.role !== "main") {
+        if (event.type === "tool_execution_start" && event.toolName === "read") {
+          const path = event.args.path ?? event.args.file_path;
+          if (typeof path === "string") skillReadCalls.set(event.toolCallId, path);
+        }
+        if (event.type === "message_end" && event.message.role === "user") {
+          const message = event.message;
+          const text = typeof message.content === "string" ? message.content : message.content.filter(part => part.type === "text").map(part => part.text).join("");
+          const skills = skillPrompts.get(text);
+          if (skills) queueMicrotask(() => {
+            const entry = session.sessionManager.getEntries().find(entry => entry.type === "message" && entry.message === message);
+            if (skillPrompts.get(text) === skills) skillPrompts.delete(text);
+            if (!entry) return;
+            for (const skill of skills) this.store.recordSkillUsage(input.taskId!, `prompt:${input.sessionId}:${entry.id}`, skill, "prompt", record);
+          });
+        }
+        if (event.type === "message_end" && event.message.role === "toolResult" && event.message.toolName === "read") {
+          const message = event.message;
+          const path = skillReadCalls.get(message.toolCallId);
+          skillReadCalls.delete(message.toolCallId);
+          const text = message.content.filter(part => part.type === "text").map(part => part.text).join("");
+          // The read tool can succeed while returning only a diagnostic for an
+          // oversized first line, rather than any file content.
+          if (path && !message.isError && text.trim() && !/^\[Line \d+ is .+ exceeds .+ limit\. Use bash:/.test(text)) queueMicrotask(() => {
+            void (async () => {
+              if (!session.sessionManager.getEntries().some(entry => entry.type === "message" && entry.message === message)) return;
+              const actual = await realpath(resolve(input.cwd, path)).catch(() => undefined);
+              if (!actual) return;
+              const loaded = selectedSkills().skills;
+              for (let i = 0; i < roleResources.skillDirs.length; i++) {
+                const main = join(roleResources.skillDirs[i]!, "SKILL.md");
+                if (await realpath(main).catch(() => undefined) !== actual) continue;
+                const skill = loaded.find(item => item.filePath === main);
+                if (skill) this.store.recordSkillUsage(input.taskId!, `read:${input.sessionId}:${message.toolCallId}`, { id: roleResources.skillIds[i]!, name: skill.name }, "read", record);
+              }
+            })().catch(error => console.error("Skill read recording failed:", error));
+          });
+        }
+      }
       saveSession();
       // `message_end` is public before the SDK appends its entry, so sample on
       // a coalesced microtask that reads the final entry list.
@@ -601,6 +647,7 @@ export class AgentFactory {
       resources: roleResources,
       record,
       sdk: session,
+      trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
       run: async (text, behavior = "followUp", images) => {
         const revision = abortRevision;
         const checkAbort = () => {
@@ -672,6 +719,8 @@ export class AgentFactory {
         }
       },
       abort: async () => {
+        skillPrompts.clear();
+        skillReadCalls.clear();
         abortRevision++;
         try {
           await session.abort();
@@ -686,6 +735,8 @@ export class AgentFactory {
         }
       },
       dispose: () => {
+        skillPrompts.clear();
+        skillReadCalls.clear();
         flushOutputs();
         if (record.status === "running") monitor?.finishRun();
         sampleProjectUsage();

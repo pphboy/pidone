@@ -46,7 +46,7 @@ import type {
 import { PreviewWindow } from "./components/visual-preview";
 import { Chat, ChatSidebar } from "./components/chat";
 import { ProjectFiles } from "./components/project-files";
-import { MemoryLibrary, TaskMemory, memoryMessages } from "./components/memory";
+import { MemoryLibrary, memoryMessages } from "./components/memory";
 import { workspaceMessages } from "./i18n/workspace.messages";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
@@ -639,7 +639,6 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
               ))}
           </div>
           <div className="task-details-panels">
-            <TaskMemory key={task.id} taskId={task.id} onOpen={onOpenMemory} />
             <details className="detail-section todos-section" open>
               <summary>
                 <DisclosureIcon />
@@ -721,7 +720,7 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
               filter={filter}
               setFilter={setFilter}
             />
-            <TaskMonitor key={`monitor-${task.id}`} task={task} />
+            <TaskMonitor key={`monitor-${task.id}`} task={task} onOpenMemory={onOpenMemory} />
           </div>
         </>
       )}

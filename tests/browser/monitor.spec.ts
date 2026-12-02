@@ -50,8 +50,8 @@ async function openTask(page: Page, taskId: string) {
 async function openMonitor(page: Page) {
   const entry = page.locator(".task-monitor-entry");
   await expect(entry).toBeVisible();
-  await entry.getByRole("button", { name: "Token 与运行数据" }).click();
-  const monitor = page.getByRole("dialog", { name: "Token 与运行数据" });
+  await entry.getByRole("button", { name: "运行详情" }).click();
+  const monitor = page.getByRole("dialog", { name: "运行详情" });
   await expect(monitor).toBeVisible();
   return monitor;
 }
@@ -73,7 +73,9 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
     tasks: unknown[];
   };
   let monitorPageRequests = 0;
+  const resourceRequests: string[] = [];
   page.on("request", (request) => {
+    if (request.method() === "GET" && /\/api\/tasks\/[^/]+\/(memory|skill-usage)$/.test(new URL(request.url()).pathname)) resourceRequests.push(request.url());
     if (
       request.method() === "GET" &&
       request.url().includes(`/api/tasks/${task.id}/monitor`)
@@ -91,8 +93,11 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   await expect(card.getByText("Token", { exact: true })).toHaveCount(0);
 
   const detail = await openTask(page, task.id);
-  await expect(page.getByRole("dialog", { name: "Token 与运行数据" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "运行详情" })).toHaveCount(0);
   expect(monitorPageRequests).toBe(0);
+  expect(resourceRequests).toEqual([]);
+  await expect(detail.getByText("已用记忆", { exact: true })).toHaveCount(0);
+  await expect(detail.getByText("已用 Skills", { exact: true })).toHaveCount(0);
   const entry = page.locator(".task-monitor-entry");
   expect(
     await entry.evaluate((el) => el.parentElement?.lastElementChild === el),
@@ -134,6 +139,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   expect(readingTop).toBeGreaterThan(0);
 
   const monitor = await openMonitor(page);
+  expect(resourceRequests).toEqual([]);
   const taskSummary = monitor.locator(".task-monitor-task");
   await expect(taskSummary).toContainText("整个 Task");
   await expectToken(taskSummary, "740,000", "740K");
@@ -182,7 +188,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   await expect(detail).toBeVisible();
   await expect(detail.locator(".worker-list")).toContainText("Fixture Coder");
   await expect(
-    entry.getByRole("button", { name: "Token 与运行数据" }),
+    entry.getByRole("button", { name: "运行详情" }),
   ).toBeFocused();
 
   // Closing the monitor restores the same log reading position and expansion.
@@ -196,10 +202,8 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   ).toHaveJSProperty("open", true);
 
   const reopened = await openMonitor(page);
-  const secondary = reopened.locator(".task-monitor-secondary");
-  await expect(secondary).not.toHaveAttribute("open", "");
-  await secondary.locator("summary").click();
-  await expect(secondary).toHaveAttribute("open", "");
+  await reopened.getByRole("tab", { name: "执行与交付" }).click();
+  const secondary = reopened.locator(".task-monitor-secondary-content");
   await expect(secondary).toContainText("上下文与执行");
   await expect(secondary.locator(".task-monitor-context-table")).toContainText(
     "正在核对缓存与上下文",
@@ -231,21 +235,22 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
       cacheWrite: 10_000,
     },
   });
+  await expect(secondary).toBeVisible();
+  await reopened.getByRole("tab", { name: "Token 用量" }).click();
   await expectToken(
     reopened.locator(".task-monitor-task"),
     "1,250,000",
     "1.25M",
   );
-  await expect(secondary).toHaveAttribute("open", "");
   await expect(reopened).toBeVisible();
 
   await reopened
-    .getByRole("button", { name: "关闭 Token 与运行数据" })
+    .getByRole("button", { name: "关闭运行详情" })
     .click();
   await expect(reopened).toHaveCount(0);
   await expect(detail).toBeVisible();
   await expect(
-    entry.getByRole("button", { name: "Token 与运行数据" }),
+    entry.getByRole("button", { name: "运行详情" }),
   ).toBeFocused();
   const afterCloseRequests = monitorPageRequests;
   await page.waitForTimeout(400);
@@ -260,7 +265,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   // Reopening the detail starts closed again.
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await openTask(page, task.id);
-  await expect(page.getByRole("dialog", { name: "Token 与运行数据" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "运行详情" })).toHaveCount(0);
 });
 
 test("shows one compact task-level state for missing usage and honest zeros or partial coverage", async ({
@@ -293,7 +298,7 @@ test("shows one compact task-level state for missing usage and honest zeros or p
       );
     }
     await monitor
-      .getByRole("button", { name: "关闭 Token 与运行数据" })
+      .getByRole("button", { name: "关闭运行详情" })
       .click();
     await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   }
@@ -409,7 +414,7 @@ test("stays readable on a 360px viewport without horizontal overflow", async ({
   const heading = monitor.locator(".task-monitor-dialog-header");
   await expect(heading).toHaveCSS("height", "36px");
   await expect(heading).toHaveCSS("border-bottom-width", "0px");
-  await expect(monitor.locator(".task-monitor-scroll > #task-monitor-description")).toBeVisible();
+  await expect(monitor.locator("#task-monitor-description")).toBeVisible();
   await expect(monitor.locator(".task-monitor-values dt").first()).toBeVisible();
   const bounds = (await monitor.boundingBox())!;
   expect(bounds.x).toBe(16);
@@ -450,8 +455,8 @@ for (const width of [1280, 360]) {
     await page.goto("/");
     const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
     const detail = await openTask(page, task.id);
-    const entry = detail.getByRole("button", { name: "Token 与运行数据" });
-    const monitor = page.getByRole("dialog", { name: "Token 与运行数据" });
+    const entry = detail.getByRole("button", { name: "运行详情" });
+    const monitor = page.getByRole("dialog", { name: "运行详情" });
 
     await entry.click();
     await page.keyboard.press("Escape");
@@ -492,13 +497,90 @@ test("monitor is usable in English", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
   await page.goto("/");
   await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
-  await page.getByRole("button", { name: "Token and runtime data" }).click();
-  const monitor = page.getByRole("dialog", { name: "Token and runtime data" });
+  await page.getByRole("button", { name: "Run details" }).click();
+  const monitor = page.getByRole("dialog", { name: "Run details" });
   await expect(monitor).toBeVisible();
   await expect(monitor.getByText("Recorded portion")).toBeVisible();
   await expect(monitor.getByText(/Recorded .* members/)).toBeVisible();
-  await monitor.locator("summary").click();
+  await expect(monitor.getByText("Input (incl. cache)").first()).toBeVisible();
+  await monitor.getByRole("tab", { name: "Execution and delivery" }).click();
   await expect(monitor.getByRole("heading", { name: "Context and execution" })).toBeVisible();
   await expect(monitor.getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
-  await expect(monitor.getByText("Input (incl. cache)").first()).toBeVisible();
+  await monitor.getByRole("tab", { name: "Resources used" }).click();
+  await expect(monitor.getByRole("heading", { name: "Skills used" })).toBeVisible();
+});
+
+for (const width of [1280, 360]) test(`keyboard tabs keep a fixed dialog width at ${width}px`, async ({ page, request }) => {
+  const { task } = await setup(request, "not_started");
+  await page.setViewportSize({ width, height: 720 });
+  await page.goto("/");
+  await openTask(page, task.id);
+  const monitor = await openMonitor(page);
+  const usage = monitor.getByRole("tab", { name: "Token 用量" });
+  await expect(usage).toHaveAttribute("aria-selected", "true");
+  const initial = (await monitor.boundingBox())!;
+  expect(initial.width).toBeLessThanOrEqual(1000);
+  expect(initial.x).toBeGreaterThanOrEqual(16);
+  expect(width - initial.x - initial.width).toBeGreaterThanOrEqual(16);
+  await usage.focus();
+  await page.keyboard.press("ArrowRight");
+  const execution = monitor.getByRole("tab", { name: "执行与交付" });
+  await expect(execution).toBeFocused();
+  await expect(execution).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  const resources = monitor.getByRole("tab", { name: "使用的资料" });
+  await expect(resources).toBeFocused();
+  await expect(monitor.getByText("尚无读取快照")).toBeVisible();
+  expect((await monitor.boundingBox())!.width).toBe(initial.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press("Home");
+  await expect(usage).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".task-monitor-entry button")).toBeFocused();
+});
+
+for (const failed of ["memory", "skill-usage"]) test(`resource failure is isolated: ${failed}`, async ({ page, request }) => {
+  const session = await (await request.post("/api/sessions", { data: { name: `isolation ${Date.now()}` } })).json();
+  const fixture = await (await request.post("/__test/memory/setup", { data: { sessionId: session.id } })).json();
+  await page.route(`**/api/tasks/${fixture.task.id}/${failed}`, route => route.fulfill({ status: 500, body: "failure" }));
+  await page.goto("/");
+  await openTask(page, fixture.task.id);
+  const monitor = await openMonitor(page);
+  await monitor.getByRole("tab", { name: "使用的资料" }).click();
+  await expect(monitor.getByRole("alert")).toHaveCount(1);
+  if (failed === "skill-usage") {
+    await expect(monitor.locator("summary").filter({ hasText: fixture.entry.title })).toBeVisible();
+    await monitor.locator("summary").filter({ hasText: fixture.entry.title }).click();
+    await expect(monitor.getByText("读取时的历史正文")).toBeVisible();
+  } else {
+    await expect(monitor.getByText("暂无 Skill 使用记录。")).toBeVisible();
+    await expect(monitor.getByText("尚无读取快照")).toHaveCount(0);
+  }
+});
+
+test("shows persisted SDK skill evidence after refresh, scoped to its task", async ({ page, request }) => {
+  const response = await request.post("/__test/monitor/skill-evidence");
+  expect(response.ok()).toBe(true);
+  const { task, other, skill } = await response.json();
+  const recorded = await (await request.get(`/api/tasks/${task.id}/skill-usage`)).json();
+  expect(recorded.records.map((r: { source: string }) => r.source).sort()).toEqual(["prompt", "read"]);
+  expect((await (await request.get(`/api/tasks/${other.id}/skill-usage`)).json()).records).toEqual([]);
+  await page.goto("/");
+  await openTask(page, task.id);
+  let monitor = await openMonitor(page);
+  await monitor.getByRole("tab", { name: "使用的资料" }).click();
+  let group = monitor.locator("details.monitor-record").filter({ hasText: skill.name });
+  await expect(group).toHaveCount(1);
+  await expect(group).not.toHaveAttribute("open", "");
+  await expect(group).toContainText("1 位成员");
+  await group.locator("summary").click();
+  await expect(group).toContainText("Evidence Worker");
+  await expect(group).toContainText("用户引用并传入");
+  await expect(group).toContainText("读取主说明");
+  await page.reload();
+  await openTask(page, task.id);
+  monitor = await openMonitor(page);
+  await monitor.getByRole("tab", { name: "使用的资料" }).click();
+  group = monitor.locator("details.monitor-record").filter({ hasText: skill.name });
+  await expect(group).toBeVisible();
 });

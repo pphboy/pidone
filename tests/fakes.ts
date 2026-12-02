@@ -89,6 +89,7 @@ export function controlledFactory(
       updatedAt: now(),
     };
     const actor: Actor = {
+      trackSkillPrompt: () => {},
       record,
       sdk: {
         get isStreaming() {

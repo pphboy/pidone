@@ -46,9 +46,7 @@
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
-.task-monitor-dialog.has-no-usage {
-  width: 620px;
-}
+.task-monitor-dialog { height: min(486px, calc(100dvh - 2 * var(--aw-dialog-inset))); }
 .task-monitor-dialog :is(h2, h3, h4, p, ul, dl, dd) {
   margin: 0;
 }
@@ -584,12 +582,10 @@
 
 @media (max-width: 700px) {
   .task-monitor-dialog { --task-monitor-inset: 17px; }
-  .task-monitor-dialog,
-  .task-monitor-dialog.has-no-usage {
+  .task-monitor-dialog {
     width: 100%;
     height: calc(100dvh - 2 * var(--aw-dialog-inset));
   }
-  .task-monitor-dialog.has-no-usage { height: auto; }
   .task-monitor-identity > .pixel-small {
     display: inline-flex;
   }
@@ -738,3 +734,18 @@
     font-size: 11px;
   }
 }
+
+.task-monitor-tabs { display:flex; flex:none; gap:20px; padding:0 var(--task-monitor-inset); border-bottom:1px solid var(--aw-line); }
+.task-monitor-tabs button { border:0; border-bottom:2px solid transparent; background:transparent; padding:10px 2px; color:var(--aw-muted); font-size:13px; }
+.task-monitor-tabs button[aria-selected=true] { color:var(--aw-accent); border-color:var(--aw-accent); font-weight:600; }
+.task-monitor-resources, .task-monitor-log { padding:13px var(--task-monitor-inset) 20px; font-size:13px; color:var(--aw-secondary); overflow-wrap:anywhere; }
+.task-monitor-resources > p, .task-monitor-resources section > p { color:var(--aw-muted); margin:4px 0 10px; }
+.task-monitor-resources section + section { border-top:1px solid var(--aw-line); margin-top:12px; padding-top:12px; }
+.task-monitor-resources h3 { font-size:13px; }
+.monitor-record { border-top:1px solid var(--aw-line); }
+.monitor-record summary { display:flex; align-items:flex-start; gap:8px; padding:8px 2px; cursor:pointer; list-style:none; }
+.monitor-record summary small { display:block; color:var(--aw-muted); }
+.monitor-record-body { padding:0 3px 10px 24px; }
+.monitor-record-body pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.55 var(--aw-mono); }
+.task-monitor-resources button { color:var(--aw-accent); text-decoration:underline; }
+@media (max-width:700px) { .task-monitor-tabs { gap:12px; } .task-monitor-tabs button { flex:1; padding-inline:0; } }

@@ -1070,6 +1070,7 @@ export class Runtime {
             if (stopping) await actor.abort();
             return;
           }
+          actor.trackSkillPrompt(text, references.filter((ref): ref is Extract<ChatReference, { kind: "skill" }> => ref.kind === "skill").map(ref => ({ id: ref.id, name: ref.name })));
           if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
           else await actor.run(text, undefined, images);
         } finally { lease.release(); }
