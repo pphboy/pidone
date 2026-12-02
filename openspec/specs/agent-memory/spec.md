@@ -10,11 +10,15 @@ Provide a durable, user-maintained memory library shared by agents in the same r
 
 #### Scenario: Edit directly in the A v5 layout
 - **WHEN** 用户点击条目
-- **THEN** 直接打开编辑区但不写入；桌面分栏，窄屏列表与编辑区切换，正文使用现有 CodeMirror，保存不重置搜索和筛选
+- **THEN** 直接打开编辑区但不写入；现行布局为 B v3，桌面左侧查找、右侧编辑，窄屏通过标题左侧的返回图标切换；正文使用现有 CodeMirror，返回不重置搜索、筛选、选中项或草稿，保存不重置搜索和筛选
 
 #### Scenario: Protect drafts and destructive operations
-- **WHEN** 用户离开有未保存修改的编辑区或删除条目
+- **WHEN** 用户执行会丢弃修改的动作或删除条目
 - **THEN** 明确确认放弃或删除，取消时不丢失草稿或条目；提交已有条目的迁组或作用域更改被拒绝
+
+#### Scenario: Keep fixed commands and truthful state
+- **WHEN** 桌面或窄屏滚动、切换列表和编辑，或保存失败
+- **THEN** 新建、保存、删除以带本地化名称与悬停、焦点提示的图标固定在标题行右侧，不重复、不折行；不可用动作保留并置灰，失败保留草稿并提示而不显示已保存
 
 ### Requirement: Search durable project and global memory
 记忆 SHALL 在刷新和重启后保留。Project 使用当前项目数据边界而非 worktree；同一系统用户的各项目 SHALL 按角色共享 Global。搜索 SHALL 匹配标题和正文，支持作用域与类型筛选，并提供短词字面匹配。
@@ -37,9 +41,17 @@ Main 提案 SHALL 展示目标角色、作用域、条目及实际变更。仅�
 - **WHEN** 用户确认有效提案，或拒绝、提交已过期或已处理提案、从其他会话提交，或原条目已被修改
 - **THEN** 仅有效确认写入一次，其余情况不写入，也不覆盖较新的编辑
 
+#### Scenario: Read proposal commands
+- **WHEN** 中英文桌面或窄屏显示待处理提案
+- **THEN** 确认修改和拒绝均为完整可见的文字按钮，不造成横向溢出
+
 ### Requirement: Task details show immutable read snapshots
 Task 详情 SHALL 提供可展开的只读「已用记忆」，仅为成功把正文送入该 Task 的 TaskLead 或 Worker 会话的读取保存当时内容，不记录 Main、搜索、读取失败或是否采纳。
 
 #### Scenario: Source changes after a read
 - **WHEN** 原条目在读取后被编辑或删除
 - **THEN** Task 快照保持原文；原条目仍存在时可打开当前库条目
+
+#### Scenario: Read the source command
+- **WHEN** 中英文桌面或窄屏显示可用来源
+- **THEN** 打开当前条目为完整可见的文字按钮，不造成横向溢出

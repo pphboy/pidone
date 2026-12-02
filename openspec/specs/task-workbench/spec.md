@@ -1787,7 +1787,7 @@ Skills 与 Agent 设置 SHALL 使用相同的页头排版，标题居左、数�
 
 #### Scenario: Browse on desktop and narrow screens
 - **WHEN** 首入文件视图，选目录和文件，或在窄屏从阅读返回
-- **THEN** 不自动打开文件；宽屏目录和预览并排，窄屏可返回目录；不改变聊天收件人或草稿
+- **THEN** 不自动打开文件；宽屏目录和预览并排，窄屏通过有本地化可访问名称及悬停与键盘焦点提示的返回图标回到目录，并将焦点还给所选文件；不改变聊天收件人或草稿
 
 #### Scenario: Deny file paths outside the safe project scope
 - **WHEN** 请求越界、受保护数据、被忽略路径或非普通文件
