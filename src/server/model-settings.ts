@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { chmodSync, mkdirSync, openSync, closeSync } from "node:fs";
+import { chmodSync, mkdirSync, openSync, closeSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import {
@@ -50,13 +50,22 @@ export class ModelSettingsStore {
     if (ids.size !== config.models.length || (config.models.length > 0 && !config.defaultModelId) || refs.some((id) => !ids.has(id)))
       throw new AppError(status, "INVALID_MODEL_REFERENCE", "模型配置引用无效，请重新读取后选择");
   }
+  private readConfiguration(db: Database.Database): ModelConfiguration {
+    const row = db.prepare("SELECT revision, value FROM settings WHERE id = 1").get() as { revision: number; value: string };
+    const value = configurationSchema.parse(JSON.parse(row.value));
+    this.references(value, 503);
+    for (const model of value.models) registerSecret(model.apiKey);
+    return { ...value, revision: row.revision };
+  }
   read(): ModelConfiguration {
-    return this.guard(() => {
-      const row = this.database().prepare("SELECT revision, value FROM settings WHERE id = 1").get() as { revision: number; value: string };
-      const value = configurationSchema.parse(JSON.parse(row.value));
-      this.references(value, 503);
-      for (const model of value.models) registerSecret(model.apiKey);
-      return { ...value, revision: row.revision };
+    return this.guard(() => this.readConfiguration(this.database()));
+  }
+  registerSavedSecrets(): void {
+    this.guard(() => {
+      if (!statSync(this.path, { throwIfNoEntry: false })) return;
+      const db = new Database(this.path, { readonly: true, fileMustExist: true });
+      try { this.readConfiguration(db); }
+      finally { db.close(); }
     });
   }
   public(config = this.read()): ModelSettings {

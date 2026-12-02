@@ -40,6 +40,7 @@ test("keeps the draft while switching and supports narrow keyboard navigation", 
   const tab = page.getByRole("tab", { name: "Models", exact: true });
   await tab.focus();
   await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("tab", { name: "Language" })).toBeFocused();
   const select = page.getByRole("combobox", { name: "Language" });
   await select.focus();
