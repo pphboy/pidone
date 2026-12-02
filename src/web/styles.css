@@ -755,11 +755,8 @@ svg.lucide {
   min-width: 0;
 }
 .deck-context {
-  display: flex;
   flex: 1;
-  align-items: baseline;
   min-width: 0;
-  gap: 7px;
 }
 .deck-context b {
   min-width: 0;
@@ -770,15 +767,19 @@ svg.lucide {
   white-space: nowrap;
   font-weight: 700;
 }
-.deck-context > span {
-  flex: 1 1 0;
+.deck-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
   font-size: 11px;
   color: var(--aw-secondary);
   white-space: nowrap;
+}
+.deck-recipient {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 245px;
 }
 .deck-activity {
   display: flex;
@@ -1144,6 +1145,16 @@ svg.lucide {
   padding: 10px 10px 8px;
   background: var(--aw-sidebar);
 }
+/* Keyboard hints stay in the layout so they never obscure adjacent controls. */
+.chat-focus-hint { display: none; flex: 0 0 100%; color: var(--aw-secondary); font-size: 12px; line-height: 1.4; text-align: right; overflow-wrap: anywhere; }
+.deck-head:has(.split-toggle:focus-visible) .split-hint,
+.deck-head:has(.deck-controls .btn:not(.split-toggle):focus-visible) .list-hint,
+.session-picker-head:has(.btn:first-child:focus-visible) .create-hint,
+.session-picker-head:has(.btn:last-child:focus-visible) .close-hint,
+.session-picker:has(.session-search button:focus-visible) .clear-hint { display: block; }
+.deck-head:has(.deck-controls .btn:focus-visible),
+.session-picker-head:has(.btn:focus-visible) { flex-wrap: wrap; }
+.clear-hint { margin: -4px 2px 6px; }
 .session-picker-head {
   display: flex;
   align-items: center;
@@ -2452,12 +2463,6 @@ details[open] > summary > .disclosure-icon,
   }
   .command-deck {
     bottom: 12px;
-  }
-  .deck-context > span {
-    max-width: 145px;
-  }
-  .deck-activity {
-    display: none;
   }
   .deck-controls {
     gap: 0;

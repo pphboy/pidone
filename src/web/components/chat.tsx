@@ -10,7 +10,8 @@ import {
   ChevronDown,
   ChartNoAxesColumnIncreasing,
   FileText,
-  PanelsTopLeft,
+  PanelLeftOpen,
+  PanelLeftClose,
   List,
   Maximize2,
   Minimize2,
@@ -379,6 +380,8 @@ function SessionPicker({
             <X size={14} />
           </Button>
         </div>
+        <span className="chat-focus-hint create-hint" aria-hidden="true">{t(uiMessages, "uiNewMainSession")}</span>
+        <span className="chat-focus-hint close-hint" aria-hidden="true">{t(uiMessages, "uiReturnToConversation")}</span>
       </header>
       <div className="session-search">
         <Search size={14} aria-hidden="true" />
@@ -400,6 +403,7 @@ function SessionPicker({
           </button>
         )}
       </div>
+      <span className="chat-focus-hint clear-hint" aria-hidden="true">{t(uiMessages, "uiClearSearch")}</span>
       <div
         className="session-categories"
         role="tablist"
@@ -464,18 +468,17 @@ function SessionPicker({
                   aria-label={t(uiMessages, "uiResponding")}
                 />
               )}
-              {row.id === session.id ? (
+              <time
+                dateTime={row.updatedAt}
+                title={new Date(row.updatedAt).toLocaleString(locale)}
+              >
+                {sessionTime(row.updatedAt, locale)}
+              </time>
+              {row.id === session.id && (
                 <span className="session-current">
                   <Check size={14} aria-hidden="true" />
                   <span className="sr-only">{t(uiMessages, "uiCurrentSession")}</span>
                 </span>
-              ) : (
-                <time
-                  dateTime={row.updatedAt}
-                  title={new Date(row.updatedAt).toLocaleString(locale)}
-                >
-                  {sessionTime(row.updatedAt, locale)}
-                </time>
               )}
             </span>
           </button>
@@ -778,7 +781,8 @@ export function Chat({ data }: { data: Snapshot }) {
     activity = ui.replyActivities[session.id],
     runningActivity = activity?.status === "running" ? activity : null,
     pendingReply = runningActivity ? ui.pendingReplyMessages[session.id] : undefined,
-    targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
+    targetName = task ? `TaskLead · ${short(task.id)}` : "Main",
+    headerTargetName = session.target === "task" ? `TaskLead${session.taskId ? ` · ${short(session.taskId)}` : ""}` : "Main";
   const addFiles = (selected: File[]) => {
     const accepted: DraftFile[] = [],
       errors: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> = [];
@@ -962,20 +966,25 @@ export function Chat({ data }: { data: Snapshot }) {
         <div className="deck-identity">
           <SessionAvatar session={session} />
           <div className="deck-context">
-            <b title={targetName}>{targetName}</b>
-            {session.name !== targetName && <span title={session.name}>{session.name}</span>}
+            <b title={session.name}>{session.name}</b>
+            <div className="deck-meta">
+              <span className="deck-recipient" title={headerTargetName}>{headerTargetName}</span>
+              {busy && (
+                <span className="deck-activity" title={t(uiMessages, "uiResponding")}>
+                  <i className="thinking-dot" aria-hidden="true" />
+                  <span>{t(uiMessages, "uiResponding")}</span>
+                </span>
+              )}
+            </div>
           </div>
-          {busy && (
-            <span className="deck-activity">
-              <i className="thinking-dot" />
-              {t(uiMessages, "uiResponding") }
-            </span>
-          )}
         </div>
         <div className="deck-controls">
-          {viewport.width >= 970 && viewport.height >= 360 && <Button className="split-toggle" onClick={() => ui.view === "chat" ? ui.set({ view: ui.lastWork, split: true }) : ui.set({ split: false })}>
-            <PanelsTopLeft size={15} /> {t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}
-          </Button>}
+          {viewport.width >= 970 && viewport.height >= 360 && (() => {
+            const label = t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit");
+            return <Button className="split-toggle" aria-label={label} title={label} onClick={() => ui.view === "chat" ? ui.set({ view: ui.lastWork, split: true }) : ui.set({ split: false })}>
+              {ui.view === "chat" ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
+            </Button>;
+          })()}
           <Button
             aria-label={t(uiMessages, "uiSessionList")}
             title={t(uiMessages, "uiSessionList")}
@@ -989,6 +998,8 @@ export function Chat({ data }: { data: Snapshot }) {
           </Button>
 
         </div>
+        <span className="chat-focus-hint split-hint" aria-hidden="true">{t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}</span>
+        <span className="chat-focus-hint list-hint" aria-hidden="true">{t(uiMessages, "uiSessionList")}</span>
       </div>
         <div className="chat-body">
           {ui.showSessions ? (
