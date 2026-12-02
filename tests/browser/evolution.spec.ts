@@ -96,7 +96,11 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await expect(status.locator(".evolution-loading-indicator")).toHaveCSS("animation-name", "none");
     const centered = await sheet.locator(".evolution-content").evaluate(el => {
       const body = el.getBoundingClientRect(), status = el.querySelector('[role="status"]')!.getBoundingClientRect();
-      return Math.abs(body.x + body.width / 2 - status.x - status.width / 2) < 2 && Math.abs(body.y + body.height / 2 - status.y - status.height / 2) < 4;
+      const style = getComputedStyle(el);
+      const left = parseFloat(style.paddingLeft), right = parseFloat(style.paddingRight);
+      const top = parseFloat(style.paddingTop), bottom = parseFloat(style.paddingBottom);
+      // Flex children are centered in the content box, excluding padding.
+      return Math.abs(body.x + (body.width + left - right) / 2 - status.x - status.width / 2) < 2 && Math.abs(body.y + (body.height + top - bottom) / 2 - status.y - status.height / 2) < 4;
     });
     expect(centered).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
