@@ -13,6 +13,15 @@ import { exec, tempDir, testConfig, taskFixture } from "./helpers.js";
 it("browses only the bound project with tracked-aware ignores and bounded safe text", async () => {
   const root = await tempDir(), outside = await tempDir();
   const config = testConfig(root, join(root, "private-data"), 4310);
+  config.piDir = join(root, "pi-credentials");
+  config.globalModelSettingsFile = join(root, "model-settings.sqlite");
+  config.globalSkillsDir = join(root, "global-skills");
+  await mkdir(config.piDir);
+  await mkdir(config.globalSkillsDir);
+  await writeFile(join(config.piDir, "auth.json"), "credentials");
+  await writeFile(join(config.globalSkillsDir, "skill.txt"), "private skill");
+  await writeFile(config.globalModelSettingsFile, "private database");
+  await writeFile(`${config.globalModelSettingsFile}-wal`, "private database journal");
   await exec("git", ["init", root]);
   await mkdir(join(root, "ignored"));
   await mkdir(join(root, "empty"));
@@ -44,15 +53,18 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
   try {
     const entries = (await call("files")).json().entries;
     expect(entries.map((e: { name: string }) => e.name)).toEqual(expect.arrayContaining(["hello.txt", "empty", "ignored"]));
-    expect(entries.map((e: { name: string }) => e.name)).not.toEqual(expect.arrayContaining([".git", "link", "secret.txt", "private-data", "task-checkout"]));
+    expect(entries.map((e: { name: string }) => e.name)).not.toEqual(expect.arrayContaining([".git", "link", "secret.txt", "private-data", "task-checkout", "pi-credentials", "global-skills", "model-settings.sqlite", "model-settings.sqlite-wal"]));
     expect((await call("files", "empty")).json().entries).toEqual([]);
     expect((await call("files", "ignored")).json().entries.map((e: { name: string }) => e.name)).toEqual(["tracked.txt"]);
     expect((await call("file", "hello.txt")).json()).toEqual({ text: "\ufeff你好\n" });
     expect((await call("file", "ignored/tracked.txt")).json().text).toBe("tracked");
-    for (const path of ["ignored/hidden.txt", "secret.txt", "link/secret", "file-link", "nested/private-link/config.json", ".git/config", "private-data/config.json", "task-checkout/private.txt", "../secret"]) {
+    for (const path of ["ignored/hidden.txt", "secret.txt", "link/secret", "file-link", "nested/private-link/config.json", ".git/config", "private-data/config.json", "task-checkout/private.txt", "pi-credentials/auth.json", "global-skills/skill.txt", "model-settings.sqlite", "model-settings.sqlite-wal", "../secret"]) {
       expect((await call("file", path)).statusCode).toBeGreaterThanOrEqual(400);
     }
-    for (const path of ["link", "nested/private-link", "private-data", "task-checkout"]) {
+    for (const path of ["/etc/passwd", "../secret", "nested/../hello.txt", "nested//hello.txt", "nested\\hello.txt"]) {
+      expect((await call("file", path)).json().code).toBe("PROJECT_FILE_INVALID_PATH");
+    }
+    for (const path of ["link", "nested/private-link", "private-data", "task-checkout", "pi-credentials", "global-skills"]) {
       expect((await call("files", path)).statusCode).toBeGreaterThanOrEqual(400);
     }
     if (process.platform !== "win32") {

@@ -34,6 +34,7 @@ await loadSettings(config);
 // Real project files for on-demand browser preview tests, isolated in this fixture repository.
 await mkdir(join(root, "preview-dir"));
 await writeFile(join(root, "preview-dir", "sample.html"), "<script>window.previewExecuted = true</script>\nPreview source\n");
+await writeFile(join(root, "preview-dir", "long.txt"), Array.from({ length: 1500 }, (_, i) => `Reading line ${i + 1}`).join("\n"));
 await writeFile(join(root, "preview-dir", "binary.bin"), Buffer.from([0, 255, 0]));
 await writeFile(join(root, "preview-dir", "large.txt"), "x".repeat(1024 * 1024 + 1));
 // Explicit opt-in: isolated, synthetic records consumed through the production API.

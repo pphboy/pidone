@@ -58,6 +58,56 @@ test("desktop navigation, split and real readonly project files preserve state",
   await expect(page.getByRole("button", { name: "移除附件 retained.txt" })).toBeVisible();
 });
 
+test("reading position, delayed selection and pending chat content stay isolated", async ({ page }) => {
+  await page.goto("/");
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  const chat = rail.getByRole("button", { name: "Chat" });
+  const files = rail.getByRole("button", { name: "项目文件" });
+  await chat.click();
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("unsent reading draft");
+  await page.getByLabel("选择附件", { exact: true }).setInputFiles({ name: "pending.txt", mimeType: "text/plain", buffer: Buffer.from("pending") });
+  await files.click();
+  await page.getByRole("button", { name: "preview-dir" }).click();
+  await page.getByRole("button", { name: "long.txt" }).click();
+  const scroller = page.locator(".project-files-editor .cm-scroller");
+  await expect(page.locator(".cm-content")).toContainText("Reading line 1");
+  await scroller.evaluate(el => { el.scrollTop = 10000; });
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(5000);
+  const position = await scroller.evaluate(el => el.scrollTop);
+  await rail.getByRole("button", { name: "任务看板" }).click();
+  await files.click();
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(position);
+
+  let release!: () => void;
+  let intercepted!: () => void;
+  const waiting = new Promise<void>(resolve => { intercepted = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let finished!: () => void;
+  const completed = new Promise<void>(resolve => { finished = resolve; });
+  await page.route("**/api/project/file?*", async route => {
+    if (new URL(route.request().url()).searchParams.get("path") !== "preview-dir/sample.html") return route.continue();
+    intercepted();
+    await gate;
+    await route.continue().catch(() => {}); // Selection may have cancelled the request.
+    finished();
+  });
+  await page.getByRole("button", { name: "sample.html" }).click();
+  await waiting;
+  await expect(page.getByRole("heading", { name: "preview-dir/sample.html" })).toBeVisible();
+  await expect(page.locator(".project-files-reader [role=status]")).toBeVisible();
+  await expect(page.locator(".cm-content")).toHaveCount(0);
+  await page.getByRole("button", { name: "long.txt" }).click();
+  await expect(page.locator(".cm-content")).toContainText("Reading line 1");
+  release();
+  await completed;
+  await expect(page.getByRole("heading", { name: "preview-dir/long.txt" })).toBeVisible();
+  await expect(page.locator(".cm-content")).not.toContainText("Preview source");
+  await chat.click();
+  await expect(input).toHaveText("unsent reading draft");
+  await expect(page.getByRole("button", { name: "移除附件 pending.txt" })).toBeVisible();
+});
+
 test("360px uses single view and returns from reading to directory", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/");

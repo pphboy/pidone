@@ -696,6 +696,7 @@ test("a blocked preference read keeps the page usable", async ({ page }) => {
     };
   });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话", exact: true }).click();
   await openReminders(page);
@@ -725,6 +726,7 @@ test("a failed reminder save stays on the current page", async ({ page }, info) 
     };
   });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.getByRole("button", { name: "新建 Main 会话", exact: true }).click();
   const writes: string[] = [];
@@ -768,6 +770,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   expect(
     ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks,
   ).toHaveLength(0);
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).fill("工作台验收任务");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await page.locator('button[aria-label="确认目标并执行"]:enabled').click();
@@ -814,6 +817,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await page.getByRole("textbox", { name: "输入消息" }).fill("只讨论B");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByText("这是 B 的独立讨论。")).toBeVisible();
+  await page.getByRole("button", { name: "与任务看板并排", exact: true }).click();
   await page
     .getByRole("button", { name: "查看任务 工作台验收任务", exact: true })
     .click();
@@ -823,7 +827,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
     page.locator(".worker-list").getByText("Fixture Coder", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "与 TaskLead 对话" }).click();
-  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
+  await page.getByRole("button", { name: "与任务看板并排", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "暂停任务", exact: true }),
   ).toBeVisible();
@@ -1992,12 +1996,17 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   await expect(legacyProposal).toBeVisible();
   await expect(legacyProposal.locator(".goal-tags")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("task-tags-1440.png") });
+  // The controlled server persists between tests; resolve the last proposal so
+  // later tests do not inherit a pending Main confirmation.
+  await legacyProposal.getByRole("button", { name: "暂不创建任务" }).click();
+  await expect(legacyProposal.getByText("摘要已处理")).toBeVisible();
 });
 
 test("tag filtering composes with text search and clears independently", async ({ page, request }) => {
   const setup: TagSetup = await setupTags(request),
     name = (tag: string) => `${tag}${setup.suffix}`;
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索任务" }),
     card = (task: Task) =>
       page.locator(`.task-card[data-task-id="${task.id}"]`);
@@ -2077,6 +2086,7 @@ test("tag filtering composes with text search and clears independently", async (
   await search.fill(name("ux"));
   await expect(page.locator(".task-card")).toHaveCount(3);
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   await expect(page.locator(".task-card")).toHaveCount(setup.total);
   await expect(page.getByRole("searchbox", { name: "搜索任务" })).toHaveValue(
     "",
@@ -2094,6 +2104,7 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
   ]) {
     await page.setViewportSize(viewport);
     await page.goto("/");
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
     await expect(five().locator(".task-tags .task-tag")).toHaveCount(2);
     await expect(five().getByTestId("card-log")).toBeVisible();
     await expect(five().locator(".card-progress")).toBeVisible();
@@ -2107,6 +2118,7 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
 
   await page.setViewportSize({ width: 360, height: 720 });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   const trigger = page.getByRole("button", {
       name: "展开任务搜索",
       exact: true,
@@ -2123,8 +2135,6 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
   await expect(trigger).toBeFocused();
   await expect(search).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
-  const collapseChat = page.getByRole("button", { name: "折叠聊天", exact: true });
-  if (await collapseChat.isVisible()) await collapseChat.click();
   await five()
     .getByRole("button", { name: `按标签筛选：${name("聊天")}` })
     .click();
@@ -2142,8 +2152,9 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await page.getByRole("button", { name: "嵌入左侧", exact: true }).click();
-  await expect(page.locator(".workbench.chat-docked")).toBeVisible();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "与任务看板并排", exact: true }).click();
+  await expect(page.locator(".workbench.workbench-split")).toBeVisible();
   await expect(five().locator(".task-tags .task-tag")).toHaveCount(2);
   await five().getByRole("button", { name: "展开其余 3 个标签" }).click();
   await expect(five().locator(".task-tags .task-tag")).toHaveCount(5);
@@ -2167,11 +2178,13 @@ test("keeps planning in waiting and moves only on implementation and verified de
     expect((await request.post(`/__test/plan/${task.id}/stage`, {data:{stage:value}})).ok()).toBe(true);
   };
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   await expect(cardIn("待开始")).toContainText("制定计划中");
   await checkStatus("待开始", "待开始");
   await cardIn("待开始").click();
   await expect(page.getByRole("dialog", {name:"Task 详情"}).getByText("执行日志", {exact:false}).first()).toBeVisible();
   await page.getByRole("button", {name:"与 TaskLead 对话"}).click();
+  await page.getByRole("button", {name:"与任务看板并排",exact:true}).click();
   await page.getByRole("button", {name:"暂停任务",exact:true}).click();
   await expect(cardIn("待开始")).toContainText("已暂停");
   await stage("plan");
