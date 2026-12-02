@@ -763,13 +763,12 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  const initialTaskIds = ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.map((task) => task.id).sort();
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "任务看板", exact: true }),
   ).toBeVisible();
-  expect(
-    ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks,
-  ).toHaveLength(0);
+  expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.map((task) => task.id).sort()).toEqual(initialTaskIds);
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).fill("工作台验收任务");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
@@ -778,13 +777,13 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
     .poll(
       async () =>
         ((await (await request.get("/api/snapshot")).json()) as Snapshot)
-          .tasks[0]?.status,
+          .tasks.find((task) => !initialTaskIds.includes(task.id))?.status,
     )
     .toBe("running");
   const snapshot = (await (
       await request.get("/api/snapshot")
     ).json()) as Snapshot,
-    task = snapshot.tasks[0]!,
+    task = snapshot.tasks.find((task) => !initialTaskIds.includes(task.id))!,
     a = task.originMainSessionId;
   await expect
     .poll(
@@ -803,7 +802,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   ).toBeVisible();
   await page.getByRole("button", { name: "停止生成", exact: true }).click();
   expect(
-    ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks[0]
+    ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find((item) => item.id === task.id)
       ?.status,
   ).toBe("running");
   await page.getByRole("textbox", { name: "输入消息" }).fill("A 未发送的草稿");
