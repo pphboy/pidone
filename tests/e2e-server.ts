@@ -1007,7 +1007,8 @@ app.get<{ Params: { id: string } }>("/__test/chat/:id/inputs", (request) =>
 );
 app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {
   const task = store.insertTask(taskFixture(store, {
-    title: `后续对话 ${request.body.status}`, status: request.body.status, worktree: root,
+    // A task worktree must not be the project root: project-file access protects all task worktrees.
+    title: `后续对话 ${request.body.status}`, status: request.body.status, worktree: await gitProject(),
   }));
   return { task, session: store.createSession(task.title, task.id) };
 });

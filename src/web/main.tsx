@@ -158,9 +158,6 @@ function App() {
     return () => window.removeEventListener("resize", resize);
   }, []);
   useEffect(() => {
-    if (viewportWidth < 970 || viewportHeight < 360) useUI.getState().set({ split: false });
-  }, [viewportWidth, viewportHeight]);
-  useEffect(() => {
     if (!CSS.supports("appearance: base-select") || !CSS.supports("selector(select:open)")) return;
     const preserveSelectEscape = (event: KeyboardEvent) => {
       if (
@@ -176,8 +173,9 @@ function App() {
     return () => window.removeEventListener("keydown", preserveSelectEscape, true);
   }, []);
   const wide = viewportWidth >= 970 && viewportHeight >= 360;
-  useEffect(() => { if (!wide && useUI.getState().split) useUI.getState().set({ split: false }); }, [wide]);
-  const split = ui.split && wide && ui.view !== "chat";
+  useEffect(() => { if (wide && useUI.getState().autoShowChat) useUI.getState().set({ autoShowChat: false }); }, [wide]);
+  const view = ui.autoShowChat && ui.split && !wide ? "chat" : ui.view;
+  const split = ui.split && wide && view !== "chat";
   const sidebarLimit = Math.max(320, Math.min(Math.round((viewportWidth - 54) * 0.6), viewportWidth - 54 - 360));
   const sidebarWidth = Math.max(320, Math.min(ui.sidebarWidth, sidebarLimit));
   const cursor = useRef<number | undefined>(undefined);
@@ -220,14 +218,14 @@ function App() {
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
       <WorkspaceHeader project={data.project} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
-        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder] ] as const).map(([view, Icon]) => <div className="workspace-rail-entry" key={view}>
-          <button type="button" aria-label={t(workspaceMessages, view)} aria-current={ui.view === view ? "page" : undefined} onClick={() => { if (ui.view === view) return; ui.set(view === "chat" ? { view, split: false } : { view, lastWork: view }); }}><Icon size={19} aria-hidden="true" /></button>
-          <span className="workspace-rail-tip" aria-hidden="true">{t(workspaceMessages, view)}</span>
+        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
+          <button type="button" aria-label={t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName && !ui.autoShowChat) return; ui.set(viewName === "chat" ? { view: viewName, split: false, autoShowChat: false } : { view: viewName, lastWork: viewName, autoShowChat: false }); }}><Icon size={19} aria-hidden="true" /></button>
+          <span className="workspace-rail-tip" aria-hidden="true">{t(workspaceMessages, viewName)}</span>
         </div>)}
       </nav>
-      <div className="workspace-chat" hidden={ui.view !== "chat" && !split}><Chat data={data} /></div>
+      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} /></div>
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} active={split} />
-      <main className="task-area" hidden={ui.view !== "board"}>
+      <main className="task-area" hidden={view !== "board"}>
         <ModelSetupNotice />
         <TaskToolbar
           tasks={data.tasks}
@@ -307,8 +305,8 @@ function App() {
         </div>
         </div>
       </main>
-      <div className="workspace-files" hidden={ui.view !== "files"}><ProjectFiles active={ui.view === "files"} /></div>
-      <Evolution data={data} active={ui.view === "evolution"} />
+      <div className="workspace-files" hidden={view !== "files"}><ProjectFiles active={view === "files"} /></div>
+      <Evolution data={data} active={view === "evolution"} />
       <TaskDetails />
       <TaskNotice />
     </div>
