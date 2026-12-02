@@ -8,7 +8,7 @@ for (const narrow of [false, true]) test(`memory editing and filters (${narrow ?
   await page.getByLabel("标题", { exact: true }).fill(`预览 ${narrow ? "mobile" : "desktop"}`);
   await page.getByRole("textbox", { name: "正文" }).fill("原型 ZIP");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("已保存");
   if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
   await page.getByRole("searchbox", { name: "搜索标题或正文" }).fill("原型");
   const entry = page.getByRole("button", { name: `预览 ${narrow ? "mobile" : "desktop"} Fact · Project` });
@@ -22,47 +22,132 @@ for (const narrow of [false, true]) test(`memory editing and filters (${narrow ?
   await expect(page.getByLabel("标题", { exact: true })).toHaveValue("changed draft");
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "删除", exact: true }).click();
-  await expect(page.getByText(narrow ? "没有匹配的记忆" : "选择一条记忆或新建")).toBeVisible();
+  await expect(page.getByRole("button", { name: "删除", exact: true })).toBeDisabled();
 });
 
-for (const narrow of [false, true]) test(`proposal decisions and historical snapshot (${narrow ? "narrow" : "desktop"})`, async ({ page, request }) => {
-  if (narrow) await page.setViewportSize({ width: 390, height: 800 });
+for (const narrow of [false, true]) for (const en of [false, true]) test(`proposal decisions and historical snapshot (${narrow ? "narrow" : "desktop"}, ${en ? "en" : "zh"})`, async ({ page, request }) => {
+  if (narrow) await page.setViewportSize({ width: 360, height: 800 });
+  if (en) await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
   const session = await (await request.post("/api/sessions", { data: { name: `记忆提案 ${Date.now()}` } })).json();
   const other = await (await request.post("/api/sessions", { data: { name: `其他会话 ${Date.now()}` } })).json();
   const setup = await (await request.post("/__test/memory/setup", { data: { sessionId: session.id } })).json();
   await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
   await page.goto("/");
-  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  const rail = page.getByRole("navigation", { name: en ? "Workspace navigation" : "工作区导航" });
   await rail.getByRole("button", { name: "Chat" }).click();
-  const proposal = page.getByRole("region", { name: "记忆修改提案" });
+  const proposal = page.getByRole("region", { name: en ? "Memory change proposal" : "记忆修改提案" });
+  for (const name of en ? ["Confirm change", "Reject"] : ["确认修改", "拒绝"]) {
+    const button = proposal.getByRole("button", { name });
+    await expect(button).toBeVisible();
+    expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(proposal).toContainText("worker · project");
-  await expect(proposal).toContainText("修改前");
+  await expect(proposal).toContainText(en ? "Before" : "修改前");
   await expect(proposal).toContainText("读取时的历史正文");
-  await expect(proposal).toContainText("修改后");
+  await expect(proposal).toContainText(en ? "After" : "修改后");
   await expect(proposal).toContainText("提案修改后的正文");
-  await page.getByRole("button", { name: "会话列表" }).click();
+  await page.getByRole("button", { name: en ? "Session list" : "会话列表" }).click();
   await page.locator(`button[data-session-id="${other.id}"]`).click();
   await expect(proposal).toHaveCount(0);
-  await page.getByRole("button", { name: "会话列表" }).click();
+  await page.getByRole("button", { name: en ? "Session list" : "会话列表" }).click();
   await page.locator(`button[data-session-id="${session.id}"]`).click();
   await expect(proposal).toContainText("提案修改后的正文");
-  await proposal.getByRole("button", { name: "拒绝" }).click();
+  await proposal.getByRole("button", { name: en ? "Reject" : "拒绝" }).click();
   await expect(proposal).toHaveCount(0);
   expect((await (await request.get(`/api/memory/${setup.entry.id}`)).json()).content).toBe("读取时的历史正文");
   expect((await request.post("/__test/memory/propose", { data: { sessionId: session.id, id: setup.entry.id } })).ok()).toBeTruthy();
   await expect(proposal).toContainText("确认后的当前正文");
-  await proposal.getByRole("button", { name: "确认修改" }).click();
+  await proposal.getByRole("button", { name: en ? "Confirm change" : "确认修改" }).click();
   await expect(proposal).toHaveCount(0);
   expect((await (await request.get(`/api/memory/${setup.entry.id}`)).json()).content).toBe("确认后的当前正文");
 
-  await rail.getByRole("button", { name: "任务看板" }).click();
+  await rail.getByRole("button", { name: en ? "Task board" : "任务看板" }).click();
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
-  const detail = page.getByRole("dialog", { name: "Task 详情" });
-  await detail.getByText("已用记忆", { exact: true }).click();
+  const detail = page.locator('[role="dialog"]').last();
+  await detail.getByText(en ? "Used memories" : "已用记忆", { exact: true }).click();
   await detail.getByText(`${setup.entry.title} · Worker`).click();
   await expect(detail.getByText("读取时的历史正文")).toBeVisible();
   await expect(detail.getByText("确认后的当前正文")).toHaveCount(0);
-  await detail.getByRole("button", { name: "打开当前条目" }).click();
-  await expect(page.getByLabel("标题", { exact: true })).toHaveValue(setup.entry.title);
-  await expect(page.getByRole("textbox", { name: "正文" })).toHaveText("确认后的当前正文");
+  const open = detail.getByRole("button", { name: en ? "Open current entry" : "打开当前条目" });
+  expect(await open.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await open.click();
+  await expect(page.getByLabel(en ? "Title" : "标题", { exact: true })).toHaveValue(setup.entry.title);
+  await expect(page.getByRole("textbox", { name: en ? "Content" : "正文" })).toHaveText("确认后的当前正文");
+});
+
+for (const narrow of [false, true]) test(`toolbar stays fixed and preserves failed drafts (${narrow ? "360px" : "desktop"})`, async ({ page }) => {
+  if (narrow) await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
+  const buttons = ["新建记忆", "保存", "删除"].map(name => page.getByRole("button", { name, exact: true }));
+  const positions = async () => Promise.all(buttons.map(async b => { const box = await b.boundingBox(); if (!box) throw new Error("toolbar button missing"); return box; }));
+  const initial = await positions();
+  expect(initial[0]!.y).toBe(initial[1]!.y);
+  expect(initial[1]!.y).toBe(initial[2]!.y);
+  await expect(buttons[1]!).toBeDisabled();
+  await expect(buttons[2]!).toBeDisabled();
+  await page.keyboard.press("Tab");
+  await buttons[0]!.focus();
+  await expect(page.locator(".memory-tool-slot:has(button[aria-label='新建记忆']) .memory-tip")).toBeVisible();
+  await buttons[0]!.click();
+  await page.getByLabel("标题", { exact: true }).fill("filter fixture");
+  await page.getByRole("textbox", { name: "正文" }).fill("draft retained");
+  await page.getByRole("textbox", { name: "正文" }).fill(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"));
+  const panel = page.locator(".memory-editor");
+  await panel.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await panel.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  const after = await positions();
+  for (let i = 0; i < 3; i++) { expect(after[i]!.x).toBe(initial[i]!.x); expect(after[i]!.y).toBe(initial[i]!.y); }
+  await page.getByRole("textbox", { name: "正文" }).fill("draft retained");
+  await page.route("**/api/memory", route => route.request().method() === "POST" ? route.fulfill({ status: 500, body: "failure" }) : route.continue());
+  await buttons[1]!.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "正文" })).toHaveText("draft retained");
+  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("未保存");
+  await page.unroute("**/api/memory");
+  if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
+  await page.getByRole("searchbox", { name: "搜索标题或正文" }).fill("filter");
+  await page.getByLabel("类型", { exact: true }).first().selectOption("preference");
+  if (narrow) await page.getByRole("button", { name: /filter fixture/ }).click();
+  await buttons[1]!.click();
+  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("已保存");
+  if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
+  await expect(page.getByRole("searchbox", { name: "搜索标题或正文" })).toHaveValue("filter");
+  await expect(page.getByLabel("类型", { exact: true }).first()).toHaveValue("preference");
+  page.once("dialog", d => d.dismiss());
+  await buttons[2]!.click();
+  await expect(buttons[2]!).toBeEnabled();
+  page.once("dialog", d => d.accept());
+  await buttons[2]!.click();
+  await expect(buttons[2]!).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+
+test("saving locks the draft until the request completes", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
+  await page.getByRole("button", { name: "新建记忆" }).click();
+  const title = page.getByLabel("标题", { exact: true });
+  const body = page.getByRole("textbox", { name: "正文" });
+  await title.fill("pending save");
+  await body.fill("original draft");
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let started!: () => void;
+  const requested = new Promise<void>(resolve => { started = resolve; });
+  await page.route("**/api/memory", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    started(); await waiting; await route.continue();
+  });
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await requested;
+  await expect(title).toBeDisabled();
+  await expect(page.getByRole("tab", { name: "Worker" })).toBeDisabled();
+  await expect(body).toHaveAttribute("contenteditable", "false");
+  release();
+  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("已保存");
+  await expect(title).toBeEnabled();
+  await expect(body).toHaveText("original draft");
 });

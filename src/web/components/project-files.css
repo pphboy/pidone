@@ -14,7 +14,10 @@
 .project-files-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-files-reader { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .project-files-reader-head h2 { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.project-files-back { display: none; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--aw-accent); cursor: pointer; }
+.project-files-back { display: none; position: relative; flex: none; }
+.project-files-back .btn { width: 32px; height: 38px; }
+.project-files-head .project-files-back-tip { visibility: hidden; position: absolute; top: calc(100% + 5px); left: 0; z-index: 3; width: max-content; padding: 4px 8px; border-radius: 4px; background: var(--aw-ink); color: var(--aw-canvas); font-size: 12px; pointer-events: none; }
+.project-files-back:hover .project-files-back-tip, .project-files-back .btn:focus-visible + .project-files-back-tip { visibility: visible; }
 .project-files-placeholder { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; color: var(--aw-muted); text-align: center; padding: 24px; }
 .project-files-placeholder strong { color: var(--aw-secondary); }
 .project-files-placeholder p { margin: 8px 0; font-size: 13px; }

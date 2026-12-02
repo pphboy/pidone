@@ -6,6 +6,7 @@ import { defaultKeymap } from "@codemirror/commands";
 import { ArrowLeft, ChevronDown, ChevronRight, FileText, Folder } from "lucide-react";
 import { api, ApiError } from "../api";
 import { defineMessages, useI18n } from "../i18n";
+import { Button } from "./ui";
 import "./project-files.css";
 
 const messages = defineMessages({
@@ -81,7 +82,7 @@ export function ProjectFiles({ active }: { active: boolean }) {
       <nav className="project-files-tree" aria-label={t(messages, "root")}><header className="project-files-head"><h1>{t(messages, "title")}</h1><span><Folder size={14} aria-hidden="true" /> {t(messages, "root")}</span></header>
         <Directory path="" selected={selected} onSelect={path => { setSelected(path); setReading(true); requestAnimationFrame(() => { if (root.current?.querySelector<HTMLElement>(".project-files-back")?.offsetParent) heading.current?.focus(); }); }} />
       </nav>
-      <section className="project-files-reader" aria-label={t(messages, "preview")}><header className="project-files-head project-files-reader-head"><button className="project-files-back" type="button" onClick={() => { setReading(false); requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.project-files-row[aria-pressed="true"]')?.focus()); }}><ArrowLeft size={16} />{t(messages, "back")}</button><h2 ref={heading} tabIndex={-1} title={selected ?? undefined}>{selected ?? t(messages, "preview")}</h2>{selected && <span>{t(messages, "readonly")}</span>}</header>
+      <section className="project-files-reader" aria-label={t(messages, "preview")}><header className="project-files-head project-files-reader-head"><span className="project-files-back"><Button type="button" aria-label={t(messages, "back")} onClick={() => { setReading(false); requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.project-files-row[aria-pressed="true"]')?.focus()); }}><ArrowLeft size={16} aria-hidden="true" /></Button><span className="project-files-back-tip">{t(messages, "back")}</span></span><h2 ref={heading} tabIndex={-1} title={selected ?? undefined}>{selected ?? t(messages, "preview")}</h2>{selected && <span>{t(messages, "readonly")}</span>}</header>
         {selected ? <Reader key={selected} path={selected} active={active} reading={reading} /> : <div className="project-files-placeholder"><strong>{t(messages, "select")}</strong><p>{t(messages, "selectHint")}</p></div>}
       </section>
     </div>

@@ -163,9 +163,31 @@ test("360px uses single view and returns from reading to directory", async ({ pa
   await page.getByRole("button", { name: "preview-dir" }).click();
   await page.getByRole("button", { name: "sample.html" }).click();
   await expect(page.locator(".cm-content")).toContainText("Preview source");
-  await page.getByRole("button", { name: "返回目录" }).click();
-  await expect(page.getByRole("button", { name: "sample.html" })).toBeVisible();
+  const back = page.getByRole("button", { name: "返回目录" });
+  await page.keyboard.press("Tab");
+  await back.focus();
+  await expect(page.locator(".project-files-back-tip")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "sample.html" })).toBeFocused();
   await rail.getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("button", { name: /并排/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+
+test("English narrow file return is an accessible icon and restores focus", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Project files", exact: true }).click();
+  await page.getByRole("button", { name: "preview-dir" }).click();
+  await page.getByRole("button", { name: "sample.html" }).click();
+  await expect(page.getByText("Read only", { exact: true })).toBeVisible();
+  const back = page.getByRole("button", { name: "Back to directory" });
+  await page.keyboard.press("Tab");
+  await back.focus();
+  await expect(page.locator(".project-files-back-tip")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "sample.html" })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
