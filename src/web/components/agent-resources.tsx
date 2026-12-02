@@ -112,17 +112,17 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
   renderCreate?: (folder: string) => React.ReactNode;
 }) {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const branch = (items: ResourceFileNode[]): React.ReactNode => <ul>
     {sortNodes(items).map((node) => node.kind === "directory" ? <li key={node.path}>
       <div className="ar-tree-folder-row">
-        <button type="button" className="ar-tree-folder" aria-expanded={!collapsed.has(node.path)} title={node.path}
-          onClick={() => setCollapsed((current) => {
+        <button type="button" className="ar-tree-folder" aria-expanded={expanded.has(node.path)} title={node.path}
+          onClick={() => setExpanded((current) => {
             const next = new Set(current);
             if (next.has(node.path)) next.delete(node.path); else next.add(node.path);
             return next;
           })}>
-          {collapsed.has(node.path) ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+          {expanded.has(node.path) ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           <Folder size={13} /><span>{node.name}</span>
         </button>
         {onCreate && <button type="button" className="ar-icon ar-folder-create" aria-label={t(m, "newIn", { name: node.path })}
@@ -131,7 +131,7 @@ function FileTree({ nodes, current, drafts, skillId, onSelect, onMenu, onCreate,
           label={t(m, "folderActions", { name: node.path })} onDelete={onMenu} />}
       </div>
       {createFolder === node.path && renderCreate?.(node.path)}
-      {!collapsed.has(node.path) && branch(node.children ?? [])}
+      {expanded.has(node.path) && branch(node.children ?? [])}
     </li> : <li key={node.path}>
       <div className={cn("ar-tree-file-row", current === node.path && "is-selected")}>
         <button type="button" className="ar-tree-file" aria-pressed={current === node.path}
@@ -207,6 +207,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState<{ skillId: string; folder: string } | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<unknown>(null);
   const [message, setMessage] = useState<Notice | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [mobileFile, setMobileFile] = useState(false);
@@ -216,12 +217,12 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   const menuOrigin = useRef<HTMLButtonElement | null>(null);
   const skills = library.data?.skills ?? [];
-  const selected = skills.find((skill) => skill.id === selectedId) ?? skills[0];
+  const selected = skills.find((skill) => skill.id === selectedId);
   const detail = useProjectSkill(enabled && selected ? selected.id : null);
   const treeDetails = useQueries({ queries: skills.map((skill) => ({
     queryKey: ["agent-resources", "skill", skill.id],
     queryFn: ({ signal }: { signal: AbortSignal }) => api<ProjectSkillDetail>(`/api/agent-resources/skills/${skill.id}`, undefined, { signal }),
-    enabled: enabled && (expandedSkills[skill.id] ?? skill.id === selected?.id),
+    enabled: enabled && !!expandedSkills[skill.id],
     retry: false,
   })) });
   const currentPath = selected ? files[selected.id] ?? "SKILL.md" : "SKILL.md";
@@ -236,11 +237,6 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       (skill.name + " " + skill.description).toLowerCase().includes(needle));
   }, [search, skills]);
 
-  useEffect(() => {
-    if (!selectedId && skills[0]) setSelectedId(skills[0].id);
-    else if (selectedId && skills.length && !skills.some((skill) => skill.id === selectedId))
-      setSelectedId(skills[0]!.id);
-  }, [skills, selectedId]);
   useEffect(() => {
     if (!message) return;
     const timeout = setTimeout(() => setMessage(null), 3200);
@@ -316,6 +312,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       });
       await refresh();
       setSelectedId(created.id);
+      setExpandedSkills((current) => ({ ...current, [created.id]: true }));
       setAdding(false); setName(""); setDescription("");
       setMessage({ key: "skillAdded", name: created.name });
     } catch (failure) { setError(failure); }
@@ -324,7 +321,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
     const input = event.currentTarget, chosen = Array.from(input.files ?? []);
     input.value = "";
     if (!chosen.length) return;
-    setImporting(true); setError("");
+    setImporting(true); setImportError(null); setMessage(null);
     try {
       const roots = new Set(chosen.map((file) => file.webkitRelativePath.split("/")[0]));
       if (roots.size !== 1 || chosen.some((file) => !file.webkitRelativePath.includes("/")))
@@ -342,9 +339,8 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         throw new Error(t(m, "rootRequired"));
       const imported = await api<ProjectSkillSummary>("/api/agent-resources/import", { files });
       await refresh();
-      setSelectedId(imported.id);
       setMessage({ key: "imported", name: imported.name });
-    } catch (failure) { setError(failure); }
+    } catch (failure) { setImportError(failure); }
     finally { setImporting(false); }
   };
   const confirmDelete = async () => {
@@ -424,7 +420,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
         </label>
         <div className="ar-explorer-list">
           {visible.map((skill) => {
-            const expanded = expandedSkills[skill.id] ?? skill.id === selected?.id;
+            const expanded = !!expandedSkills[skill.id];
             const treeDetail = treeDetails[skills.findIndex((entry) => entry.id === skill.id)]?.data;
             const modified = Object.keys(drafts).some((key) => key.startsWith(`${skill.id}\u0000`));
             return <div className="ar-directory" key={skill.id}>
@@ -452,7 +448,7 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
               {creating?.skillId === skill.id && creating.folder === "" &&
                 <InlineCreate folder="" onCancel={() => setCreating(null)}
                   onCreate={async (file) => { await createFile(skill.id, "", file); }} />}
-              {expanded && treeDetail && <>
+              {treeDetail && <div hidden={!expanded}>
                 <FileTree nodes={treeDetail.tree.children ?? []} current={selected?.id === skill.id ? currentPath : ""}
                   skillId={skill.id} drafts={childDrafts(drafts, skill.id)}
                   createFolder={creating?.skillId === skill.id ? creating.folder : null}
@@ -465,20 +461,21 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
                     target.kind === "skill" ? target : { ...target, skillName: skill.name },
                     trigger,
                   )} />
-              </>}
+              </div>}
             </div>;
           })}
           {!visible.length && <p className="ar-explorer-empty">
             {skills.length ? t(m, "noMatchingSkills") : t(m, "noProjectSkillsYetCreateOneOrImportADirect")}
           </p>}
         </div>
-        {error != null && error !== "" && !deleting && (adding || importing || !selected) &&
+        {importError != null && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), importError) })}</p>}
+        {error != null && error !== "" && !deleting && (adding || !selected) &&
           <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
         <footer className="ar-explorer-actions">
           <button type="button" aria-label={t(m, "newSkill") } disabled={importing}
             onClick={() => { setAdding(true); setError(""); }}><Plus size={13} />{t(m, "newSkill")}</button>
           <button type="button" aria-label={t(m, "chooseASkillDirectoryToImport") } disabled={importing}
-            onClick={() => { setError(""); picker.current?.click(); }}>
+            onClick={() => { setImportError(null); setMessage(null); picker.current?.click(); }}>
             <FolderInput size={13} />{importing ? t(m, "importing") : t(m, "importDirectory")}
           </button>
         </footer>
@@ -526,8 +523,8 @@ function SkillsSettings({ enabled }: { enabled: boolean }) {
       </section>
       : <div className="ar-empty-library">
         <Folder size={26} />
-        <h3>{t(m, "noProjectSkillsYet")}</h3>
-        <p>{t(m, "createAMinimalSkillOnTheLeftOrImportAnExis")}</p>
+        <h3>{skills.length ? t(m, "chooseFileToRead") : t(m, "noProjectSkillsYet")}</h3>
+        {!skills.length && <p>{t(m, "createAMinimalSkillOnTheLeftOrImportAnExis")}</p>}
       </div>}
     </div>
     <DeleteConfirmation target={deleting} onClose={() => setDeleting(null)}
@@ -695,6 +692,17 @@ function SkillSelection({ role, openerSkillId, roles, library, onClose, onCloseA
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<unknown>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const previewOpener = useRef<HTMLButtonElement | null>(null);
+  const backButton = useRef<HTMLButtonElement | null>(null);
+  const openPreview = (id: string, opener: HTMLButtonElement) => {
+    previewOpener.current = opener;
+    setPreview(id);
+    requestAnimationFrame(() => backButton.current?.focus());
+  };
+  const closePreview = () => {
+    setPreview(null);
+    requestAnimationFrame(() => previewOpener.current?.focus({ preventScroll: true }));
+  };
   const selected = new Set(current.skillIds);
   const isSelected = (id: string) => pending[id] ?? selected.has(id);
   const selectedCount = library.skills.filter((skill) => isSelected(skill.id)).length;
@@ -722,11 +730,16 @@ function SkillSelection({ role, openerSkillId, roles, library, onClose, onCloseA
     <Dialog.Portal>
       <Dialog.Overlay className="ar-delete-overlay" />
       <Dialog.Content className="ar-selection-dialog" aria-label={`${roleList.find((item) => item.id === role)!.name} Skills`}
+        onEscapeKeyDown={(event) => {
+          if (preview && window.matchMedia("(max-width: 700px)").matches) { event.preventDefault(); closePreview(); }
+        }}
         onCloseAutoFocus={(event) => onCloseAutoFocus(event, openerSkillId !== undefined && !isSelected(openerSkillId))}>
         <DialogHeader title={<Dialog.Title>{roleList.find((item) => item.id === role)!.name} · Skills</Dialog.Title>}>
           <Dialog.Close asChild><DialogCloseButton label={t(m, "close")} /></Dialog.Close>
         </DialogHeader>
         <Dialog.Description>{t(m, "selectAWholeProjectSkillDeselectingDoesNot")}</Dialog.Description>
+        <div className={cn("ar-selection-main", preview && "is-reading")}>
+        <div className="ar-selection-picker">
         <label className="ar-search"><Search size={14} />
           <input aria-label={t(m, "searchAvailableSkills") } placeholder={t(m, "searchSkills") } value={search}
             onChange={(event) => setSearch(event.target.value)} />
@@ -736,37 +749,42 @@ function SkillSelection({ role, openerSkillId, roles, library, onClose, onCloseA
             <input type="checkbox" checked={isSelected(skill.id)} disabled={busy === skill.id}
               aria-label={t(m, "selectSkill", { role: roleList.find((item) => item.id === role)!.name, name: skill.name })}
               onChange={(event) => void toggle(skill.id, event.target.checked, skill.selectionVersion)} />
-            <button type="button" className="ar-selection-copy" onClick={() => setPreview(skill.id)}>
+            <button type="button" className="ar-selection-copy" aria-current={preview === skill.id} onClick={(event) => openPreview(skill.id, event.currentTarget)}>
               <strong>{skill.name}</strong><small>{skill.description}</small>
             </button>
             <button type="button" className="ar-icon" aria-label={t(m, "previewSkill", { name: skill.name })}
-              onClick={() => setPreview(skill.id)}><ChevronRight size={14} /></button>
+              onClick={(event) => openPreview(skill.id, event.currentTarget)}><ChevronRight size={14} /></button>
           </div>)}
           {!filtered.length && <p className="ar-selection-empty">
             {library.skills.length ? t(m, "noMatchingSkills") : t(m, "noProjectSkillsYetCreateOneOrImportADirect2")}
           </p>}
         </div>
         {error != null && error !== "" && <p className="ar-import-error" role="alert">{t(m, "operationError", { error: presentError(getLocale(), error) })}</p>}
-        <footer><span>{t(m, "selectedCount", { count: selectedCount.toLocaleString(locale) })}</span>
+        </div>
+        <section className="ar-selection-reader" aria-label={t(m, "readingArea")}>
+          {preview ? <SkillPreview key={preview} skillId={preview} onClose={closePreview} backButton={backButton} /> : <p className="ar-state">{t(m, "chooseSkillToRead")}</p>}
+        </section>
+        </div>
+        <footer className={cn(preview && "ar-reading-footer")}><span>{t(m, "selectedCount", { count: selectedCount.toLocaleString(locale) })}</span>
           <Button data-dialog-dismiss type="button" variant="primary" size="small" onClick={onClose}>{t(m, "done")}</Button>
         </footer>
-        {preview && <SkillPreview skillId={preview} onClose={() => setPreview(null)} />}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
 }
 
-function SkillPreview({ skillId, onClose }: { skillId: string; onClose(): void }) {
+function SkillPreview({ skillId, onClose, backButton }: { skillId: string; onClose(): void; backButton: React.RefObject<HTMLButtonElement | null> }) {
   const { t } = useI18n();
   const detail = useProjectSkill(skillId);
   const [path, setPath] = useState("SKILL.md");
   const file = useSkillFile(skillId, path);
   const error = detail.error ?? file.error;
   const title = error ? t(m, "thisSkillIsUnavailable") : detail.data?.name ?? t(m, "skillPreview");
-  return <div className="ar-preview" role="dialog" aria-label={t(m, "skillPreview") }>
-    <DialogHeader title={<h2 title={title}>{title}</h2>}>
-      <DialogCloseButton data-preview-dismiss label={t(m, "closePreview")} onClick={onClose} />
-    </DialogHeader>
+  return <div className="ar-preview">
+    <header className="ar-preview-header">
+      <button ref={backButton} type="button" data-preview-dismiss onClick={onClose}><ArrowLeft size={14} />{t(m, "backToSelection")}</button>
+      <strong title={title}>{title}</strong>
+    </header>
     {error ? (
       <div className="ar-state error" role="alert">
         {t(m, "thisProjectSkillWasDeletedOrCannotBeReadRe")}
