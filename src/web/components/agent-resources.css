@@ -106,7 +106,12 @@
 .ar-instruction-dialog { width:660px; }
 .ar-project-instruction-dialog { width:520px; }
 .ar-instruction-dialog p,.ar-selection-dialog p { margin:8px 0 0; color:#7c8f9e; font-size:11px; line-height:1.8; }
-.ar-selection-dialog > .ar-search { margin:12px 0; flex-shrink:0; }
+.ar-selection-dialog { width:660px; height:min(460px, calc(100dvh - 2 * var(--aw-dialog-inset))); }
+.ar-selection-main { display:grid; grid-template-columns:minmax(0, 42%) minmax(0, 1fr); flex:1; min-height:0; margin-top:8px; border-top:1px solid var(--aw-line); }
+.ar-selection-picker,.ar-selection-reader { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
+.ar-selection-picker { border-right:1px solid var(--aw-line); padding-right:10px; }
+.ar-selection-picker > .ar-search { margin:8px 0; flex-shrink:0; }
+.ar-selection-copy[aria-current=true] { background:var(--aw-selected); }
 .ar-selection-list { flex:1; min-height:0; overflow:auto; }
 .ar-selection-list > div { display:flex; align-items:center; gap:12px; padding:11px 0; border-bottom:1px solid var(--aw-line); }
 .ar-selection-copy { flex:1; min-width:0; text-align:left; }
@@ -117,9 +122,12 @@
 .ar-selection-dialog .btn,.ar-instruction-dialog .btn { min-height:29px; padding:6px 10px; font-size:11px; }
 .ar-selection-empty,.ar-explorer-empty { padding:18px 0; color:#91a3b0; font-size:11px; line-height:1.8; }
 .ar-explorer-empty { padding:17px 13px; }
-.ar-preview { position:absolute; inset:44px 12px 12px; z-index:2; display:flex; flex-direction:column; background:var(--aw-canvas); border:1px solid #dfe6eb; border-radius:7px; box-shadow:0 8px 28px #26304724; overflow:hidden; }
+.ar-preview { display:flex; flex:1; min-height:0; flex-direction:column; overflow:hidden; }
+.ar-preview-header { display:flex; align-items:center; gap:8px; min-height:40px; padding:4px 8px; border-bottom:1px solid var(--aw-line); }
+.ar-preview-header button { display:flex; align-items:center; gap:4px; flex-shrink:0; color:var(--aw-accent); }
+.ar-preview-header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ar-preview > div { display:flex; flex:1; min-height:0; }
-.ar-preview > div > aside { flex:0 0 220px; min-height:0; overflow:auto; padding-top:5px; border-right:1px solid var(--aw-line); background:var(--aw-sidebar); }
+.ar-preview > div > aside { flex:0 0 38%; min-height:0; overflow:auto; padding-top:5px; border-right:1px solid var(--aw-line); background:var(--aw-sidebar); }
 .ar-preview > div > section { flex:1; min-width:0; display:flex; flex-direction:column; }
 .ar-instruction-dialog > .ar-file-toolbar { padding-left:0; padding-right:0; }
 .ar-instruction-dialog > .ar-markdown,.ar-instruction-dialog > .ar-body-input { min-height:min(220px, 40dvh); max-height:55dvh; border:1px solid var(--aw-line); border-radius:4px; }
@@ -172,10 +180,13 @@
   .ar-page-toolbar h3 { font-size:13px; }
   .ar-team-columns { display:flex; margin:0 3px; }
   .ar-team-role { flex:0 0 205px; padding:17px 12px; }
+  .ar-project-library { flex-direction:column; }
   .ar-explorer { flex:1; border-right:0; }
   .ar-project-skills:not(.ar-mobile-file-open) .ar-project-library > .ar-file-editor { display:none; }
   .ar-mobile-file-open .ar-explorer { display:none; }
-  .ar-mobile-file-open .ar-empty-library { display:none; }
+  .ar-empty-library { flex:0 0 auto; padding:6px; }
+  .ar-empty-library > svg,.ar-empty-library > p,.ar-mobile-file-open .ar-empty-library { display:none; }
+  .ar-empty-library h3 { font-size:11px; }
   .ar-mobile-back { display:inline-flex; }
   .ar-directory-name { padding:9px 12px; gap:5px; }
   .ar-directory-name > span { font-size:12px; }
@@ -195,8 +206,10 @@
   .ar-add-form { padding:15px 12px; }
   .ar-add-form h3 { font-size:13px; margin-bottom:17px; }
   .ar-add-form label { font-size:11px; }
-  .ar-preview { inset:40px 6px 6px; }
+  .ar-selection-main { grid-template-columns:minmax(0,1fr); }
+  .ar-selection-picker { border:0; padding:0; }
+  .ar-selection-main:not(.is-reading) .ar-selection-reader,.ar-selection-main.is-reading .ar-selection-picker,.ar-reading-footer { display:none; }
   .ar-preview > div { flex-direction:column; }
-  .ar-preview > div > aside { flex:0 0 145px; border-right:0; border-bottom:1px solid var(--aw-line); }
+  .ar-preview > div > aside { flex:0 0 auto; max-height:115px; border-right:0; border-bottom:1px solid var(--aw-line); }
   .ar-toast { bottom:44px; font-size:10px; }
 }

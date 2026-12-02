@@ -127,7 +127,9 @@ function ModelSettingsDialog() {
       const nested = document.querySelector<HTMLElement>(".ar-delete-dialog, .ar-selection-dialog, .ar-instruction-dialog");
       if (!nested) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      (nested.querySelector<HTMLButtonElement>(".ar-preview [data-preview-dismiss]") ?? nested.querySelector<HTMLButtonElement>("[data-dialog-dismiss]"))?.click();
+      const previewDismiss = window.matchMedia("(max-width: 700px)").matches
+        ? nested.querySelector<HTMLButtonElement>(".ar-preview [data-preview-dismiss]") : null;
+      (previewDismiss ?? nested.querySelector<HTMLButtonElement>("[data-dialog-dismiss]"))?.click();
     };
     document.addEventListener("keydown", capture, true);
     return () => document.removeEventListener("keydown", capture, true);

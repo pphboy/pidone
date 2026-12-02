@@ -72,8 +72,11 @@ test("imports a complete Skill folder and keeps new resources unassigned", async
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
   await dialog.getByLabel("Skill 目录选择器").setInputFiles(source.root);
-  await expect(dialog.getByRole("button", { name: /imported-kit/ }).first()).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "references", exact: true })).toBeVisible();
+  const imported = dialog.locator(".ar-directory-name").filter({ hasText: "imported-kit" });
+  await expect(imported).toHaveAttribute("aria-expanded", "false");
+  await imported.click();
+  await dialog.getByRole("button", { name: "references", exact: true }).click();
+  await dialog.getByRole("button", { name: "nested", exact: true }).click();
   await dialog.getByRole("button", { name: "打开 references/nested/checklist.md", exact: true }).click();
   await expect(dialog.getByText("Nested checklist", { exact: true })).toBeVisible();
 
@@ -103,6 +106,8 @@ test("keeps per-file drafts, saves one file and rejects a stale save", async ({ 
   await addFile(request, skill.id, "references/two.md", "second saved");
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+  await dialog.locator(".ar-directory-name").filter({ hasText: /draft-kit|collapsed-kit/ }).click();
+  await dialog.getByRole("button", { name: "references", exact: true }).click();
   await dialog.getByRole("button", { name: "打开 references/one.md", exact: true }).click();
   await dialog.getByRole("button", { name: "编辑", exact: true }).click();
   const first = dialog.getByRole("textbox", { name: "draft-kit/references/one.md 内容", exact: true });
@@ -151,6 +156,8 @@ test("creating beside collapsed rows preserves expansion and the current draft w
   await addFile(request, skill.id, "references/one.md", "saved");
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+  await dialog.locator(".ar-directory-name").filter({ hasText: /draft-kit|collapsed-kit/ }).click();
+  await dialog.getByRole("button", { name: "references", exact: true }).click();
   await dialog.getByRole("button", { name: "打开 references/one.md", exact: true }).click();
   await dialog.getByRole("button", { name: "编辑", exact: true }).click();
   const draft = dialog.getByRole("textbox", { name: "collapsed-kit/references/one.md 内容", exact: true });
@@ -250,7 +257,7 @@ test("configures role selections and instructions, then deletes with explicit im
   const after = await (await request.get("/api/agent-resources")).json();
   expect(after.skills.map((skill: { name: string }) => skill.name)).toEqual(["other-kit"]);
   expect(after.roles.every((role: { skillIds: string[] }) => role.skillIds.length === 0)).toBe(true);
-  await expect(dialog.locator(".ar-directory-heading.is-selected")).toContainText("other-kit");
+  await expect(dialog.locator(".ar-directory-name").filter({ hasText: "other-kit" })).toBeVisible();
   await evidence(page, "skill-deletion");
 });
 
@@ -261,7 +268,9 @@ test("keeps Skills usable at 360px with directory return and keyboard menus", as
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
   const directory = dialog.getByRole("button", { name: "narrow-kit", exact: true });
-  await expect(directory).toBeVisible();
+  await expect(directory).toHaveAttribute("aria-expanded", "false");
+  await directory.click();
+  await dialog.getByRole("button", { name: "references", exact: true }).click();
   await dialog.getByRole("button", { name: "打开 references/notes.md", exact: true }).click();
   await expect(dialog.getByText("narrow content", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -308,6 +317,9 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await addFile(request, skill.id, "references/nested/b.md", "b");
   const dialog = await openSettings(page);
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+  await dialog.locator(".ar-directory-name").filter({ hasText: "delete-kit" }).click();
+  await dialog.getByRole("button", { name: "references", exact: true }).click();
+  await dialog.getByRole("button", { name: "nested", exact: true }).click();
   await dialog.getByRole("button", { name: "打开 references/a.md", exact: true }).click();
   await dialog.getByRole("button", { name: "操作文件 references/a.md", exact: true }).click();
   await page.getByRole("menuitem", { name: "删除文件", exact: true }).click();
@@ -362,6 +374,8 @@ test("localizes Skills and Agent controls in English without losing drafts", asy
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Global Skills" })).toBeVisible();
+  await dialog.locator(".ar-directory-name").filter({ hasText: "english-kit" }).click();
+  await dialog.getByRole("button", { name: "Open SKILL.md", exact: true }).click();
   await dialog.getByRole("button", { name: "Edit", exact: true }).click();
   const draft = dialog.getByRole("textbox", { name: "english-kit/SKILL.md content" });
   await draft.fill("Untranslated draft");
@@ -370,10 +384,9 @@ test("localizes Skills and Agent controls in English without losing drafts", asy
   const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
   await selection.getByRole("checkbox", { name: "Worker select english-kit" }).check();
   await expect(selection.getByText("Selected: 1")).toBeVisible();
-  await selection.getByRole("button", { name: "Preview english-kit" }).click();
-  await expect(selection.getByRole("dialog", { name: "Skill preview" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(selection.getByRole("dialog", { name: "Skill preview" })).toBeHidden();
+  await selection.getByRole("button", { name: "View english-kit" }).click();
+  await expect(selection.getByRole("region", { name: "File reading area" })).toBeVisible();
+  await expect(selection.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(selection).toBeHidden();
   await expect(dialog).toBeVisible();
@@ -389,6 +402,111 @@ test("localizes Skills and Agent controls in English without losing drafts", asy
 });
 
 for (const width of [1280, 360]) {
+  test(`import preserves current draft and reports failure at ${width}px`, async ({ page, request }) => {
+    const skill = await createSkill(request, "existing-kit");
+    await addFile(request, skill.id, "references/notes.md", "saved");
+    const source = await directory({ "SKILL.md": "---\nname: imported-kit\ndescription: Imported.\n---\n\n# Import\n" });
+    await page.setViewportSize({ width, height: 720 });
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+    const row = dialog.locator(".ar-directory-name").filter({ hasText: "existing-kit" });
+    await expect(row).toHaveAttribute("aria-expanded", "false");
+    await expect(dialog.getByText("展开任一 Skill，选择文件查看。" )).toBeVisible();
+    await row.click();
+    const folder = dialog.getByRole("button", { name: "references", exact: true });
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await folder.click();
+    await dialog.getByRole("button", { name: "打开 references/notes.md" }).click();
+    await dialog.getByRole("button", { name: "编辑", exact: true }).click();
+    const draft = dialog.getByRole("textbox", { name: "existing-kit/references/notes.md 内容" });
+    await draft.fill("unsaved");
+    if (width === 360) await dialog.getByRole("button", { name: "返回 Skill 目录" }).click();
+    await dialog.getByLabel("Skill 目录选择器").setInputFiles(source.root);
+    await expect(dialog.getByText("imported-kit 已导入，未分配给角色。" )).toBeVisible();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    await expect(folder).toHaveAttribute("aria-expanded", "true");
+    await expect(dialog.locator(".ar-directory-name").filter({ hasText: "imported-kit" })).toHaveAttribute("aria-expanded", "false");
+    if (width === 360) await dialog.getByRole("button", { name: "打开 references/notes.md" }).click();
+    await expect(draft).toHaveValue("unsaved");
+    if (width === 360) await dialog.getByRole("button", { name: "返回 Skill 目录" }).click();
+    await page.route("**/api/agent-resources/import", route => route.fulfill({ status: 500, json: { message: "import failed diagnostic" } }));
+    await dialog.getByLabel("Skill 目录选择器").setInputFiles(source.root);
+    await expect(dialog.locator(".ar-import-error")).toContainText("import failed diagnostic");
+    await expect(dialog.getByText("imported-kit 已导入，未分配给角色。" )).toHaveCount(0);
+    expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
+  });
+
+  test(`role selection reads inline and returns at ${width}px`, async ({ page, request }) => {
+    const skill = await createSkill(request, "read-kit");
+    await addFile(request, skill.id, "references/notes.md", "supporting content");
+    await page.setViewportSize({ width, height: 720 });
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
+    const opener = dialog.getByRole("button", { name: "为 Worker 选择 Skills" });
+    await opener.click();
+    const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
+    const search = selection.getByRole("textbox", { name: "搜索可选 Skills" });
+    await search.fill("read-kit");
+    const checkbox = selection.getByRole("checkbox", { name: "Worker 选择 read-kit" });
+    await checkbox.check();
+    const view = selection.getByRole("button", { name: "查看 read-kit" });
+    const reader = selection.getByRole("region", { name: "文件阅读区" });
+    if (width > 700) await expect(reader.getByText("选择一个 Skill 查看文件。" )).toBeVisible();
+    await view.click();
+    await expect(selection.getByRole("dialog")).toHaveCount(0);
+    await expect(reader.getByText("SKILL.md", { exact: true }).first()).toBeVisible();
+    await reader.getByRole("button", { name: "references", exact: true }).click();
+    await reader.getByRole("button", { name: "打开 references/notes.md" }).click();
+    await expect(reader.getByText("supporting content")).toBeVisible();
+    if (width === 360) await page.keyboard.press("Escape");
+    else await reader.getByRole("button", { name: "返回选择" }).first().click();
+    await expect(view).toBeFocused();
+    await expect(search).toHaveValue("read-kit");
+    await expect(checkbox).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(selection).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test(`role selection preserves scroll position on return at ${width}px`, async ({ page, request }) => {
+    for (let i = 0; i < 15; i++) await createSkill(request, `scroll-choice-${String(i).padStart(2, "0")}`);
+    await page.setViewportSize({ width, height: 720 });
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
+    await dialog.getByRole("button", { name: "为 Worker 选择 Skills" }).click();
+    const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
+    const search = selection.getByRole("textbox", { name: "搜索可选 Skills" });
+    await search.fill("scroll-choice");
+    const list = selection.locator(".ar-selection-list");
+    const view = selection.getByRole("button", { name: "查看 scroll-choice-12" });
+    await view.scrollIntoViewIfNeeded();
+    const before = await list.evaluate(el => el.scrollTop);
+    expect(before).toBeGreaterThan(0);
+    await view.click();
+    await selection.getByRole("button", { name: "返回选择" }).first().click();
+    await expect(view).toBeFocused();
+    expect(await list.evaluate(el => el.scrollTop)).toBe(before);
+    await expect(search).toHaveValue("scroll-choice");
+  });
+
+  test(`failed inline read can return at ${width}px`, async ({ page, request }) => {
+    const skill = await createSkill(request, "missing-kit");
+    await page.setViewportSize({ width, height: 720 });
+    const dialog = await openSettings(page);
+    await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
+    await dialog.getByRole("button", { name: "为 Worker 选择 Skills" }).click();
+    const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
+    await page.route(`**/api/agent-resources/skills/${skill.id}/file?**`, route => route.fulfill({ status: 500, json: { message: "read failed" } }));
+    const view = selection.getByRole("button", { name: "查看 missing-kit" });
+    await view.click();
+    await expect(selection.getByRole("alert")).toContainText("read failed");
+    await selection.getByRole("button", { name: "返回选择" }).first().click();
+    await expect(view).toBeFocused();
+    await expect(selection).toBeVisible();
+  });
+}
+
+for (const width of [1280, 360]) {
   for (const language of ["zh", "en"] as const) {
     test(`Skill tree menus and folding at ${width}px (${language})`, async ({ page, request }) => {
       const skill = await createSkill(request, "geometry-kit");
@@ -402,7 +520,11 @@ for (const width of [1280, 360]) {
       await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
       const skillRow = dialog.locator(".ar-directory-name").filter({ hasText: "geometry-kit" });
       const folder = dialog.getByRole("button", { name: "references", exact: true });
-      await expect(folder).toBeVisible();
+      await expect(skillRow).toHaveAttribute("aria-expanded", "false");
+      await expect(folder).toHaveCount(0);
+      await skillRow.press("Enter");
+      await expect(folder).toHaveAttribute("aria-expanded", "false");
+      await folder.click();
       await expect(dialog.getByRole("button", { name: "examples", exact: true })).toBeVisible();
       const openFile = dialog.getByRole("button", { name: language === "zh" ? "打开 references/notes.md" : "Open references/notes.md", exact: true });
       await openFile.click();
@@ -461,6 +583,8 @@ for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 400 });
     const dialog = await openSettings(page);
     await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+    await dialog.locator(".ar-directory-name").filter({ hasText: /scroll-kit|flip-kit/ }).click();
+    await dialog.getByRole("button", { name: "references", exact: true }).click();
     const trigger = page.locator('[data-skill-menu-trigger][aria-label="操作文件 references/19.md"]');
     await trigger.scrollIntoViewIfNeeded();
     await trigger.click();
@@ -489,6 +613,8 @@ for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 200 });
     const dialog = await openSettings(page);
     await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
+    await dialog.locator(".ar-directory-name").filter({ hasText: /scroll-kit|flip-kit/ }).click();
+    await dialog.getByRole("button", { name: "references", exact: true }).click();
     const trigger = page.locator('[data-skill-menu-trigger][aria-label="操作文件 references/19.md"]');
     await trigger.scrollIntoViewIfNeeded();
     await trigger.click();
