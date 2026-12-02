@@ -439,6 +439,11 @@ export class Store {
       .all()
       .map((event) => normalizeMessageEvent(event));
   }
+  taskExportEvents(taskId: string): TaskEvent[] {
+    return this.db.select().from(events).where(eq(events.taskId, taskId))
+      .orderBy(asc(events.seq)).all().map(normalizeMessageEvent);
+  }
+
   get lastSeq() {
     return (
       this.db
@@ -1497,7 +1502,7 @@ const privateValues = new Set<string>();
 export function registerSecret(value: string) {
   if (value) privateValues.add(value);
 }
-export function hasRegisteredSecret(value: string) {
+export function hasRegisteredSecret(value: string | Buffer) {
   for (const secret of privateValues) {
     if (value.includes(secret)) return true;
   }

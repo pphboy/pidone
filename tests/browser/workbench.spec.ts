@@ -334,7 +334,7 @@ test("unified settings keep a model draft while reminders change independently",
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     const before = await dialog.boundingBox();
     const navigation = page.getByRole("tablist", { name: "设置分类" });
-    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言"]);
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言", "可观测数据"]);
     await expect(page.getByRole("button", { name: "提醒设置", exact: true })).toHaveCount(0);
     await expect(page.locator(".model-settings-trigger")).toHaveText("");
     await page.getByRole("button", { name: "添加模型", exact: true }).click();
@@ -364,7 +364,7 @@ test("unified settings keep a model draft while reminders change independently",
     await expect(page.getByLabel("模型 ID", { exact: true })).toHaveValue("retained-draft-model");
     await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
     await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
-    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言"]);
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言", "可观测数据"]);
     await page.getByRole("button", { name: "保存模型", exact: true }).click();
     await expect(page.locator(".model-settings-library-list")).toContainText("retained-draft-model");
     await expect(dialog).toBeVisible();
@@ -420,12 +420,12 @@ test("notification recovery works despite a model read failure and fits desktop 
     await expect(recovery).toBeInViewport();
     await expect(page.getByRole("button", { name: "关闭设置", exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言"]);
+    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言", "可观测数据"]);
     await page.screenshot({ path: info.outputPath(`t2-notifications-${width}.png`) });
   }
   const models = page.getByRole("tab", { name: "模型", exact: true });
   await models.focus(); await page.keyboard.press("End");
-  await expect(page.getByRole("tab", { name: "语言", exact: true })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "可观测数据", exact: true })).toBeFocused();
   await page.keyboard.press("Home");
   for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -435,6 +435,8 @@ test("notification recovery works despite a model read failure and fits desktop 
   await expect(page.getByRole("tab", { name: "日志", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "语言", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "可观测数据", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(models).toBeFocused();
   for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowRight");
