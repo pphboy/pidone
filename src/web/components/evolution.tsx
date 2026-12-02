@@ -30,12 +30,12 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
     if (!live || activity !== live || live.pulse === lastPulse.current) return;
     lastPulse.current = live.pulse;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    if (!connected || !active || !face.current || motion.matches) return;
+    if (!active || !connected || !face.current || motion.matches) return;
     const animation = face.current.animate([{ transform: "scale(1)" }, { transform: "translateY(-2px) scale(1.2)", offset: .4 }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
     const stopForReducedMotion = (event: MediaQueryListEvent) => { if (event.matches) animation.cancel(); };
     motion.addEventListener("change", stopForReducedMotion);
     return () => { motion.removeEventListener("change", stopForReducedMotion); animation.cancel(); };
-  }, [activity, live, connected, active]);
+  }, [activity, live, active, connected]);
   return <button
     className="tree-task evolution-task"
     data-active={active}
@@ -44,7 +44,7 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
     data-status={task.status}
     aria-label={`${t(m, "viewTask", { title: task.title })}, ${evolutionStatus(task, locale)}${history?.historyUnavailable ? `, ${t(m, "historyUnavailable")}` : ""}`} title={task.title}
     aria-haspopup="dialog"
-    style={{ ...style, "--evolution-color": evolutionColor(task) } as React.CSSProperties}
+    style={{ ...style, "--evolution-color": evolutionColor(task), "--breath-delay": `${-(Array.from(task.id).reduce((sum, char) => sum * 31 + char.charCodeAt(0), 0) >>> 0) % 4400}ms` } as React.CSSProperties}
     onClick={() => open(task)}
   >
     <span className="evolution-task-content">
@@ -73,11 +73,6 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
   const initialFit = useRef(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const layout = useMemo(() => layoutEvolution(data.tasks, history.data ?? { projectTipId: null, updates: [], tasks: [] }), [data.tasks, history.data, history.isError]);
-  const records = new Map(history.data?.tasks.map(row => [row.taskId, row]));
-  // Keep an executing unlinked task in the visible first row of the separate
-  // list, without inventing a branch or moving it onto the graph.
-  const unlinked = [...layout.unlinked].sort((a, b) =>
-    Number(b.status === "running" && b.implementationStarted) - Number(a.status === "running" && a.implementationStarted));
   // Keep labels near the main line, but omit ones that would collide with
   // another label. Offset left of the point to clear departing branches.
   const timeMarkers = layout.updates.filter(node => node.project && (
@@ -86,6 +81,50 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
   const projectNodes = layout.updates.filter(node => node.project);
   const open = active && !ui.selectedTask;
   const connected = useEvolutionActivitySession(open);
+  const relationBaseline = useRef<{ edges: Set<string>; cards: Set<string>; integrations: Set<string> } | null>(null);
+  const [growing, setGrowing] = useState<Set<string>>(() => new Set());
+  useLayoutEffect(() => {
+    if (!open || !connected || !history.data || history.isError) {
+      relationBaseline.current = null;
+      setGrowing(previous => previous.size ? new Set() : previous);
+      return;
+    }
+    const previous = relationBaseline.current;
+    // Retain observed relations across history-window compression: a returning
+    // edge or card is not a new version event.
+    const edges = new Set(previous?.edges);
+    const cards = new Set(previous?.cards);
+    const integrations = new Set(previous?.integrations);
+    const newEdges = new Set<string>();
+    for (const card of layout.cards) {
+      const first = !cards.has(card.task.id);
+      cards.add(card.task.id);
+      const integrationId = card.history.integrationId;
+      const integrationKey = `${card.task.id}:${integrationId}`;
+      const integrationEdges = integrationId ? layout.edges.filter(edge => edge.to === integrationId && card.history.updateIds.includes(edge.from)) : [];
+      const newIntegration = integrationEdges.length > 0 && !integrations.has(integrationKey);
+      if (integrationEdges.length) integrations.add(integrationKey);
+      for (const edge of layout.edges) {
+        const key = `${edge.from}:${edge.to}`;
+        if (!previous?.edges.has(key) && ((first && card.history.updateIds.includes(edge.to)) || (newIntegration && integrationEdges.includes(edge)))) newEdges.add(key);
+      }
+    }
+    for (const edge of layout.edges) edges.add(`${edge.from}:${edge.to}`);
+    relationBaseline.current = { edges, cards, integrations };
+    if (!previous || matchMedia("(prefers-reduced-motion: reduce)").matches || !newEdges.size) return;
+    setGrowing(newEdges);
+  }, [open, connected, history.data, history.isError, layout]);
+  useEffect(() => {
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const stop = (event: MediaQueryListEvent) => { if (event.matches) setGrowing(new Set()); };
+    motion.addEventListener("change", stop);
+    return () => motion.removeEventListener("change", stop);
+  }, []);
+  useEffect(() => {
+    if (!growing.size) return;
+    const timer = setTimeout(() => setGrowing(new Set()), 700);
+    return () => clearTimeout(timer);
+  }, [growing]);
   zoomRef.current = zoom;
   const rememberPosition = () => {
     if (canvas.current && canvas.current.clientWidth && canvas.current.clientHeight) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
@@ -152,7 +191,7 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
     return () => element.removeEventListener("wheel", wheel);
   }, [open, canvasElement, zoomAt]);
   useLayoutEffect(() => {
-    if (!open || !history.data || !size.width || !size.height || initialFit.current) return;
+    if (!open || (!history.data && !history.isError) || !size.width || !size.height || initialFit.current) return;
     initialFit.current = true;
     // Apply the local frame only on first load, never on background refresh.
     const frame = initialEvolutionFrame(layout, size);
@@ -162,7 +201,7 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
       top: size.height + frame.y * frame.zoom - size.height / 2,
     };
     requestAnimationFrame(() => canvas.current?.scrollTo(saved.current.left, saved.current.top));
-  }, [open, history.data, size.width, size.height, layout.width, layout.height]);
+  }, [open, history.data, history.isError, size.width, size.height, layout]);
   const fit = () => {
     const value = Math.min(1, (size.width - 30) / layout.width, (size.height - 24) / layout.height);
     setZoom(value);
@@ -176,7 +215,7 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
       {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : history.isPending && !history.data ?
         <div className="evolution-loading" role="status"><span className="evolution-loading-indicator" aria-hidden="true" />{t(m, "evolutionLoading")}</div> : <>
         {history.isError && <p className="evolution-notice" role="alert">{t(m, "evolutionError")}</p>}
-        {!!layout.updates.length && <div className="evolution-stage">
+        <div className="evolution-stage">
           {layout.updates.some(node => node.project) && <span className="evolution-project-caption">{t(m, "projectResults")}</span>}
           <div className="evolution-canvas" ref={setCanvas} tabIndex={0} aria-label={t(m, "evolutionCanvas")}
             onScroll={rememberPosition}
@@ -198,41 +237,13 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
               <div className="evolution-world" style={{ width: layout.width, height: layout.height, left: size.width, top: size.height, transform: `scale(${zoom})` }}>
                 <svg className="evolution-lines" width={layout.width} height={layout.height} aria-hidden="true">
                   {projectNodes.length === 1 && <path className="evolution-project-line evolution-project-anchor" d={`M${projectNodes[0]!.x - 28} ${layout.projectY}h56`} stroke="var(--aw-secondary)" />}
-                  {layout.edges.map(edge => <path key={`${edge.from}:${edge.to}`} data-from={edge.from} data-to={edge.to} className={layout.updates.find(node => node.id === edge.from)?.project && layout.updates.find(node => node.id === edge.to)?.project ? "evolution-project-line" : undefined} d={edge.path} stroke={edge.color} />)}
+                  {layout.edges.map(edge => <path key={`${edge.from}:${edge.to}`} data-from={edge.from} data-to={edge.to} data-growing={growing.has(`${edge.from}:${edge.to}`) || undefined} pathLength={1} className={layout.updates.find(node => node.id === edge.from)?.project && layout.updates.find(node => node.id === edge.to)?.project ? "evolution-project-line" : undefined} d={edge.path} stroke={edge.color} />)}
                 </svg>
-                {connected && layout.cards.map((card, index) => {
-                  if (card.task.status !== "running" || card.task.implementationStarted !== true) return null;
-                  const edge = [...layout.edges].reverse().find(item => item.to === card.history.tipId && card.history.updateIds.includes(item.to));
-                  const from = layout.updates.find(node => node.id === edge?.from);
-                  const to = layout.updates.find(node => node.id === edge?.to);
-                  if (!from || !to) return null;
-                  // Use only the final straight segment of the real edge. Transforming a
-                  // small overlay avoids repainting the full SVG on every animation frame.
-                  const turn = edge!.turn;
-                  let startX = from.y === to.y ? from.x : to.project ? to.x : from.x + turn * 2;
-                  let startY = to.y;
-                  // Short branch edges can consist entirely of a curve. Use a
-                  // short chord at its end rather than dropping the flow.
-                  if (startX === to.x && from.y !== to.y) {
-                    const t = .8, u = 1 - t;
-                    const c1x = to.project ? to.x - turn : from.x + turn;
-                    const c2x = c1x;
-                    const endX = to.project ? to.x : from.x + turn * 2;
-                    const beginX = to.project ? to.x - turn * 2 : from.x;
-                    startX = u ** 3 * beginX + 3 * u ** 2 * t * c1x + 3 * u * t ** 2 * c2x + t ** 3 * endX;
-                    startY = u ** 3 * from.y + 3 * u ** 2 * t * from.y + 3 * u * t ** 2 * to.y + t ** 3 * to.y;
-                  }
-                  const dx = to.x - startX, dy = to.y - startY;
-                  const length = Math.min(36, Math.hypot(dx, dy));
-                  if (!length) return null;
-                  const angle = Math.atan2(dy, dx);
-                  return <span key={`flow:${card.task.id}`} className="evolution-flow" aria-hidden="true" style={{ left: to.x - length * Math.cos(angle), top: to.y - length * Math.sin(angle), width: length, transform: `rotate(${angle}rad)` }}><i style={{ animationDelay: `${-index * 253}ms` }} /></span>;
-                })}
                 {timeMarkers.map(node => <span className="evolution-time" key={node.id}
                   data-time-id={node.id} style={{ left: node.x - 24, top: layout.projectY + 10 }}>
                   <i aria-hidden="true" /><time dateTime={node.createdAt}>{updateTime(node.createdAt, locale)}</time>
                 </span>)}
-                {layout.cards.map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} connected={connected} style={{ position: "absolute", left: card.x, top: card.y, width: EVOLUTION_CARD_WIDTH, height: card.height }} />)}
+                {[...layout.cards, ...layout.standalone].map(card => <EvolutionCard key={card.task.id} task={card.task} history={card.history} open={openTask} connected={connected} style={{ position: "absolute", left: card.x, top: card.y, width: EVOLUTION_CARD_WIDTH, height: card.height }} />)}
               </div>
             </div>
           </div>
@@ -242,10 +253,7 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
             <Button aria-label={t(m, "zoomIn")} onClick={() => zoomAt(zoomRef.current * 1.2)}><Plus size={14} /></Button>
             <Button aria-label={t(m, "fit")} title={t(m, "fit")} onClick={fit}><Maximize2 size={14} /></Button>
           </div>
-        </div>}
-        {!!layout.unlinked.length && <div className={`evolution-unlinked${!layout.updates.length ? " only" : ""}`}>
-          <p>{t(m, "unlinked")}</p><div className="evolution-task-list">{unlinked.map(task => <EvolutionCard key={task.id} task={task} history={records.get(task.id)} open={openTask} connected={connected} />)}</div>
-        </div>}
+        </div>
       </>}
     </div>
   </main>;

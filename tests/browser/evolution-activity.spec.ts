@@ -43,6 +43,8 @@ for (const width of [1280, 360]) {
     const reads = graphReads;
     const log = card.locator(".evolution-task-log");
     const before = await card.boundingBox();
+    await card.evaluate(el => { (window as any).__breath = el.getAnimations({ subtree: true }).find(a => (a as CSSAnimation).animationName === "evolution-breathe"); });
+    expect(await card.evaluate(() => !!(window as any).__breath)).toBe(true);
     const other = await fresh.locator(".evolution-task-log").innerText();
     const canvas = sheet.locator(".evolution-canvas");
     const position = await canvas.evaluate(el => [el.scrollLeft, el.scrollTop]);
@@ -60,6 +62,7 @@ for (const width of [1280, 360]) {
       return style.whiteSpace === "nowrap" && style.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth;
     })).toBe(true);
     expect(await card.boundingBox()).toEqual(before);
+    expect(await card.evaluate(el => el.getAnimations({ subtree: true }).includes((window as any).__breath))).toBe(true);
     expect(await canvas.evaluate(el => [el.scrollLeft, el.scrollTop])).toEqual(position);
     expect(graphReads).toBe(reads);
     // The fresh task has no saved update/track, but still receives real output.
@@ -83,23 +86,19 @@ for (const width of [1280, 360]) {
   });
 }
 
-test("both real running tracks have nonzero staggered end flows", async ({ page, request }) => {
+test("running cards have staggered border breathing without track flows", async ({ page, request }) => {
   const f = await setup(request);
   await page.goto("/");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const flows = page.locator(".evolution-flow");
-  await expect(flows).toHaveCount(2);
+  await expect(page.locator(".evolution-flow")).toHaveCount(0);
   const graph = await (await request.get("/api/evolution")).json();
   for (const id of [f.active, f.b]) {
     const history = graph.tasks.find((task: { taskId: string }) => task.taskId === id);
     expect(history.updateIds).toContain(history.tipId);
     await expect(page.locator(`.tree-task[data-task-id="${id}"]`)).toHaveAttribute("data-active", "true");
   }
-  const styles = await flows.evaluateAll(elements => elements.map(el => ({
-    width: el.getBoundingClientRect().width,
-    delay: getComputedStyle(el.querySelector("i")!).animationDelay,
-  })));
-  expect(styles.every(style => style.width > 0)).toBe(true);
+  const styles = await Promise.all([f.active, f.b].map(id => page.locator(`.tree-task[data-task-id="${id}"]`).evaluate(el => ({ name: getComputedStyle(el, "::after").animationName, delay: getComputedStyle(el, "::after").animationDelay }))));
+  expect(styles.every(style => style.name === "evolution-breathe")).toBe(true);
   expect(new Set(styles.map(style => style.delay)).size).toBe(2);
 });
 
@@ -168,8 +167,9 @@ test("pausing stops task motion and does not animate subsequent output", async (
   await expect(card.locator(".evolution-task-status")).toContainText("正在暂停");
   await expect(card.locator(".evolution-task-status i")).toHaveCount(0);
   await expect.poll(() => face.evaluate(el => el.getAnimations().length)).toBe(0);
-  // Only the paused task stops; the other real running track keeps flowing.
-  await expect(sheet.locator(".evolution-flow")).toHaveCount(1);
+  // Only the paused task stops; the other running card keeps breathing.
+  await expect.poll(() => card.evaluate(el => getComputedStyle(el, "::after").animationName)).toBe("none");
+  await expect.poll(() => sheet.locator(`.tree-task[data-task-id="${f.b}"]`).evaluate(el => getComputedStyle(el, "::after").animationName)).toBe("evolution-breathe");
   await output(request, f.active, "暂停期间输出");
   await page.waitForTimeout(600);
   expect(await face.evaluate(el => el.getAnimations().length)).toBe(0);
@@ -206,5 +206,6 @@ test("reduced motion keeps status and real log without animation", async ({ page
   await output(request, f.active, "减少动效仍显示日志");
   await expect(card.locator(".evolution-task-log")).toContainText("减少动效仍显示日志");
   expect(await card.locator(".evolution-worker-face").evaluate(el => el.getAnimations().length)).toBe(0);
-  for (const flow of await sheet.locator(".evolution-flow").all()) await expect(flow).toHaveCSS("display", "none");
+  expect(await card.evaluate(el => getComputedStyle(el, "::after").animationName)).toBe("none");
+  await expect(sheet.locator(".evolution-flow")).toHaveCount(0);
 });
