@@ -128,7 +128,12 @@ export function registerPrototypeRoutes(
         parent.postMessage({ type }, "*");
       }
       function fail() { report("pidone-preview-error"); }
-      function startupError({ target }) {
+      function startupError({ target, isTrusted, message }) {
+        // Undelivered resize notifications can be retried during the next rendering update.
+        if (
+          target === window && isTrusted &&
+          message === "ResizeObserver loop completed with undelivered notifications."
+        ) return;
         if (target === window || target?.matches?.('script, link[rel~="stylesheet"], img, image')) fail();
       }
       addEventListener("error", startupError, true);

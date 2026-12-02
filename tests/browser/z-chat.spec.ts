@@ -2402,6 +2402,51 @@ test("directory preview renders local styles, scripts and images from a sandbox"
   await expect(frame.getByText("测试已通过")).toBeVisible();
 });
 
+test("directory preview reaches ready after a browser resize notification", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  let releaseImage!: () => void;
+  const imageGate = new Promise<void>((resolve) => { releaseImage = resolve; });
+  await page.addInitScript(() => {
+    if (!location.pathname.startsWith("/api/prototypes/")) return;
+    addEventListener("error", (event) => {
+      if (event.isTrusted && event.message === "ResizeObserver loop completed with undelivered notifications.")
+        console.info("prototype resize notification received");
+    });
+  });
+  // Hold the image until the browser has reported a resize of an observed element.
+  await page.route("**/files/assets/pixel.png", async (route) => {
+    await imageGate;
+    await route.continue();
+  });
+  await page.route("**/files/app.js", async (route) => {
+    const response = await route.fetch();
+    const script = await response.text();
+    await route.fulfill({ response, body: script + `\n(() => {
+      const box = document.createElement("div");
+      box.style.width = "20px";
+      document.body.append(box);
+      const observer = new ResizeObserver(() => {
+        if (box.style.width === "20px") box.style.width = "30px";
+        else observer.disconnect();
+      });
+      observer.observe(box);
+    })();` });
+  });
+  try {
+    const notification = page.waitForEvent("console", (message) => message.text() === "prototype resize notification received");
+    await sendQuestion(page, request, session, "fixture:visual-preview:script-shell");
+    await notification;
+    releaseImage();
+    const card = page.locator(".vp-card");
+    await expect(card.locator(".prototype-render")).toHaveAttribute("data-state", "ready");
+    const frame = card.frameLocator("iframe");
+    await frame.getByRole("button", { name: "查看日志" }).click();
+    await expect(frame.getByText("测试已通过")).toBeVisible();
+  } finally {
+    releaseImage();
+  }
+});
+
 test("directory preview reports launch failures and refreshes the active iframe", async ({ page, request }) => {
   const session = await openMain(page, request);
   let blockedStyle = true;
