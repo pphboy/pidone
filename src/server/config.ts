@@ -52,6 +52,7 @@ export interface ServerConfig {
   settingsFile: string;
   piDir: string;
   globalModelSettingsFile: string;
+  globalMemoryFile?: string;
   globalSkillsDir?: string;
 }
 export function serverConfig(
@@ -67,6 +68,7 @@ export function serverConfig(
     settingsFile: join(resolve(dataDir), "config.json"),
     piDir: join(homedir(), ".pi", "agent"),
     globalModelSettingsFile: join(homedir(), ".pidone", "model-settings.sqlite"),
+    globalMemoryFile: join(homedir(), ".pidone", "memory.sqlite"),
     globalSkillsDir: join(homedir(), ".pidone", "agent-resources"),
   };
 }

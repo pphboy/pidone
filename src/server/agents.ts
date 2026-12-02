@@ -33,6 +33,8 @@ import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
 import { gitDiagnostic } from "./git-executor.js";
+import type { MemoryService } from "./memory.js";
+import { memoryCreateSchema } from "../shared/memory.js";
 
 export interface Actor {
   preparedModel?: ModelResolution;
@@ -123,6 +125,7 @@ export class AgentFactory {
   private managedRuntime?: { revision: number; value: Promise<ModelRuntime> };
   readonly modelSettingsStore: ModelSettingsStore;
   readonly resources: AgentResources;
+  memory?: MemoryService;
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -474,6 +477,20 @@ export class AgentFactory {
           monitor?.schedule();
           queueMicrotask(sampleProjectUsage);
         }
+      if (event.type === "message_end" && event.message.role === "toolResult" && event.message.toolName === "read_memory" && !event.message.isError && input.taskId && input.role !== "main") {
+        const message = event.message;
+        queueMicrotask(() => {
+          try {
+            const accepted = session.sessionManager.getEntries().some(entry => entry.type === "message" && entry.message === message);
+            if (!accepted) return;
+            const text = message.content.filter(part => part.type === "text").map(part => part.text).join("");
+            const raw = JSON.parse(text);
+            const fields = memoryCreateSchema.parse({ role: raw.role, scope: raw.scope, type: raw.type, title: raw.title, content: raw.content });
+            if (fields.role !== input.role || typeof raw.id !== "string" || !Number.isInteger(raw.version) || typeof raw.createdAt !== "string" || typeof raw.updatedAt !== "string") return;
+            this.memory?.recordRead(input.taskId!, input.sessionId, message.toolCallId, { ...fields, id: raw.id, version: raw.version, createdAt: raw.createdAt, updatedAt: raw.updatedAt });
+          } catch (error) { console.error("Memory snapshot failed:", error); }
+        });
+      }
       if (event.type === "message_start" && event.message.role === "assistant")
         startMessage();
       if (

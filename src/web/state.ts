@@ -11,8 +11,8 @@ export interface QuestionDraft {
 }
 export type ChatError = { kind: "raw"; value: unknown } | { kind: "ambiguous"; value: string } | { kind: "fileRead"; value: string } | { kind: "key"; value: "uiThisCommandMustBeRun" | "uiTheCurrentModelCannotAdjust" } | { kind: "files"; value: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> };
 interface UIState {
-  view: "chat" | "board" | "evolution" | "files";
-  lastWork: "board" | "evolution" | "files";
+  view: "chat" | "board" | "evolution" | "files" | "memory";
+  lastWork: "board" | "evolution" | "files" | "memory";
   split: boolean;
   /** Temporarily reveal a newly pending goal while a split is too narrow to show Chat. */
   autoShowChat: boolean;

@@ -19,6 +19,7 @@ import {
   MessagesSquare,
   PanelsTopLeft,
   Folder,
+  BookOpen,
   GitBranch,
   Pause,
   Plus,
@@ -45,6 +46,7 @@ import type {
 import { PreviewWindow } from "./components/visual-preview";
 import { Chat, ChatSidebar } from "./components/chat";
 import { ProjectFiles } from "./components/project-files";
+import { MemoryLibrary, TaskMemory, memoryMessages } from "./components/memory";
 import { workspaceMessages } from "./i18n/workspace.messages";
 import { TaskToolbar, WorkspaceHeader } from "./components/workspace-header";
 import { TaskTagList, TaskTags } from "./components/task-tags";
@@ -152,6 +154,7 @@ function App() {
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [memoryTarget, setMemoryTarget] = useState<string | null>(null);
   useEffect(() => {
     const resize = () => { setViewportWidth(window.innerWidth); setViewportHeight(window.innerHeight); };
     window.addEventListener("resize", resize);
@@ -218,9 +221,9 @@ function App() {
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
       <WorkspaceHeader project={data.project} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
-        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
-          <button type="button" aria-label={t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName && !ui.autoShowChat) return; ui.set(viewName === "chat" ? { view: viewName, split: false, autoShowChat: false } : { view: viewName, lastWork: viewName, autoShowChat: false }); }}><Icon size={19} aria-hidden="true" /></button>
-          <span className="workspace-rail-tip" aria-hidden="true">{t(workspaceMessages, viewName)}</span>
+        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder], ["memory", BookOpen] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
+          <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName && !ui.autoShowChat) return; ui.set(viewName === "chat" ? { view: viewName, split: false, autoShowChat: false } : { view: viewName, lastWork: viewName, autoShowChat: false }); }}><Icon size={19} aria-hidden="true" /></button>
+          <span className="workspace-rail-tip" aria-hidden="true">{viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)}</span>
         </div>)}
       </nav>
       <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} /></div>
@@ -306,8 +309,9 @@ function App() {
         </div>
       </main>
       <div className="workspace-files" hidden={view !== "files"}><ProjectFiles active={view === "files"} /></div>
+      <div className="workspace-files" hidden={view !== "memory"}><MemoryLibrary target={memoryTarget} clearTarget={() => setMemoryTarget(null)} /></div>
       <Evolution data={data} active={view === "evolution"} />
-      <TaskDetails />
+      <TaskDetails onOpenMemory={id => { setMemoryTarget(id); ui.set({ view: "memory", lastWork: "memory", selectedTask: null, autoShowChat: false }); }} />
       <TaskNotice />
     </div>
   );
@@ -397,7 +401,7 @@ function TaskCard({
   );
 }
 
-function TaskDetails() {
+function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
   const { locale, t } = useI18n();
   const ui = useUI(),
     { data: task, error } = useTask(ui.selectedTask),
@@ -635,6 +639,7 @@ function TaskDetails() {
               ))}
           </div>
           <div className="task-details-panels">
+            <TaskMemory key={task.id} taskId={task.id} onOpen={onOpenMemory} />
             <details className="detail-section todos-section" open>
               <summary>
                 <DisclosureIcon />

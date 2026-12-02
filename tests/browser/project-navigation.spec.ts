@@ -10,8 +10,8 @@ test("desktop navigation, split and real readonly project files preserve state",
   const files = rail.getByRole("button", { name: "项目文件" });
   const evolution = rail.getByRole("button", { name: "任务演进", exact: true });
   await expect(board).toHaveAttribute("aria-current", "page");
-  await expect(rail.getByRole("button")).toHaveCount(4);
-  expect(await rail.getByRole("button").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))).toEqual(["Chat", "任务看板", "任务演进", "项目文件"]);
+  await expect(rail.getByRole("button")).toHaveCount(5);
+  expect(await rail.getByRole("button").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))).toEqual(["Chat", "任务看板", "任务演进", "项目文件", "记忆库"]);
   await expect(page.getByRole("button", { name: "任务演进", exact: true })).toHaveCount(1);
   await evolution.hover();
   await expect(rail.locator(".workspace-rail-tip").filter({ hasText: "任务演进" })).toBeVisible();

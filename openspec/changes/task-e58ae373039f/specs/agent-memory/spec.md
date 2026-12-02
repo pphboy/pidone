@@ -1,0 +1,44 @@
+## Purpose
+
+Provide a durable, user-maintained memory library shared by agents in the same role, with explicit user control over proposed changes and read-time evidence in Task details.
+
+## ADDED Requirements
+
+### Requirement: People maintain all memory groups directly
+记忆库 SHALL 以 Main、TaskLead、Worker 表示使用角色；人可直接维护所有组。条目 SHALL 包含标题、正文和 Fact、Preference、Decision、Procedure 中一种类型；角色和 Project / Global 作用域 SHALL 仅在创建时确定。
+
+#### Scenario: Edit directly in the A v5 layout
+- **WHEN** 用户点击条目
+- **THEN** 直接打开编辑区但不写入；桌面分栏，窄屏列表与编辑区切换，正文使用现有 CodeMirror，保存不重置搜索和筛选
+
+#### Scenario: Protect drafts and destructive operations
+- **WHEN** 用户离开有未保存修改的编辑区或删除条目
+- **THEN** 明确确认放弃或删除，取消时不丢失草稿或条目；提交已有条目的迁组或作用域更改被拒绝
+
+### Requirement: Search durable project and global memory
+记忆 SHALL 在刷新和重启后保留。Project 使用当前项目数据边界而非 worktree；同一系统用户的各项目 SHALL 按角色共享 Global。搜索 SHALL 匹配标题和正文，支持作用域与类型筛选，并提供短词字面匹配。
+
+#### Scenario: Locate short terms after restart
+- **WHEN** 在重启后分别搜索标题或正文中的「预览」「原型」或 ZIP
+- **THEN** 返回对应角色且符合筛选的结果，不跨项目返回 Project 条目
+
+### Requirement: Agent reads are scoped to trusted roles
+工具 SHALL 使用 Runtime 提供的角色和项目。搜索只返回定位条目所需的元数据，正文按 ID 读取。Main 默认只查本组，维护时可显式定向其他组；TaskLead 及共享 Worker 组只读本组，无 Memory 写工具。原生工具不变，此边界不是操作系统沙箱。
+
+#### Scenario: Reject out-of-group reads
+- **WHEN** TaskLead 或 Worker 尝试搜索其他角色或按 ID 读取别组条目
+- **THEN** 请求被拒，不返回正文
+
+### Requirement: Main proposals require a bound explicit decision
+Main 提案 SHALL 展示目标角色、作用域、条目及实际变更。仅当前 Main 会话中该提案的显式确认 SHALL 触发服务端写入，无需模型再下指令；确认绑定提案目标与原版本。
+
+#### Scenario: Confirm, decline, expire or race
+- **WHEN** 用户确认有效提案，或拒绝、提交已过期或已处理提案、从其他会话提交，或原条目已被修改
+- **THEN** 仅有效确认写入一次，其余情况不写入，也不覆盖较新的编辑
+
+### Requirement: Task details show immutable read snapshots
+Task 详情 SHALL 提供可展开的只读「已用记忆」，仅为成功把正文送入该 Task 的 TaskLead 或 Worker 会话的读取保存当时内容，不记录 Main、搜索、读取失败或是否采纳。
+
+#### Scenario: Source changes after a read
+- **WHEN** 原条目在读取后被编辑或删除
+- **THEN** Task 快照保持原文；原条目仍存在时可打开当前库条目
