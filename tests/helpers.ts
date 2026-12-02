@@ -1,4 +1,6 @@
-import { mkdtemp, writeFile, mkdir, realpath } from "node:fs/promises";
+import { mkdtemp, writeFile, mkdir, readFile, realpath } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Task } from "../src/shared/contracts.js";
@@ -16,6 +18,18 @@ export function testConfig(project: string, dataDir: string, port: number) {
 export async function tempDir() {
   return realpath(await mkdtemp(join(tmpdir(), "pidone-test-")));
 }
+
+export async function previewTestTls(dir: string) {
+  const key = join(dir, "preview-key.pem");
+  const cert = join(dir, "preview-cert.pem");
+  await promisify(execFile)("openssl", [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+    "-keyout", key, "-out", cert,
+  ]);
+  return { key: await readFile(key), cert: await readFile(cert) };
+}
+
 export function taskFixture(store: Store, patch: Partial<Task> = {}): Task {
   const session = store.sessions()[0] ?? store.createSession("Main");
   const stamp = now();

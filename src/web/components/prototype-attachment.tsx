@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { PrototypeReference, PrototypeInfo } from "../../shared/prototype";
 import { api } from "../api";
 import { defineMessages, useI18n } from "../i18n";
+import { PreviewFrame } from "./preview-frame";
 
 const messages = defineMessages(
   {
@@ -178,12 +179,7 @@ export function PrototypeAttachment({
         (frame ? (
           frame(url)
         ) : (
-          <iframe
-            src={url}
-            sandbox="allow-scripts"
-            title={item.title}
-            referrerPolicy="no-referrer"
-          />
+          <PreviewFrame key={url} source={url} title={item.title} />
         ))}
       {available && mode === "source" && (
         <>

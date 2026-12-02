@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, testConfig as serverConfig } from "./helpers.js";
+import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, previewTestTls, testConfig as serverConfig } from "./helpers.js";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
@@ -14,6 +14,8 @@ import type { Execution, MessageType, Proposal } from "../src/shared/contracts.j
 import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
 import { evolutionFixture, singleEvolutionFixture } from "./evolution-fixture.js";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { previewHttpsProxy } from "../scripts/https-preview-proxy.js";
 import { once } from "node:events";
 import Database from "better-sqlite3";
 import { anthropicTextResponse } from "./model-http.js";
@@ -131,7 +133,10 @@ const fixture = controlledFactory(
           });
         }
         const single = text.includes(":image");
-        const script = `function show(tab) {document.getElementById("view").textContent=tab==="logs"?"测试已通过":"任务概览"}
+        const scriptShell = text.includes(":script-shell");
+        const markup = '<img alt="示例" src="assets/pixel.png"><button id="logs">查看日志</button><p id="view"></p>';
+        const bootstrap = scriptShell ? `document.querySelector("main").innerHTML = ${JSON.stringify(markup)};` : "";
+        const script = bootstrap + `function show(tab) {document.getElementById("view").textContent=tab==="logs"?"测试已通过":"任务概览"}
           show(window.piPreview?.view?.tab);document.getElementById("logs").onclick=()=>{show("logs");window.piPreview?.setView({tab:"logs"})};`;
         const variants = single
           ? [
@@ -159,7 +164,7 @@ const fixture = controlledFactory(
                   join(writeDirectory, "index.html"),
                   "<!-- Prototype: " +
                     id +
-                    '-v1\nTask: 待关联\nChanges: 日志交互\nScope: 本地\n-->\n<!doctype html><meta charset=utf-8><link rel="stylesheet" href="style.css"><main><img alt="示例" src="assets/pixel.png"><button id="logs">查看日志</button><p id="view"></p></main><script src="app.js"></script>',
+                    `-v1\nTask: 待关联\nChanges: 日志交互\nScope: 本地\n-->\n<!doctype html><meta charset=utf-8><link rel="stylesheet" href="style.css"><main>${scriptShell ? "" : markup}</main><script src="app.js"></script>`,
                 );
                 await writeFile(
                   join(writeDirectory, "style.css"),
@@ -1458,7 +1463,17 @@ if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
   console.log(`Evolution fixture: ${JSON.stringify(seeded)}`);
 }
 await app.listen({ host, port });
+const httpsPort = Number(process.env.PIDONE_E2E_HTTPS_PORT ?? 0);
+const httpsProxy = httpsPort
+  ? createHttpsServer(await previewTestTls(data), previewHttpsProxy(`127.0.0.1:${httpsPort}`, port))
+  : undefined;
+if (httpsProxy) {
+  httpsProxy.listen(httpsPort, "127.0.0.1");
+  await once(httpsProxy, "listening");
+}
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
+    httpsProxy?.close();
+    httpsProxy?.closeAllConnections();
     void app.close().then(() => process.exit(0));
   });

@@ -36,6 +36,23 @@ pnpm test:e2e
 
 受控 SDK、HTTP 和浏览器夹具用于验证路由、暂停、目标更新、布局、交互及交付门槛，不作为真实模型自主交付的证据。
 
+### 目录原型 HTTPS 检查
+
+实际 HTTPS 入口和受控代理使用同一套 [转发规则](../scripts/https-preview-proxy.ts)。入口校验外部 Host，将正常工作台来源映射到本机应用。沙箱的 `Origin: null` 仅随目录原型只读子资源请求原样转发，应用继续校验 Host、引用归属和文件。`pnpm exec vitest run tests/app.test.ts tests/prototype.test.ts` 核对两层规则。
+
+受控服务通过 `PIDONE_E2E_HTTPS_PORT` 在 loopback 启动 HTTPS 入口。该模式需要 OpenSSL 生成一次性测试证书，并启用 Chromium 和 Firefox 项目。证书与测试数据放在隔离目录。Playwright 只在该模式接受测试证书。
+
+```sh
+pnpm exec playwright install chromium firefox
+pnpm typecheck
+pnpm exec vitest run tests/app.test.ts tests/prototype.test.ts tests/i18n.test.ts
+pnpm build
+PIDONE_E2E_HTTPS_PORT=4411 pnpm exec playwright test tests/browser/z-chat.spec.ts \
+  --grep 'directory preview|Main previews hand off|the chosen prototype|a single picture|expanded history|ordinary task details'
+```
+
+浏览器用例核对实际子资源响应、样式、图片解码和脚本交互，以及首屏加载失败、手动刷新和旧 iframe 消息。使用同一 Playwright 命令时省略 `PIDONE_E2E_HTTPS_PORT` 即可检查本机 HTTP 直连。
+
 ### 任务演进非空视觉取证
 
 先 `pnpm build`，再运行 `PIDONE_EVOLUTION_PREVIEW=1 PORT=4497 pnpm exec tsx tests/e2e-server.ts`。这会在独立临时 Git 仓库启动时创建真实分支及汇回、两个有轨执行任务、无轨执行和静态任务；不是用户数据。服务仅允许本机 Host/Origin，且测试服务只绑定 loopback；它包含强权限测试接口，不得作为生产服务或向不可信用户开放。打开 `http://127.0.0.1:4497/`，看板点击「任务演进」。启动日志或 `GET /__test/evolution/preview` 返回本次随机 ID；打开演进后，在本机执行 `curl -X POST -H 'Content-Type: application/json' -d '{"text":"受控公开进展"}' http://127.0.0.1:4497/__test/evolution/<active ID>/output`，对应卡显示新日志并轻跳。事件经测试夹具的 Store → 现有 SSE，不是 SDK 或真实模型输出；关闭再打开不会补播。完成后停止服务。

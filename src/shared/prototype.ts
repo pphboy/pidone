@@ -15,6 +15,23 @@ export const prototypeReference = z.object({
   path: prototypePath,
   title: z.string().trim().min(1).max(200),
 });
+
+export const prototypeFileSegment = /^(?!\.)[\p{L}\p{N}_. -]+$/u;
+
+export function isPrototypeAsset(path: string): boolean {
+  return path.startsWith("assets/") && /\.(png|jpe?g|webp|svg|gif|woff2)$/i.test(path);
+}
+
+export function isPrototypeSubresource(path: string): boolean {
+  return (
+    path === "style.css" ||
+    path === "app.js" ||
+    (path.length <= 240 &&
+      isPrototypeAsset(path) &&
+      path.split("/").every((segment) => prototypeFileSegment.test(segment)))
+  );
+}
+
 export type PrototypeReference = z.infer<typeof prototypeReference>;
 export interface PrototypeInfo {
   taskId?: string;
