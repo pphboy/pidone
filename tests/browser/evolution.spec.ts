@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator } from "@playwright/test";
 import type { EvolutionView } from "../../src/shared/contracts.js";
 import { readFileSync } from "node:fs";
 
@@ -9,6 +9,18 @@ async function setup(request: APIRequestContext): Promise<Fixture> {
   return response.json();
 }
 test.afterEach(async ({ request }) => { await request.post("/__test/evolution/cleanup"); });
+
+async function expectTitlelessCanvas(sheet: Locator) {
+  await expect(sheet).toHaveAccessibleName("任务演进");
+  await expect(sheet.getByRole("heading")).toHaveCount(0);
+  await expect(sheet.locator(".evolution-canvas")).toBeVisible();
+  const gap = await sheet.locator(".evolution-content").evaluate(el => {
+    const parent = el.parentElement!;
+    return el.getBoundingClientRect().top - parent.getBoundingClientRect().top - parseFloat(getComputedStyle(parent).paddingTop);
+  });
+  expect(Math.abs(gap)).toBeLessThan(1);
+  await expect(sheet.locator(".evolution-content")).toHaveCSS("padding-top", "0px");
+}
 
 test("frozen history opens with both latest sibling badges inside the 360px canvas", async ({ page, request }, testInfo) => {
   await setup(request);
@@ -219,6 +231,21 @@ test("background history refresh retains the existing view", async ({ page, requ
   await expect.poll(() => canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).toEqual(position);
 });
 
+test("split chat keeps the titleless canvas and zoom controls usable", async ({ page, request }) => {
+  await setup(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "与任务演进并排" }).click();
+  const sheet = page.locator(".workspace-evolution");
+  await expectTitlelessCanvas(sheet);
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+  const zoom = sheet.getByLabel("演进图缩放");
+  const before = await zoom.innerText();
+  await sheet.getByRole("button", { name: "放大演进图" }).click();
+  await expect(zoom).not.toHaveText(before);
+});
+
 test("toolbar and wheel share zoom limits and keep the toolbar zoom centered", async ({ page, request }) => {
   await setup(request);
   await page.goto("/");
@@ -382,6 +409,8 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.tree-task[data-task-id="${fixture.task}"]`);
     await expect(card).toBeVisible();
+    await expectTitlelessCanvas(sheet);
+    await expect(trigger).toHaveAttribute("aria-current", "page");
     await expect(sheet.locator(".tree-task")).toHaveCount(1);
     await expect(sheet.getByText("项目成果", { exact: true })).toBeVisible();
     await expect(card).toContainText("执行中");
