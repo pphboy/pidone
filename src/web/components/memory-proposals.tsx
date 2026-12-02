@@ -19,7 +19,7 @@ export function MemoryProposals({ sessionId }: { sessionId: string }) {
     {proposal.before && <div><b>{t(messages, "before")}</b><p>{proposal.before.type} · {proposal.before.title}</p><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{proposal.before.content}</pre></div>}
     {proposal.after && <div><b>{t(messages, "after")}</b><p>{proposal.after.type} · {proposal.after.title}</p><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{proposal.after.content}</pre></div>}
     <p>{t(messages, "expires")} {new Date(proposal.expiresAt).toLocaleString(locale)}</p>
-    <Button type="button" disabled={decision.isPending} onClick={() => decision.mutate({ id: proposal.id, accept: true })}>{t(messages, "confirm")}</Button>{" "}
-    <Button type="button" variant="outline" disabled={decision.isPending} onClick={() => decision.mutate({ id: proposal.id, accept: false })}>{t(messages, "reject")}</Button>
+    <Button size="small" type="button" disabled={decision.isPending} onClick={() => decision.mutate({ id: proposal.id, accept: true })}>{t(messages, "confirm")}</Button>{" "}
+    <Button size="small" type="button" variant="outline" disabled={decision.isPending} onClick={() => decision.mutate({ id: proposal.id, accept: false })}>{t(messages, "reject")}</Button>
   </section>)}{decision.error && <p role="alert">{t(messages, "error")} · {presentError(locale, decision.error)}</p>}{query.error && <p role="alert">{t(messages, "error")} · {presentError(locale, query.error)}</p>}</>;
 }
