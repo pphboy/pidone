@@ -163,6 +163,7 @@ test("360px uses single view and returns from reading to directory", async ({ pa
   await page.getByRole("button", { name: "preview-dir" }).click();
   await page.getByRole("button", { name: "sample.html" }).click();
   await expect(page.locator(".cm-content")).toContainText("Preview source");
+  await expect(page.getByRole("heading", { name: "preview-dir/sample.html" })).toBeFocused();
   const back = page.getByRole("button", { name: "返回目录" });
   await page.keyboard.press("Tab");
   await back.focus();
@@ -183,6 +184,7 @@ test("English narrow file return is an accessible icon and restores focus", asyn
   await page.getByRole("button", { name: "preview-dir" }).click();
   await page.getByRole("button", { name: "sample.html" }).click();
   await expect(page.getByText("Read only", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "preview-dir/sample.html" })).toBeFocused();
   const back = page.getByRole("button", { name: "Back to directory" });
   await page.keyboard.press("Tab");
   await back.focus();
