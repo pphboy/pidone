@@ -704,8 +704,13 @@ export function Chat({ data }: { data: Snapshot }) {
     sessionId,
   ]);
   useEffect(() => {
-    if (session?.pendingProposal) ui.set({ view: "chat", split: false });
-  }, [session?.pendingProposal?.id]);
+    if (!session?.pendingProposal) return;
+    const current = useUI.getState();
+    const wide = window.innerWidth >= 970 && window.innerHeight >= 360;
+    if (current.view === "chat" || (current.split && wide) || current.autoShowChat) return;
+    if (current.split) current.set({ autoShowChat: true });
+    else current.set({ view: "chat", split: false });
+  }, [sessionId, session?.pendingProposal?.id]);
   useEffect(() => {
     if (session?.target === "main")
       void query.invalidateQueries({ queryKey: ["main-settings"] });

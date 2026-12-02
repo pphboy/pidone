@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { ActiveWorkersEvent, ChatReference, Message, ReplyActivity } from "../shared/contracts";
 export interface DraftFile {
   id: string;
@@ -14,6 +14,8 @@ interface UIState {
   view: "chat" | "board" | "evolution" | "files";
   lastWork: "board" | "evolution" | "files";
   split: boolean;
+  /** Temporarily reveal a newly pending goal while a split is too narrow to show Chat. */
+  autoShowChat: boolean;
   sidebarWidth: number;
   sessionId: string | null;
   drafts: Record<string, string>;
@@ -48,6 +50,7 @@ export const useUI = create<UIState>()(
       view: "board",
       lastWork: "board",
       split: false,
+      autoShowChat: false,
       sidebarWidth: 380,
       sessionId: null,
       drafts: {},
@@ -62,7 +65,7 @@ export const useUI = create<UIState>()(
       pendingReplyMessages: {},
       activeWorkers: null,
       notice: null,
-      set: (patch) => set(patch),
+      set: (patch) => set((state) => ({ ...patch, ...(("view" in patch || patch.split === false) && !("autoShowChat" in patch) && state.autoShowChat ? { autoShowChat: false } : {}) })),
       notify: (text) => set({ notice: { id: Date.now(), text } }),
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),
@@ -133,15 +136,23 @@ export const useUI = create<UIState>()(
     }),
     {
       name: "pidone-ui",
+      storage: createJSONStorage(() => ({
+        getItem: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
+        setItem: (key, value) => { try { localStorage.setItem(key, value); } catch { /* Keep the current page usable. */ } },
+        removeItem: (key) => { try { localStorage.removeItem(key); } catch { /* Storage is optional. */ } },
+      })),
       merge: (persisted, current) => {
-        const saved = persisted as Partial<UIState> | undefined;
-        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth };
+        const saved = persisted as (Partial<UIState> & { splitWork?: unknown }) | undefined;
+        const work = saved?.splitWork;
+        const validWork = work === "board" || work === "evolution" || work === "files" ? work : null;
+        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : {}) };
       },
       partialize: (state) => ({
         sessionId: state.sessionId,
         drafts: state.drafts,
         references: state.references,
         sidebarWidth: state.sidebarWidth,
+        splitWork: state.split ? (state.view === "chat" ? state.lastWork : state.view) : null,
       }),
     },
   ),

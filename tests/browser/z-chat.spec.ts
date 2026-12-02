@@ -392,6 +392,63 @@ test("pending proposal opens its selected Main chat from the board", async ({ pa
   await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
 });
 
+test("a new goal opens narrow chat once and preserves the split when space returns", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  const session = snapshot.sessions.find((row) => row.target === "main")!;
+  await openStoredSession(page, session);
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  const files = rail.getByRole("button", { name: "项目文件" });
+  await files.click();
+  const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await expect(separator).toBeVisible();
+  const width = await separator.getAttribute("aria-valuenow");
+
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(separator).toHaveCount(0);
+  await expect(files).toHaveAttribute("aria-current", "page");
+  const proposal = await (await request.post("/__test/proposal", { data: {} })).json();
+  const card = page.locator(`[data-proposal-id="${proposal.id}"]`);
+  await expect(card).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(separator).toBeVisible();
+  await expect(separator).toHaveAttribute("aria-valuenow", width!);
+  await expect(files).toHaveAttribute("aria-current", "page");
+  await expect(card).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(separator).toHaveCount(0);
+  await expect(files).toHaveAttribute("aria-current", "page");
+  await expect(card).not.toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+for (const action of ["确认目标并执行", "暂不创建任务"] as const) {
+  test(`goal ${action} preserves the visible split`, async ({ page, request }) => {
+    await openMain(page, request);
+    await page.getByRole("button", { name: "与任务看板并排" }).click();
+    const rail = page.getByRole("navigation", { name: "工作区导航" });
+    await rail.getByRole("button", { name: "项目文件" }).click();
+    const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+    await separator.focus();
+    await page.keyboard.press("ArrowRight");
+    const width = await separator.getAttribute("aria-valuenow");
+    await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    const card = page.locator(".question-card.goal-question").last();
+    await expect(card.getByRole("button", { name: action, exact: true })).toBeEnabled();
+    await expect(rail.getByRole("button", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
+    await expect(separator).toHaveAttribute("aria-valuenow", width!);
+    await card.getByRole("button", { name: action, exact: true }).click();
+    await expect(card.getByRole("button", { name: action, exact: true })).toBeDisabled();
+    await expect(rail.getByRole("button", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
+    await expect(separator).toHaveAttribute("aria-valuenow", width!);
+  });
+}
+
 test("a rejected goal confirmation stays dialogue and invalidates the old card", async ({
   page,
   request,
