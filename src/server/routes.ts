@@ -1,4 +1,5 @@
 import { registerPrototypeRoutes } from "./prototype-routes.js";
+import { registerMemoryRoutes } from "./memory-routes.js";
 import { listProjectFiles, readProjectFile } from "./project-files.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -38,6 +39,7 @@ import { roleSchema } from "../shared/contracts.js";
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   registerPrototypeRoutes(app, runtime);
+  registerMemoryRoutes(app, runtime.memory, runtime.store);
   const projectWorktrees = () => [...runtime.store.listTasks(), ...runtime.store.listTrash()]
     .flatMap(task => task.worktree ? [task.worktree] : []);
   app.get("/api/project/files", (request, reply) => {

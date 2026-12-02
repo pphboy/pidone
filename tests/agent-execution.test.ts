@@ -48,9 +48,10 @@ async function fixture() {
     }
     const taskRef = text.match(/^fixture:latest:(T-[a-f0-9]+)/);
     const checkEntry = previous === "get_task" && latestTask?.result?.url;
-    const toolName = !result && taskRef ? "get_task" : checkEntry ? "bash" : result
+    const memoryRef = text.match(/^fixture:memory:(M-[a-f0-9-]+)/);
+    const toolName = !result && memoryRef ? "read_memory" : !result && taskRef ? "get_task" : checkEntry ? "bash" : result
       ? (previous === "write" ? "bash" : undefined) : text.includes("fixture:slow") ? "bash" : "write";
-    const args = toolName === "get_task" ? { taskId: taskRef![1] } : toolName === "write"
+    const args = toolName === "read_memory" ? { id: memoryRef![1] } : toolName === "get_task" ? { taskId: taskRef![1] } : toolName === "write"
       ? { path: "ordinary.txt", content: "actual SDK file operation" }
       : { command: checkEntry
         ? `node --input-type=module -e "const response=await fetch('${latestTask!.result!.url}');console.log('ENTRY_STATUS='+response.status)"`
@@ -114,6 +115,25 @@ async function fixture() {
     store.close();
   } };
 }
+
+it("records only successful memory bodies accepted into a real Task SDK session", async () => {
+  const f = await fixture();
+  try {
+    const task = f.store.insertTask(taskFixture(f.store));
+    const session = f.store.createSession("Task", task.id);
+    const entry = f.runtime.memory.create({ role: "taskLead", scope: "project", type: "fact", title: "context", content: "original body" });
+    const tools = (f.runtime as unknown as { memoryTools(role: "taskLead"): import("@earendil-works/pi-coding-agent").ToolDefinition[] }).memoryTools("taskLead");
+    const actor = await f.factory.createActor({ role: "taskLead", taskId: task.id, sessionId: session.id, name: "lead", cwd: f.config.project, tools });
+    try {
+      await actor.run(`fixture:memory:${entry.id}`);
+      await waitFor(() => f.runtime.memory.snapshots(task.id).length === 1);
+      f.runtime.memory.update(entry.id, { title: "edited", content: "new", type: "fact", expectedVersion: 1 });
+      expect(f.runtime.memory.snapshots(task.id)[0]?.entry.content).toBe("original body");
+      await actor.run("fixture:memory:M-missing");
+      expect(f.runtime.memory.snapshots(task.id)).toHaveLength(1);
+    } finally { actor.dispose(); }
+  } finally { await f.close(); }
+});
 
 it("retains real Main file/command tools when the controlled provider explicitly calls them", async () => {
   const f = await fixture();

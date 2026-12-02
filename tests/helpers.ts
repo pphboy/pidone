@@ -12,6 +12,7 @@ export function testConfig(project: string, dataDir: string, port: number) {
   return {
     ...serverConfig(project, dataDir, port), piDir: join(dataDir, "pi"),
     globalModelSettingsFile: join(dataDir, "global-models", "settings.sqlite"),
+    globalMemoryFile: join(dataDir, "global-memory", "memory.sqlite"),
     globalSkillsDir: join(dataDir, "global-skills"),
   };
 }

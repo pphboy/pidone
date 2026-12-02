@@ -1,7 +1,11 @@
 import { PrototypeFiles, FileMoves, fingerprint } from "./prototype-files.js";
 import { prototypeSlug, type PrototypeReference } from "../shared/prototype.js";
 import { publishPreviewSchema } from "../shared/visual-preview.js";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { MemoryService } from "./memory.js";
+import { memoryCreateSchema, memoryScopeSchema, memoryTypeSchema } from "../shared/memory.js";
+import { roleSchema } from "../shared/contracts.js";
 import { createHash } from "node:crypto";
 import { aborted } from "node:util";
 import { realpath, rename } from "node:fs/promises";
@@ -186,6 +190,7 @@ const browserInput = z.object({
 
 export class Runtime {
   readonly prototypeFiles: PrototypeFiles;
+  readonly memory: MemoryService;
   readonly mainLayer = new MainLayer();
   readonly taskLayer = new TaskLayer();
   readonly runner: CommandRunner;
@@ -206,6 +211,8 @@ export class Runtime {
     readonly store: Store,
     readonly factory = new AgentFactory(config, store),
   ) {
+    this.memory = new MemoryService(join(config.dataDir, "memory.sqlite"), config.globalMemoryFile ?? join(homedir(), ".pidone", "memory.sqlite"));
+    this.factory.memory = this.memory;
     this.prototypeFiles = new PrototypeFiles(config.dataDir);
     store.recoverPrototypeMoves(this.prototypeFiles);
     this.runner = new CommandRunner(store);
@@ -610,8 +617,19 @@ export class Runtime {
     this.schedule();
     return task;
   }
+  private memoryTools(role: "main" | "taskLead" | "worker") {
+    return [
+      tool("search_memory", "按需搜索记忆标题和正文，默认搜索当前角色组；Main 可指定其他组", z.object({ q: z.string().max(500).default(""), role: roleSchema.optional(), scope: memoryScopeSchema.optional(), type: memoryTypeSchema.optional() }).strict(),
+        ({ role: target, ...query }) => this.memory.searchForRole(role, { ...query, role: target ?? role })),
+      tool("read_memory", "读取一条记忆的完整正文", z.object({ id: z.string().min(1) }).strict(),
+        ({ id }) => this.memory.readForRole(role, id)),
+    ];
+  }
   private mainTools(sessionId: string) {
     return [
+      ...this.memoryTools("main"),
+      tool("propose_memory", "提出记忆新增、修改或删除，必须由用户确认后执行", z.object({ operation: z.enum(["create", "update", "delete"]), id: z.string().optional(), after: memoryCreateSchema.optional() }).strict(),
+        ({ operation, id, after }) => this.memory.propose(sessionId, operation, id ? this.memory.get(id) : null, after ?? null, new Date(Date.now() + 30 * 60_000).toISOString())),
       tool(
         "send_message",
         "向当前 Main 会话发送一条完整公开消息；需要用户关注时选择 attention，普通沟通选择 normal",
@@ -1574,6 +1592,7 @@ export class Runtime {
       ),
     ];
     const planningTools = [
+      ...this.memoryTools("taskLead"),
       ...contextTools,
       tool(
         "report_progress",
@@ -1964,6 +1983,7 @@ export class Runtime {
         name,
         cwd: task.worktree,
         tools: [
+          ...this.memoryTools("worker"),
           tool(
             "read_scope",
             "按需读取同 Scope 的公开结果与计划",
@@ -2852,5 +2872,6 @@ export class Runtime {
     await this.previews.close();
     await this.factory.resources.close();
     this.factory.modelSettingsStore.close();
+    this.memory.close();
   }
 }

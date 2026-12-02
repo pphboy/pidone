@@ -19,7 +19,7 @@ function parts(path: string) {
 }
 
 async function protectedPaths(config: ServerConfig, worktrees: string[]) {
-  const paths = [config.dataDir, config.piDir, config.globalModelSettingsFile, config.globalSkillsDir, config.settingsFile, ...worktrees].filter((p): p is string => !!p);
+  const paths = [config.dataDir, config.piDir, config.globalModelSettingsFile, config.globalMemoryFile, config.globalSkillsDir, config.settingsFile, ...worktrees].filter((p): p is string => !!p);
   return (await Promise.all(paths.map(async path => [resolve(path), await realpath(path).catch(() => resolve(path))]))).flat();
 }
 
@@ -31,7 +31,7 @@ async function checked(config: ServerConfig, path: string, worktrees: string[]) 
   if (protectedRoots.some(p => within(p, root))) throw failure(404, "PROJECT_FILE_NOT_FOUND");
   for (const segment of segments) {
     target = join(target, segment);
-    if (protectedRoots.some(p => within(p, target) || (p === resolve(config.globalModelSettingsFile) && target.startsWith(`${p}-`))))
+    if (protectedRoots.some(p => within(p, target) || ([config.globalModelSettingsFile, config.globalMemoryFile].some(file => file && p === resolve(file)) && target.startsWith(`${p}-`))))
       throw failure(404, "PROJECT_FILE_NOT_FOUND");
     const info = await lstat(target);
     if (info.isSymbolicLink()) throw failure(404, "PROJECT_FILE_NOT_FOUND");

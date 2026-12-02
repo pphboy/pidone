@@ -32,6 +32,7 @@ import { TaskTagList } from "./task-tags";
 import { PrototypeAttachments } from "./prototype-attachment";
 import { MessagePreview } from "./visual-preview";
 import { UserQuestion } from "./user-question";
+import { MemoryProposals } from "./memory-proposals";
 import { useModelConfiguration } from "./model-settings";
 import {
   api,
@@ -985,7 +986,7 @@ export function Chat({ data }: { data: Snapshot }) {
         </div>
         <div className="deck-controls">
           {viewport.width >= 970 && viewport.height >= 360 && (() => {
-            const label = t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit");
+            const label = t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "memory" ? "splitMemory" : ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit");
             return <Button className="split-toggle" aria-label={label} title={label} onClick={() => ui.view === "chat" ? ui.set({ view: ui.lastWork, split: true }) : ui.set({ split: false })}>
               {ui.view === "chat" ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
             </Button>;
@@ -1003,7 +1004,7 @@ export function Chat({ data }: { data: Snapshot }) {
           </Button>
 
         </div>
-        <span className="chat-focus-hint split-hint" aria-hidden="true">{t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}</span>
+        <span className="chat-focus-hint split-hint" aria-hidden="true">{t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "memory" ? "splitMemory" : ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}</span>
         <span className="chat-focus-hint list-hint" aria-hidden="true">{t(uiMessages, "uiSessionList")}</span>
       </div>
         <div className="chat-body">
@@ -1064,6 +1065,7 @@ export function Chat({ data }: { data: Snapshot }) {
                 onError={(value, code) => setError(value, message.sessionId, code)}
               />
             ))}
+            {session.target === "main" && <MemoryProposals key={session.id} sessionId={session.id} />}
             {(runningActivity || stream || (busy && !activity)) && (
               <div className="message assistant streaming">
                 <div className="message-by">{targetName}</div>

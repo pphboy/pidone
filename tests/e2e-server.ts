@@ -491,6 +491,22 @@ const app = await buildServer(config, store, {
   },
 });
 registerRuntimeRoutes(app, runtime);
+// Seed durable memory facts through the same service used by production routes.
+app.post<{ Body: { sessionId: string } }>("/__test/memory/setup", async ({ body }) => {
+  const session = store.session(body.sessionId);
+  if (session.target !== "main") throw new Error("Expected Main session");
+  const entry = runtime.memory.create({ role: "worker", scope: "project", type: "fact", title: `记忆验证 ${Date.now()}`, content: "读取时的历史正文" });
+  const task = store.insertTask(taskFixture(store, { title: `记忆快照任务 ${Date.now()}`, status: "paused" }));
+  const taskSession = store.createSession(task.title, task.id);
+  runtime.memory.recordRead(task.id, taskSession.id, "fixture-read", entry);
+  const after = { role: entry.role, scope: entry.scope, type: entry.type, title: entry.title, content: "提案修改后的正文" };
+  const proposal = runtime.memory.propose(session.id, "update", entry, after, new Date(Date.now() + 60000).toISOString());
+  return { entry, task, proposal };
+});
+app.post<{ Body: { sessionId: string; id: string } }>("/__test/memory/propose", async ({ body }) => {
+  const entry = runtime.memory.get(body.id);
+  return runtime.memory.propose(body.sessionId, "update", entry, { role: entry.role, scope: entry.scope, type: entry.type, title: entry.title, content: "确认后的当前正文" }, new Date(Date.now() + 60000).toISOString());
+});
 app.post<{ Body: { enabled: boolean } }>("/__test/models/managed-thinking", async (request) => {
   managedThinkingFixture = request.body.enabled;
   return { enabled: managedThinkingFixture };
