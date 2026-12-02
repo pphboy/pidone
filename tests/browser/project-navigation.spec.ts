@@ -148,7 +148,10 @@ test("English navigation exposes the evolution entry once", async ({ page }) => 
   await entry.focus();
   await page.keyboard.press("Enter");
   await expect(entry).toHaveAttribute("aria-current", "page");
-  await expect(page.locator(".workspace-evolution")).toBeVisible();
+  const view = page.locator(".workspace-evolution");
+  await expect(view).toBeVisible();
+  await expect(view).toHaveAccessibleName("Task evolution");
+  await expect(view.getByRole("heading")).toHaveCount(0);
 });
 
 test("360px uses single view and returns from reading to directory", async ({ page }) => {

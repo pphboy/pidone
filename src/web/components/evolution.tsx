@@ -210,7 +210,6 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
   };
 
   return <main className="workspace-evolution" hidden={!active} aria-label={t(m, "evolution")}>
-    <h1>{t(m, "evolution")}</h1>
     <div className="evolution-content" data-motion={open && connected ? "on" : "off"}>
       {!data.tasks.length ? <div className="evolution-empty">{t(m, "evolutionEmpty")}</div> : history.isPending && !history.data ?
         <div className="evolution-loading" role="status"><span className="evolution-loading-indicator" aria-hidden="true" />{t(m, "evolutionLoading")}</div> : <>
