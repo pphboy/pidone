@@ -16,7 +16,6 @@
 .workbench .workspace-chat .docked-chat { position: relative; inset: auto; width: 100%; height: 100%; max-height: none; transform: none; border: 0; border-right: 1px solid var(--aw-line); border-radius: 0; box-shadow: none; }
 .workbench .workspace-files > * { height: 100%; }
 .workbench .chat-sidebar-resize { left: calc(54px + var(--sidebar-width) - 3px); }
-.split-toggle { width: auto !important; padding-inline: 8px; gap: 5px; white-space: nowrap; }
 .project-header { position: sticky; top: 0; z-index: 40; background: var(--aw-canvas); border-bottom: 1px solid var(--aw-line); }
 .project-header-inner { width: 100%; max-width: 1800px; margin-inline: auto; height: 47px; padding-inline: 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .project-identity { display: flex; align-items: center; gap: 11px; min-width: 0; }
@@ -131,7 +130,7 @@
 .docked-chat .deck-identity { gap: 7px; }
 .docked-chat .deck-context { display: block; line-height: 1.45; }
 .docked-chat .deck-context b { display: block; font-size: 13px; }
-.docked-chat .deck-context > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+.docked-chat .deck-meta { font-size: 10px; }
 .docked-chat .deck-controls { gap: 0; }
 .docked-chat .deck-controls .btn { width: 26px; }
 .docked-chat .chat-body { position: relative; overflow: hidden; }
@@ -166,7 +165,7 @@
 }
 .docked-chat .session-picker { padding: 12px; background: var(--aw-canvas); }
 .docked-chat .session-picker-head h2 { color: #647283; font-size: 13px; }
-.docked-chat .session-row { padding-block: 9px; }
+.docked-chat .session-row { padding-block: 6px; min-height: 38px; }
 .chat-sidebar-resize { position: fixed; z-index: 31; left: calc(var(--sidebar-width) - 3px); top: 48px; bottom: 0; width: 7px; display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; }
 .chat-sidebar-resize span { width: 2px; height: 34px; border-radius: 2px; background: var(--aw-line-strong); }
 .chat-sidebar-resize:hover, .chat-sidebar-resize:focus-visible { background: #83a7c32c; }

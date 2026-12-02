@@ -1189,7 +1189,7 @@ test("session picker starts in the current category, searches and sorts real ses
   ).toHaveText(/^\d{2}:\d{2}$/);
   await expect(
     page.locator(`button[data-session-id="${alpha.id}"] time`),
-  ).toHaveCount(0);
+  ).toHaveText(/^\d{2}:\d{2}$/);
   await expect(
     page.locator(`button[data-session-id="${alpha.id}"] .session-current`),
   ).toBeVisible();
@@ -1331,7 +1331,7 @@ test("closing the session list returns to the latest messages", async ({
 test("session picker scrolls independently and keeps long names usable at 360px", async ({
   page,
   request,
-}) => {
+}, info) => {
   await page.setViewportSize({ width: 360, height: 720 });
   const tag = `narrow-${Date.now()}`,
     long = "需要完整保留的长会话名称".repeat(4);
@@ -1366,6 +1366,13 @@ test("session picker scrolls independently and keeps long names usable at 360px"
   await page.getByLabel("搜索会话").fill(`${tag} 11`);
   const row = page.locator(".session-picker-list .session-row").first();
   await expect(row).toHaveAttribute("title", `${tag} 11 ${long}`);
+  const name = row.locator('.session-row-name'), time = row.locator('time');
+  const metrics = await name.evaluate(el => ({ overflow: el.scrollWidth > el.clientWidth, whiteSpace: getComputedStyle(el).whiteSpace, ellipsis: getComputedStyle(el).textOverflow }));
+  expect(metrics).toEqual({ overflow: true, whiteSpace: 'nowrap', ellipsis: 'ellipsis' });
+  const nameBox = (await name.boundingBox())!, timeBox = (await time.boundingBox())!;
+  expect(Math.abs(nameBox.y + nameBox.height / 2 - timeBox.y - timeBox.height / 2)).toBeLessThan(3);
+  expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(timeBox.x);
+  await page.screenshot({ path: info.outputPath('session-picker-360.png') });
   await row.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator(".session-picker")).toHaveCount(0);
@@ -1603,14 +1610,14 @@ test("session avatars resolve the corresponding lead and update with real execut
 });
 
 for (const target of ["main", "task"] as const) {
-  test(`${target} conversation header keeps window controls separate across responsive layouts`, async ({ page, request }) => {
+  test(`${target} conversation header keeps window controls separate across responsive layouts`, async ({ page, request }, info) => {
     let session: ChatSession, identity: string;
     if (target === "main") {
       session = await openMain(page, request, "需要保持标题与窗口操作分开的长会话名称".repeat(5));
       identity = "Main";
     } else {
       const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
-      session = setup.session;
+      session = await (await request.post('/api/sessions', { data: { taskId: setup.task.id, name: '需要保持任务标题与操作分开的长会话名称'.repeat(5) } })).json() as ChatSession;
       identity = `TaskLead · ${setup.task.id.slice(0, 10)}`;
       await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
       await page.goto("/");
@@ -1618,8 +1625,10 @@ for (const target of ["main", "task"] as const) {
     }
     const checkHeader = async () => {
       const title = page.locator(".deck-context b"), context = page.locator(".deck-context"), controls = page.locator(".deck-controls"), status = page.locator(".deck-activity");
-      await expect(title).toHaveText(identity);
-      await expect(title).toHaveAttribute("title", identity);
+      await expect(title).toHaveText(session.name);
+      await expect(title).toHaveAttribute("title", session.name);
+      await expect(page.locator('.deck-recipient')).toHaveText(identity);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       const t = (await title.boundingBox())!, c = (await context.boundingBox())!, buttons = (await controls.boundingBox())!, pane = (await page.locator(".command-deck").boundingBox())!;
       expect(t.width).toBeGreaterThan(target === "main" ? 15 : 60);
       expect(t.x + t.width).toBeLessThanOrEqual(c.x + c.width + .5);
@@ -1627,7 +1636,7 @@ for (const target of ["main", "task"] as const) {
       expect(buttons.x + buttons.width).toBeLessThanOrEqual(pane.x + pane.width);
       if (await status.isVisible()) {
         const s = (await status.boundingBox())!;
-        expect(c.x + c.width).toBeLessThanOrEqual(s.x);
+        expect(t.y + t.height).toBeLessThanOrEqual(s.y + 1);
         expect(s.x + s.width).toBeLessThanOrEqual(buttons.x);
       }
     };
@@ -1638,10 +1647,13 @@ for (const target of ["main", "task"] as const) {
           await request.post(`/api/sessions/${session.id}/messages`, { data: { content: target === "main" ? "fixture:chat:slow" : "fixture:conversation:slow" } });
           started = true;
           await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
+          await expect(page.locator('.deck-activity')).toHaveText('回复中');
+          if (target === 'main') session = ((await (await request.get('/api/snapshot')).json()) as Snapshot).sessions.find(row => row.id === session.id)!;
         }
         for (const width of [1280, 768, 600, 360]) {
           await page.setViewportSize({ width, height: 720 });
           await checkHeader();
+          if (busy && width === 360) await page.screenshot({ path: info.outputPath(`${target}-360-busy.png`) });
         }
         await page.setViewportSize({ width: 1280, height: 720 });
         await page.getByRole("button", { name: "与任务看板并排" }).click();
@@ -1649,10 +1661,65 @@ for (const target of ["main", "task"] as const) {
         await divider.focus(); for (let i = 0; i < 3; i++) await divider.press("ArrowLeft");
         await expect(divider).toHaveAttribute("aria-valuenow", "320");
         await checkHeader();
+        if (busy) await page.screenshot({ path: info.outputPath(`${target}-split-320-busy.png`) });
         await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
         await checkHeader();
       }
     } finally { if (started) await request.post(`/api/sessions/${session.id}/stop`); }
+  });
+}
+
+for (const locale of ['zh', 'en'] as const) {
+  test(`icon-only chat controls retain ${locale} labels and keyboard operation`, async ({ page, request }) => {
+    await openMain(page, request);
+    await page.evaluate(language => localStorage.setItem('pidone.language', language), locale);
+    await page.reload();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    const labels = locale === 'zh'
+      ? { split: '与任务看板并排', exit: '退出并排', list: '会话列表', create: '新建 Main 会话', close: '关闭会话列表', clear: '清空搜索', search: '搜索会话' }
+      : { split: 'Split with task board', exit: 'Exit split view', list: 'Session list', create: 'New Main session', close: 'Close session list', clear: 'Clear search', search: 'Search sessions' };
+    const button = (name: string) => page.getByRole('button', { name, exact: true }).and(page.locator('button[aria-label]'));
+    const check = async (name: string, title = name) => {
+      const control = button(name);
+      await expect(control).toHaveAttribute('title', title);
+      await expect(control).toHaveText('');
+      await page.keyboard.press('Tab');
+      await control.focus();
+      await expect(control).toBeFocused();
+      expect(await control.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe('none');
+      const hint = page.locator('.chat-focus-hint:visible');
+      await expect(hint).toHaveText(title);
+      const box = (await hint.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    };
+    await check(labels.split);
+    await expect(button(labels.split).locator('.lucide-panel-left-open')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await check(labels.exit);
+    await expect(button(labels.exit).locator('.lucide-panel-left-close')).toBeVisible();
+    await page.keyboard.press('Enter');
+    // Exiting split lands on the work view; return to Chat.
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await check(labels.list);
+    await page.keyboard.press('Enter');
+    await check(labels.create);
+    await check(labels.close, locale === 'zh' ? '返回当前对话' : 'Return to conversation');
+    await page.getByLabel(labels.search).fill('query');
+    await check(labels.clear);
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel(labels.search)).toHaveValue('');
+    await button(labels.close).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.session-picker')).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 720 });
+    await check(labels.list);
+    await page.keyboard.press('Enter');
+    await check(labels.create);
+    await check(labels.close, locale === 'zh' ? '返回当前对话' : 'Return to conversation');
+    await page.getByLabel(labels.search).fill('query');
+    await check(labels.clear);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   });
 }
 
@@ -1670,12 +1737,13 @@ test("minimum-width Task sidebar keeps reply status separate from its full ident
     await expect(page.locator(".deck-activity")).toHaveText("回复中");
     const title = page.locator(".deck-context b");
     const identity = `TaskLead · ${setup.task.id.slice(0, 10)}`;
-    await expect(title).toHaveText(identity);
+    await expect(title).toHaveText(setup.session.name);
+    await expect(page.locator('.deck-recipient')).toHaveText(identity);
     const region = (await page.locator(".deck-context").boundingBox())!, text = (await title.boundingBox())!, status = (await page.locator(".deck-activity").boundingBox())!, controls = (await page.locator(".deck-controls").boundingBox())!;
     expect(text.x + text.width).toBeLessThanOrEqual(region.x + region.width + .5);
-    expect(text.x + text.width).toBeLessThanOrEqual(status.x);
+    expect(text.y + text.height).toBeLessThanOrEqual(status.y + 1);
     expect(status.x + status.width).toBeLessThanOrEqual(controls.x);
-    await expect(title).toHaveAttribute("title", identity);
+    await expect(title).toHaveAttribute("title", setup.session.name);
   } finally { await request.post(`/api/sessions/${setup.session.id}/stop`); }
   expect((await (await request.get(`/api/tasks/${setup.task.id}`)).json()).status).toBe("paused");
 });
