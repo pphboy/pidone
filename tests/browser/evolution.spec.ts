@@ -43,7 +43,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
-    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.evolution-unlinked .tree-task[data-task-id="${fixture.queued}"]`);
     await expect(card).toContainText("执行中");
     const fullyVisible = await card.evaluate(el => {
@@ -89,25 +89,26 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     expect(reads).toBe(0);
     const trigger = page.getByRole("button", { name: "任务演进", exact: true });
     await trigger.click();
-    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const sheet = page.locator(".workspace-evolution");
     const status = sheet.getByRole("status");
     await expect(status).toHaveText("正在读取演进记录…");
     await expect(sheet.locator(".tree-task,.evolution-canvas,.evolution-zoom,.evolution-empty")).toHaveCount(0);
     await expect(status.locator(".evolution-loading-indicator")).toHaveCSS("animation-name", "none");
     const centered = await sheet.locator(".evolution-content").evaluate(el => {
       const body = el.getBoundingClientRect(), status = el.querySelector('[role="status"]')!.getBoundingClientRect();
-      return Math.abs(body.x + body.width / 2 - status.x - status.width / 2) < 2 && Math.abs(body.y + body.height / 2 - status.y - status.height / 2) < 4;
+      const style = getComputedStyle(el);
+      const left = parseFloat(style.paddingLeft), right = parseFloat(style.paddingRight);
+      const top = parseFloat(style.paddingTop), bottom = parseFloat(style.paddingBottom);
+      // Flex children are centered in the content box, excluding padding.
+      return Math.abs(body.x + (body.width + left - right) / 2 - status.x - status.width / 2) < 2 && Math.abs(body.y + (body.height + top - bottom) / 2 - status.y - status.height / 2) < 4;
     });
     expect(centered).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`loading-${viewport.width}.png`) });
-    await page.keyboard.press("Escape");
-    await expect(sheet).toHaveCount(0);
+    await page.getByRole("button", { name: "任务看板", exact: true }).click();
+    await expect(sheet).toBeHidden();
     await trigger.click();
     await expect(sheet.getByRole("status")).toBeVisible();
-    await sheet.getByRole("button", { name: "关闭" }).click();
-    await expect(sheet).toHaveCount(0);
-    await trigger.click();
     release();
     await expect(sheet.locator(".evolution-canvas")).toBeVisible();
     await expect(sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`)).toBeAttached();
@@ -122,128 +123,19 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
   });
 }
 
-for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 }]) {
-  test(`window modes preserve the canvas and detail return at ${viewport.width}px`, async ({ page, request }) => {
-    const fixture = await setup(request);
-    await page.setViewportSize(viewport);
-    await page.goto("/");
-    const trigger = page.getByRole("button", { name: "任务演进", exact: true });
-    await trigger.click();
-    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
-    const canvas = sheet.locator(".evolution-canvas");
-    await expect(canvas).toBeVisible();
-    const expand = sheet.getByRole("button", { name: "放大窗口" });
-    const full = sheet.getByRole("button", { name: "全屏", exact: true });
-    await expect(expand).toHaveAttribute("title", "放大窗口");
-    await expect(full).toHaveAttribute("title", "全屏");
-    const close = sheet.locator(".sheet-close");
-    await expect(sheet.locator(".evolution-heading button")).toHaveCount(3);
-    expect(await sheet.locator(".evolution-heading button").evaluateAll(buttons => buttons.map(button => button.getAttribute("title")))).toEqual(["放大窗口", "全屏", "关闭"]);
-    const normal = (await sheet.boundingBox())!;
-    expect(normal.width).toBeLessThan(viewport.width);
-    const noOverflow = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    const position = () => canvas.evaluate(el => ({ x: el.scrollLeft - el.clientWidth, y: el.scrollTop - el.clientHeight }));
-    await page.getByRole("button", { name: "放大演进图" }).click();
-    const zoom = await page.getByLabel("演进图缩放").innerText();
-    const before = await position();
-    // Reach the title actions through keyboard navigation, not programmatic focus.
-    for (let i = 0; i < 30 && !(await expand.evaluate(el => el === document.activeElement)); i++) await page.keyboard.press("Tab");
-    await expect(expand).toBeFocused();
-    await expect(expand).toHaveCSS("outline-style", "solid");
-    await expect(expand).toHaveCSS("outline-width", "2px");
-    expect(await expand.evaluate(el => el.matches(":focus-visible"))).toBe(true);
-    await page.keyboard.press("Enter");
-    await expect(sheet).toHaveClass(/evolution-sheet-expanded/);
-    const enlarged = (await sheet.boundingBox())!;
-    expect(enlarged.width).toBeLessThan(viewport.width);
-    expect(enlarged.width).toBeGreaterThanOrEqual(normal.width);
-    expect(enlarged.height).toBeGreaterThan(normal.height);
-    await expect.poll(position).toEqual(before);
-    await expect(page.getByLabel("演进图缩放")).toHaveText(zoom);
-    await noOverflow();
-    await page.keyboard.press("Tab");
-    await expect(full).toBeFocused();
-    expect(await full.evaluate(el => el.matches(":focus-visible"))).toBe(true);
-    await expect(full).toHaveCSS("outline-width", "2px");
-    await page.keyboard.press("Tab");
-    await expect(close).toBeFocused();
-    expect(await close.evaluate(el => el.matches(":focus-visible"))).toBe(true);
-    await expect(close).toHaveCSS("outline-width", "2px");
-    await page.keyboard.press("Shift+Tab");
-    await expect(full).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(sheet).toHaveClass(/evolution-sheet-fullscreen/);
-    await expect(sheet.getByRole("button", { name: "退出全屏" })).toBeFocused();
-    await expect(expand).toHaveCount(0);
-    const fullscreen = (await sheet.boundingBox())!;
-    expect(Math.abs(fullscreen.x)).toBeLessThan(2);
-    expect(Math.abs(fullscreen.y)).toBeLessThan(2);
-    expect(Math.abs(fullscreen.width - viewport.width)).toBeLessThan(2);
-    expect(Math.abs(fullscreen.height - viewport.height)).toBeLessThan(2);
-    await expect.poll(position).toEqual(before);
-    await noOverflow();
-    const card = sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`);
-    await card.scrollIntoViewIfNeeded();
-    const detailPosition = await canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }));
-    await card.focus(); await page.keyboard.press("Enter");
-    await expect(page.locator(".task-details-sheet")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(sheet).toHaveClass(/evolution-sheet-fullscreen/);
-    await expect(card).toBeFocused();
-    await expect(page.getByLabel("演进图缩放")).toHaveText(zoom);
-    await expect.poll(() => canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).toEqual(detailPosition);
-    await page.keyboard.press("Escape");
-    await expect(sheet).toHaveClass(/evolution-sheet-expanded/);
-    await page.keyboard.press("Escape");
-    await expect(sheet).not.toHaveClass(/evolution-sheet-expanded|evolution-sheet-fullscreen/);
-    await page.keyboard.press("Escape");
-    await expect(sheet).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await full.click();
-    await sheet.getByRole("button", { name: "退出全屏" }).click();
-    await expect(sheet).not.toHaveClass(/evolution-sheet-expanded|evolution-sheet-fullscreen/);
-    await expand.click(); await full.click();
-    await sheet.locator(".sheet-close").click();
-    await expect(sheet).toHaveCount(0);
-    await expect(trigger).toBeFocused();
-    await trigger.click();
-    await expect(sheet).not.toHaveClass(/evolution-sheet-expanded|evolution-sheet-fullscreen/);
-    await page.getByRole("button", { name: "适应画布" }).click();
-    const bounds = (await canvas.boundingBox())!;
-    await canvas.evaluate(el => { el.scrollLeft += 100; el.scrollTop += 100; });
-    const panBefore = await canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }));
-    await page.mouse.move(bounds.x + 12, bounds.y + 12); await page.mouse.down();
-    await page.mouse.move(bounds.x + 42, bounds.y + 32); await page.mouse.up();
-    await expect.poll(() => canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).not.toEqual(panBefore);
-    await noOverflow();
-  });
-}
-
-test("window actions expose English names and tooltips", async ({ page, request }) => {
-  await setup(request);
-  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  await page.goto("/");
-  await page.getByRole("button", { name: "Task evolution", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Task evolution" });
-  const expand = sheet.getByRole("button", { name: "Expand window" });
-  await expect(expand).toHaveAttribute("title", "Expand window");
-  await expand.click();
-  await expect(sheet.getByRole("button", { name: "Restore window" })).toHaveAttribute("title", "Restore window");
-  const full = sheet.getByRole("button", { name: "Full screen", exact: true });
-  await expect(full).toHaveAttribute("title", "Full screen");
-  await full.click();
-  await expect(sheet.getByRole("button", { name: "Exit full screen" })).toHaveAttribute("title", "Exit full screen");
-});
-
 test("background history refresh retains the existing view", async ({ page, request }) => {
   const fixture = await setup(request);
   await page.goto("/");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const sheet = page.locator(".workspace-evolution");
   const canvas = sheet.locator(".evolution-canvas");
   await expect(canvas).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "任务演进" })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: /放大窗口|全屏|关闭窗口/ })).toHaveCount(0);
   await page.getByRole("button", { name: "放大演进图" }).click();
+  const repeatedZoom = await page.getByLabel("演进图缩放").innerText();
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await expect(page.getByLabel("演进图缩放")).toHaveText(repeatedZoom);
   await canvas.evaluate(el => { el.scrollLeft = 100; el.scrollTop = 100; });
   const position = await canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }));
   const zoom = await page.getByLabel("演进图缩放").innerText();
@@ -309,17 +201,10 @@ test("shared tree reads a real repository, hides engineering metadata and reuses
   const boardText = await details.innerText();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const sheet = page.locator(".workspace-evolution");
   const knownIds = new Set(graph.updates.map(node => node.id));
   const edgeCount = graph.updates.reduce((count, node) => count + node.parentIds.filter(id => knownIds.has(id)).length, 0);
   await expect(sheet.locator("path[data-from]")).toHaveCount(edgeCount);
-  const compactHeader = await sheet.evaluate(element => {
-    const header = element.querySelector(".evolution-heading")!.getBoundingClientRect();
-    const canvas = element.querySelector(".evolution-canvas")!.getBoundingClientRect();
-    return { height: header.height, canvasOffset: canvas.top - element.getBoundingClientRect().top };
-  });
-  expect(compactHeader.height).toBe(36);
-  expect(compactHeader.canvasOffset).toBeLessThanOrEqual(56);
   await expect(sheet.locator(".evolution-direction,.evolution-toolbar")).toHaveCount(0);
   await expect(sheet).not.toContainText(/过去|现在|滚轮缩放|拖动画布/);
   const overlay = await sheet.getByRole("group", { name: "画布缩放" }).boundingBox();
@@ -421,7 +306,7 @@ test("shared tree reads a real repository, hides engineering metadata and reuses
   await page.screenshot({ path: testInfo.outputPath("evolution-desktop.png") });
   await card.click();
   await details.getByRole("button", { name: "与 TaskLead 对话" }).click();
-  await expect(page.getByRole("dialog", { name: "任务演进", exact: true })).toHaveCount(0);
+  await expect(page.locator(".workspace-evolution")).toBeHidden();
   await expect(details).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   expect(errors).toEqual([]);
@@ -435,12 +320,9 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     await page.setViewportSize(viewport); await page.goto("/");
     const trigger = page.getByRole("button", { name: "任务演进", exact: true });
     await trigger.click();
-    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.tree-task[data-task-id="${fixture.task}"]`);
     await expect(card).toBeVisible();
-    const box = (await sheet.boundingBox())!;
-    expect(Math.abs(box.x * 2 + box.width - viewport.width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(box.y * 2 + box.height - viewport.height)).toBeLessThanOrEqual(1);
     await expect(sheet.locator(".tree-task")).toHaveCount(1);
     await expect(sheet.getByText("项目成果", { exact: true })).toBeVisible();
     await expect(card).toContainText("执行中");
@@ -452,14 +334,12 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     await expect(page.locator(".task-details-sheet")).toBeVisible();
     await page.keyboard.press("Escape"); await expect(card).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(trigger).toBeFocused();
   });
   test(`canvas and shared details remain accessible at ${viewport.width}px`, async ({ page, request }, testInfo) => {
     const fixture = await setup(request);
     await page.setViewportSize(viewport); await page.goto("/");
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
-    const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+    const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.tree-task[data-task-id="${fixture.paused}"]`);
     await expect(card).toBeAttached();
     // Initial framing must expose a complete executing card without a pan.
@@ -527,7 +407,7 @@ test("failed history keeps task entries and empty projects never show demonstrat
   const fixture = await setup(request);
   await page.route("**/api/evolution", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ message: "unavailable" }) }));
   await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "任务演进", exact: true });
+  const sheet = page.locator(".workspace-evolution");
   await expect(sheet.getByRole("alert")).toContainText("暂时无法读取");
   await expect(sheet.locator(".evolution-update")).toHaveCount(0);
   await sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`).click();

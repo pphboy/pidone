@@ -1729,7 +1729,7 @@ test("board scroll remains local and reachable with a long task list", async ({ 
   await search.fill("");
   if (await page.locator(".close-task-search").isVisible()) await page.locator(".close-task-search").click();
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "任务演进" })).toBeVisible();
+  await expect(page.locator(".workspace-evolution")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 360, height: 720 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);

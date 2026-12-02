@@ -19,6 +19,7 @@ import {
   MessagesSquare,
   PanelsTopLeft,
   Folder,
+  GitBranch,
   Pause,
   Plus,
   RotateCcw,
@@ -219,7 +220,7 @@ function App() {
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
       <WorkspaceHeader project={data.project} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
-        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["files", Folder] ] as const).map(([view, Icon]) => <div className="workspace-rail-entry" key={view}>
+        {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder] ] as const).map(([view, Icon]) => <div className="workspace-rail-entry" key={view}>
           <button type="button" aria-label={t(workspaceMessages, view)} aria-current={ui.view === view ? "page" : undefined} onClick={() => { if (ui.view === view) return; ui.set(view === "chat" ? { view, split: false } : { view, lastWork: view }); }}><Icon size={19} aria-hidden="true" /></button>
           <span className="workspace-rail-tip" aria-hidden="true">{t(workspaceMessages, view)}</span>
         </div>)}
@@ -307,8 +308,8 @@ function App() {
         </div>
       </main>
       <div className="workspace-files" hidden={ui.view !== "files"}><ProjectFiles active={ui.view === "files"} /></div>
+      <Evolution data={data} active={ui.view === "evolution"} />
       <TaskDetails />
-      <Evolution data={data} />
       <TaskNotice />
     </div>
   );
@@ -506,7 +507,7 @@ function TaskDetails() {
     });
     cacheSession(query, session);
     await query.invalidateQueries({ queryKey: ["snapshot"] });
-    ui.set({ sessionId: session.id, view: "chat", split: false, selectedTask: null, tree: false });
+    ui.set({ sessionId: session.id, view: "chat", split: false, selectedTask: null });
   };
   return (
     <Sheet
@@ -529,7 +530,6 @@ function TaskDetails() {
         </Button>
       )}
       className="task-details-sheet"
-      onCloseAutoFocus={(event) => { if (useUI.getState().tree) event.preventDefault(); }}
     >
       {error ? (
         <div className="drawer-loading">{presentError(locale, error)}</div>

@@ -11,8 +11,8 @@ export interface QuestionDraft {
 }
 export type ChatError = { kind: "raw"; value: unknown } | { kind: "ambiguous"; value: string } | { kind: "fileRead"; value: string } | { kind: "key"; value: "uiThisCommandMustBeRun" | "uiTheCurrentModelCannotAdjust" } | { kind: "files"; value: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> };
 interface UIState {
-  view: "chat" | "board" | "files";
-  lastWork: "board" | "files";
+  view: "chat" | "board" | "evolution" | "files";
+  lastWork: "board" | "evolution" | "files";
   split: boolean;
   sidebarWidth: number;
   sessionId: string | null;
@@ -23,7 +23,6 @@ interface UIState {
   chatErrors: Record<string, { message: string | ChatError; code?: string }>;
   showSessions: boolean;
   selectedTask: string | null;
-  tree: boolean;
   streams: Record<string, string>;
   replyActivities: Record<string, ReplyActivity>;
   pendingReplyMessages: Record<string, Message | undefined>;
@@ -58,7 +57,6 @@ export const useUI = create<UIState>()(
       chatErrors: {},
       showSessions: false,
       selectedTask: null,
-      tree: false,
       streams: {},
       replyActivities: {},
       pendingReplyMessages: {},
