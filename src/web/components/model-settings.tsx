@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, Bell, Bot, Cpu, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2 } from "lucide-react";
+import { Activity, Bell, Bot, Cpu, Download, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useModelSettings } from "../api";
 import { Button, DialogCloseButton, DialogHeader, Select } from "./ui";
@@ -11,6 +11,7 @@ import { modelUiMessages as m } from "../i18n/model-ui.messages";
 import { getLocale } from "../i18n";
 import { presentError } from "../presentation";
 import { NotificationSettings } from "./notification-settings";
+import { ExportSettings } from "./export-settings";
 import { TrashSettings } from "./trash-settings";
 import { LogsSettings } from "./logs-settings";
 import { AgentSettings, SkillsSettings } from "./agent-resources";
@@ -25,7 +26,7 @@ const roles: { id: Role; name: string; description: "mainDesc" | "leadDesc" | "w
   { id: "worker", name: "Worker", description: "workerDesc" },
 ];
 type Editor = { id?: string; target?: Role | "default"; revision: number };
-type Category = "models" | "skills" | "agent" | "notifications" | "trash" | "logs" | "language";
+type Category = "models" | "skills" | "agent" | "notifications" | "trash" | "logs" | "language" | "export";
 const categories = [
   { id: "models", name: "模型", icon: Cpu },
   { id: "skills", name: "Skills", icon: Sparkles },
@@ -34,6 +35,7 @@ const categories = [
   { id: "trash", name: "回收站", icon: Trash2 },
   { id: "logs", name: "日志", icon: Activity },
   { id: "language", name: "语言", icon: Languages },
+  { id: "export", icon: Download },
 ] as const;
 const languageChoices = [
   ["auto", "followBrowser"],
@@ -270,6 +272,9 @@ function ModelSettingsDialog() {
               </Select>
               {!storageAvailable && <p role="status" className="language-storage">{t(commonMessages, "storageUnavailable")}</p>}
             </div>
+          </section>
+          <section role="tabpanel" className="settings-panel settings-export" id="settings-panel-export" aria-labelledby="settings-tab-export" hidden={active !== "export"}>
+            {active === "export" && <ExportSettings />}
           </section>
           <section role="tabpanel" className="settings-panel settings-trash" id="settings-panel-trash" aria-labelledby="settings-tab-trash" hidden={active !== "trash"}>
             <TrashSettings enabled={active === "trash"} />

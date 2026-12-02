@@ -44,13 +44,13 @@ test.afterEach(async ({ request }) => { await reset(request); });
 test("keeps the setting categories, keyboard navigation and a model draft", async ({ page, request }) => {
   await request.post("/__test/models/reset", { data: { unconfigured: true } });
   const dialog = await openSettings(page);
-  const tabs = dialog.getByRole("tab");
-  await expect(tabs).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言"]);
+  const tabs = dialog.getByRole("tablist", { name: "设置分类", exact: true }).getByRole("tab");
+  await expect(tabs).toHaveText(["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言", "可观测数据"]);
   await tabs.first().focus();
   await page.keyboard.press("ArrowDown");
   await expect(dialog.getByRole("tab", { name: "Skills", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
-  await expect(dialog.getByRole("tab", { name: "语言", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("tab", { name: "可观测数据", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Home");
   await expect(dialog.getByRole("tab", { name: "模型", exact: true })).toHaveAttribute("aria-selected", "true");
 
