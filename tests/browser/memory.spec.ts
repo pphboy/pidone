@@ -64,9 +64,10 @@ for (const narrow of [false, true]) for (const en of [false, true]) test(`propos
 
   await rail.getByRole("button", { name: en ? "Task board" : "任务看板" }).click();
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
-  const detail = page.locator('[role="dialog"]').last();
-  await detail.getByText(en ? "Used memories" : "已用记忆", { exact: true }).click();
-  await detail.getByText(`${setup.entry.title} · Worker`).click();
+  await page.getByRole("button", { name: en ? "Run details" : "运行详情" }).click();
+  const detail = page.getByRole("dialog", { name: en ? "Run details" : "运行详情" });
+  await detail.getByRole("tab", { name: en ? "Resources used" : "使用的资料" }).click();
+  await detail.locator("summary").filter({ hasText: setup.entry.title }).click();
   await expect(detail.getByText("读取时的历史正文")).toBeVisible();
   await expect(detail.getByText("确认后的当前正文")).toHaveCount(0);
   const open = detail.getByRole("button", { name: en ? "Open current entry" : "打开当前条目" });

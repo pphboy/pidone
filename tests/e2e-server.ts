@@ -998,6 +998,43 @@ app.post("/__test/trash/cleanup", async () => {
   trashTaskIds.clear();
   return { removed: true };
 });
+// Controlled SDK events enter the production AgentFactory subscription; records
+// are persisted by production code, not seeded as UI response fixtures.
+app.post("/__test/monitor/skill-evidence", async () => {
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  const create: typeof createAgentSession = async options => {
+    const result = await createAgentSession(options);
+    result.session.subscribe = fn => { listener = fn; return () => { listener = undefined; }; };
+    return result;
+  };
+  const factory = new AgentFactory(config, store, create, { models: monitorModels, provider: "e2e-monitor", model: "fixture" });
+  const skill = await factory.resources.createSkill({ name: `browser-evidence-${Date.now()}`, description: "Browser evidence fixture" });
+  await factory.resources.setRoleSkill("worker", skill.id, true, skill.selectionVersion);
+  const task = store.insertTask(taskFixture(store, { title: `Skill evidence ${Date.now()}`, status: "paused" }));
+  monitorTasks.add(task.id);
+  const other = store.insertTask(taskFixture(store, { title: `Other evidence ${Date.now()}`, status: "paused" }));
+  monitorTasks.add(other.id);
+  const session = store.createSession(task.title, task.id);
+  const actor = await factory.createActor({ role: "worker", taskId: task.id, sessionId: session.id, name: "Evidence Worker", cwd: root, tools: [] });
+  const emit = (event: unknown) => listener?.(event as AgentSessionEvent);
+  const read = (id: string, path: string, isError: boolean) => {
+    emit({ type: "tool_execution_start", toolName: "read", toolCallId: id, args: { path } });
+    const message = { role: "toolResult" as const, toolName: "read", toolCallId: id, content: [{ type: "text" as const, text: "fixture" }], isError, timestamp: Date.now() };
+    emit({ type: "message_end", message });
+    actor.sdk.sessionManager.appendMessage(message);
+  };
+  const main = join(actor.resources!.skillDirs[0]!, "SKILL.md");
+  read("failed", main, true);
+  read("unrelated", join(root, "other.md"), false);
+  read("success", main, false);
+  actor.trackSkillPrompt("accepted fixture", [{ id: skill.id, name: skill.name }]);
+  const message = { role: "user" as const, content: "accepted fixture", timestamp: Date.now() };
+  emit({ type: "message_end", message });
+  actor.sdk.sessionManager.appendMessage(message);
+  for (let i = 0; i < 100 && store.skillUsage(task.id).records.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  actor.dispose();
+  return { task, other, skill };
+});
 // Test-only controls for the real AgentFactory SDK subscription path.
 app.post<{ Body: { sessionId: string } }>("/__test/activity/enable", async (request) => { activityFixtureSessions.add(request.body.sessionId); return { enabled: true }; });
 app.post<{ Body: { sessionId: string } }>("/__test/activity/disable", async (request) => { activityFixtureSessions.delete(request.body.sessionId); return { enabled: false }; });

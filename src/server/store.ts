@@ -272,6 +272,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS task_monitor_snapshots ON execution_monitor_snapshots(taskId);
       CREATE TABLE IF NOT EXISTS project_model_usage (sessionId TEXT NOT NULL, entryId TEXT NOT NULL, executionId TEXT NOT NULL, taskId TEXT, identity TEXT NOT NULL, provider TEXT NOT NULL, modelId TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cacheRead INTEGER NOT NULL, cacheWrite INTEGER NOT NULL, PRIMARY KEY(sessionId, entryId));
       CREATE INDEX IF NOT EXISTS project_usage_task ON project_model_usage(taskId);
+      CREATE TABLE IF NOT EXISTS skill_usage_collection (taskId TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS skill_usage (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, eventKey TEXT NOT NULL, skillId TEXT NOT NULL, skillName TEXT NOT NULL, source TEXT NOT NULL, memberId TEXT NOT NULL, memberName TEXT NOT NULL, role TEXT NOT NULL, usedAt TEXT NOT NULL, UNIQUE(taskId,eventKey,skillId));
+      CREATE INDEX IF NOT EXISTS skill_usage_task ON skill_usage(taskId, usedAt);
     `);
     const messageColumns = this.raw
       .prepare("PRAGMA table_info(messages)")
@@ -498,8 +501,24 @@ export class Store {
     if (!row) throw new AppError(404, "TASK_NOT_FOUND", "找不到这个 Task");
     return row;
   }
+  skillUsage(taskId: string): import("../shared/contracts.js").TaskSkillUsage {
+    this.task(taskId);
+    const collected = !!this.raw.prepare("SELECT 1 FROM skill_usage_collection WHERE taskId=?").get(taskId);
+    const records = this.raw.prepare("SELECT id,skillId,skillName,source,memberId,memberName,role,usedAt FROM skill_usage WHERE taskId=? ORDER BY usedAt DESC, rowid DESC").all(taskId) as import("../shared/contracts.js").SkillUsageRecord[];
+    return { collected, records };
+  }
+  recordSkillUsage(taskId: string, eventKey: string, skill: { id: string; name: string }, source: "prompt" | "read", actor: Execution) {
+    if (actor.taskId !== taskId || actor.role === "main") return;
+    this.raw.transaction(() => {
+      // Async read resolution may finish after permanent deletion.
+      if (!this.raw.prepare("SELECT 1 FROM tasks WHERE id=?").get(taskId)) return;
+      this.raw.prepare("INSERT OR IGNORE INTO skill_usage VALUES (?,?,?,?,?,?,?,?,?,?)").run(newId("SU"), taskId, eventKey, skill.id, skill.name, source, actor.id, actor.name, actor.role, now());
+      this.raw.prepare("INSERT OR IGNORE INTO skill_usage_collection VALUES (?)").run(taskId);
+    })();
+  }
   private writeNewTask(task: Task) {
     this.db.insert(tasks).values(task).run();
+    this.raw.prepare("INSERT INTO skill_usage_collection VALUES (?)").run(task.id);
     return this.insertEvent({
       taskId: task.id,
       kind: "task",
@@ -610,6 +629,8 @@ export class Store {
         .prepare("DELETE FROM execution_monitor_snapshots WHERE taskId = ?")
         .run(id);
       this.raw.prepare("DELETE FROM project_model_usage WHERE taskId = ?").run(id);
+      this.raw.prepare("DELETE FROM skill_usage WHERE taskId = ?").run(id);
+      this.raw.prepare("DELETE FROM skill_usage_collection WHERE taskId = ?").run(id);
       this.db.delete(tasks).where(eq(tasks.id, id)).run();
       event = this.insertEvent({
         taskId: id,

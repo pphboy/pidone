@@ -194,6 +194,9 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/tasks/:id/monitor", async (request) =>
     runtime.monitor(idParams.parse(request.params).id),
   );
+  app.get("/api/tasks/:id/skill-usage", async (request) =>
+    store.skillUsage(idParams.parse(request.params).id),
+  );
   app.post("/api/tasks/:id/pause", async (request, reply) => {
     const { id } = idParams.parse(request.params);
     const task = store.task(id);

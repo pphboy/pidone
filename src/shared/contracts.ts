@@ -1,5 +1,17 @@
 import { z } from "zod";
 
+export interface SkillUsageRecord {
+  id: string;
+  skillId: string;
+  skillName: string;
+  source: "prompt" | "read";
+  memberId: string;
+  memberName: string;
+  role: "taskLead" | "worker";
+  usedAt: string;
+}
+export interface TaskSkillUsage { collected: boolean; records: SkillUsageRecord[] }
+
 import { attachmentLimits } from "./chat.js";
 import type { PreviewSummary } from "./visual-preview.js";
 import { prototypeReference, type PrototypeReference } from "./prototype.js";
