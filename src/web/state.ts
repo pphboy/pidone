@@ -11,7 +11,9 @@ export interface QuestionDraft {
 }
 export type ChatError = { kind: "raw"; value: unknown } | { kind: "ambiguous"; value: string } | { kind: "fileRead"; value: string } | { kind: "key"; value: "uiThisCommandMustBeRun" | "uiTheCurrentModelCannotAdjust" } | { kind: "files"; value: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> };
 interface UIState {
-  chatPlacement: "floating" | "left";
+  view: "chat" | "board" | "files";
+  lastWork: "board" | "files";
+  split: boolean;
   sidebarWidth: number;
   sessionId: string | null;
   drafts: Record<string, string>;
@@ -19,9 +21,6 @@ interface UIState {
   questionDrafts: Record<string, QuestionDraft>;
   files: Record<string, DraftFile[]>;
   chatErrors: Record<string, { message: string | ChatError; code?: string }>;
-  expanded: boolean;
-  height: number;
-  offset: { x: number; y: number };
   showSessions: boolean;
   selectedTask: string | null;
   tree: boolean;
@@ -47,7 +46,9 @@ interface UIState {
 export const useUI = create<UIState>()(
   persist(
     (set) => ({
-      chatPlacement: "floating",
+      view: "board",
+      lastWork: "board",
+      split: false,
       sidebarWidth: 380,
       sessionId: null,
       drafts: {},
@@ -55,9 +56,6 @@ export const useUI = create<UIState>()(
       questionDrafts: {},
       files: {},
       chatErrors: {},
-      expanded: false,
-      height: 420,
-      offset: { x: 0, y: 0 },
       showSessions: false,
       selectedTask: null,
       tree: false,
@@ -137,14 +135,14 @@ export const useUI = create<UIState>()(
     }),
     {
       name: "pidone-ui",
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<UIState> | undefined;
+        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth };
+      },
       partialize: (state) => ({
         sessionId: state.sessionId,
         drafts: state.drafts,
         references: state.references,
-        expanded: state.expanded,
-        height: state.height,
-        offset: state.offset,
-        chatPlacement: state.chatPlacement,
         sidebarWidth: state.sidebarWidth,
       }),
     },

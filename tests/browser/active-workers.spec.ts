@@ -55,23 +55,16 @@ test("reduced motion and responsive layout retain controls and total", async ({ 
   await send("W-99");
   await expect(faces.first()).toHaveAttribute("data-worker-id", "W-99");
   expect(await faces.first().evaluate(el => el.getAnimations().length)).toBe(0);
-  const dock = page.getByRole("button", { name: "嵌入左侧" });
-  if (await dock.isVisible()) await dock.click();
-  const expand = page.getByRole("button", { name: "展开左侧对话" });
-  if (await expand.isVisible()) await expand.click();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
   const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
   await expect(separator).toBeVisible();
   await separator.focus();
   for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
-  await expect(separator).toHaveAttribute("aria-valuenow", "520");
+  await expect(separator).toHaveAttribute("aria-valuenow", "780");
   const capacities: number[] = [];
   for (const width of [1440, 900, 360]) {
     await page.setViewportSize({ width, height: 800 });
-    // Below 960px an expanded docked chat replaces the board entirely.
-    if (width === 900) {
-      const collapse = page.getByRole("button", { name: "收起左侧对话" });
-      if (await collapse.isVisible()) await collapse.click();
-    }
     await expect(crew).toHaveAttribute("aria-label", "100 个 Worker 正在工作");
     await expect(page.getByRole("button", { name: "任务演进" })).toBeVisible();
     const search = page.getByRole("searchbox", { name: "搜索任务" });

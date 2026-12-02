@@ -8,7 +8,7 @@
 
 ### Requirement: Reference-based workbench reflects real objects
 
-Web UI SHALL 采用用户确认的 A 紧凑看板/Card、H2 Header 与最终 D1 一体输入框，提供浮动/左侧嵌入 Chat、Session 列表、三列 Task 看板、详情及独立任务演进入口。Layer 和 Scope SHALL 作为内部组织结构，不为其增加管理页面。界面 MUST 使用真实服务端记录，不将原型演示任务、假进度或假日志作为真实执行数据。
+Web UI SHALL 采用用户确认的 A 紧凑看板/Card、H2 Header 与最终 D1 一体输入框，提供独立或按需并排的 Chat 与项目文件、Session 列表、三列 Task 看板、详情及独立任务演进入口。Layer 和 Scope SHALL 作为内部组织结构，不为其增加管理页面。界面 MUST 使用真实服务端记录，不将原型演示任务、假进度或假日志作为真实执行数据。
 
 #### Scenario: Open an unused workbench
 - **WHEN** Server 尚未创建任何 Task
@@ -584,37 +584,6 @@ Main 和 Task Chat 的普通消息正文 SHALL 将符合 GFM 竖线表格语法�
 - **WHEN** 消息含有普通段落“输入 A | B”以及围栏代码块中的竖线表格示例
 - **THEN** 段落保留字面竖线，代码块保留示例原文，两处均不生成表格
 
-### Requirement: Floating Chat keeps reading and composition usable
-
-Chat SHALL 在现有悬浮窗口中清晰区分会话身份、消息正文、待发送附件、文字输入与操作工具栏，并保留完整区域的既有功能。收起和展开状态 SHALL 均提供拖动入口及展开/收起对话的入口；展开态 SHALL 保留顶部调高、最大化/还原、会话列表及新建 Main。完整历史 SHALL 保留角色、时间、消息类型、Markdown、已发送附件、目标/目标变更确认卡和交付卡及其既有操作，并继续提供流式回复、消息读取/失败重试及真实操作错误反馈。输入框 SHALL 随文字增长至有限高度后在内部滚动；附件区和长消息 MUST NOT 将窗口头部、发送、停止生成或暂停任务控件挤出可操作区域。桌面和窄屏布局 SHALL 保持可读的文字、可见的键盘焦点以及具有可访问名称的附件和设置控件。窗口移动和尺寸调整 SHALL 受可用视口约束；多行编辑展开 MUST 与整个对话窗口的展开保持独立。
-
-#### Scenario: Compose a long message with several attachments
-- **WHEN** 用户输入多行文字并添加多个附件
-- **THEN** 用户能滚动编辑文字及查看附件，同时仍能访问窗口头部、发送和当前会话的停止控件
-
-#### Scenario: Use Chat in a narrow viewport
-- **WHEN** 用户在 360px 宽的视口中打开 Chat、选择文件并操作工具栏
-- **THEN** 关键控件可见且能通过键盘操作，长文件名及代码不会撑宽整个页面
-
-#### Scenario: Move and reopen a collapsed conversation
-- **WHEN** 用户收起对话，使用拖动入口移动窗口，再点击查看对话
-- **THEN** 拖动不展开对话或发送消息，完整对话可在用户打开后继续读取，当前会话和未发送草稿保留
-
-#### Scenario: Resize and maximize the expanded conversation
-- **WHEN** 用户展开对话、拖动顶部边缘调高，并使用最大化及还原
-- **THEN** 相应窗口操作生效，窗口头部和关键操作仍在可用视口内，历史和草稿不被重置
-- **AND** 这些动作不发送消息、不修改思考设置，也不替代独立的多行输入展开操作
-
-#### Scenario: Read and act on the complete conversation
-- **WHEN** 用户打开包含已发送附件、待确认目标、交付成果和类型标签的会话，并切换或新建 Main
-- **THEN** 对应内容及其原有查看、确认和交付入口仍可使用，各会话的文字、附件、流式内容和错误继续遵循原会话归属规则
-- **AND** Main 的停止生成仍只结束当前回复；Task 的暂停任务仍作用于整个 Task，并按既有流程回到发起 Main
-
-#### Scenario: Keep the full window usable with a large draft
-- **WHEN** 用户在 1280×720 或 360×720 视口中展开对话及多行输入，输入三十行文字，并添加五个长文件名附件
-- **THEN** 窗口头部、输入区操作和对应的停止/暂停控件均保持可操作，消息与附件使用各自的滚动区域
-- **AND** 整个窗口不因内容增长移出可用视口，页面不出现横向溢出
-
 ### Requirement: Main exposes the shared thinking preference in context
 
 Main Chat SHALL 在输入区提供 ThinkingLevel 控件，并明确说明该设置由所有 Main 会话共用。控件 SHALL 展示当前模型可用的档位和服务端确认的当前配置；Task Chat 不提供此 Main 设置。保存失败时 MUST 如实提示，不能把未保存的值显示为已保存。当前 Main 正在回复时，界面 SHALL 明确修改对后续新调用生效，不宣称已改变进行中的回复。
@@ -633,12 +602,12 @@ Main Chat SHALL 在输入区提供 ThinkingLevel 控件，并明确说明该设�
 
 ### Requirement: Chat presents a compact integrated composer
 
-Main 和 Task Chat SHALL 采用用户确认的最终 D1 一体输入框结构，将文字输入与附件、独立多行展开、发送及当前作用范围的停止操作组织为内聚组件。浮动模式收起完整历史时 SHALL 只显示紧凑输入行和工具行，不显示独立标题行或最新回复预览；工具行 SHALL 按视觉及键盘顺序组织窗口操作组（拖动、嵌入）、会话组（当前会话、明确的“查看对话”入口）和编辑发送组（附件、Main 的思考设置、独立多行展开、适用的停止/暂停及最右侧发送）。Task 不显示 Main 的思考设置。浮动、嵌入、收起及重新展开侧栏的窗口控件 SHALL 使用纯图标，并提供悬停说明、可访问名称和可见键盘焦点。输入组件四角 SHALL 统一为完整圆角，不保留凸出的拖柄或独占输入区域的侧边空列，展开完整对话或嵌入左侧后仍保持输入区的完整轮廓；会话身份与窗口操作可由展开态头部承载，避免重复常驻。正文及输入文字 MUST 保持现有 14px 阅读基线。正常可用时，共享范围和快捷键 SHALL 通过就近的按需说明与可访问描述提供，不再各自常驻占行；错误和能力限制 MUST 继续提供真实、可访问的反馈。展开态 SHALL 保留会话身份及既有窗口操作。输入区没有文字编辑焦点时，操作思考菜单等工具 MUST NOT 点亮整个输入区的编辑焦点边框；各控件仍 MUST 提供可见的键盘焦点。
+Main 和 Task Chat SHALL 保留 D1 一体输入框，包含附件、独立多行展开、发送及适用的停止或暂停；Main 保留思考设置。会话身份与布局动作在 Chat 头部，不重复在输入框。正文与输入 SHALL 保持 14px 阅读基线、完整圆角、清晰焦点与错误反馈；思考菜单焦点不冒充编辑焦点。
 
 #### Scenario: Open an empty compact composer
-- **WHEN** 用户在 1280×720 或 360×720 视口、100% 缩放和默认字体下，在浮动模式打开模型设置已加载且可调整、无附件、无错误、无执行中回复且输入区未展开的空 Chat
+- **WHEN** 用户在 1280×720 或 360×720 视口、100% 缩放和默认字体下，打开模型设置已加载且可调整、无附件、无错误、无执行中回复且输入区未展开的空 Chat
 - **THEN** 输入区以紧凑的输入行和工具行呈现，高度不超过既有 84px 上限，文字保持可读，四角完整圆润
-- **AND** 附件、输入区展开、发送、当前会话、拖动及查看对话入口可见，收起态没有标题行和回复预览
+- **AND** 附件、输入区展开及发送入口可见，当前会话在头部可见
 
 #### Scenario: Keep actions usable with long content and running work
 - **WHEN** 用户在长文字和多个附件存在时展开输入区，Main 正在回复或所选 Task 正在运行
@@ -651,9 +620,9 @@ Main 和 Task Chat SHALL 采用用户确认的最终 D1 一体输入框结构，
 - **AND** 用户进入文字输入框后，输入组件提供持续、清楚的编辑焦点指示
 
 #### Scenario: Toolbar order follows the selected D1 grouping
-- **WHEN** 用户查看浮动 Chat 的收起态并从输入框开始依次用 Tab 访问工具栏
-- **THEN** 窗口操作、当前会话及查看对话、编辑发送操作依次可达，与视觉顺序一致
-- **AND** 发送保持在编辑发送组最右侧，纯图标窗口控件可通过名称识别
+- **WHEN** 用户查看Chat并从输入框开始依次用 Tab 访问工具栏
+- **THEN** 编辑发送操作依次可达，与视觉顺序一致
+- **AND** 发送保持在编辑发送组最右侧
 
 #### Scenario: A narrow running conversation retains its stop action
 - **WHEN** 在 360px 宽视口中，Main 正在回复，当前工具栏同时存在思考、停止生成和发送操作
@@ -687,7 +656,7 @@ Main Chat SHALL 在附件旁显示紧凑的 ThinkingLevel 按钮，以灰色刻�
 
 ### Requirement: Chat multiline expansion preserves the draft
 
-Main 和 Task Chat SHALL 在发送按钮旁提供独立的多行展开/收起按钮，并通过名称和展开状态明确当前动作。紧凑模式的空白或单行 SHALL 保持紧凑，输入区 SHALL 按实际显示行数向上增高，并在内容缩短、发送清空或宽度改变后重新适配。手动展开 SHALL 在可用空间允许时提供至少四行的编辑空间。侧栏和浮动聊天 SHALL 根据可用视口限制文字区高度，超出后仅文字区内部滚动；窄屏下附件、发送和适用的停止或暂停控件 SHALL 保持可操作。自动增高 MUST NOT 打开完整聊天窗口。切换 MUST 保留完整文字、换行、附件及当前 Thinking 设置，并将焦点交回输入框；该操作只改变编辑视图，MUST NOT 发送消息、修改模型设置或改变窗口整体展开状态。现有 Enter、Shift + Enter、Ctrl/Cmd + Enter 及输入法组合保护 SHALL 继续有效。
+Main 和 Task Chat SHALL 在发送按钮旁提供独立的多行展开/收起按钮，并通过名称和展开状态明确当前动作。紧凑模式的空白或单行 SHALL 保持紧凑，输入区 SHALL 按实际显示行数向上增高，并在内容缩短、发送清空或宽度改变后重新适配。手动展开 SHALL 在可用空间允许时提供至少四行的编辑空间。独立与并排 Chat SHALL 根据可用视口限制文字区高度，超出后仅文字区内部滚动；窄屏下附件、发送和适用的停止或暂停控件 SHALL 保持可操作。自动增高 MUST NOT 切换主视图或并排。切换 MUST 保留完整文字、换行、附件及当前 Thinking 设置，并将焦点交回输入框；该操作只改变编辑视图，MUST NOT 发送消息、修改模型设置或改变主视图与并排状态。现有 Enter、Shift + Enter、Ctrl/Cmd + Enter 及输入法组合保护 SHALL 继续有效。
 
 #### Scenario: Expand and collapse a multiline draft
 - **WHEN** 用户输入至少四行文字并添加附件，点击展开后再收起输入区
@@ -705,7 +674,7 @@ Main 和 Task Chat SHALL 在发送按钮旁提供独立的多行展开/收起按
 
 #### Scenario: Resize with rendered lines in the sidebar and floating chat
 - **WHEN** 用户自然折行、手动换行或粘贴长文，然后改变面板宽度、删短文字或发送清空
-- **THEN** 输入区随实际显示行数增减，达到视口上限后文字区内部滚动，不遮挡工具栏，也不改变完整窗口展开状态
+- **THEN** 输入区随实际显示行数增减，达到视口上限后文字区内部滚动，不遮挡工具栏，也不改变主视图与并排状态
 
 ### Requirement: Chat completes ordinary requests with actual results
 
@@ -731,28 +700,6 @@ Main 与 Task Chat SHALL 沿用现有输入区承接需求，调查查询提供�
 #### Scenario: Confirm understanding without starting a task
 - **WHEN** 存在待确认摘要，但用户只确认某个事实或表达理解正确
 - **THEN** 消息作为对话交给 Main 解释，不因单独的普通确认词自动开工
-
-### Requirement: Collapsed Chat supports direct editing and explicit history access
-
-浮动收起态的文字区及输入组件内除明确拖动区域之外的非交互留白 SHALL 接受直接点击并聚焦文字输入框，无需先展开完整对话或再点击一次。聚焦、输入文字和选择思考档位 MUST NOT 自动展开对话。附件、思考、会话、窗口和发送等交互控件 MUST 继续执行各自操作，不被留白聚焦行为替代。用户 SHALL 能通过明确标注的“查看对话”入口打开完整历史；窄屏可显示简写“对话”，但可访问名称 MUST 保持明确。有效发送动作 SHALL 按既有流程展开对话；发送校验、失败反馈和草稿保留规则 MUST 继续生效。已有目标确认、附件及通知定位等展开路径 SHALL 保持原有行为。
-
-#### Scenario: Click the apparent input surface once
-- **WHEN** 用户在 Chat 收起且输入框未聚焦时，点击文字区、输入区顶部/侧面留白或输入行与工具行之间的非交互间隙并输入文字
-- **THEN** 第一次点击后即可编辑，输入出现在当前会话草稿中，完整对话仍保持收起
-
-#### Scenario: Use controls without accidentally opening history
-- **WHEN** 用户在收起态选择思考档位，或只切换多行编辑视图
-- **THEN** 对应动作正常执行，对话保持收起，不产生非预期消息请求
-
-#### Scenario: Open history or send from the compact surface
-- **WHEN** 用户点击查看对话，或提交一条通过既有前端校验的消息
-- **THEN** 当前会话的完整对话展开，用户可查看消息、附件和已有消息卡片
-- **AND** 再次收起不会清空未发送文字或附件，发送拒绝或状态未确认时仍按既有规则保留草稿并反馈
-
-#### Scenario: Explicit toolbar drag space does not replace text editing
-- **WHEN** 用户分别点击输入区非交互留白，或拖动有抓手光标与明确入口的工具栏拖动留白
-- **THEN** 前者首次点击即可编辑，后者移动浮动窗口
-- **AND** 拖动不自动展开完整对话、不发送消息、不更改当前会话或思考设置，已有草稿保留
 
 ### Requirement: Chat session picker filters Main and Task conversations
 
@@ -916,97 +863,6 @@ Chat SHALL 在现有会话入口打开分类列表，提供“Main 讨论”和�
 #### Scenario: Editing labels does not fabricate execution progress
 - **WHEN** Main 单独更新某 Task 的标签
 - **THEN** 卡片及详情显示新标签，原阶段、最近执行日志与实际任务状态保持原含义，没有新的完成提醒
-
-### Requirement: Chat supports left-embedded placement without replacing its conversation
-
-Chat SHALL 在既有浮动模式之外支持左侧嵌入模式，用户通过 Chat 内的明确图标动作切换；没有已保存摆放选择时默认使用浮动模式。左侧嵌入 SHALL 占据项目顶栏下方的左侧布局，任务工具与看板向右让出空间，而非被浮层覆盖；对话历史与任务内容 SHALL 独立滚动，输入与会话头部保持可用。进入左侧及切回浮动 SHALL 展示当前完整对话，保留当前会话、草稿、待发送附件、历史、流式内容、错误及真实停止/暂停语义；切换、调宽或收起 MUST NOT 发送消息、保存思考设置、停止任务或重建会话。桌面并排时，左侧展开宽度 SHALL 通过原分隔线接受鼠标、触屏及键盘调整，最小 320px，最大为视口宽度的 60%（四舍五入到整数 CSS 像素）。用户 SHALL 能将左侧对话收起为仅含图标的窄栏，并从窄栏重新展开或切回浮动；展开/关闭时焦点 SHALL 跟随可用入口。左侧会话列表 SHALL 在同一侧栏内临时展开，选择后返回对应对话，不再占据一列挤压消息。
-
-在浏览器本地存储可用时，Chat 的摆放选择及用户调整的侧栏宽度 SHALL 自动保存，刷新或关闭后重新打开同源工作台 SHALL 恢复最后保存的选择。保存范围 SHALL 为同一浏览器配置和同一源（协议、主机名、端口），各会话共用该布局偏好。没有保存记录或旧记录缺少相应布局字段时，摆放 SHALL 默认浮动、侧栏宽度 SHALL 默认 380px，已有会话、文字草稿、展开状态及浮动位置和高度 SHALL 继续按原有规则恢复。清除网站数据后 SHALL 使用默认布局。实际展示的侧栏宽度 SHALL 继续受到当前视口约束，单纯视口变化 MUST NOT 覆盖用户已保存的宽度偏好。
-
-展开／收起及浮动位置和高度 SHALL 沿用既有行为；恢复收起态 MUST NOT 阻止待确认目标或既有会话入口按原规则展开当前摆放模式下的 Chat。布局保存与恢复 SHALL 独立于任务提醒偏好，摆放或调宽 MUST NOT 改变提醒开关，提醒开关变化 MUST NOT 重置布局。
-
-#### Scenario: Dock a conversation with a draft and attachments
-- **WHEN** 用户在浮动 Chat 中有多行草稿及待发送附件，点击嵌入左侧
-- **THEN** 左侧显示同一完整对话，草稿、附件、当前会话与流式内容保留，看板向右让出空间
-- **AND** 对话与看板分别可滚动，切换自身没有消息、设置或执行写请求
-
-#### Scenario: Return to floating and continue editing
-- **WHEN** 用户在左侧继续编辑后切回浮动，再次收起和打开完整对话
-- **THEN** 同一会话及完整草稿/附件仍可继续使用，浮动窗口沿用其位置与尺寸并受到视口约束
-- **AND** Main 停止生成与 Task 暂停任务仍分别作用于原有对象
-
-#### Scenario: Collapse and reopen the left pane
-- **WHEN** 用户收起左侧对话，再从窄栏打开
-- **THEN** 任务区得到释放空间，窄栏保持可访问图标，重新展开同一对话且不丢失草稿
-- **AND** 键盘收起后可从窄栏继续操作，重新展开后可直接回到编辑
-
-#### Scenario: Existing conversation entry points open a collapsed left pane
-- **WHEN** 左侧对话已收起，用户通过任务详情进入会话、点击通知定位或触发既有的目标/附件展开路径
-- **THEN** 当前左侧摆放模式下打开目标对话，保留正确会话归属与既有展开后的操作
-- **AND** 无需先切回浮动，不额外新建无关会话或任务；首次打开某 Task 会话仍沿用已有的会话创建规则
-
-#### Scenario: Resize the pane without squeezing out actions
-- **WHEN** 用户通过分隔线拖动或方向键调整左侧宽度
-- **THEN** 宽度在 320px 与视口限制之间改变（1440px 视口下最大 864px），头部、编辑、发送和适用的停止控件仍可访问
-- **AND** 空间不足时看板内部滚动，调整和滚动不改变会话、草稿及待发送附件
-
-#### Scenario: Use left Chat on a narrow screen
-- **WHEN** 视口不足以同时提供可用的对话与任务区域
-- **THEN** 打开的左侧模式在项目顶栏下单独呈现对话，收起后返回可访问的任务工具和看板
-- **AND** 页面不横向溢出，长文字与多个附件不会使会话头部、发送或适用的停止控件移出可用区域
-
-#### Scenario: Switch sessions inside the left pane
-- **WHEN** 用户在侧栏内打开会话列表，选择另一 Main 或 Task 会话，再返回原会话
-- **THEN** 列表选择后返回消息与输入，每个会话的草稿和附件仍各自保留，身份与路由遵循既有规则
-- **AND** 列表独立滚动，不新增页面或通过另一个常驻列挤压消息
-
-#### Scenario: Restore the docked mode and its width after reload or reopen
-- **WHEN** 用户在空间足够的桌面将 Chat 嵌入左侧、调宽到 440px，随后刷新或关闭后重新打开同源工作台
-- **THEN** Chat 仍处于左侧嵌入模式，空间足够时侧栏仍为 440px，而不是回到浮动或默认宽度
-- **AND** 文字草稿与消息历史按既有规则恢复，未发送附件仍仅保留在原页面
-
-#### Scenario: Remember an explicit return to floating
-- **WHEN** 用户已保存左侧 440px 布局，随后切回浮动并刷新
-- **THEN** Chat 使用浮动模式，位置、尺寸和展开状态沿用既有恢复及视口约束规则
-- **AND** 再次嵌入左侧时仍采用已保存的 440px 宽度偏好，并按当前视口约束展示
-
-#### Scenario: Restore a collapsed left pane
-- **WHEN** 用户收起左侧 Chat 后刷新，且当前没有触发既有自动展开行为
-- **THEN** Chat 仍位于左侧窄栏，用户可重新展开同一会话
-
-#### Scenario: Keep an existing pending goal visible after restoration
-- **WHEN** 已保存的左侧 Chat 为收起态，重新打开工作台时当前会话仍有待确认目标
-- **THEN** Chat 按既有目标确认规则在左侧展开，用户能够处理该目标
-- **AND** 不因恢复布局而切回浮动，也不自动确认目标或启动任务
-
-#### Scenario: Retain the preferred width while the viewport limits the rendered pane
-- **WHEN** 已保存的侧栏宽度大于当前视口允许的宽度，用户刷新页面后再扩大视口，期间没有主动调宽
-- **THEN** 受限时按现有响应式规则展示，关键操作保持可达
-- **AND** 空间重新足够时恢复用户保存的宽度，而不是把临时受限宽度作为新偏好
-
-#### Scenario: Read browser state created before layout persistence
-- **WHEN** 工作台读取包含原有会话、文字草稿、展开状态和浮动几何，但缺少摆放与侧栏宽度字段的旧记录
-- **THEN** Chat 默认浮动，首次嵌入左侧时采用 380px 默认宽度并受当前视口约束
-- **AND** 原有字段仍按既有规则恢复，无需用户清除网站数据
-
-#### Scenario: Keep layout and reminder choices independent
-- **WHEN** 用户已有任务提醒开关选择，切换 Chat 摆放或调整侧栏宽度后刷新，再操作任务提醒开关
-- **THEN** 布局操作及其恢复不改变原提醒选择，提醒操作也不重置 Chat 摆放与宽度
-- **AND** 通知点击仍可在当前摆放模式下打开对应会话
-
-### Requirement: Floating Chat exposes separate move and resize surfaces
-
-浮动 Chat 展开时 SHALL 将标题左侧区域作为可发现的拖动区，右侧会话/窗口控件继续执行各自操作；收起时 SHALL 从 D1 窗口操作组中的图标入口或明确带抓手光标的工具栏留白拖动，不增加凸出的拖柄。移动入口 SHALL 保留纯图标、悬停说明、可访问名称及键盘微调能力。移动 SHALL 根据实际窗口及可用视口边界约束位置，保证窗口不被项目顶栏遮住、关键控件可返回操作；指针离开原抓取区域后可继续该次移动，释放或取消后 MUST 停止。浮动展开态 SHALL 继续保留独立的顶部调高、最大化/还原操作；输入编辑、文本选择、会话菜单、思考、发送及其他窗口控件 MUST NOT 被拖动区域接管。左侧嵌入模式不显示浮动移动入口。
-
-#### Scenario: Move expanded or collapsed Chat directly
-- **WHEN** 用户拖动展开态标题区，或拖动收起态的窗口操作入口及明确拖动留白
-- **THEN** 浮动窗口跟随移动，当前展开状态、会话和草稿保持不变
-- **AND** 不触发发送、历史打开、思考修改或高度调整；聚焦移动入口后可用方向键微调
-
-#### Scenario: Retain reachable controls at the viewport edges
-- **WHEN** 用户持续拖动到视口边缘、指针离开原抓手，或移动后缩小视口
-- **THEN** 窗口位置保持在当前可用范围内，标题与关键操作不被顶栏或视口边界挡住
-- **AND** 指针释放或取消后移动结束，输入与其他工具仍正常操作
 
 ### Requirement: Model settings use the selected refined B1 dialog
 
@@ -1244,7 +1100,7 @@ Task 没有任何可用用量记录时，监视器 SHALL 显示一次任务级�
 
 Main 与 Task Chat SHALL 在发起 Agent 的消息内使用同一种内嵌交互框承载提问，显示明确的问题和必要说明。文字回答 SHALL 使用同一种支持短文本与多行编辑的文字区域；单选 SHALL 使用单选控件，多选 SHALL 使用复选控件，两者 SHALL 允许补充或直接输入文字回答。单选、多选选项 MUST NOT 因为被推荐而默认提交或默认选中。确认/拒绝及操作按钮 SHALL 使用明确动作名称。
 
-控件 SHALL 位于原聊天上下文，支持浮动和左侧嵌入布局；用户无需打开新页面或弹窗填写答案。界面 SHALL 沿用已确认原型中的清楚文字层级、连续选项列表和选中反馈，正式视图 MUST NOT 包含原型场景切换、演示数据及演示状态控制。
+控件 SHALL 位于原聊天上下文，支持独立和并排布局；用户无需打开新页面或弹窗填写答案。界面 SHALL 沿用已确认原型中的清楚文字层级、连续选项列表和选中反馈，正式视图 MUST NOT 包含原型场景切换、演示数据及演示状态控制。
 
 #### Scenario: Read and answer a question in either Agent conversation
 - **WHEN** Main 或 TaskLead 在自己的会话中提出单选问题
@@ -1256,7 +1112,7 @@ Main 与 Task Chat SHALL 在发起 Agent 的消息内使用同一种内嵌交互
 - **THEN** 同一个文字区域保留完整输入和换行，用户无需切换控件类型
 
 #### Scenario: Operate without leaving the conversation
-- **WHEN** 用户在浮动或左侧嵌入 Chat 回答问题
+- **WHEN** 用户在独立或并排 Chat 回答问题
 - **THEN** 问题和控件均留在聊天消息中，既有会话切换和底部聊天输入保持可用
 
 ### Requirement: Explicit submission creates one visible answer
@@ -1372,7 +1228,7 @@ Main 和 Task 的可编辑 Chat SHALL 共用输入框候选菜单。`/` 在草�
 - **THEN** 菜单关闭，焦点与草稿保留，原查询未编辑时菜单不立即重开
 
 #### Scenario: Use suggestions in the existing layouts
-- **WHEN** 用户在可编辑的浮动收起、浮动展开或左侧 Chat 中打开候选，包括 360px 宽视口
+- **WHEN** 用户在独立或并排 Chat 中打开候选，包括 360px 宽视口
 - **THEN** 菜单就近于输入框显示，可用键盘和指针操作，视口内保留输入和发送入口
 
 #### Scenario: Open the compact Skill list in either chat
@@ -1532,7 +1388,7 @@ Main Chat SHALL 在普通消息宽度内展示可看的图片或可操作的 HTM
 
 #### Scenario: Move from a real user request to trying a prototype
 - **WHEN** 用户发送需求，Main 发布带两个方案的原型并发出关联问题
-- **THEN** 用户可在浮动或侧栏 Chat 中直接操作原型，例如打开日志、返回列表和切换 A/B
+- **THEN** 用户可在独立或并排 Chat 中直接操作原型，例如打开日志、返回列表和切换 A/B
 - **AND** 切换或试用不会预选问题答案、发送消息或代替下方的确认发送
 
 #### Scenario: Select something other than the visible variant
@@ -1651,7 +1507,7 @@ Main 与 TaskLead Chat SHALL 在回复署名之后、正文之前用一行展示
 - **AND** 回复结束自动收成一行且可重新展开，停止或失败如实标识且无进行中动画
 
 #### Scenario: Use either existing Chat layout
-- **WHEN** 用户在桌面或窄屏使用浮动或左侧 Chat
+- **WHEN** 用户在桌面或窄屏使用独立或并排 Chat
 - **THEN** 状态行及原有输入、正文、历史和停止或暂停操作仍可用，既有无动态数据的历史保持可读
 
 ### Requirement: Gear settings use responsive category navigation
@@ -1890,3 +1746,31 @@ Skills 与 Agent 设置 SHALL 使用相同的页头排版，标题居左、数�
 
 - **WHEN** 原型目录或 index.html 已经移走，用户从 Task 或关联 Card 打开或刷新
 - **THEN** 工作台显示引用路径及不可用提示，预览与导出均不可用；恢复到原路径后手动刷新可再次打开
+
+### Requirement: Workbench switches between three primary views
+
+项目顶栏 SHALL 保留项目身份和设置。固定左栏 SHALL 仅按 Chat、任务看板、项目文件顺序显示可用键盘与指针操作的纯图标，支持悬停、聚焦名称提示及视觉与可访问选中标记。普通进入 SHALL 默认看板；导航 MUST NOT 重置状态或发送消息。Chat SHALL 保留会话历史、回复、选择与新建会话、草稿和附件、目标与交付卡、停止及暂停语义。
+
+#### Scenario: Switch views and open explicit conversations
+- **WHEN** 用户重复激活当前导航或在三视图往返
+- **THEN** 保留会话、筛选、文件和阅读位置；任务详情、通知和待确认目标仍可打开正确的 Chat
+
+### Requirement: Chat can share the work area on demand
+
+空间足够时，Chat SHALL 明示与最近看板或项目文件并排的动作，默认目标是看板。并排 SHALL 使用同一个 Chat 在左，工作视图在右；两种工作视图切换不关闭 Chat，选 Chat 图标转独立 Chat，退出并排留在工作视图。桌面分隔线 SHALL 可调并使用既有宽度偏好限幅；窄屏 MUST NOT 提供并排，不因缩窄丢失工作视图或会话内容，也不引起整页横向滚动。
+
+#### Scenario: Start, resize and leave split layout
+- **WHEN** 用户从文件返回 Chat 并明确开启并排、调宽，再切看板或缩窄窗口
+- **THEN** 文件先在右侧打开，切看板可保留 Chat，窄屏保留工作视图及会话内容
+
+### Requirement: Project files expose bounded read-only text
+
+项目文件 SHALL 按需浏览服务端绑定的项目仓库，不随会话或 Task 切换。服务端 SHALL 使用 Node 内建 `fs` 按需、有界列目录和读取普通文件，无原生读取组件。接口 SHALL 沿用本机 Host/Origin 校验与项目忽略规则，拒绝绝对路径、越界、链接逃逸和非普通文件，排除 Git 元数据、PiDone 数据目录、凭据存储及 Task worktree，不新增项目外入口。常规路径校验不保证其他本机进程在校验与打开之间替换目录时的隔离。预览 SHALL 使用只读 CodeMirror 6 显示有界 UTF-8 原文，支持选择、复制、键盘阅读，不解释或执行内容，不写回、不发送、不附加。加载、空、无权限、消失、超限和不支持格式 SHALL 就地反馈，不得错配前一次响应。
+
+#### Scenario: Browse on desktop and narrow screens
+- **WHEN** 首入文件视图，选目录和文件，或在窄屏从阅读返回
+- **THEN** 不自动打开文件；宽屏目录和预览并排，窄屏可返回目录；不改变聊天收件人或草稿
+
+#### Scenario: Deny file paths outside the safe project scope
+- **WHEN** 请求越界、受保护数据、被忽略路径或非普通文件
+- **THEN** 接口不返回内容，也不改变会话引用或附件权限

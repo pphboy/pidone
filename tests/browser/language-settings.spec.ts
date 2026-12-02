@@ -8,6 +8,7 @@ test("detects preferences, persists overrides and preserves a draft", async ({ p
   });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   const draft = page.getByRole("textbox", { name: "输入消息", exact: true });
   await draft.fill("draft 草稿");
   await page.getByLabel("选择附件", { exact: true }).setInputFiles({ name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("attachment") });
@@ -32,7 +33,8 @@ test("detects preferences, persists overrides and preserves a draft", async ({ p
 test("keeps the draft while switching and supports narrow keyboard navigation", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 720 });
   await page.goto("/");
-  const draft = page.getByRole("textbox").first();
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
+  const draft = page.getByRole("textbox", { name: "Enter message" });
   await draft.fill("unsent draft");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const tab = page.getByRole("tab", { name: "Models", exact: true });
@@ -45,7 +47,7 @@ test("keeps the draft while switching and supports narrow keyboard navigation", 
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("combobox", { name: "语言", exact: true })).toHaveValue("zh-CN");
   await page.keyboard.press("Escape");
-  await expect(draft).toHaveJSProperty("textContent", "unsent draft");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "unsent draft");
 });
 
 test("reports blocked storage without preventing a switch", async ({ page }) => {
