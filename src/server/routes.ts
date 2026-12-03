@@ -1,6 +1,6 @@
 import { registerPrototypeRoutes } from "./prototype-routes.js";
 import { registerMemoryRoutes } from "./memory-routes.js";
-import { listProjectFiles, readProjectFile } from "./project-files.js";
+import { listProjectFiles, readProjectFile, searchProjectFiles } from "./project-files.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
@@ -46,6 +46,11 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
     const { path } = z.object({ path: z.string().max(4096).default("") }).strict().parse(request.query);
     reply.header("Cache-Control", "no-store");
     return listProjectFiles(runtime.config, path, projectWorktrees());
+  });
+  app.get("/api/project/search", (request, reply) => {
+    const { q } = z.object({ q: z.string().max(256) }).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return searchProjectFiles(runtime.config, q, projectWorktrees());
   });
   app.get("/api/project/file", (request, reply) => {
     const { path } = z.object({ path: z.string().max(4096) }).strict().parse(request.query);

@@ -23,10 +23,10 @@ async function protectedPaths(config: ServerConfig, worktrees: string[]) {
   return (await Promise.all(paths.map(async path => [resolve(path), await realpath(path).catch(() => resolve(path))]))).flat();
 }
 
-async function checked(config: ServerConfig, path: string, worktrees: string[]) {
+async function checked(config: ServerConfig, path: string, worktrees: string[], context?: { root: string; protectedRoots: string[] }, expectedKind?: "directory" | "file") {
   const segments = parts(path);
-  const root = await realpath(config.project);
-  const protectedRoots = await protectedPaths(config, worktrees);
+  const root = context?.root ?? await realpath(config.project);
+  const protectedRoots = context?.protectedRoots ?? await protectedPaths(config, worktrees);
   let target = root;
   if (protectedRoots.some(p => within(p, root))) throw failure(404, "PROJECT_FILE_NOT_FOUND");
   for (const segment of segments) {
@@ -34,7 +34,7 @@ async function checked(config: ServerConfig, path: string, worktrees: string[]) 
     if (protectedRoots.some(p => within(p, target) || ([config.globalModelSettingsFile, config.globalMemoryFile].some(file => file && p === resolve(file)) && target.startsWith(`${p}-`))))
       throw failure(404, "PROJECT_FILE_NOT_FOUND");
     const info = await lstat(target);
-    if (info.isSymbolicLink()) throw failure(404, "PROJECT_FILE_NOT_FOUND");
+    if (info.isSymbolicLink() || (target === join(root, ...segments) && expectedKind && !(expectedKind === "directory" ? info.isDirectory() : info.isFile()))) throw failure(404, "PROJECT_FILE_NOT_FOUND");
     const actual = await realpath(target);
     if (!within(root, actual) || protectedRoots.some(p => within(p, actual))) throw failure(404, "PROJECT_FILE_NOT_FOUND");
   }
@@ -43,24 +43,35 @@ async function checked(config: ServerConfig, path: string, worktrees: string[]) 
 
 // A force-added tracked file can live under an ignored directory. Stop as soon
 // as Git reports one tracked descendant instead of collecting an entire tree.
-async function hasTracked(root: string, path: string) {
-  const { child, closed } = spawnGit(["ls-files", "--cached", "-z", "--", `:(literal)${path}/`], { cwd: root, timeoutMs: 5000 });
+class SearchDeadline extends Error {}
+
+function gitTimeout(deadline?: number) {
+  if (deadline === undefined) return 5000;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new SearchDeadline();
+  return Math.min(5000, remaining);
+}
+
+async function hasTracked(root: string, path: string, deadline?: number) {
+  const { child, closed } = spawnGit(["ls-files", "--cached", "-z", "--", `:(literal)${path}/`], { cwd: root, timeoutMs: gitTimeout(deadline) });
   let found = false;
   child.stdout.once("data", () => { found = true; child.kill(); });
   child.stderr.resume(); child.stdin.end();
   const code = await closed;
+  if (!found && code === 124 && deadline !== undefined) throw new SearchDeadline();
   if (!found && code !== 0) throw failure(503, "PROJECT_FILES_UNAVAILABLE");
   return found;
 }
 
-async function visible(root: string, entries: { path: string; kind: "directory" | "file" }[]) {
+async function visible(root: string, entries: { path: string; kind: "directory" | "file" }[], deadline?: number) {
   if (!entries.length) return new Set<string>();
-  const result = await executeGit(["check-ignore", "-z", "--stdin"], { cwd: root, stdin: entries.map(e => e.path).join("\0") + "\0", timeoutMs: 5000 });
+  const result = await executeGit(["check-ignore", "-z", "--stdin"], { cwd: root, stdin: entries.map(e => e.path).join("\0") + "\0", timeoutMs: gitTimeout(deadline) });
+  if (result.exitCode === 124 && deadline !== undefined) throw new SearchDeadline();
   if (result.exitCode !== 0 && result.exitCode !== 1) throw failure(503, "PROJECT_FILES_UNAVAILABLE");
   const ignored = new Set(result.stdout.toString().split("\0").filter(Boolean));
   const allowed = new Set<string>();
   for (const entry of entries) {
-    if (!ignored.has(entry.path) || (entry.kind === "directory" && await hasTracked(root, entry.path))) allowed.add(entry.path);
+    if (!ignored.has(entry.path) || (entry.kind === "directory" && await hasTracked(root, entry.path, deadline))) allowed.add(entry.path);
   }
   return allowed;
 }
@@ -100,6 +111,67 @@ export async function listProjectFiles(config: ServerConfig, path: string, workt
     const allowed = await visible(root, entries);
     return { entries: entries.filter(e => allowed.has(e.path)).sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1) };
   } catch (error) { translate(error); }
+}
+
+// Search is intentionally separate from the directory listing: a large directory
+// must be scanned incrementally rather than rejected or loaded into memory.
+export async function searchProjectFiles(config: ServerConfig, query: string, worktrees: string[] = []) {
+  const entries: { name: string; path: string }[] = [];
+  const needle = query.trim().toLowerCase();
+  if (!needle) return { entries, limited: false };
+  const deadline = Date.now() + 3000;
+  const maxScanned = 10000, maxResults = 200, batchSize = 64;
+  let scanned = 0;
+  try {
+    const context = { root: await realpath(config.project), protectedRoots: await protectedPaths(config, worktrees) };
+    const { root } = await checked(config, "", worktrees, context);
+    const pending = [""];
+    while (pending.length) {
+      if (Date.now() >= deadline) throw new SearchDeadline();
+      const path = pending.pop()!;
+      // Recheck before descent, since a directory may have changed since discovery.
+      try { await checked(config, path, worktrees, context, "directory"); }
+      catch (error) {
+        if (error instanceof AppError && error.code === "PROJECT_FILE_NOT_FOUND" || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      const dir = await opendir(join(root, path));
+      try {
+        let done = false;
+        while (!done) {
+          const batch: { name: string; path: string; kind: "directory" | "file" }[] = [];
+          while (batch.length < batchSize) {
+            if (Date.now() >= deadline || scanned >= maxScanned) throw new SearchDeadline();
+            const item = await dir.read();
+            if (!item) { done = true; break; }
+            scanned++;
+            if ((!item.isDirectory() && !item.isFile()) || item.name === ".git" || item.name === ".pidone" || item.name.includes("\\")) continue;
+            const childPath = path ? `${path}/${item.name}` : item.name;
+            if (childPath.length > 4096) continue;
+            try { await checked(config, childPath, worktrees, context, item.isDirectory() ? "directory" : "file"); }
+            catch (error) {
+              if (error instanceof AppError && error.code === "PROJECT_FILE_NOT_FOUND" || (error as NodeJS.ErrnoException).code === "ENOENT") continue;
+              throw error;
+            }
+            batch.push({ name: item.name, path: childPath, kind: item.isDirectory() ? "directory" : "file" });
+          }
+          const allowed = await visible(root, batch, deadline);
+          for (const item of batch) {
+            if (!allowed.has(item.path)) continue;
+            if (item.kind === "directory") pending.push(item.path);
+            else if (item.path.toLowerCase().includes(needle)) {
+              entries.push({ name: item.name, path: item.path });
+              if (entries.length >= maxResults) throw new SearchDeadline();
+            }
+          }
+        }
+      } finally { await dir.close(); }
+    }
+    return { entries, limited: false };
+  } catch (error) {
+    if (error instanceof SearchDeadline) return { entries, limited: true };
+    translate(error);
+  }
 }
 
 export async function readProjectFile(config: ServerConfig, path: string, worktrees: string[] = []) {

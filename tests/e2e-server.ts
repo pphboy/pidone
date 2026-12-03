@@ -39,6 +39,7 @@ await writeFile(join(root, "preview-dir", "sample.html"), "<script>window.previe
 await writeFile(join(root, "preview-dir", "long.txt"), Array.from({ length: 1500 }, (_, i) => `Reading line ${i + 1}`).join("\n"));
 await writeFile(join(root, "preview-dir", "binary.bin"), Buffer.from([0, 255, 0]));
 await writeFile(join(root, "preview-dir", "large.txt"), "x".repeat(1024 * 1024 + 1));
+await Promise.all(Array.from({ length: 60 }, (_, i) => writeFile(join(root, "preview-dir", `scroll-${String(i).padStart(2, "0")}.txt`), "scroll fixture")));
 // Explicit opt-in: isolated, synthetic records consumed through the production API.
 if (process.env.PIDONE_USAGE_PREVIEW === "1") {
   const settings = new ModelSettingsStore(config.globalModelSettingsFile);
