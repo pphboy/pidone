@@ -63,11 +63,13 @@ export function PrototypeAttachment({
   inline = false,
   linkTask = false,
   frame,
+  compact = false,
 }: {
   item: PrototypeReference;
   inline?: boolean;
   linkTask?: boolean;
-  frame?: (url: string) => ReactNode;
+  frame?: (url: string, retry: () => void) => ReactNode;
+  compact?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [mode, setMode] = useState<"preview" | "source" | null>(
@@ -121,6 +123,14 @@ export function PrototypeAttachment({
     }
   }
   const url = base + "/files/index.html?reload=" + epoch;
+  if (compact) return (
+    <section className="prototype-compact" aria-label={item.title}>
+      {!available ? <div className="prototype-compact-status" role="status">
+        {t(messages, info.isError ? "unavailable" : "loading")}
+        {info.isError && <button type="button" onClick={() => refresh(n => n + 1)}>{t(messages, "refresh")}</button>}
+      </div> : frame ? frame(url, () => refresh(n => n + 1)) : <PreviewFrame key={url} source={url} title={item.title} onRetry={() => refresh(n => n + 1)} />}
+    </section>
+  );
   return (
     <section className="prototype-attachment" aria-label={item.title}>
       <strong>{item.title}</strong>
@@ -177,7 +187,7 @@ export function PrototypeAttachment({
       {available &&
         mode === "preview" &&
         (frame ? (
-          frame(url)
+          frame(url, () => refresh(n => n + 1))
         ) : (
           <PreviewFrame key={url} source={url} title={item.title} />
         ))}

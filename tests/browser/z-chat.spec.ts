@@ -2473,17 +2473,10 @@ test("directory preview reports launch failures and refreshes the active iframe"
     const status = card.getByRole("status");
     const render = card.locator(".prototype-render");
     const refresh = card.getByRole("button", { name: "刷新", exact: true });
-    const expectFailed = () => expect(status).toHaveText("原型渲染失败，请刷新后重试。");
+    const expectFailed = () => expect(status).toContainText("原型渲染失败，请刷新后重试。");
     await expectFailed();
-    await expect(card.getByRole("button", { name: "导出 ZIP" })).toBeEnabled();
-    const download = page.waitForEvent("download");
-    await card.getByRole("button", { name: "导出 ZIP" }).click();
-    expect((await download).suggestedFilename()).toBe("details-a-v1.zip");
-    await card.getByRole("button", { name: "只读源码" }).click();
-    await expect(card.locator("pre")).toContainText("<main></main>");
-
-    await card.getByRole("button", { name: "渲染效果" }).click();
-    await expectFailed();
+    await expect(card.getByRole("button", { name: "导出 ZIP" })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "只读源码" })).toHaveCount(0);
     blockedStyle = false;
     const previousReady = await page.evaluateHandle(() => {
       const captured: { event?: MessageEvent } = {};
@@ -2500,7 +2493,8 @@ test("directory preview reports launch failures and refreshes the active iframe"
     await expect(render).toHaveAttribute("data-state", "ready");
     for (const problem of ["blocked", "throws", "empty"] as const) {
       script = problem;
-      await refresh.click();
+      await card.getByRole("button", { name: "独立页面" }).click();
+      await card.getByRole("button", { name: "右侧抽屉" }).click();
       if (problem === "empty") await expect(status).toHaveText("正在渲染原型…");
       await expectFailed();
     }
@@ -2524,6 +2518,20 @@ test("directory preview reports launch failures and refreshes the active iframe"
   }
 });
 
+test("directory preview recovers unavailable metadata with nearby refresh", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  let unavailable = true;
+  await page.route("**/details-a-v1/info", route => unavailable
+    ? route.fulfill({ status: 404, json: { message: "missing" } })
+    : route.continue());
+  await sendQuestion(page, request, session, "fixture:visual-preview:script-shell");
+  const card = page.locator(".vp-html-card");
+  await expect(card.getByRole("status")).toContainText("原型文件不可用");
+  unavailable = false;
+  await card.getByRole("button", { name: "刷新" }).click();
+  await expect(card.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
+});
+
 test("Main previews hand off a local view and record only the explicit answer", async ({
   page,
   request,
@@ -2544,9 +2552,18 @@ test("Main previews hand off a local view and record only the explicit answer", 
   const frame = card.frameLocator("iframe");
   await frame.getByRole("button", { name: "查看日志" }).click();
   await expect(frame.getByText("测试已通过")).toBeVisible();
-  await expect(card.getByRole("link")).toHaveAttribute("href", /logs/);
+  const expand = card.getByRole("button", { name: "放大预览" });
+  await expect(card.getByRole("link")).toHaveCount(0);
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  await input.fill("保留聊天草稿");
+  await expand.focus();
+  await expand.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "任务详情原型" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "在新窗口打开" })).toHaveAttribute("href", /logs/);
   const open = context.waitForEvent("page");
-  await card.getByRole("link", { name: "新窗口打开" }).click();
+  await dialog.getByRole("link", { name: "在新窗口打开" }).click();
   const viewer = await open;
   const trigger = viewer.getByRole("button", { name: "预览工具" });
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
@@ -2594,6 +2611,10 @@ test("Main previews hand off a local view and record only the explicit answer", 
   await expect(viewer.locator(".vp-card")).toBeVisible();
   await viewer.close();
   await page.bringToFront();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  await expect(input).toHaveJSProperty("textContent", "保留聊天草稿");
   await expect(question.getByRole("textbox")).toHaveValue("默认展示日志");
   await question.getByRole("radio", { name: "右侧抽屉" }).check();
   await question.getByRole("button", { name: "确认发送" }).click();
@@ -2606,6 +2627,43 @@ test("Main previews hand off a local view and record only the explicit answer", 
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   await expect(page.locator(".vp-card")).toBeVisible();
 });
+
+for (const layout of ["wide", "split", "narrow"] as const) {
+  test(`HTML preview dialog preserves selection and layout in ${layout} Chat`, async ({ page, request }, testInfo) => {
+    await page.setViewportSize(layout === "narrow" ? { width: 360, height: 800 } : { width: 1440, height: 900 });
+    const session = await openMain(page, request);
+    if (layout === "split") await page.getByRole("button", { name: "与任务看板并排" }).click();
+    await sendQuestion(page, request, session, "fixture:visual-preview");
+    const card = page.locator(".vp-html-card");
+    const bar = card.locator(".vp-preview-bar");
+    const title = bar.locator("strong"), choices = bar.getByRole("group"), expand = bar.getByRole("button", { name: "放大预览" });
+    await expect(card.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
+    await expect(card.getByRole("link")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /源码|导出|刷新/ })).toHaveCount(0);
+    const titleBox = (await title.boundingBox())!, choicesBox = (await choices.boundingBox())!, expandBox = (await expand.boundingBox())!;
+    expect(Math.abs(titleBox.y - expandBox.y)).toBeLessThan(20);
+    if (layout === "narrow" || layout === "split") expect(choicesBox.y).toBeGreaterThan(titleBox.y + titleBox.height);
+    else expect(Math.abs(choicesBox.y - titleBox.y)).toBeLessThan(20);
+    expect(expandBox.width).toBeGreaterThanOrEqual(36);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`${layout}-chat.png`) });
+    const messages = page.getByLabel("聊天消息", { exact: true });
+    const scroll = await messages.evaluate(el => el.scrollTop);
+    await expand.click();
+    const dialog = page.getByRole("dialog", { name: "任务详情原型" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "独立页面" }).click();
+    await dialog.frameLocator("iframe").getByRole("button", { name: "查看日志" }).click();
+    await expect(dialog.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`${layout}-dialog.png`) });
+    await dialog.getByRole("button", { name: "关闭预览" }).click();
+    await expect(expand).toBeFocused();
+    await expect(card.getByRole("button", { name: "独立页面" })).toHaveAttribute("aria-pressed", "true");
+    await expect(card.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
+    expect(await messages.evaluate(el => el.scrollTop)).toBe(scroll);
+  });
+}
 
 test("a single picture opens fitted to the viewport and missing previews report failure", async ({
   page,
@@ -2635,7 +2693,7 @@ test("a single picture opens fitted to the viewport and missing previews report 
   await expect(viewer.locator(".vp-panel")).toBeVisible();
   await expect(viewer.locator(".vp-choices")).toHaveCount(0);
   await viewer.goto("/preview?session=S-missing&message=msg-dead");
-  await expect(viewer.getByRole("status")).toHaveText("此会话的预览不可用。");
+  await expect(viewer.getByRole("status")).toContainText("此会话的预览不可用。");
 });
 
 test("the chosen prototype is readable in its goal card, downloaded folder and task detail", async ({
@@ -2664,7 +2722,6 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await draft.getByRole("button", { name: "独立页面" }).click();
   await request.post("/__test/prototype-style/" + session.id);
   await draft.getByRole("button", { name: "独立页面" }).click();
-  await draft.getByRole("button", { name: "刷新" }).click();
   await expect(draft.frameLocator("iframe").locator("main")).toHaveCSS(
     "color",
     "rgb(45, 67, 89)",
@@ -2703,8 +2760,12 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     .toMatch(/^tasks\/T-.*\/details-b-v1\/$/);
   const card = page.locator(".vp-card");
   await card.getByRole("button", { name: "独立页面" }).click();
-  await card.getByRole("link", { name: "查看关联 Task" }).click();
-  const detail = page.locator(".task-details-sheet .prototype-attachment");
+  await card.getByRole("button", { name: "放大预览" }).click();
+  const opened = context.waitForEvent("page");
+  await page.getByRole("dialog").getByRole("link", { name: "在新窗口打开" }).click();
+  const viewer = await opened;
+  await viewer.getByRole("link", { name: "查看关联 Task" }).click();
+  const detail = viewer.locator(".task-details-sheet .prototype-attachment");
   await expect(detail.locator(".prototype-path")).toContainText(
     "details-b-v1/",
   );
@@ -2716,7 +2777,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await expect(
     detail.frameLocator("iframe").getByText("测试已通过"),
   ).toBeVisible();
-  const downloading = page.waitForEvent("download");
+  const downloading = viewer.waitForEvent("download");
   await detail.getByRole("button", { name: "导出 ZIP" }).click();
   const dl = await downloading;
   const { readFile } = await import("node:fs/promises");

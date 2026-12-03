@@ -30,6 +30,7 @@ export function PreviewFrame({
   onEscape,
   source,
   content,
+  onRetry,
 }: {
   title: string;
   initial?: PreviewView;
@@ -37,6 +38,7 @@ export function PreviewFrame({
   onEscape?(): void;
   source?: string;
   content?: string;
+  onRetry?(): void;
 }) {
   const { t } = useI18n();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -104,9 +106,10 @@ export function PreviewFrame({
     <div className="prototype-render" data-state={status}>
       {iframe}
       {status !== "ready" && (
-        <p className="prototype-render-status" role="status">
-          {t(m, status === "loading" ? "prototypeRendering" : "prototypeRenderFailed")}
-        </p>
+        <div className="prototype-render-status" role="status">
+          <span>{t(m, status === "loading" ? "prototypeRendering" : "prototypeRenderFailed")}</span>
+          {status === "error" && onRetry && <button type="button" onClick={onRetry}>{t(m, "previewRefresh")}</button>}
+        </div>
       )}
     </div>
   );
