@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ExternalLink, Layers } from "lucide-react";
+import { ChevronDown, ExternalLink, Layers, Maximize2, X } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
 import type { VisualPreview } from "../../shared/visual-preview";
 import type { Message } from "../../shared/contracts";
 import { api } from "../api";
@@ -44,6 +45,8 @@ function PreviewDisplay({
     sameRevision ? fragmentView() : {},
   );
   const [expanded, setExpanded] = useState(true);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const expandTrigger = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   function fold() {
@@ -86,11 +89,12 @@ function PreviewDisplay({
       ))}
     </div>
   );
-  const content =
+  const isHtml = preview.variants.some(v => v.format === "html");
+  const content = (inDialog = false) =>
     variant.prototype ? (
-      <PrototypeAttachment key={variant.prototype.path} item={variant.prototype} inline linkTask
-        frame={src => <PreviewFrame key={src} source={src} title={variant.label} initial={view} onView={setView}
-          onEscape={detached && expanded ? fold : undefined} />} />
+      <PrototypeAttachment key={variant.prototype.path} item={variant.prototype} inline linkTask compact={!detached && isHtml}
+        frame={(src, retry) => <PreviewFrame key={src} source={src} title={variant.label} initial={view} onView={setView}
+          onRetry={retry} onEscape={inDialog ? () => setDialogOpen(false) : detached && expanded ? fold : undefined} />} />
     ) : variant.format === "html" ? (
       <PreviewFrame
         key={variant.id}
@@ -98,7 +102,7 @@ function PreviewDisplay({
         content={variant.content}
         initial={view}
         onView={setView}
-        onEscape={detached && expanded ? fold : undefined}
+        onEscape={inDialog ? () => setDialogOpen(false) : detached && expanded ? fold : undefined}
       />
     ) : (
       <img
@@ -114,7 +118,7 @@ function PreviewDisplay({
   if (detached)
     return (
       <main className="vp-window" aria-label={preview.title}>
-        <div className="vp-surface">{content}</div>
+        <div className="vp-surface">{content()}</div>
         <aside className="vp-tools" aria-label={t(m, "previewToolsLabel")}>
           <button
             ref={trigger}
@@ -138,6 +142,36 @@ function PreviewDisplay({
         </aside>
       </main>
     );
+  if (isHtml) return (
+    <Dialog.Root open={dialogOpen} onOpenChange={setDialogOpen}>
+      <section className="vp-card vp-html-card" aria-label={preview.title}>
+        <header className="vp-preview-bar">
+          <strong title={preview.title}>{preview.title}</strong>
+          {choices}
+          <Dialog.Trigger asChild>
+            <button ref={expandTrigger} type="button" className="vp-icon" aria-label={t(m, "expandPreview")}>
+              <Maximize2 size={16} aria-hidden="true" /><span className="vp-tooltip">{t(m, "expandPreview")}</span>
+            </button>
+          </Dialog.Trigger>
+        </header>
+        <div className="vp-inline"><div className="vp-surface">{!dialogOpen && content()}</div></div>
+      </section>
+      <Dialog.Portal>
+        <Dialog.Overlay className="vp-dialog-overlay" />
+        <Dialog.Content className="vp-dialog" aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); expandTrigger.current?.focus({ preventScroll: true }); }}>
+          <header className="vp-preview-bar">
+            <Dialog.Title title={preview.title}>{preview.title}</Dialog.Title>
+            {choices}
+            <div className="vp-dialog-actions">
+              <a className="vp-icon" href={url.href} target="_blank" rel="noopener noreferrer" aria-label={t(m, "openPreviewWindow")}><ExternalLink size={16} aria-hidden="true" /><span className="vp-tooltip">{t(m, "openPreviewWindow")}</span></a>
+              <Dialog.Close asChild><button type="button" className="vp-icon" aria-label={t(m, "closePreview")}><X size={16} aria-hidden="true" /><span className="vp-tooltip">{t(m, "closePreview")}</span></button></Dialog.Close>
+            </div>
+          </header>
+          <div className="vp-surface vp-dialog-surface">{content(true)}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
   return (
     <section className="vp-card" aria-label={preview.title}>
       <header>
@@ -147,7 +181,7 @@ function PreviewDisplay({
         </a>
       </header>
       <div className="vp-inline">
-        <div className="vp-surface">{content}</div>
+        <div className="vp-surface">{content()}</div>
         {choices}
       </div>
       {variant.description && <p>{variant.description}</p>}
@@ -183,9 +217,9 @@ function PreviewResource({
   });
   if (!valid || query.isError)
     return (
-      <p role="status" className="vp-status">
-        {t(m, "previewUnavailable")}
-      </p>
+      <div role="status" className="vp-status">
+        {t(m, "previewUnavailable")}{valid && <> <button type="button" onClick={() => void query.refetch()}>{t(m, "previewRefresh")}</button></>}
+      </div>
     );
   if (!query.data)
     return (
