@@ -24,8 +24,8 @@ for (const locale of ["zh-CN", "en-US"]) {
       const tabs = nav.getByRole("tab");
       const supportsCustomPicker = await page.evaluate(() => CSS.supports("appearance: base-select") && CSS.supports("selector(::picker(select))"));
       await expect(tabs).toHaveText(locale === "en-US"
-        ? ["Models", "Skills", "Agent", "Notifications", "Trash", "Logs", "Language", "Observability"]
-        : ["模型", "Skills", "Agent", "通知", "回收站", "日志", "语言", "可观测数据"]);
+        ? ["Models", "Skills", "Agent", "Notifications", "Trash", "Language", "Diagnostics & export"]
+        : ["模型", "Skills", "Agent", "通知", "回收站", "语言", "诊断与导出"]);
       await expect(dialog.locator(".model-settings-columns")).toBeVisible();
       await expect(dialog.locator(".model-settings-library-list")).toContainText(model.modelId);
       await expect(dialog.locator(".model-settings-assignment select").first()).toBeVisible();
@@ -106,7 +106,7 @@ for (const locale of ["zh-CN", "en-US"]) {
       }
       await tabs.nth(3).click();
       await page.screenshot({ path: info.outputPath(`settings-notifications-${locale}-${width}.png`) });
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 7; i++) {
         await tabs.nth(i).click();
         expect(await Promise.all([dialog.boundingBox(), heading.boundingBox(), close.boundingBox(), nav.boundingBox()])).toEqual(baseline);
         for (const element of [dialog, dialog.locator(".settings-content")]) {
@@ -124,6 +124,20 @@ for (const locale of ["zh-CN", "en-US"]) {
         });
         expect(visibility).toBe(true);
       }
+      await tabs.last().click();
+      const taskTab = dialog.getByRole("tab", { name: locale === "en-US" ? "Task execution records" : "任务执行记录", exact: true });
+      const logTab = dialog.getByRole("tab", { name: locale === "en-US" ? "Service logs" : "服务日志", exact: true });
+      await expect(taskTab).toHaveAttribute("aria-selected", "true");
+      await taskTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(logTab).toBeFocused();
+      await expect(logTab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Home");
+      await expect(taskTab).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(logTab).toBeFocused();
+      await page.keyboard.press("ArrowLeft");
+      await expect(taskTab).toBeFocused();
       await dialog.getByRole("tab", { name: locale === "en-US" ? "Language" : "语言", exact: true }).click();
       const language = dialog.getByRole("combobox", { name: locale === "en-US" ? "Language" : "语言", exact: true });
       await expect(language).toBeVisible();

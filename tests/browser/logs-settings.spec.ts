@@ -18,9 +18,13 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
       await page.getByRole("combobox", { name: "语言" }).selectOption("en");
     }
     expect(reads).toBe(0);
-    const tab = page.getByRole("tab", { name: language === "en" ? "Logs" : "日志", exact: true });
+    await page.getByRole("tab", { name: language === "en" ? "Diagnostics & export" : "诊断与导出", exact: true }).click();
+    expect(reads).toBe(0);
+    const tab = page.getByRole("tab", { name: language === "en" ? "Service logs" : "服务日志", exact: true });
     await tab.focus();
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: language === "en" ? "Refresh" : "刷新", exact: true })).toBeInViewport();
+    await expect(page.getByRole("button", { name: language === "en" ? "Export full log" : "导出完整日志" })).toBeInViewport();
     const output = page.locator(".logs-output");
     await expect(output).toHaveText(tail);
     expect(reads).toBe(1);
@@ -46,15 +50,19 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
 }
 
 test("logs empty and failure states", async ({ page }) => {
-  let tailStatus = 200, exportStatus = 404;
-  await page.route("**/api/logs/tail", route => route.fulfill({ status: tailStatus, body: "" }));
+  let tailStatus = 200, exportStatus = 404, incomplete = false;
+  await page.route("**/api/logs/tail", route => route.fulfill({ status: tailStatus, body: "", headers: incomplete ? { "X-Log-Capture-Incomplete": "1" } : {} }));
   await page.route("**/api/logs/export", route => route.fulfill({ status: exportStatus }));
   await page.goto("/");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("tab", { name: "日志", exact: true }).click();
+  await page.getByRole("tab", { name: "诊断与导出", exact: true }).click();
+  await page.getByRole("tab", { name: "服务日志", exact: true }).click();
   await expect(page.getByText("暂无日志。" )).toBeVisible();
   await page.getByRole("button", { name: "导出完整日志" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "无法导出日志" })).toBeVisible();
+  incomplete = true;
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "日志采集已中断" })).toBeVisible();
   tailStatus = 503; exportStatus = 503;
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "无法读取日志" })).toBeVisible();
