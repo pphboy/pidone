@@ -1,6 +1,20 @@
 .project-files { container: project-files / inline-size; height: 100%; min-height: 0; min-width: 0; color: var(--aw-ink); background: var(--aw-canvas); }
 .project-files-body { display: grid; grid-template-columns: clamp(155px, 24%, 228px) minmax(0, 1fr); height: 100%; min-height: 0; }
-.project-files-tree { min-width: 0; overflow: auto; border-right: 1px solid var(--aw-line); background: var(--aw-workspace); }
+.project-files-tree { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--aw-line); background: var(--aw-workspace); }
+.project-files-tree-scroll, .project-files-results { flex: 1; min-height: 0; overflow: auto; }
+.project-files-tree-scroll[hidden], .project-files-results[hidden] { display: none; }
+.project-files-root-label { display: flex; align-items: center; gap: 4px; padding: 10px 16px 0; color: var(--aw-muted); font-size: 12px; }
+.project-files-search { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 7px; border: 1px solid var(--aw-line); border-radius: 7px; background: var(--aw-canvas); color: var(--aw-muted); }
+.project-files-search:focus-within { outline: 2px solid var(--aw-focus); outline-offset: -1px; }
+.project-files-search input { flex: 1; width: 0; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--aw-ink); font: inherit; }
+.project-files-search input::-webkit-search-cancel-button { display: none; }
+.project-files-search button { border: 0; background: transparent; color: inherit; padding: 3px; cursor: pointer; }
+.project-files-result { min-height: 47px; align-items: flex-start; }
+.project-files-result > svg { margin-top: 3px; }
+.project-files-result-copy { min-width: 0; display: flex; flex-direction: column; }
+.project-files-result-copy strong, .project-files-result-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-files-result-copy span { color: var(--aw-muted); font-size: 12px; direction: rtl; text-align: left; }
+.project-files-result[data-highlight="true"] { background: var(--aw-selected); color: var(--aw-accent); }
 .project-files-head { min-height: 62px; padding: 14px 16px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--aw-line); }
 .project-files-head h1, .project-files-head h2 { margin: 0; font-size: 14px; font-weight: 650; }
 .project-files-tree .project-files-head { align-items: flex-start; flex-direction: column; }

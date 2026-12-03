@@ -140,6 +140,125 @@ test("reading position, delayed selection and pending chat content stay isolated
   await expect(page.getByRole("button", { name: "移除附件 pending.txt" })).toBeVisible();
 });
 
+test("file search opens unexpanded paths, keeps tree state and isolates chat in split view", async ({ page }) => {
+  await page.goto("/");
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  await rail.getByRole("button", { name: "Chat" }).click();
+  const chat = page.getByRole("textbox", { name: "输入消息" });
+  await chat.fill("search draft");
+  await page.getByLabel("选择附件", { exact: true }).setInputFiles({ name: "search.txt", mimeType: "text/plain", buffer: Buffer.from("draft") });
+  await rail.getByRole("button", { name: "项目文件" }).click();
+  await expect(page.getByRole("button", { name: "preview-dir" })).toHaveAttribute("aria-expanded", "false");
+  const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
+  await search.fill("PREVIEW-DIR/sample");
+  await expect(page.getByRole("button", { name: "preview-dir/sample.html" })).toBeVisible();
+  await search.press("ArrowDown");
+  await expect(page.locator('[aria-live="polite"]').filter({ hasText: "当前选中: preview-dir/sample.html" })).toHaveCount(1);
+  await search.press("Enter");
+  await expect(page.locator(".cm-content")).toContainText("Preview source");
+  await page.getByRole("button", { name: "清空搜索" }).click();
+  await expect(page.getByRole("button", { name: "preview-dir" })).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "preview-dir" }).click();
+  await expect(page.getByRole("button", { name: "scroll-40.txt" })).toBeAttached();
+  const treeScroll = page.locator(".project-files-tree-scroll");
+  await treeScroll.evaluate(el => { el.scrollTop = 600; });
+  await expect.poll(() => treeScroll.evaluate(el => el.scrollTop)).toBeGreaterThan(400);
+  const treePosition = await treeScroll.evaluate(el => el.scrollTop);
+  await search.fill("sample.html");
+  await expect(page.getByRole("button", { name: "preview-dir/sample.html" })).toBeVisible();
+  await page.getByRole("button", { name: "清空搜索" }).click();
+  await expect.poll(() => treeScroll.evaluate(el => el.scrollTop)).toBe(treePosition);
+  await rail.getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "与项目文件并排" }).click();
+  await expect(chat).toHaveText("search draft");
+  await expect(page.getByRole("button", { name: "移除附件 search.txt" })).toBeVisible();
+  await search.fill("long.txt");
+  const longResult = page.getByRole("button", { name: "preview-dir/long.txt" });
+  await expect(longResult).toBeVisible();
+  await longResult.click();
+  await expect(longResult).toBeVisible();
+  await expect(page.locator(".cm-content")).toContainText("Reading line 1");
+  await expect(chat).toBeVisible();
+});
+
+test("search failure retries and stale responses cannot replace a newer query", async ({ page }) => {
+  let release!: () => void;
+  let intercepted!: () => void;
+  const waiting = new Promise<void>(resolve => { intercepted = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let failures = 0;
+  await page.route("**/api/project/search?*", async route => {
+    const term = new URL(route.request().url()).searchParams.get("q");
+    if (term === "old") { intercepted(); await gate; await route.fulfill({ json: { entries: [{ name: "old.txt", path: "old.txt" }], limited: false } }).catch(() => {}); return; }
+    if (term === "retry" && failures++ === 0) { await route.fulfill({ status: 500, body: "failed" }); return; }
+    await route.fulfill({ json: { entries: term === "retry" ? [{ name: "new.txt", path: "dir/new.txt" }] : [], limited: term === "retry" } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "项目文件", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
+  await search.fill("old");
+  await waiting;
+  await search.fill("retry");
+  await expect(page.getByRole("alert").filter({ hasText: "搜索失败" })).toBeVisible();
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByRole("button", { name: "dir/new.txt" })).toBeVisible();
+  await expect(page.getByText("搜索受限，可能未扫描全部文件，无法保证找到所有匹配项。")).toBeVisible();
+  release();
+  await expect(page.getByRole("button", { name: "old.txt" })).toHaveCount(0);
+  await search.fill("nothing");
+  await expect(page.getByText("没有匹配的文件。试试更短的文件名或路径。")).toBeVisible();
+});
+
+test("cached results cannot be opened while refreshing or after failure, and limited empty is partial", async ({ page }) => {
+  let count = 0;
+  let release!: () => void;
+  let intercepted!: () => void;
+  const waiting = new Promise<void>(resolve => { intercepted = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/project/search?*", async route => {
+    const term = new URL(route.request().url()).searchParams.get("q");
+    if (term === "cached" && count++ === 0) return route.fulfill({ json: { entries: [{ name: "sample.html", path: "preview-dir/sample.html" }], limited: false } });
+    if (term === "cached") { intercepted(); await gate; return route.fulfill({ status: 500, body: "failed" }); }
+    return route.fulfill({ json: { entries: [], limited: true } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "项目文件", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
+  await search.fill("cached");
+  await expect(page.getByRole("button", { name: "preview-dir/sample.html" })).toBeVisible();
+  await search.fill("partial");
+  await expect(page.getByText("搜索受限，可能未扫描全部文件，无法保证找到所有匹配项。")).toBeVisible();
+  await expect(page.getByText("没有匹配的文件。试试更短的文件名或路径。")).toHaveCount(0);
+  await search.fill("cached");
+  await waiting;
+  await search.press("Enter");
+  await expect(page.locator(".cm-content")).toHaveCount(0);
+  release();
+  await expect(page.getByRole("alert").filter({ hasText: "搜索失败" })).toBeVisible();
+  await search.press("Enter");
+  await expect(page.locator(".cm-content")).toHaveCount(0);
+});
+
+test("narrow search returns to results and restores focus", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "项目文件", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
+  await search.fill("scroll-");
+  const result = page.getByRole("button", { name: "preview-dir/scroll-40.txt" });
+  await expect(result).toBeVisible();
+  const results = page.locator(".project-files-results");
+  await result.scrollIntoViewIfNeeded();
+  const position = await results.evaluate(el => el.scrollTop);
+  expect(position).toBeGreaterThan(500);
+  await result.click();
+  await expect(page.locator(".cm-content")).toContainText("scroll fixture");
+  await page.getByRole("button", { name: "返回搜索结果" }).click();
+  await expect(search).toHaveValue("scroll-");
+  await expect(result).toBeFocused();
+  await expect.poll(() => results.evaluate(el => el.scrollTop)).toBe(position);
+});
+
 test("English navigation exposes the evolution entry once", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
   await page.goto("/");

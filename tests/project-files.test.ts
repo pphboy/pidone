@@ -3,6 +3,7 @@ import { mkdir, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Runtime } from "../src/server/runtime.js";
+import { searchProjectFiles } from "../src/server/project-files.js";
 import { buildServer } from "../src/server/app.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { loadSettings } from "../src/server/config.js";
@@ -43,6 +44,13 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
   await loadSettings(config);
   const store = new Store(":memory:");
   await mkdir(join(root, "task-checkout"));
+  await mkdir(join(root, ".pidone"));
+  for (const dir of [".git", ".pidone", "private-data", "task-checkout", "pi-credentials", "global-skills", "ignored"]) {
+    await writeFile(join(root, dir, "search-private-marker.txt"), "private");
+  }
+  await writeFile(join(root, "search-private-marker.txt"), "public");
+  await writeFile(join(outside, "search-private-marker.txt"), "outside");
+  await symlink(join(root, "search-private-marker.txt"), join(root, "link-search-private-marker.txt"));
   await writeFile(join(root, "task-checkout", "private.txt"), "task");
   store.insertTask(taskFixture(store, { worktree: join(root, "task-checkout") }));
   const controlled = controlledFactory(config, store, async () => "unused");
@@ -50,10 +58,28 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
   const app = await buildServer(config, store, { logger: false });
   registerRuntimeRoutes(app, runtime);
   const call = (endpoint: string, path = "") => app.inject({ url: `/api/project/${endpoint}?path=${encodeURIComponent(path)}`, headers: { host: "127.0.0.1:4310" } });
+  const search = (q: string) => app.inject({ url: `/api/project/search?q=${encodeURIComponent(q)}`, headers: { host: "127.0.0.1:4310" } });
   try {
+    expect((await search("  ")).json()).toEqual({ entries: [], limited: false });
+    expect((await search("IGNORED/TRACK")).json()).toEqual({ entries: [{ name: "tracked.txt", path: "ignored/tracked.txt" }], limited: false });
+    const allSearch = (await search("t")).json();
+    expect(allSearch.limited).toBe(false);
+    expect(allSearch.entries.map((e: { path: string }) => e.path)).toEqual(expect.arrayContaining(["hello.txt", "ignored/tracked.txt"]));
+    for (const path of ["ignored/hidden.txt", "secret.txt", "task-checkout/private.txt", "pi-credentials/auth.json", "global-skills/skill.txt", "model-settings.sqlite", "model-settings.sqlite-wal", "file-link", "link/secret"]) {
+      const result = (await search(path)).json();
+      expect(result.entries.map((e: { path: string }) => e.path)).not.toContain(path);
+    }
+    const privateMarker = (await search("search-private-marker.txt")).json();
+    expect(privateMarker.limited).toBe(false);
+    expect(privateMarker.entries.map((e: { path: string }) => e.path)).toEqual(["search-private-marker.txt"]);
+    expect((await search("x".repeat(257))).statusCode).toBe(400);
+    expect((await app.inject({ url: "/api/project/search?q=hello", headers: { host: "evil.test" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/project/search?q=hello", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
     const entries = (await call("files")).json().entries;
     expect(entries.map((e: { name: string }) => e.name)).toEqual(expect.arrayContaining(["hello.txt", "empty", "ignored"]));
-    expect(entries.map((e: { name: string }) => e.name)).not.toEqual(expect.arrayContaining([".git", "link", "secret.txt", "private-data", "task-checkout", "pi-credentials", "global-skills", "model-settings.sqlite", "model-settings.sqlite-wal"]));
+    for (const name of [".git", ".pidone", "link", "secret.txt", "private-data", "task-checkout", "pi-credentials", "global-skills", "model-settings.sqlite", "model-settings.sqlite-wal"]) {
+      expect(entries.map((e: { name: string }) => e.name)).not.toContain(name);
+    }
     expect((await call("files", "empty")).json().entries).toEqual([]);
     expect((await call("files", "ignored")).json().entries.map((e: { name: string }) => e.name)).toEqual(["tracked.txt"]);
     expect((await call("file", "hello.txt")).json()).toEqual({ text: "\ufeff你好\n" });
@@ -77,4 +103,16 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
     expect((await app.inject({ url: "/api/project/files", headers: { host: "evil.test" } })).statusCode).toBe(403);
     expect((await app.inject({ url: "/api/project/files", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
   } finally { await runtime.close(); await app.close(); store.close(); }
+});
+
+it("limits search results without rejecting a large directory", async () => {
+  const root = await tempDir();
+  await exec("git", ["init", root]);
+  await Promise.all(Array.from({ length: 1001 }, (_, i) => writeFile(join(root, `match-${i}.txt`), "")));
+  const result = await searchProjectFiles(testConfig(root, join(root, "data"), 4310), "match-");
+  expect(result.entries).toHaveLength(200);
+  expect(result.limited).toBe(true);
+  const specific = await searchProjectFiles(testConfig(root, join(root, "data"), 4310), "match-1000.txt");
+  expect(specific.entries).toEqual([{ name: "match-1000.txt", path: "match-1000.txt" }]);
+  expect(specific.limited).toBe(false);
 });
