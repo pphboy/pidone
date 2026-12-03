@@ -6,8 +6,8 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   const { five, upper, lower, suffix, total } = await (await request.post("/__test/tags/setup", { data: {} })).json();
   await page.goto("/");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("tab", { name: "可观测数据", exact: true }).click();
-  const panel = page.getByRole("tabpanel", { name: "可观测数据" });
+  await page.getByRole("tab", { name: "诊断与导出", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "任务执行记录" });
   const search = panel.getByRole("searchbox", { name: "搜索任务" });
   const choices = panel.getByRole("checkbox");
   const downloadButton = panel.getByRole("button", { name: "导出 ZIP", exact: true });
@@ -43,6 +43,10 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   await expect(panel.getByText(`已选 ${total} 个任务`, { exact: true })).toBeVisible();
   await onlyMatches.click();
   await expect(panel.getByText("已选 1 个任务", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "服务日志", exact: true }).click();
+  await page.getByRole("tab", { name: "任务执行记录", exact: true }).click();
+  await expect(search).toHaveValue(upper.title.slice(0, -3));
+  await expect(panel.getByText("已选 1 个任务", { exact: true })).toBeVisible();
 
   await search.fill(lower.id.toLowerCase());
   await expect(choices).toHaveCount(1);
@@ -74,6 +78,14 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   await expect(panel.getByText("匹配 0 个任务", { exact: true })).toBeVisible();
   await expect(downloadButton).toBeEnabled();
   await onlyMatches.click();
+  await expect(downloadButton).toBeDisabled();
+  await page.getByRole("tab", { name: "服务日志", exact: true }).click();
+  const logDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出完整日志" }).click();
+  const logFile = await logDownload;
+  expect(logFile.suggestedFilename()).toBe("pidone.log");
+  expect(await readFile((await logFile.path())!, "utf8")).toBe("browser fixture old output\n");
+  await page.getByRole("tab", { name: "任务执行记录", exact: true }).click();
   await expect(downloadButton).toBeDisabled();
   await panel.getByRole("button", { name: "恢复全选" }).click();
   await expect(panel.getByText(`已选 ${total} 个任务`, { exact: true })).toBeVisible();

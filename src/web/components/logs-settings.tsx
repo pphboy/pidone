@@ -40,14 +40,14 @@ export function LogsSettings() {
     finally { setExporting(false); }
   };
   return <div className="logs-settings">
-    <div className="logs-settings-heading"><h3>{t(m, "logs")}</h3><div>
-      <Button type="button" variant="outline" size="small" disabled={state === "loading"} onClick={() => setRevision(value => value + 1)}>{t(m, "logRefresh")}</Button>
-      <Button type="button" variant="outline" size="small" disabled={exporting} onClick={() => void download()}>{t(m, "logExport")}</Button>
-    </div></div>
     <p>{t(m, "logScope")}</p>
+    <div className="logs-settings-heading"><h3>{t(m, "logRecent")}</h3>
+      <Button type="button" variant="outline" size="small" disabled={state === "loading"} onClick={() => setRevision(value => value + 1)}>{t(m, "logRefresh")}</Button>
+    </div>
     {incomplete && <p className="model-settings-error" role="alert">{t(m, "logIncomplete")}</p>}
     {exportError && <p className="model-settings-error" role="alert">{t(m, "logExportError")}</p>}
     {state === "loading" ? <p role="status">{t(m, "logLoading")}</p> : state === "error" ? <p className="model-settings-error" role="alert">{t(m, "logReadError")}</p> : text ?
-      <pre ref={output} className="logs-output" tabIndex={0} aria-label={t(m, "logs")}>{text}</pre> : <p role="status">{t(m, "logEmpty")}</p>}
+      <pre ref={output} className="logs-output" tabIndex={0} aria-label={t(m, "serviceLogs")}>{text}</pre> : <p role="status">{t(m, "logEmpty")}</p>}
+    <footer className="logs-settings-footer"><span>{t(m, "logFormat")}</span><Button type="button" variant="primary" size="small" disabled={exporting} onClick={() => void download()}>{t(m, "logExport")}</Button></footer>
   </div>;
 }

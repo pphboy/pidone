@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, Bell, Bot, Cpu, Download, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2 } from "lucide-react";
+import { Activity, Bell, Bot, Cpu, ChevronRight, Languages, Plus, Settings, Sparkles, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useModelSettings } from "../api";
 import { Button, DialogCloseButton, DialogHeader, Select } from "./ui";
@@ -11,9 +11,8 @@ import { modelUiMessages as m } from "../i18n/model-ui.messages";
 import { getLocale } from "../i18n";
 import { presentError } from "../presentation";
 import { NotificationSettings } from "./notification-settings";
-import { ExportSettings } from "./export-settings";
+import { DiagnosticsSettings } from "./diagnostics-settings";
 import { TrashSettings } from "./trash-settings";
-import { LogsSettings } from "./logs-settings";
 import { AgentSettings, SkillsSettings } from "./agent-resources";
 import type { ModelAssignments, ModelConnection, ModelSave, ModelSettings, ModelTest } from "../../shared/model-settings";
 import type { Role } from "../../shared/contracts";
@@ -26,16 +25,15 @@ const roles: { id: Role; name: string; description: "mainDesc" | "leadDesc" | "w
   { id: "worker", name: "Worker", description: "workerDesc" },
 ];
 type Editor = { id?: string; target?: Role | "default"; revision: number };
-type Category = "models" | "skills" | "agent" | "notifications" | "trash" | "logs" | "language" | "export";
+type Category = "models" | "skills" | "agent" | "notifications" | "trash" | "language" | "diagnostics";
 const categories = [
   { id: "models", name: "模型", icon: Cpu },
   { id: "skills", name: "Skills", icon: Sparkles },
   { id: "agent", name: "Agent", icon: Bot },
   { id: "notifications", name: "通知", icon: Bell },
   { id: "trash", name: "回收站", icon: Trash2 },
-  { id: "logs", name: "日志", icon: Activity },
   { id: "language", name: "语言", icon: Languages },
-  { id: "export", icon: Download },
+  { id: "diagnostics", icon: Activity },
 ] as const;
 const languageChoices = [
   ["auto", "followBrowser"],
@@ -260,9 +258,6 @@ function ModelSettingsDialog() {
           <section role="tabpanel" className="settings-panel settings-notifications" id="settings-panel-notifications" aria-labelledby="settings-tab-notifications" hidden={active !== "notifications"}>
             <NotificationSettings />
           </section>
-          <section role="tabpanel" className="settings-panel settings-logs" id="settings-panel-logs" aria-labelledby="settings-tab-logs" hidden={active !== "logs"}>
-            {open && active === "logs" && <LogsSettings />}
-          </section>
           <section role="tabpanel" className="settings-panel settings-language" id="settings-panel-language" aria-labelledby="settings-tab-language" hidden={active !== "language"}>
             <div className="language-settings">
               <h3 id="language-settings-title">{t(commonMessages, "language")}</h3>
@@ -275,8 +270,8 @@ function ModelSettingsDialog() {
               {!storageAvailable && <p role="status" className="language-storage">{t(commonMessages, "storageUnavailable")}</p>}
             </div>
           </section>
-          <section role="tabpanel" className="settings-panel settings-export" id="settings-panel-export" aria-labelledby="settings-tab-export" hidden={active !== "export"}>
-            {active === "export" && <ExportSettings />}
+          <section role="tabpanel" className="settings-panel settings-export" id="settings-panel-diagnostics" aria-labelledby="settings-tab-diagnostics" hidden={active !== "diagnostics"}>
+            {open && active === "diagnostics" && <DiagnosticsSettings />}
           </section>
           <section role="tabpanel" className="settings-panel settings-trash" id="settings-panel-trash" aria-labelledby="settings-tab-trash" hidden={active !== "trash"}>
             <TrashSettings enabled={active === "trash"} />
