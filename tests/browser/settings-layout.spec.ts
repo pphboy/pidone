@@ -24,8 +24,8 @@ for (const locale of ["zh-CN", "en-US"]) {
       const tabs = nav.getByRole("tab");
       const supportsCustomPicker = await page.evaluate(() => CSS.supports("appearance: base-select") && CSS.supports("selector(::picker(select))"));
       await expect(tabs).toHaveText(locale === "en-US"
-        ? ["Models", "Skills", "Agent", "Notifications", "Trash", "Language", "Diagnostics & export"]
-        : ["模型", "Skills", "Agent", "通知", "回收站", "语言", "诊断与导出"]);
+        ? ["Models", "Skills", "Agent", "Notifications", "Trash", "Language", "Diagnostics"]
+        : ["模型", "Skills", "Agent", "通知", "回收站", "语言", "诊断"]);
       await expect(dialog.locator(".model-settings-columns")).toBeVisible();
       await expect(dialog.locator(".model-settings-library-list")).toContainText(model.modelId);
       await expect(dialog.locator(".model-settings-assignment select").first()).toBeVisible();
@@ -114,17 +114,21 @@ for (const locale of ["zh-CN", "en-US"]) {
           expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.client + 1);
         }
       }
+      await tabs.first().focus();
+      await page.keyboard.press("End");
+      await expect(tabs.last()).toBeFocused();
+      await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
       if (width === 360) {
-        await tabs.first().focus();
-        await page.keyboard.press("End");
-        await expect(tabs.last()).toBeFocused();
         const visibility = await tabs.last().evaluate(el => {
           const tab = el.getBoundingClientRect(), nav = el.parentElement!.getBoundingClientRect();
           return tab.left >= nav.left - 1 && tab.right <= nav.right + 1;
         });
         expect(visibility).toBe(true);
       }
-      await tabs.last().click();
+      await expect(dialog.getByRole("heading", { name: locale === "en-US" ? "Diagnostics" : "诊断", exact: true })).toBeVisible();
+      await expect(dialog.getByText(locale === "en-US"
+        ? "View service logs or export task execution records for this project."
+        : "查看当前项目的服务日志，或导出任务执行记录。", { exact: true })).toBeVisible();
       const taskTab = dialog.getByRole("tab", { name: locale === "en-US" ? "Task execution records" : "任务执行记录", exact: true });
       const logTab = dialog.getByRole("tab", { name: locale === "en-US" ? "Service logs" : "服务日志", exact: true });
       await expect(taskTab).toHaveAttribute("aria-selected", "true");
