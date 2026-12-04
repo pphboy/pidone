@@ -866,7 +866,7 @@ Chat SHALL 在现有会话入口打开分类列表，提供“Main 讨论”和�
 
 ### Requirement: Model settings use the selected refined B1 dialog
 
-统一设置 SHALL 使用紧凑的居中弹窗并受可用视口限制。模型、Skills、Agent、通知、回收站、语言和诊断与导出 SHALL 共享同一标题栏与关闭入口，切换分类时标题、关闭按钮、导航位置及窗体边界保持稳定。桌面为左侧分类、右侧内容区，模型页的模型库及添加或编辑区域旁统一呈现默认、Main、TaskLead、Worker 四行分配。分类 SHALL 仅显示图标、名称与选中高亮，MUST NOT 显示“编辑中”“未配置”等状态标签。模型共享范围 SHALL 在模型页说明，MUST NOT 把当前页面通知描述为全局配置。回收站 SHALL 明确只属于当前项目。
+统一设置 SHALL 使用紧凑的居中弹窗并受可用视口限制。模型、Skills、Agent、通知、回收站、语言和诊断 SHALL 共享同一标题栏与关闭入口，切换分类时标题、关闭按钮、导航位置及窗体边界保持稳定。桌面为左侧分类、右侧内容区，模型页的模型库及添加或编辑区域旁统一呈现默认、Main、TaskLead、Worker 四行分配。分类 SHALL 仅显示图标、名称与选中高亮，MUST NOT 显示“编辑中”“未配置”等状态标签。模型共享范围 SHALL 在模型页说明，MUST NOT 把当前页面通知描述为全局配置。回收站 SHALL 明确只属于当前项目。
 
 连接详情 SHALL 集中在模型库，分配区不重复地址和模型编辑入口。显式覆盖角色 SHALL 显示“单独指定”，恢复继承后移除此标记。添加和编辑 SHALL 只提供接口类型、API 地址、API Key、模型 ID 及测试、保存、适用的取消操作，不显示高级选项或能力开关。编辑期间保存模型 SHALL 是唯一主操作，右侧完成操作隐藏。切换包括 Skills 和 Agent 在内的分类 SHALL 保留未保存模型表单、临时 Key 和测试状态。通知页 SHALL 仅呈现通知相关内容，用户通过“模型”分类返回原表单。关闭设置丢弃未保存模型草稿。保存任何模型成功后 SHALL 返回模型库并留在设置，允许继续配置通知，并由用户自行发送后续消息。非编辑状态 SHALL 支持完成并关闭，角色选择提交后以服务端确认结果为准。
 
@@ -1529,7 +1529,7 @@ Main 与 TaskLead Chat SHALL 在回复署名之后、正文之前用一行展示
 - **THEN** 状态行及原有输入、正文、历史和停止或暂停操作仍可用，既有无动态数据的历史保持可读
 
 ### Requirement: Gear settings use responsive category navigation
-齿轮设置 SHALL 保留模型、Skills、Agent、通知、回收站、语言和诊断与导出七个分类；切换分类时标题、关闭按钮及导航位置保持稳定，长内容可滚动。导航与正文 SHALL 共用弹窗白底，以留白分隔，不用整块灰底或贯穿竖线；只有当前分类常驻浅灰蓝高亮，悬停和键盘焦点可辨。
+齿轮设置 SHALL 保留模型、Skills、Agent、通知、回收站、语言和诊断七个分类；切换分类时标题、关闭按钮及导航位置保持稳定，长内容可滚动。导航与正文 SHALL 共用弹窗白底，以留白分隔，不用整块灰底或贯穿竖线；只有当前分类常驻浅灰蓝高亮，悬停和键盘焦点可辨。
 
 #### Scenario: Desktop settings
 - **WHEN** 用户在桌面以中文或英文打开或切换设置分类
@@ -1623,7 +1623,7 @@ Skills 与 Agent 设置 SHALL 使用相同的页头排版，标题居左、数�
 - **AND** 浏览器可以加载同源的标签页图标，首屏不请求原尺寸图或外部品牌资源
 
 ### Requirement: Settings display a bounded service log tail
-「诊断与导出」的「服务日志」页签 SHALL 仅在进入或手动刷新时读取有上限的尾部，必要时跨轮转文件，用单个可滚动、可选择的纯文本区域按原顺序保留换行与缩进。界面 SHALL 用中英文固定文案区分尾部查看与完整导出。
+「诊断」的「服务日志」页签 SHALL 仅在进入或手动刷新时读取有上限的尾部，必要时跨轮转文件，用单个可滚动、可选择的纯文本区域按原顺序保留换行与缩进。界面 SHALL 用中英文固定文案区分尾部查看与完整导出。
 
 #### Scenario: Inspect recent output
 - **WHEN** 用户打开日志或手动刷新
@@ -1810,7 +1810,7 @@ Skills 与 Agent 设置 SHALL 使用相同的页头排版，标题居左、数�
 - **THEN** 接口不返回内容，也不改变会话引用或附件权限
 
 ### Requirement: Select tasks for local export in settings
-工作台 SHALL 在「设置 → 诊断与导出 → 任务执行记录」说明可导出当前项目的 Task 执行记录，用于分析和优化 Harness。页面 SHALL 默认选中当前项目正常看板的全部任务。单个搜索框 SHALL 按与看板一致的规则，对标题、Task ID 或任意标签进行不区分大小写的部分匹配。页面 SHALL 显示匹配数和实际选中数，支持仅选当前结果、逐项勾选和恢复全选。页签之间往返 SHALL 保留搜索与勾选；加载、空态和错误 SHALL 在本页反馈。主操作 SHALL 显示为「导出 ZIP」（英文 `Export ZIP`）。
+工作台 SHALL 在「设置 → 诊断 → 任务执行记录」说明可导出当前项目的 Task 执行记录，用于分析和优化 Harness。页面 SHALL 默认选中当前项目正常看板的全部任务。单个搜索框 SHALL 按与看板一致的规则，对标题、Task ID 或任意标签进行不区分大小写的部分匹配。页面 SHALL 显示匹配数和实际选中数，支持仅选当前结果、逐项勾选和恢复全选。页签之间往返 SHALL 保留搜索与勾选；加载、空态和错误 SHALL 在本页反馈。主操作 SHALL 显示为「导出 ZIP」（英文 `Export ZIP`）。
 
 #### Scenario: Search across task fields in one input
 - **WHEN** 用户在搜索框输入只出现在某项标题、Task ID 或标签中的关键词片段
@@ -1921,7 +1921,7 @@ Main 与 Task 的 Chat 顶栏 SHALL 先显示会话名，次行显示收件人�
 - **THEN** 目录栏就地反馈相应状态，失败可重试；改词或清空后旧响应不得覆盖当前状态
 
 ### Requirement: Settings consolidate diagnostics under two accessible tabs
-「诊断与导出」（`Diagnostics & export`）SHALL 是唯一诊断分类，默认显示「任务执行记录」（`Task execution records`），另设「服务日志」（`Service logs`）。两个页签 SHALL 支持指针、方向键和 Home/End 切换，选中和焦点状态可辨。两个页签 SHALL 分别保留各自的下载操作和状态反馈，桌面及 360px 窄屏可阅读和滚动内容并访问主操作。
+「诊断」（`Diagnostics`）SHALL 是唯一诊断分类，导航名称与页内标题同名；默认显示「任务执行记录」（`Task execution records`），另设「服务日志」（`Service logs`）。两个页签 SHALL 支持指针、方向键和 Home/End 切换，选中和焦点状态可辨。两个页签 SHALL 分别保留各自的下载操作和状态反馈，桌面及 360px 窄屏可阅读和滚动内容并访问主操作。
 
 #### Scenario: Switch diagnostics tabs and return
 - **WHEN** 用户首次进入诊断分类，搜索并调整任务勾选，随后通过键盘或指针切到服务日志，再返回任务执行记录
