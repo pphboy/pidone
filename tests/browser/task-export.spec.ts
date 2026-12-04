@@ -6,7 +6,7 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   const { five, upper, lower, suffix, total } = await (await request.post("/__test/tags/setup", { data: {} })).json();
   await page.goto("/");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("tab", { name: "诊断与导出", exact: true }).click();
+  await page.getByRole("tab", { name: "诊断", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "任务执行记录" });
   const search = panel.getByRole("searchbox", { name: "搜索任务" });
   const choices = panel.getByRole("checkbox");
