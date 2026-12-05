@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
@@ -11,19 +11,19 @@ import "./project-files.css";
 
 const messages = defineMessages({
   title: "项目文件", root: "项目目录", preview: "文件预览", select: "选择一个文件", selectHint: "从目录打开文件，在这里查看原文。",
-  back: "返回目录", backResults: "返回搜索结果", readonly: "只读", loading: "正在加载…", empty: "目录为空", retry: "重试",
+  back: "返回目录", backResults: "返回搜索结果", readonly: "只读", loading: "正在加载…", empty: "目录为空", retry: "重试", ignoredDirectory: "Git 忽略目录",
   search: "搜索文件名或路径", searchPlaceholder: "文件名或路径", clear: "清空搜索", results: "搜索结果", noResults: "没有匹配的文件。试试更短的文件名或路径。", limited: "搜索受限，可能未扫描全部文件，无法保证找到所有匹配项。", rootPath: "项目根目录", searchFailed: "搜索失败。", matches: "匹配文件", highlighted: "当前选中",
   invalid: "路径无效。", missing: "文件或目录不存在。", forbidden: "没有权限访问此位置。", tooLarge: "文件超过预览大小限制。",
   directoryTooLarge: "目录条目过多，无法显示。", unsupported: "此文件格式不支持文本预览。", unavailable: "无法读取项目文件。",
 }, {
   title: "Project files", root: "Project directory", preview: "File preview", select: "Select a file", selectHint: "Open a file from the directory to read its contents here.",
-  back: "Back to directory", backResults: "Back to search results", readonly: "Read only", loading: "Loading…", empty: "This directory is empty", retry: "Retry",
+  back: "Back to directory", backResults: "Back to search results", readonly: "Read only", loading: "Loading…", empty: "This directory is empty", retry: "Retry", ignoredDirectory: "Git-ignored directory",
   search: "Search file names or paths", searchPlaceholder: "File name or path", clear: "Clear search", results: "Search results", noResults: "No matching files. Try a shorter name or path.", limited: "Search was limited; not all files may have been scanned, so matches may be missing.", rootPath: "Project root", searchFailed: "Search failed.", matches: "matching files", highlighted: "Highlighted",
   invalid: "Invalid path.", missing: "File or directory not found.", forbidden: "Access to this location is denied.", tooLarge: "The file exceeds the preview size limit.",
   directoryTooLarge: "This directory has too many entries to display.", unsupported: "This file format cannot be previewed as text.", unavailable: "Unable to read project files.",
 });
 
-type Entry = { name: string; path: string; kind: "directory" | "file" };
+type Entry = { name: string; path: string; kind: "directory" | "file"; gitIgnored?: true };
 type ErrorKey = "invalid" | "missing" | "forbidden" | "tooLarge" | "directoryTooLarge" | "unsupported" | "unavailable";
 function errorKey(error: unknown): ErrorKey {
   const codes: Record<string, ErrorKey> = {
@@ -47,10 +47,13 @@ function Directory({ path, selected, onSelect }: { path: string; selected: strin
 }
 function DirectoryEntry({ entry, selected, onSelect }: { entry: Entry; selected: string | null; onSelect: (path: string) => void }) {
   const [open, setOpen] = useState(false);
+  const { t } = useI18n();
+  const descriptionId = useId();
   const directory = entry.kind === "directory";
-  return <li><button type="button" className="project-files-row" aria-expanded={directory ? open : undefined} aria-pressed={!directory ? selected === entry.path : undefined} title={entry.name} onClick={() => directory ? setOpen(!open) : onSelect(entry.path)}>
-    {directory ? open ? <ChevronDown /> : <ChevronRight /> : <span className="project-files-indent" />}{directory ? <Folder /> : <FileText />}<span className="project-files-name">{entry.name}</span>
-  </button>{directory && open && <Directory path={entry.path} selected={selected} onSelect={onSelect} />}</li>;
+  const ignored = directory && entry.gitIgnored === true;
+  return <li><button type="button" className="project-files-row" data-ignored={ignored || undefined} aria-describedby={ignored ? descriptionId : undefined} aria-expanded={directory ? open : undefined} aria-pressed={!directory ? selected === entry.path : undefined} title={entry.name} onClick={() => directory ? setOpen(!open) : onSelect(entry.path)}>
+    {directory ? open ? <ChevronDown /> : <ChevronRight /> : <span className="project-files-indent" />}{directory ? <Folder className="project-files-entry-icon" /> : <FileText />}<span className="project-files-name">{entry.name}</span>
+  </button>{ignored && <span id={descriptionId} className="sr-only">{t(messages, "ignoredDirectory")}</span>}{directory && open && <Directory path={entry.path} selected={selected} onSelect={onSelect} />}</li>;
 }
 
 function Reader({ path, active, reading }: { path: string; active: boolean; reading: boolean }) {

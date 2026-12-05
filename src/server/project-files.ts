@@ -109,7 +109,17 @@ export async function listProjectFiles(config: ServerConfig, path: string, workt
       entries.push({ name: item.name, path: childPath, kind: item.isDirectory() ? "directory" : "file" });
     }
     const allowed = await visible(root, entries);
-    return { entries: entries.filter(e => allowed.has(e.path)).sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1) };
+    const filtered = entries.filter(e => allowed.has(e.path));
+    const directories = filtered.filter(e => e.kind === "directory");
+    const ignored = new Set<string>();
+    if (directories.length) {
+      // Unlike the visibility check, this asks only whether directory rules match,
+      // even when a descendant is tracked. It must not affect filtering files.
+      const result = await executeGit(["check-ignore", "--no-index", "-z", "--stdin"], { cwd: root, stdin: directories.map(e => e.path).join("\0") + "\0", timeoutMs: gitTimeout() });
+      if (result.exitCode !== 0 && result.exitCode !== 1) throw failure(503, "PROJECT_FILES_UNAVAILABLE");
+      for (const path of result.stdout.toString().split("\0").filter(Boolean)) ignored.add(path);
+    }
+    return { entries: filtered.map(e => ignored.has(e.path) ? { ...e, gitIgnored: true as const } : e).sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1) };
   } catch (error) { translate(error); }
 }
 

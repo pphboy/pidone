@@ -315,3 +315,81 @@ test("English narrow file return is an accessible icon and restores focus", asyn
   await expect(page.getByRole("button", { name: "sample.html" })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+for (const layout of ["desktop", "narrow", "split"] as const) {
+  test(`real Git ignored directory remains usable and distinct in ${layout}`, async ({ page }) => {
+    await page.setViewportSize(layout === "narrow" ? { width: 360, height: 800 } : { width: 1440, height: 900 });
+    await page.goto("/");
+    const rail = page.getByRole("navigation", { name: "工作区导航" });
+    await rail.getByRole("button", { name: "项目文件" }).click();
+    if (layout === "split") {
+      await rail.getByRole("button", { name: "Chat" }).click();
+      await page.getByRole("button", { name: "与项目文件并排" }).click();
+      await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+    }
+    const ignored = page.getByRole("button", { name: "ignored-fixture", exact: true });
+    const normal = page.getByRole("button", { name: "preview-dir", exact: true });
+    const gitignore = page.getByRole("button", { name: ".gitignore", exact: true });
+    await expect(ignored).toBeVisible();
+    await expect(ignored).toBeEnabled();
+    await expect(ignored).toHaveAccessibleDescription("Git 忽略目录");
+    await expect(normal).not.toHaveAttribute("data-ignored");
+    await expect(gitignore).not.toHaveAttribute("data-ignored");
+    await expect(page.getByRole("button", { name: "hidden-fixture" })).toHaveCount(0);
+
+    const colors = async () => ignored.evaluate(el => {
+      const normal = [...document.querySelectorAll<HTMLButtonElement>(".project-files-row")].find(row => row.title === "preview-dir")!;
+      const file = [...document.querySelectorAll<HTMLButtonElement>(".project-files-row")].find(row => row.title === ".gitignore")!;
+      const color = (node: Element) => getComputedStyle(node).color;
+      return { name: color(el.querySelector(".project-files-name")!), icon: color(el.querySelector(".project-files-entry-icon")!), arrow: color(el.querySelector("svg")!), normalName: color(normal.querySelector(".project-files-name")!), normalIcon: color(normal.querySelector(".project-files-entry-icon")!), normalArrow: color(normal.querySelector("svg")!), fileName: color(file.querySelector(".project-files-name")!), fileIcon: color(file.querySelector("svg")!), background: getComputedStyle(el.closest(".project-files-tree")!).backgroundColor };
+    });
+    const collapsed = await colors();
+    expect(collapsed.name).toBe(collapsed.icon);
+    expect(collapsed.name).not.toBe(collapsed.normalName);
+    expect(collapsed.icon).not.toBe(collapsed.normalIcon);
+    expect(collapsed.arrow).toBe(collapsed.normalArrow);
+    expect(collapsed.fileName).toBe(collapsed.normalName);
+    expect(collapsed.fileIcon).toBe(collapsed.normalIcon);
+    const luminance = (color: string) => {
+      const channels = color.match(/\d+/g)!.slice(0, 3).map(Number).map(value => { const c = value / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+      return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
+    };
+    const a = luminance(collapsed.name), b = luminance(collapsed.background);
+    expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    await ignored.focus();
+    await page.keyboard.press("Enter");
+    await expect(ignored).toHaveAttribute("aria-expanded", "true");
+    expect((await colors()).name).toBe(collapsed.name);
+    await expect(page.getByRole("button", { name: "hidden.txt" })).toHaveCount(0);
+    const tracked = page.getByRole("button", { name: "tracked.txt" });
+    await expect(tracked).toBeVisible();
+    await expect(tracked).not.toHaveAttribute("data-ignored");
+    await tracked.click();
+    const source = page.locator(".cm-content");
+    await expect(source).toContainText("Tracked ignored fixture");
+    await source.focus();
+    await page.keyboard.type("NOT_EDITABLE");
+    await expect(source).not.toContainText("NOT_EDITABLE");
+    if (layout === "narrow" || layout === "split") await page.getByRole("button", { name: "返回目录" }).click();
+    await ignored.click();
+    await expect(ignored).toHaveAttribute("aria-expanded", "false");
+    expect((await colors()).name).toBe(collapsed.name);
+    const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
+    await search.fill("hidden.txt");
+    await expect(page.getByText("没有匹配的文件。试试更短的文件名或路径。" )).toBeVisible();
+    await search.fill("tracked.txt");
+    await expect(page.getByRole("button", { name: "ignored-fixture/tracked.txt" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
+test("ignored directory exposes English accessible description", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Project files", exact: true }).click();
+  const ignored = page.getByRole("button", { name: "ignored-fixture", exact: true });
+  await expect(ignored).toHaveAccessibleDescription("Git-ignored directory");
+  await ignored.press("Space");
+  await expect(ignored).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "tracked.txt" })).toBeVisible();
+});

@@ -26,7 +26,9 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
   await exec("git", ["init", root]);
   await mkdir(join(root, "ignored"));
   await mkdir(join(root, "empty"));
-  await writeFile(join(root, ".gitignore"), "ignored/\nsecret.txt\n");
+  await mkdir(join(root, "hidden-dir"));
+  await writeFile(join(root, "hidden-dir", "hidden.txt"), "hidden");
+  await writeFile(join(root, ".gitignore"), "ignored/\nhidden-dir/\nsecret.txt\n");
   await writeFile(join(root, "ignored", "tracked.txt"), "tracked");
   await writeFile(join(root, "ignored", "hidden.txt"), "hidden");
   await exec("git", ["add", "-f", "ignored/tracked.txt"], { cwd: root });
@@ -77,11 +79,17 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
     expect((await app.inject({ url: "/api/project/search?q=hello", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
     const entries = (await call("files")).json().entries;
     expect(entries.map((e: { name: string }) => e.name)).toEqual(expect.arrayContaining(["hello.txt", "empty", "ignored"]));
+    expect(entries.find((e: { name: string }) => e.name === "ignored")).toEqual({ name: "ignored", path: "ignored", kind: "directory", gitIgnored: true });
+    expect(entries.find((e: { name: string }) => e.name === "empty")).toEqual({ name: "empty", path: "empty", kind: "directory" });
+    expect(entries.find((e: { name: string }) => e.name === ".gitignore")).toEqual({ name: ".gitignore", path: ".gitignore", kind: "file" });
+    expect(entries.map((e: { name: string }) => e.name)).not.toContain("hidden-dir");
     for (const name of [".git", ".pidone", "link", "secret.txt", "private-data", "task-checkout", "pi-credentials", "global-skills", "model-settings.sqlite", "model-settings.sqlite-wal"]) {
       expect(entries.map((e: { name: string }) => e.name)).not.toContain(name);
     }
     expect((await call("files", "empty")).json().entries).toEqual([]);
-    expect((await call("files", "ignored")).json().entries.map((e: { name: string }) => e.name)).toEqual(["tracked.txt"]);
+    expect((await call("files", "ignored")).json().entries).toEqual([{ name: "tracked.txt", path: "ignored/tracked.txt", kind: "file" }]);
+    expect((await call("files", "hidden-dir")).statusCode).toBe(404);
+    expect((await search("hidden-dir/hidden.txt")).json().entries).toEqual([]);
     expect((await call("file", "hello.txt")).json()).toEqual({ text: "\ufeff你好\n" });
     expect((await call("file", "ignored/tracked.txt")).json().text).toBe("tracked");
     for (const path of ["ignored/hidden.txt", "secret.txt", "link/secret", "file-link", "nested/private-link/config.json", ".git/config", "private-data/config.json", "task-checkout/private.txt", "pi-credentials/auth.json", "global-skills/skill.txt", "model-settings.sqlite", "model-settings.sqlite-wal", "../secret"]) {

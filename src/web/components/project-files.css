@@ -26,6 +26,7 @@
 .project-files-row[aria-pressed="true"] { background: var(--aw-selected); color: var(--aw-accent); font-weight: 650; }
 .project-files-row svg, .project-files-indent { flex: none; width: 14px; height: 14px; color: var(--aw-accent); }
 .project-files-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-files-row[data-ignored="true"] .project-files-entry-icon, .project-files-row[data-ignored="true"] .project-files-name { color: var(--aw-muted); }
 .project-files-reader { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .project-files-reader-head h2 { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-files-back { display: none; position: relative; flex: none; }
