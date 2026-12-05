@@ -1,9 +1,9 @@
 import {
-  test,
   expect,
   type Page,
   type APIRequestContext,
 } from "@playwright/test";
+import { test, expectBrowserZoom } from "./task-detail-zoom.fixture";
 import type {
   ChatSession,
   MainSettings,
@@ -2765,7 +2765,12 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await page.getByRole("dialog").getByRole("link", { name: "在新窗口打开" }).click();
   const viewer = await opened;
   await viewer.getByRole("link", { name: "查看关联 Task" }).click();
-  const detail = viewer.locator(".task-details-sheet .prototype-attachment");
+  await expectBrowserZoom(viewer);
+  const sheet = viewer.locator(".task-details-sheet");
+  if (process.env.PIDONE_DETAIL_REAL_ZOOM === "1") {
+    await expect(sheet.getByRole("tab", { name: "任务", exact: true })).toHaveAttribute("aria-selected", "true");
+  }
+  const detail = sheet.locator(".prototype-attachment");
   await expect(detail.locator(".prototype-path")).toHaveText("v1");
   await detail.getByRole("button", { name: "渲染效果" }).click();
   await detail
@@ -2778,6 +2783,12 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   const downloading = viewer.waitForEvent("download");
   await detail.getByRole("button", { name: "导出 ZIP" }).click();
   const dl = await downloading;
+  const openLead = viewer.waitForResponse(response => response.url().endsWith("/api/sessions") && response.request().method() === "POST");
+  await sheet.getByRole("button", { name: "与 TaskLead 对话" }).click();
+  const openedLead = await (await openLead).json();
+  const taskId = ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(task => task.originMainSessionId === session.id)!.id;
+  expect(openedLead.taskId).toBe(taskId);
+  await expect(sheet).toBeHidden();
   const { readFile } = await import("node:fs/promises");
   const zip = unzipSync(await readFile((await dl.path())!));
   for (const [name, bytes] of Object.entries(zip)) {

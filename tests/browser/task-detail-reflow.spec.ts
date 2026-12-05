@@ -1,11 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test, expectBrowserZoom } from "./task-detail-zoom.fixture";
 import type { TaskView } from "../../src/shared/contracts";
 
 test("compact detail keeps its filtered log and reading state across tabs and resize", async ({ page, request }, info) => {
   const setup = await (await request.post("/__test/live/large")).json();
   const view = await (await request.get(`/api/tasks/${setup.task.id}`)).json() as TaskView;
-  await page.setViewportSize({ width: 960, height: 660 });
+  const realZoom = process.env.PIDONE_DETAIL_REAL_ZOOM === "1";
+  if (!realZoom) await page.setViewportSize({ width: 960, height: 660 });
   await page.goto("/");
+  await expectBrowserZoom(page);
   const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
   await card.click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
@@ -23,19 +26,26 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await expect(logs.locator(`[data-seq="${setup.expected.latestSeq}"]`)).toBeVisible();
   const filter = detail.getByLabel("筛选执行成员");
   await filter.selectOption(setup.workers[0].id);
-  const row = logs.locator(".log-entry").last();
+  await logs.evaluate(node => { node.scrollTop -= 300; });
+  await expect.poll(() => logs.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeGreaterThan(150);
+  const row = logs.locator(".log-entry").filter({ visible: true }).nth(5);
   await row.locator("summary").click();
   const seq = await row.getAttribute("data-seq");
   await expect(row.locator("details")).toHaveAttribute("open", "");
+  const reading = await logs.evaluate(node => node.scrollTop);
   await taskTab.click();
   await logTab.click();
   await expect(filter).toHaveValue(setup.workers[0].id);
+  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading)).toBeLessThan(20);
   await expect(logs.locator(`[data-seq="${seq}"] details`)).toHaveAttribute("open", "");
   await page.screenshot({ path: info.outputPath("compact-log.png") });
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(detail).toBeVisible();
-  await expect(detail.getByRole("button", { name: "关闭详情" })).toBeVisible();
-  await page.setViewportSize({ width: 360, height: 720 });
+  if (!realZoom) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await expect(taskTab).toBeHidden();
+    await expect(detail.getByRole("button", { name: "关闭详情" })).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 720 });
+    await expect(taskTab).toBeVisible();
+  }
   await expect(detail).toBeVisible();
   await detail.getByRole("button", { name: "关闭详情" }).click();
   await expect(card).toBeFocused();
