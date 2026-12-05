@@ -40,7 +40,10 @@ await writeFile(join(root, ".gitignore"), "ignored-fixture/\nhidden-fixture/\n")
 await writeFile(join(root, "ignored-fixture", "tracked.txt"), "Tracked ignored fixture\n");
 await writeFile(join(root, "ignored-fixture", "hidden.txt"), "hidden fixture\n");
 await writeFile(join(root, "hidden-fixture", "secret.txt"), "hidden fixture\n");
+await exec("git", ["add", ".gitignore"], { cwd: root });
 await exec("git", ["add", "-f", "ignored-fixture/tracked.txt"], { cwd: root });
+// Evolution fixtures merge real branches and need a clean project index.
+await exec("git", ["-c", "user.name=PiDone Fixture", "-c", "user.email=fixture@localhost", "-c", "commit.gpgsign=false", "commit", "-m", "Seed browser file fixtures"], { cwd: root });
 await mkdir(join(root, "preview-dir"));
 await writeFile(join(root, "preview-dir", "sample.html"), "<script>window.previewExecuted = true</script>\nPreview source\n");
 await writeFile(join(root, "preview-dir", "long.txt"), Array.from({ length: 1500 }, (_, i) => `Reading line ${i + 1}`).join("\n"));

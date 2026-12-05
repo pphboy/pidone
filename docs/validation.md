@@ -199,6 +199,15 @@ pnpm build   # e2e 服务直接托管 dist/web，改前端后必须重建
 pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task details"
 ```
 
+Task 详情的紧凑布局可分别用等效 CSS 视口和真实 Chromium 缩放复测。构建后运行：
+
+```sh
+pnpm exec playwright test tests/browser/task-detail-reflow.spec.ts
+PIDONE_DETAIL_REAL_ZOOM=1 pnpm exec playwright test tests/browser/task-detail-reflow.spec.ts tests/browser/z-chat.spec.ts -g 'compact detail|chosen prototype'
+```
+
+第一条以 100% 缩放改变 CSS 视口，验证窄、矮及尺寸切换。第二条使用完整 Chromium 的 headless 模式和临时扩展调用 `chrome.tabs.setZoom(1.5)`，断言 1440×1000 浏览器窗口下 CSS 视口宽 960、DPR 1.5、`visualViewport.scale` 仍为 1；不使用 CSS `zoom` 或捏合缩放。
+
 测量边界：1440×1000 视口，分别记录正常 CPU 与 4 倍 CPU 降速的五次样本。起点是浏览器收到卡片激活事件；终点是任务头、可操作的关闭入口和最新日志共同进入视口后的两次 `requestAnimationFrame`。运行前先等待卡片自身的 TaskView 请求完成，因此这是暖缓存指标，不包含尚未取得数据时的网络等待；中位数只用于约定 fixture、机器与 Chromium 版本下的对照，不代表其他环境。
 
 该方法用于相同条件下的对照，原记录结果保留在下方历史区域。

@@ -1062,7 +1062,7 @@ for (const viewport of [
         clientHeight: element.clientHeight,
       }));
     expect(workerList.scrollHeight).toBeGreaterThan(workerList.clientHeight);
-    await firstRow.locator(".worker-id").click();
+    await firstRow.getByRole("button", { name: "复制 Worker ID" }).click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(`${task.id}-W-0`);

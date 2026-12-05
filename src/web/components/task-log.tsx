@@ -72,13 +72,18 @@ export function TaskLog({
   task,
   filter,
   setFilter,
+  visible = true,
+  tabbed = false,
 }: {
   task: TaskView;
   filter: string;
   setFilter(value: string): void;
+  visible?: boolean;
+  tabbed?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(true);
+  useEffect(() => { if (tabbed && visible) setOpen(true); }, [tabbed, visible]);
   // Only the current TaskLog view keeps this set: it is dropped with the
   // component on close/task switch and pruned when the data window evicts a
   // record, so virtual unmounting never silently forgets a user's choice.
@@ -184,6 +189,7 @@ export function TaskLog({
   // matching event aligns the tail. Plain scrolling and unrelated renders do
   // not re-trigger it.
   useLayoutEffect(() => {
+    if (!visible) return;
     if (!open) {
       followedKey.current = null;
       return;
@@ -208,13 +214,13 @@ export function TaskLog({
     };
     frame = requestAnimationFrame(alignTail);
     return () => cancelAnimationFrame(frame);
-  }, [open, task.id, filter, latestSeq, events.length, virtualizer]);
+  }, [open, visible, task.id, filter, latestSeq, events.length, virtualizer]);
 
   // Container size changes (viewport, Team expansion, narrow layout) keep a
   // reader who was at the newest record there; otherwise the scroll anchor is
   // left untouched.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !visible) return;
     const element = stream.current;
     if (!element) return;
     let frame = 0;
@@ -236,7 +242,7 @@ export function TaskLog({
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [open]);
+  }, [open, visible]);
 
   const setExpandedFor = (seq: number, nextOpen: boolean) => {
     setExpanded((current) => {
@@ -269,7 +275,7 @@ export function TaskLog({
   };
 
   return (
-    <section className="detail-section logs-section" data-open={open}>
+    <section className="detail-section logs-section" data-open={open} data-visible={visible} id={tabbed ? "task-detail-panel-logs" : undefined} role={tabbed ? "tabpanel" : undefined} aria-labelledby={tabbed ? "task-detail-tab-logs" : undefined} aria-hidden={!visible} inert={!visible}>
       <button
         className="section-toggle"
         aria-expanded={open}

@@ -520,11 +520,12 @@ export function TaskMonitor({ task, onOpenMemory }: { task: TaskView; onOpenMemo
             type="button"
             className="section-toggle"
             aria-label={t(m, "title")}
+            title={t(m, "title")}
           >
             <DisclosureIcon />
             {t(m, "title")}
             <span>
-              {t(m, "expand")} <Maximize2 size={13} aria-hidden="true" />
+              <Maximize2 size={16} aria-hidden="true" />
             </span>
           </button>
         </Dialog.Trigger>

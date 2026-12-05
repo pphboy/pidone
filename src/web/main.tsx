@@ -1,6 +1,6 @@
 import { PrototypeAttachments } from "./components/prototype-attachment";
 import { trashMessages } from "./i18n/trash-settings.messages";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -410,7 +410,28 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
     [pending, setPending] = useState<"delete" | "restore" | "purge" | null>(null),
     [confirmPurge, setConfirmPurge] = useState(false),
     [actionError, setActionError] = useState<unknown>(null);
+  const [tab, setTab] = useState<"task" | "logs" | "team">("task");
+  const [compact, setCompact] = useState(false);
+  const [teamOpen, setTeamOpen] = useState(false);
+  const [layoutNode, setLayoutNode] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const node = layoutNode?.closest(".task-details-sheet");
+    if (!node) return;
+    const workArea = document.querySelector<HTMLElement>(".workbench-split .task-area:not([hidden]), .workbench-split .evolution-content");
+    const update = () => {
+      const rect = node.getBoundingClientRect();
+      const availableWidth = workArea ? Math.min(rect.width, workArea.getBoundingClientRect().width) : rect.width;
+      setCompact(availableWidth < 480 || rect.height < 720);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    if (workArea) observer.observe(workArea);
+    return () => observer.disconnect();
+  }, [layoutNode, ui.split, ui.view]);
   useEffect(() => {
+    setTab("task");
+    setTeamOpen(false);
     setFilter("all");
     setPending(null);
     setConfirmPurge(false);
@@ -520,8 +541,10 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
       title={t(boardMessages, "taskDetails")}
       heading={task?.title}
       headerClassName="drawer-heading"
-      headerActions={task && !task.deletedAt && (
-        <Button
+      headerActionsBeforeClose
+      headerActions={task && <>
+        <Button className="task-header-chat" aria-label={t(boardMessages, "talkLead")} title={t(boardMessages, "talkLead")} disabled={!!task.deletedAt} onClick={() => void openChat()}><MessageSquare size={16} /></Button>
+        {!task.deletedAt && <Button
           className="task-delete-trigger"
           aria-label={t(boardMessages, "deleteTask")}
           title={t(boardMessages, "moveTrash")}
@@ -529,8 +552,8 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
           onClick={() => void removeTask()}
         >
           <Trash2 size={15} />
-        </Button>
-      )}
+        </Button>}
+      </>}
       className="task-details-sheet"
     >
       {error ? (
@@ -539,26 +562,16 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
         <div className="drawer-loading">{t(boardMessages, "readingTask")}</div>
       ) : (
         <>
+          <div ref={setLayoutNode} className="task-detail-layout" data-compact={compact}>
           <div className="drawer-context">
             <div className="drawer-meta">
-              <button onClick={() => copy(task.id)} title={t(boardMessages, "copyTaskId")}>
-                {short(task.id)} <Copy size={11} />
-              </button>
+              <span className="detail-task-id">{short(task.id)}</span><button className="detail-copy" aria-label={t(boardMessages, "copyTaskId")} onClick={() => copy(task.id)} title={t(boardMessages, "copyTaskId")}><Copy size={14} /></button>
               <span className={cn("badge", task.status)}>
                 {localizedStatus(task.status, locale)}
               </span>
               {task.deletedAt && <span className="badge trashed">{t(boardMessages, "trash")}</span>}
-              <Button
-                aria-label={t(boardMessages, "talkLead")}
-                title={t(boardMessages, "talkLead")}
-                disabled={!!task.deletedAt}
-                onClick={() => void openChat()}
-              >
-                <MessageSquare size={16} />
-              </Button>
             </div>
             <TaskTagList tags={task.tags} className="detail-tags" />
-            <PrototypeAttachments items={task.prototypes} />
             <p>{presentRuntimeFact(locale, task.phase)}</p>
             {task.pauseReason && (
               <p className="pause-reason">{presentRuntimeFact(locale, task.pauseReason)}</p>
@@ -602,18 +615,22 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                   <div>
                     <button
                       type="button"
+                      aria-label={t(boardMessages, "cancel")}
+                      title={t(boardMessages, "cancel")}
                       disabled={!!pending}
                       onClick={() => setConfirmPurge(false)}
                     >
-                      {t(boardMessages, "cancel")}
+                      <X size={16} />
                     </button>
                     <Button
                       variant="primary"
                       size="small"
+                      aria-label={t(boardMessages, "purge")}
+                      title={t(boardMessages, "purge")}
                       disabled={!!pending}
                       onClick={() => void purgeTask()}
                     >
-                      {t(boardMessages, "purge")}
+                      <Trash2 size={16} />
                     </Button>
                   </div>
                 </div>
@@ -623,22 +640,37 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                     variant="outline"
                     size="small"
                     disabled={!!pending}
+                    aria-label={t(boardMessages, "restore")}
+                    title={t(boardMessages, "restore")}
                     onClick={() => void restoreTask()}
                   >
-                    <RotateCcw size={13} /> {t(boardMessages, "restore")}
+                    <RotateCcw size={16} />
                   </Button>
                   <Button
                     variant="outline"
                     size="small"
                     disabled={!!pending}
+                    aria-label={t(boardMessages, "deleteForever")}
+                    title={t(boardMessages, "deleteForever")}
                     onClick={() => setConfirmPurge(true)}
                   >
-                    <Trash2 size={13} /> {t(boardMessages, "deleteForever")}
+                    <Trash2 size={16} />
                   </Button>
                 </div>
               ))}
           </div>
+          {compact && <div className="task-detail-tabs" role="tablist" aria-label={t(boardMessages, "detailSections")} onKeyDown={(event) => {
+            const tabs = ["task", "logs", "team"] as const;
+            const index = tabs.indexOf(tab);
+            const next = event.key === "ArrowRight" ? tabs[(index + 1) % 3] : event.key === "ArrowLeft" ? tabs[(index + 2) % 3] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[2] : undefined;
+            if (next) { event.preventDefault(); setTab(next); document.getElementById(`task-detail-tab-${next}`)?.focus(); }
+          }}>
+            {(["task", "logs", "team"] as const).map((name) => <button type="button" role="tab" id={`task-detail-tab-${name}`} aria-controls={`task-detail-panel-${name}`} aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} key={name} onClick={() => setTab(name)}>{t(boardMessages, name === "task" ? "taskTab" : name === "logs" ? "logsTab" : "teamTab")}</button>)}
+          </div>}
           <div className="task-details-panels">
+            <div className="task-content-panel" id="task-detail-panel-task" role={compact ? "tabpanel" : undefined} aria-labelledby={compact ? "task-detail-tab-task" : undefined} hidden={compact && tab !== "task"}>
+            <section className="task-goal"><h3>{t(boardMessages, "taskGoal")}</h3><p>{task.confirmedGoal}</p></section>
+            <PrototypeAttachments items={task.prototypes} detail />
             <details className="detail-section todos-section" open>
               <summary>
                 <DisclosureIcon />
@@ -668,8 +700,9 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                 )}
               </div>
             </details>
-            <details className="detail-section team-section">
-              <summary>
+            </div>
+            <details className="detail-section team-section" id="task-detail-panel-team" role={compact ? "tabpanel" : undefined} aria-labelledby={compact ? "task-detail-tab-team" : undefined} hidden={compact && tab !== "team"} open={compact || teamOpen}>
+              <summary onClick={event => { event.preventDefault(); setTeamOpen(value => !value); }}>
                 <DisclosureIcon />
                 Worker Team{" "}
                 <span>
@@ -701,13 +734,13 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                                 ? t(boardMessages, "paused")
                                 : t(boardMessages, "workerFailed")}
                         </span>
-                        <button
-                          className="worker-id"
+                        <span className="worker-id">{short(worker.id)}</span><button
+                          className="detail-copy"
                           aria-label={t(boardMessages, "copyWorker")}
                           title={t(boardMessages, "copyWorker")}
                           onClick={() => copy(worker.id)}
                         >
-                          {short(worker.id)} <Copy size={10} />
+                          <Copy size={14} />
                         </button>
                       </div>
                     </div>
@@ -719,8 +752,11 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
               task={task}
               filter={filter}
               setFilter={setFilter}
+              visible={!compact || tab === "logs"}
+              tabbed={compact}
             />
             <TaskMonitor key={`monitor-${task.id}`} task={task} onOpenMemory={onOpenMemory} />
+          </div>
           </div>
         </>
       )}

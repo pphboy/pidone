@@ -77,6 +77,8 @@ test("deleting the current task chat returns to Main without mixing drafts", asy
   const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
   const main = snapshot.sessions.find((row) => row.target === "main")!;
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("Main 草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();

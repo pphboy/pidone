@@ -4,6 +4,7 @@ import type { PrototypeReference, PrototypeInfo } from "../../shared/prototype";
 import { api } from "../api";
 import { defineMessages, useI18n } from "../i18n";
 import { PreviewFrame } from "./preview-frame";
+import { Eye, FileCode2, RefreshCw, Download } from "lucide-react";
 
 const messages = defineMessages(
   {
@@ -64,12 +65,14 @@ export function PrototypeAttachment({
   linkTask = false,
   frame,
   compact = false,
+  detail = false,
 }: {
   item: PrototypeReference;
   inline?: boolean;
   linkTask?: boolean;
   frame?: (url: string, retry: () => void) => ReactNode;
   compact?: boolean;
+  detail?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [mode, setMode] = useState<"preview" | "source" | null>(
@@ -134,7 +137,7 @@ export function PrototypeAttachment({
   return (
     <section className="prototype-attachment" aria-label={item.title}>
       <strong>{item.title}</strong>
-      <code className="prototype-path">{item.path}</code>
+      {detail ? <code className="prototype-path">{item.path.match(/-v\d+\/$/)?.[0].slice(1, -1)}</code> : <code className="prototype-path">{item.path}</code>}
       {available && (
         <time dateTime={info.data.updatedAt}>
           {t(messages, "updated", {
@@ -147,30 +150,36 @@ export function PrototypeAttachment({
           <button
             key={tab}
             type="button"
+            aria-label={detail ? t(messages, tab) : undefined}
+            title={detail ? t(messages, tab) : undefined}
             disabled={!available}
             aria-pressed={mode === tab}
             onClick={async () => {
               if ((await info.refetch()).isSuccess) setMode(tab);
             }}
           >
-            {t(messages, tab)}
+            {detail ? (tab === "preview" ? <Eye size={16} /> : <FileCode2 size={16} />) : t(messages, tab)}
           </button>
         ))}
         <button
           type="button"
+          aria-label={detail ? t(messages, "refresh") : undefined}
+          title={detail ? t(messages, "refresh") : undefined}
           onClick={() => {
             setDownloadError(false);
             refresh((n) => n + 1);
           }}
         >
-          {t(messages, "refresh")}
+          {detail ? <RefreshCw size={16} /> : t(messages, "refresh")}
         </button>
         <button
           type="button"
+          aria-label={detail ? t(messages, "download") : undefined}
+          title={detail ? t(messages, "download") : undefined}
           disabled={!available || exporting}
           onClick={() => void download()}
         >
-          {t(messages, "download")}
+          {detail ? <Download size={16} /> : t(messages, "download")}
         </button>
         {linkTask && info.data?.taskId && (
           <a href={"/?task=" + id}>{t(messages, "task")}</a>
@@ -225,9 +234,11 @@ export function PrototypeAttachment({
 export function PrototypeAttachments({
   items,
   inChat = false,
+  detail = false,
 }: {
   items?: PrototypeReference[];
   inChat?: boolean;
+  detail?: boolean;
 }) {
   const { t } = useI18n();
   if (!items?.length) return null;
@@ -238,7 +249,7 @@ export function PrototypeAttachments({
         <ChatPrototype key={item.path} title={item.title}>
           <PrototypeAttachment item={item} />
         </ChatPrototype>
-      ) : <PrototypeAttachment key={item.path} item={item} />)}
+      ) : <PrototypeAttachment key={item.path} item={item} detail={detail} />)}
     </section>
   );
 }
