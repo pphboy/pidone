@@ -1783,7 +1783,12 @@ Skills 与 Agent 设置 SHALL 使用相同的页头排版，标题居左、数�
 #### Scenario: Restore split and its work view
 - **WHEN** 在看板、任务演进、项目文件或记忆库旁并排 Chat 后普通刷新
 - **THEN** 同一浏览器恢复并排及原右侧视图，使用现有宽度偏好并限幅
-- **AND** 明确退出并排或通过 Chat 导航转独立 Chat 后，刷新默认进入看板；缺失或无效布局记录不影响其他偏好，本地存储不可用不妨碍当前页切换
+- **AND** 明确退出并排并停留在工作视图后，刷新默认进入看板；缺失或无效布局记录不影响其他偏好，本地存储不可用不妨碍当前页切换
+
+#### Scenario: Restore standalone Chat and its session
+- **WHEN** 用户在独立 Chat 普通刷新，包括从并排通过 Chat 导航转入独立 Chat 后
+- **THEN** 桌面和窄屏均直接选中独立 Chat，无看板闪现，不恢复并排；恢复原有效 Main 或 Task 会话及该会话文字草稿
+- **AND** 会话失效时沿用既有会话回退且不离开 Chat；主动离开独立 Chat 或没有有效布局记录时，刷新不自动进入 Chat
 
 #### Scenario: Temporarily hide split Chat when space is insufficient
 - **WHEN** 缩窄窗口或在窄屏刷新已记住的并排布局
@@ -1959,3 +1964,15 @@ Task 详情 SHALL 在标题右侧提供进入现有 TaskLead Chat 的操作，�
 - **WHEN** 用户检查 Task、预览其附件、进入对话、打开运行详情或关闭详情
 - **THEN** 入口始终使用当前 Task，不复制会话消息；没有原型时不显示空原型区
 - **AND** 保留已删除任务限制、任务管理行为、运行详情入口以及关闭回到发起控件的行为
+
+### Requirement: Chat initially shows the latest messages after page refresh
+
+页面刷新后，会话历史首次可见时，消息区 SHALL 已定位到底部，MUST NOT 先显示顶部旧消息或播放由顶部向下的滚动动画。定位只作用于消息区初次显示，不改变会话列表、后续手动滚动或既有实时回复跟随；不持久化滚动位置。
+
+#### Scenario: First visible history is already at the bottom
+- **WHEN** 刷新时恢复独立 Main 或 Task Chat、恢复可见并排 Chat，或刷新工作视图后首次进入 Chat
+- **THEN** 有滚动溢出的会话在历史首次可见的画面已显示最新消息，即使历史异步返回
+
+#### Scenario: Keep history loading and reading behavior
+- **WHEN** 初次显示遇到加载中、加载失败、空历史或短历史，或用户在完成首次定位后手动上翻
+- **THEN** 保留加载反馈和失败重试，空及短会话正常显示，用户可查看旧消息而不被初次定位持续拉回底部

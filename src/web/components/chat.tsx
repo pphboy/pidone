@@ -627,7 +627,7 @@ function Attachments({
   );
 }
 
-export function Chat({ data }: { data: Snapshot }) {
+export function Chat({ data, visible }: { data: Snapshot; visible: boolean }) {
   const { t, locale } = useI18n();
   const ui = useUI(),
     query = useQueryClient();
@@ -661,6 +661,7 @@ export function Chat({ data }: { data: Snapshot }) {
     fileInput = useRef<HTMLInputElement>(null),
     messageList = useRef<HTMLDivElement>(null);
   const inFlight = useRef(new Set<string>());
+  const initiallyPositioned = useRef(false);
   const [sending, setSending] = useState(new Set<string>()),
     [creatingMain, setCreatingMain] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
@@ -696,14 +697,16 @@ export function Chat({ data }: { data: Snapshot }) {
     return () => observer.disconnect();
   }, [draft, inputExpanded, sessionId, viewport.height]);
   useLayoutEffect(() => {
+    const list = messageList.current;
+    if (!initiallyPositioned.current && visible && list && history.isSuccess) {
+      list.scrollTo({ top: list.scrollHeight, behavior: "instant" });
+      initiallyPositioned.current = true;
+    }
+  }, [visible, history.isSuccess, sessionId, ui.showSessions]);
+  useLayoutEffect(() => {
     if (messageList.current)
       messageList.current.scrollTop = messageList.current.scrollHeight;
-  }, [
-    messages.length,
-    ui.streams[sessionId],
-    ui.showSessions,
-    sessionId,
-  ]);
+  }, [messages.length, ui.streams[sessionId], ui.showSessions, sessionId]);
   useEffect(() => {
     if (!session?.pendingProposal) return;
     const current = useUI.getState();
