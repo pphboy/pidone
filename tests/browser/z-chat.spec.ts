@@ -2776,19 +2776,21 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await detail
     .frameLocator("iframe")
     .getByRole("button", { name: "查看日志" })
-    .click();
+    .press("Enter");
   await expect(
     detail.frameLocator("iframe").getByText("测试已通过"),
   ).toBeVisible();
   const downloading = viewer.waitForEvent("download");
   await detail.getByRole("button", { name: "导出 ZIP" }).click();
   const dl = await downloading;
-  const openLead = viewer.waitForResponse(response => response.url().endsWith("/api/sessions") && response.request().method() === "POST");
-  await sheet.getByRole("button", { name: "与 TaskLead 对话" }).click();
-  const openedLead = await (await openLead).json();
-  const taskId = ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(task => task.originMainSessionId === session.id)!.id;
-  expect(openedLead.taskId).toBe(taskId);
-  await expect(sheet).toBeHidden();
+  const verifyLeadChat = async () => {
+    const openLead = viewer.waitForResponse(response => response.url().endsWith("/api/sessions") && response.request().method() === "POST");
+    await sheet.getByRole("button", { name: "与 TaskLead 对话" }).click();
+    const openedLead = await (await openLead).json();
+    const taskId = ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(task => task.originMainSessionId === session.id)!.id;
+    expect(openedLead.taskId).toBe(taskId);
+    await expect(sheet).toBeHidden();
+  };
   const { readFile } = await import("node:fs/promises");
   const zip = unzipSync(await readFile((await dl.path())!));
   for (const [name, bytes] of Object.entries(zip)) {
@@ -2796,6 +2798,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, bytes);
   }
+  if (process.env.PIDONE_DETAIL_REAL_ZOOM === "1") return verifyLeadChat(); // Offline extraction is covered by the default run.
   const offline = await context.browser()!.newContext({ offline: true });
   try {
     const standalone = await offline.newPage();
@@ -2825,6 +2828,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await expect(detail.getByRole("status")).toContainText("不可用");
   await expect(detail.getByRole("button", { name: "渲染效果" })).toBeDisabled();
   await expect(detail.getByRole("button", { name: "导出 ZIP" })).toBeDisabled();
+  await verifyLeadChat();
 });
 
 

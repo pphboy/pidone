@@ -28,9 +28,16 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await filter.selectOption(setup.workers[0].id);
   await logs.evaluate(node => { node.scrollTop -= 300; });
   await expect.poll(() => logs.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeGreaterThan(150);
-  const row = logs.locator(".log-entry").filter({ visible: true }).nth(5);
+  const seq = await logs.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    return [...node.querySelectorAll<HTMLElement>(".log-entry")].find(row => {
+      const top = row.getBoundingClientRect().top;
+      return top > bounds.top + 30 && top < bounds.bottom - 80 && row.querySelector("summary");
+    })?.dataset.seq;
+  });
+  expect(seq).toBeTruthy();
+  const row = logs.locator(`[data-seq="${seq}"]`);
   await row.locator("summary").click();
-  const seq = await row.getAttribute("data-seq");
   await expect(row.locator("details")).toHaveAttribute("open", "");
   const reading = await logs.evaluate(node => node.scrollTop);
   await taskTab.click();
