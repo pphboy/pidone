@@ -2766,9 +2766,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   const viewer = await opened;
   await viewer.getByRole("link", { name: "查看关联 Task" }).click();
   const detail = viewer.locator(".task-details-sheet .prototype-attachment");
-  await expect(detail.locator(".prototype-path")).toContainText(
-    "details-b-v1/",
-  );
+  await expect(detail.locator(".prototype-path")).toHaveText("v1");
   await detail.getByRole("button", { name: "渲染效果" }).click();
   await detail
     .frameLocator("iframe")
