@@ -34,6 +34,13 @@ const root = await gitProject(),
   store = new Store(join(data, "test.sqlite"));
 await loadSettings(config);
 // Real project files for on-demand browser preview tests, isolated in this fixture repository.
+await mkdir(join(root, "ignored-fixture"));
+await mkdir(join(root, "hidden-fixture"));
+await writeFile(join(root, ".gitignore"), "ignored-fixture/\nhidden-fixture/\n");
+await writeFile(join(root, "ignored-fixture", "tracked.txt"), "Tracked ignored fixture\n");
+await writeFile(join(root, "ignored-fixture", "hidden.txt"), "hidden fixture\n");
+await writeFile(join(root, "hidden-fixture", "secret.txt"), "hidden fixture\n");
+await exec("git", ["add", "-f", "ignored-fixture/tracked.txt"], { cwd: root });
 await mkdir(join(root, "preview-dir"));
 await writeFile(join(root, "preview-dir", "sample.html"), "<script>window.previewExecuted = true</script>\nPreview source\n");
 await writeFile(join(root, "preview-dir", "long.txt"), Array.from({ length: 1500 }, (_, i) => `Reading line ${i + 1}`).join("\n"));
