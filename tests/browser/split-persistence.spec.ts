@@ -39,7 +39,7 @@ test("narrow reload keeps split preference; explicit Chat navigation clears it",
   await expect(page.getByRole("separator", { name: "调整左侧 Chat 宽度" })).toBeVisible();
   await rail.getByRole("button", { name: "Chat" }).click();
   await page.reload();
-  await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
+  await expect(rail.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("separator", { name: "调整左侧 Chat 宽度" })).toBeHidden();
 });
 
@@ -86,4 +86,65 @@ test("task detail opens and closes without changing split or focus", async ({ pa
   await page.getByRole("button", { name: "与 TaskLead 对话" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await expect(separator).toBeHidden();
+});
+
+for (const kind of ["main", "task"] as const) {
+  test(`standalone ${kind} restores session and draft without flashing board`, async ({ page, request }) => {
+    const session = kind === "main"
+      ? await (await request.post("/api/sessions", { data: { name: "刷新测试 Main" } })).json()
+      : (await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json()).session;
+    if (kind === "task") await page.setViewportSize({ width: 375, height: 740 });
+    await page.addInitScript(id => {
+      if (!sessionStorage.getItem("fixture-seeded")) {
+        localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id }, version: 0 }));
+        sessionStorage.setItem("fixture-seeded", "1");
+      }
+    }, session.id);
+    await page.goto("/");
+    const rail = page.getByRole("navigation", { name: "工作区导航" });
+    await rail.getByRole("button", { name: "Chat" }).click();
+    const input = page.getByRole("textbox", { name: "输入消息" });
+    await input.fill(`draft ${kind}`);
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state.sessionId)).toBe(session.id);
+    await page.addInitScript(() => {
+      const frames: boolean[] = [];
+      (window as unknown as { boardFrames: boolean[] }).boardFrames = frames;
+      const sample = () => { const board = document.querySelector<HTMLElement>(".board"); frames.push(!!board?.getClientRects().length); requestAnimationFrame(sample); };
+      requestAnimationFrame(sample);
+    });
+    await page.route("**/api/snapshot", async route => { await new Promise(resolve => setTimeout(resolve, 500)); await route.continue(); });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(rail.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    await expect(page.locator(".board")).toBeHidden();
+    expect(await page.evaluate(() => (window as unknown as { boardFrames: boolean[] }).boardFrames)).not.toContain(true);
+    await expect(input).toHaveText(`draft ${kind}`);
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state.sessionId)).toBe(session.id);
+    await rail.getByRole("button", { name: "任务看板" }).click();
+    await page.reload();
+    await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
+  });
+}
+
+test("missing session falls back inside standalone Chat and split preference wins", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("fixture-seeded")) {
+      localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: "missing-session", standaloneChat: true }, version: 0 }));
+      sessionStorage.setItem("fixture-seeded", "1");
+    }
+  });
+  await page.goto("/");
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  await expect(rail.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state.sessionId)).not.toBe("missing-session");
+  await page.evaluate(() => sessionStorage.setItem("seed-split", "1"));
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("seed-split")) {
+      localStorage.setItem("pidone-ui", JSON.stringify({ state: { splitWork: "files", standaloneChat: true }, version: 0 }));
+      sessionStorage.removeItem("seed-split");
+    }
+  });
+  await page.reload();
+  await expect(rail.getByRole("button", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("separator", { name: "调整左侧 Chat 宽度" })).toBeVisible();
 });

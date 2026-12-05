@@ -142,10 +142,10 @@ export const useUI = create<UIState>()(
         removeItem: (key) => { try { localStorage.removeItem(key); } catch { /* Storage is optional. */ } },
       })),
       merge: (persisted, current) => {
-        const saved = persisted as (Partial<UIState> & { splitWork?: unknown }) | undefined;
+        const saved = persisted as (Partial<UIState> & { splitWork?: unknown; standaloneChat?: unknown }) | undefined;
         const work = saved?.splitWork;
         const validWork = work === "board" || work === "evolution" || work === "files" ? work : null;
-        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : {}) };
+        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : saved?.standaloneChat === true ? { view: "chat" as const } : {}) };
       },
       partialize: (state) => ({
         sessionId: state.sessionId,
@@ -153,6 +153,7 @@ export const useUI = create<UIState>()(
         references: state.references,
         sidebarWidth: state.sidebarWidth,
         splitWork: state.split ? (state.view === "chat" ? state.lastWork : state.view) : null,
+        standaloneChat: !state.split && state.view === "chat",
       }),
     },
   ),

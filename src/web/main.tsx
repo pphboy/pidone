@@ -226,7 +226,7 @@ function App() {
           <span className="workspace-rail-tip" aria-hidden="true">{viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)}</span>
         </div>)}
       </nav>
-      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} /></div>
+      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} visible={view === "chat" || split} /></div>
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} active={split} />
       <main className="task-area" hidden={view !== "board"}>
         <ModelSetupNotice />
