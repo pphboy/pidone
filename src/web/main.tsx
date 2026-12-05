@@ -412,6 +412,7 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
     [actionError, setActionError] = useState<unknown>(null);
   const [tab, setTab] = useState<"task" | "logs" | "team">("task");
   const [compact, setCompact] = useState(false);
+  const [teamOpen, setTeamOpen] = useState(false);
   const [layoutNode, setLayoutNode] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const node = layoutNode?.closest(".task-details-sheet");
@@ -430,6 +431,7 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
   }, [layoutNode, ui.split, ui.view]);
   useEffect(() => {
     setTab("task");
+    setTeamOpen(false);
     setFilter("all");
     setPending(null);
     setConfirmPurge(false);
@@ -699,8 +701,8 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
               </div>
             </details>
             </div>
-            <details className="detail-section team-section" id="task-detail-panel-team" role={compact ? "tabpanel" : undefined} aria-labelledby={compact ? "task-detail-tab-team" : undefined} hidden={compact && tab !== "team"} open={compact ? true : undefined}>
-              <summary>
+            <details className="detail-section team-section" id="task-detail-panel-team" role={compact ? "tabpanel" : undefined} aria-labelledby={compact ? "task-detail-tab-team" : undefined} hidden={compact && tab !== "team"} open={compact || teamOpen}>
+              <summary onClick={event => { event.preventDefault(); setTeamOpen(value => !value); }}>
                 <DisclosureIcon />
                 Worker Team{" "}
                 <span>
