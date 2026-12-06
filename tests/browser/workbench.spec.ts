@@ -772,7 +772,8 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).fill("工作台验收任务");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
-  await page.locator('button[aria-label="确认目标并执行"]:enabled').click();
+  await page.getByRole("button", { name: "查看提案", exact: true }).last().click();
+  await page.getByRole("dialog").getByRole("button", { name: "创建任务", exact: true }).click();
   await expect
     .poll(
       async () =>

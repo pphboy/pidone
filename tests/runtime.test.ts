@@ -1,13 +1,13 @@
 import { it, expect, vi } from "vitest";
 import { join } from "node:path";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
 import { IntegrationBlocked } from "../src/server/engineering.js";
 import { AppError, Store, newId, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { exec, fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
+import { exec, fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,
@@ -1023,7 +1023,7 @@ it("reports a real evidence read error without automatically retrying the TaskLe
 });
 
 it("confirms once, delegates actual scope work and pauses all workers without coupling Main stop", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -1062,7 +1062,7 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   const a = store.sessions()[0]!,
     b = store.createSession("Main B");
   const goal = { title: "Goal", goal: "Build a page", criteria: ["Works"] };
-  runtime.proposal(a.id, goal);
+  await reviewedProposalFixture(runtime, a.id, goal);
   expect(store.listTasks()).toHaveLength(0);
   expect(
     store.messages(a.id).find((m) => m.proposal)?.type,
@@ -1261,7 +1261,7 @@ it("routes an answer to A while B pauses and resumes and C continues working", a
 });
 
 it("waits a running TaskLead for exactly one answer while Workers finish", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -1300,7 +1300,7 @@ it("waits a running TaskLead for exactly one answer while Workers finish", async
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   stubTaskPreparation(runtime);
   const main = store.sessions()[0]!;
-  runtime.proposal(main.id, {
+  await reviewedProposalFixture(runtime, main.id, {
     title: "Question task",
     goal: "Implement waiting",
     criteria: ["Works"],
@@ -1358,7 +1358,7 @@ it("waits a running TaskLead for exactly one answer while Workers finish", async
 });
 
 it("pause ends a pending question wait and a later answer does not resume the Task", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -1383,7 +1383,7 @@ it("pause ends a pending question wait and a later answer does not resume the Ta
   const runtime = new Runtime(config, store, controlled.factory);
   stubTaskPreparation(runtime);
   const main = store.sessions()[0]!;
-  runtime.proposal(main.id, {
+  await reviewedProposalFixture(runtime, main.id, {
     title: "Pause task",
     goal: "Pause waiting",
     criteria: ["Works"],
@@ -1618,7 +1618,7 @@ it("does not start a waiting Main for background Task notifications", async () =
 });
 
 it("records an explicit proposal rejection and rechecks the current proposal after model preflight", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -1626,7 +1626,7 @@ it("records an explicit proposal rejection and rechecks the current proposal aft
     runtime = new Runtime(config, store, controlled.factory),
     main = store.sessions()[0]!;
   try {
-    runtime.proposal(main.id, {
+    await reviewedProposalFixture(runtime, main.id, {
       title: "Rejected goal",
       goal: "Do not run",
       criteria: ["Never"],
@@ -1651,7 +1651,7 @@ it("records an explicit proposal rejection and rechecks the current proposal aft
     await expect(
       runtime.confirm(main.id, rejected.id, "reject"),
     ).rejects.toThrow("摘要已变化");
-    runtime.proposal(main.id, {
+    await reviewedProposalFixture(runtime, main.id, {
       title: "Race goal",
       goal: "Only current proposal runs",
       criteria: ["Current"],
@@ -2028,7 +2028,7 @@ it("applies a goal change only after stopped work and successful artifact valida
 });
 
 it("keeps proposed tags in the proposal until confirmation and persists them on the new task", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -2040,7 +2040,7 @@ it("keeps proposed tags in the proposal until confirmation and persists them on 
     existing = store.insertTask(
       taskFixture(store, { status: "paused", tags: ["保留"] }),
     );
-  runtime.proposal(main.id, {
+  await reviewedProposalFixture(runtime, main.id, {
     title: "Tagged goal",
     goal: "Build a tagged page",
     criteria: ["Works"],
@@ -2302,7 +2302,7 @@ it("does not record passing evidence when a real command changes its verificatio
 });
 
 it("does not accept self-reports or stale evidence and retains completed deliveries on feedback", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -2406,7 +2406,8 @@ it("does not accept self-reports or stale evidence and retains completed deliver
       )?.role,
   ).toBe("main");
   await expect(runtime.resume(task.id)).rejects.toThrow("完成后的修改");
-  runtime.proposal(task.originMainSessionId, {
+  vi.mocked(runtime.engineering.git).mockRestore();
+  await reviewedProposalFixture(runtime, task.originMainSessionId, {
     title: "Iteration",
     goal: "Improve the delivery",
     criteria: ["Improved"],
@@ -2428,7 +2429,7 @@ it("does not accept self-reports or stale evidence and retains completed deliver
 });
 
 it("allows complete workers to collaborate and share results without write modes", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -2480,7 +2481,7 @@ it("allows complete workers to collaborate and share results without write modes
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   stubTaskPreparation(runtime);
   const session = store.sessions()[0]!;
-  runtime.proposal(session.id, {
+  await reviewedProposalFixture(runtime, session.id, {
     title: "Shared",
     goal: "Collaborate",
     criteria: ["Done"],
@@ -2540,7 +2541,7 @@ it("allows complete workers to collaborate and share results without write modes
 });
 
 it("ignores former execution allowances and still stops all work on user pause", async () => {
-  const root = await tempDir(),
+  const root = await gitProject(),
     store = new Store(":memory:"),
     config = serverConfig(root, await tempDir(), 4310),
     settings = await loadSettings(config);
@@ -2574,7 +2575,7 @@ it("ignores former execution allowances and still stops all work on user pause",
   vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
   stubTaskPreparation(runtime);
   const main = store.sessions()[0]!;
-  runtime.proposal(main.id, {
+  await reviewedProposalFixture(runtime, main.id, {
     title: "Continuous",
     goal: "Continue until the user stops",
     criteria: ["Done"],
@@ -3026,7 +3027,7 @@ it("cancels a task conversation whose TaskLead is still initializing before dele
   }
 });
 
-it("keeps a new task in planning until the lead prepares a readable plan and the first worker runs", async () => {
+it("hands the lead a reviewed plan and still blocks delegation if the tracking file disappears", async () => {
   const root = await gitProject(), store = new Store(":memory:");
   const config = testConfig(root, await tempDir(), 4310);
   await loadSettings(config);
@@ -3037,6 +3038,8 @@ it("keeps a new task in planning until the lead prepares a readable plan and the
     const delegate = () => invoke(input, "delegate_worker", {
       name:"Builder", assignment:"Implement the first TODO", thinkingLevel:"low",
     },signal);
+    expect(JSON.parse(text).scope.todos).toMatchObject([{text:"Verify the implementation", done:false}]);
+    await rm(join(task.changeRoot!, "tasks.md"));
     const before = store.sessions().length;
     await expect(delegate()).rejects.toMatchObject({code:"PLAN_NOT_READY"});
     expect(store.sessions()).toHaveLength(before);
@@ -3054,7 +3057,7 @@ it("keeps a new task in planning until the lead prepares a readable plan and the
   const runtime = new Runtime(config,store,controlled.factory);
   try {
     const main = store.sessions()[0]!;
-    runtime.proposal(main.id,{title:"Plan first",goal:"Implement a feature",criteria:["Works"]});
+    await reviewedProposalFixture(runtime,main.id,{title:"Plan first",goal:"Implement a feature",criteria:["Works"]});
     await runtime.confirm(main.id,store.session(main.id).pendingProposal!.id);
     await waitFor(()=>attempts.includes("started"),25_000);
     expect(attempts).toEqual(["refused","started"]);

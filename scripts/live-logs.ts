@@ -26,15 +26,20 @@ page.on("framenavigated", (frame) => {
 });
 try {
   await page.goto(url);
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page
     .getByRole("textbox", { name: "输入消息" })
     .fill(
       "请在当前空验证仓库创建一个最小 Node Web 页面，显示 Hello PiDone，支持 PORT 环境变量，补实际测试并自主交付。请委派名为 Live Log Coder 的 Worker 实现。为验证真实执行输出，该 Worker 先公开说明要做什么，然后在实际 bash 工具中运行一条 Node 诊断命令：每秒输出一次 PIDONE_LIVE_LOG、序号和 Node 版本，共 6 次后自然结束；这是诊断数据，不要伪造工具日志。不需要额外功能。请先整理目标让我确认，确认后执行。",
     );
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
-  const confirm = page
-    .locator('button[aria-label="确认目标并执行"]:enabled')
-    .last();
+  const approveScope = page.getByRole("button", { name: "按此范围拟提案", exact: true }).last();
+  await approveScope.waitFor({ timeout: 120_000 });
+  await approveScope.click();
+  const review = page.getByRole("button", { name: "查看提案", exact: true }).last();
+  await review.waitFor({ timeout: 120_000 });
+  await review.click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "创建任务", exact: true });
   await confirm.waitFor({ timeout: 120_000 });
   await confirm.click();
   let taskId = "";

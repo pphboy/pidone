@@ -6,6 +6,7 @@ import { useI18n } from "../i18n";
 import { chatMessages as m } from "../i18n/chat.messages";
 import { useUI } from "../state";
 import { Button, cn } from "./ui";
+import { ChatMarkdown } from "./chat-markdown";
 
 type AnswerValue = { optionIds: string[]; text: string };
 
@@ -31,6 +32,7 @@ export function UserQuestion({
     draft = ui.questionDrafts[key] ?? { optionIds: [], text: "" },
     options = question.options ?? [],
     kind = question.kind,
+    scopeReview = question.purpose === "task-scope",
     answered = !!answer,
     submit = useMutation({
       mutationFn: (value: AnswerValue) =>
@@ -101,7 +103,8 @@ export function UserQuestion({
             {answered ? <Check size={13} /> : <MessageSquareText size={13} />}
           </span>
           <div>
-            <div className="question-title">{message.content}</div>
+            <div className="question-title">{scopeReview ? t(m, "scopeReview") : message.content}</div>
+            {scopeReview && <ChatMarkdown>{message.content}</ChatMarkdown>}
             <div className="answered-summary">
               {answered
                 ? t(m, "answeredTo", { name: senderName })
@@ -200,12 +203,13 @@ export function UserQuestion({
   return (
     <div
       className="question-card"
-      aria-label={t(m, "pendingQuestion")}
+      aria-label={t(m, scopeReview ? "scopeReview" : "pendingQuestion")}
       data-question-id={message.id}
     >
       <div className="question-body">
         <fieldset>
-          <legend className="question-title">{message.content}</legend>
+          <legend className="question-title">{scopeReview ? t(m, "scopeReview") : message.content}</legend>
+          {scopeReview && <ChatMarkdown>{message.content}</ChatMarkdown>}
           {question.description && (
             <p className="question-hint">{question.description}</p>
           )}
@@ -215,7 +219,7 @@ export function UserQuestion({
       <div className={cn("question-footer", directActions && "action-footer")}>
         <span className="selection-hint">
           {directActions
-            ? t(m, "replyTo", { name: senderName })
+            ? scopeReview ? t(m, "scopeHint") : t(m, "replyTo", { name: senderName })
             : draft.optionIds.length
               ? t(m, "selectedTo", { count: draft.optionIds.length.toLocaleString(locale), name: senderName })
               : draft.text.trim()
@@ -243,7 +247,7 @@ export function UserQuestion({
                     send({ optionIds: [option.id], text: "" })
                   }
                 >
-                  {option.label}
+                  {scopeReview ? t(m, "approveScope") : option.label}
                 </Button>
               ),
             )}

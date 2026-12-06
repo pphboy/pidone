@@ -90,6 +90,7 @@ export const questionOptionSchema = z.object({
 });
 export type QuestionOption = z.infer<typeof questionOptionSchema>;
 export interface Question {
+  purpose?: "task-scope";
   previewMessageId?: string;
   kind: QuestionKind;
   description?: string;
@@ -147,8 +148,14 @@ export const goalSchema = z.object({
   tags: tagListSchema.optional(),
 });
 export type Goal = z.infer<typeof goalSchema>;
+export interface ProposalReview {
+  scopeId: string;
+  changeName: string;
+  files: { path: string; digest: string; tracked?: boolean }[];
+}
 export interface Proposal extends Goal {
   id: string;
+  review?: ProposalReview;
   taskId?: string;
   baseRevision?: number;
   /** Identifies interrupted directory moves for recovery. The input is the attachment reference. */

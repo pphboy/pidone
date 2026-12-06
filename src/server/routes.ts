@@ -110,6 +110,12 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/sessions/:id/messages", async (request) =>
     store.messages(idParams.parse(request.params).id),
   );
+  app.get("/api/sessions/:id/proposals/:proposalId/file", (request, reply) => {
+    const { id, proposalId } = idParams.extend({ proposalId: z.string().regex(/^P-[a-f0-9]+$/) }).parse(request.params);
+    const { path } = z.object({ path: z.string().min(1).max(4096) }).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return runtime.readProposalFile(id, proposalId, path);
+  });
   app.get("/api/sessions/:id/previews/:messageId", (request, reply) => {
     const { id, messageId } = idParams.extend({ messageId: z.string().regex(/^msg-[a-f0-9]+$/) }).parse(request.params);
     return reply.header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-store")

@@ -57,12 +57,16 @@ import {
   type Goal,
   type Message,
   type Proposal,
+  type ProposalReview,
   type QuestionInput,
   type Snapshot,
   type Task,
   type TaskView,
   type ThinkingLevel,
 } from "../shared/contracts.js";
+
+const scopeIdSchema = z.string().regex(/^msg-[a-f0-9]+$/);
+const draftNameSchema = z.string().regex(/^task-[a-f0-9]+$/);
 
 function planDigest(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -317,7 +321,7 @@ export class Runtime {
     const { artifacts, todos } = await this.engineering.readChecklist(scope.task, signal);
     return { ...scope, task: { ...scope.task, artifacts }, todos };
   }
-  proposal(
+  private makeProposal(
     sessionId: string,
     goal: Goal,
     change?: { taskId: string; baseRevision: number },
@@ -344,15 +348,71 @@ export class Runtime {
       attachmentIds: materials.map((file) => file.id),
       attachments: materials,
     };
-    this.store.patchSession(sessionId, { pendingProposal: proposal });
-    this.store.message(
+    return proposal;
+  }
+  private publishProposal(sessionId: string, proposal: Proposal) {
+    this.store.publishProposal(
       sessionId,
-      "assistant",
-      "请确认这个交付目标，确认后我会自动推进。",
-      { proposal, type: "attention" },
-      { role: "main" },
+      proposal.review ? "OpenSpec 提案已就绪。" : "请确认这个交付目标，确认后我会自动推进。",
+      proposal,
     );
     return { proposalId: proposal.id, awaitingUserConfirmation: true };
+  }
+  proposal(sessionId: string, goal: Goal, change?: { taskId: string; baseRevision: number }) {
+    return this.publishProposal(sessionId, this.makeProposal(sessionId, goal, change));
+  }
+  reviewTaskScope(sessionId: string, scope: string) {
+    if (this.store.session(sessionId).target !== "main")
+      throw new AppError(403, "MAIN_REQUIRED", "范围评审仅在 Main 会话中发起");
+    const message = this.store.askQuestion(sessionId, redactText(scope), {
+      kind: "action",
+      purpose: "task-scope",
+      options: [{ id: "propose", label: "按此范围拟提案" }],
+    }, { type: "attention", taskId: null }, { role: "main" });
+    return { questionId: message.id, awaitingAnswer: true };
+  }
+  private requireReviewedScope(sessionId: string, scopeId: string) {
+    if (this.store.session(sessionId).target !== "main")
+      throw new AppError(403, "MAIN_REQUIRED", "范围评审仅在 Main 会话中发起");
+    const scope = this.store.currentScopeQuestion(sessionId);
+    if (scope?.id !== scopeId || !scope.confirmed)
+      throw new AppError(409, "SCOPE_REVIEW_REQUIRED", "请先在当前 Main 会话确认 Explore 范围");
+  }
+  private taskDraft(sessionId: string, scopeId: string, changeName: string) {
+    return join(this.config.dataDir, "sessions", sessionId, "planning", scopeId, changeName);
+  }
+  private proposalSnapshot(sessionId: string, proposalId: string) {
+    return join(this.config.dataDir, "sessions", sessionId, "proposal-reviews", proposalId);
+  }
+  async prepareTaskPlan(sessionId: string, scopeId: string, signal = new AbortController().signal) {
+    this.requireReviewedScope(sessionId, scopeId);
+    const changeName = newId("task");
+    const cwd = this.taskDraft(sessionId, scopeId, changeName);
+    const writeDirectory = await this.engineering.prepareDraft(cwd, changeName, signal);
+    this.requireReviewedScope(sessionId, scopeId);
+    return { changeName, cwd, writeDirectory };
+  }
+  async publishTaskProposal(sessionId: string, goal: Goal, scopeId: string, changeName: string, signal = new AbortController().signal) {
+    draftNameSchema.parse(changeName);
+    this.requireReviewedScope(sessionId, scopeId);
+    const proposal = this.makeProposal(sessionId, goal);
+    const snapshot = this.proposalSnapshot(sessionId, proposal.id);
+    if (this.store.reviewedChangeWasCreated(changeName))
+      throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task，请为新任务准备独立 change");
+    const files = await this.engineering.snapshotPlan(this.taskDraft(sessionId, scopeId, changeName), snapshot, changeName, signal);
+    this.requireReviewedScope(sessionId, scopeId);
+    signal.throwIfAborted();
+    if (this.store.reviewedChangeWasCreated(changeName))
+      throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task，请为新任务准备独立 change");
+    return this.publishProposal(sessionId, { ...proposal, review: { scopeId, changeName, files } });
+  }
+  async readProposalFile(sessionId: string, proposalId: string, path: string) {
+    const proposal = this.store.reviewProposal(sessionId, proposalId);
+    const file = path !== ".openspec.yaml" && proposal?.review?.files.find(file => file.path === path);
+    if (!file) throw new AppError(404, "PROPOSAL_FILE_NOT_FOUND", "找不到这份提案的工件");
+    const bytes = await this.engineering.readReviewedFile(this.proposalSnapshot(sessionId, proposalId), file);
+    if (hasRegisteredSecret(bytes)) throw new AppError(409, "INVALID_MATERIAL", "评审工件含受保护的数据");
+    return { path, content: bytes.toString("utf8") };
   }
   private prototypePaths(refs: PrototypeReference[]) {
     return refs.map((ref) => ({
@@ -397,21 +457,23 @@ export class Runtime {
     refs: PrototypeReference[],
     digests: Record<string, string> | undefined,
     save: (refs: PrototypeReference[], beforeWrite?: () => void) => T,
+    requireReviewedVersion = false,
   ) {
     const checkFiles = files.length ? () => requireReadableAttachments(this.config.dataDir, files) : undefined;
     if (!refs.length) return save([], checkFiles);
     const moves = new FileMoves();
     let result: T;
     try {
-      const attached = refs.map((ref) =>
-        this.prototypeFiles.attach(ref, taskId, digests?.[ref.path], moves),
+      const handoffs = refs.map((ref) =>
+        this.prototypeFiles.attach(ref, taskId, digests?.[ref.path], moves, requireReviewedVersion),
       );
+      const attached = handoffs.map(({ target }) => target);
       result = save(attached, () => {
         for (const [i, ref] of refs.entries()) {
           const target = attached[i]!;
           if (ref.path !== target.path) {
             const digest = fingerprint(this.prototypeFiles.read(target));
-            this.store.relocatePrototype(sessionId, ref.path, target, digest);
+            this.store.relocatePrototype(sessionId, ref.path, target, handoffs[i]!.sourceDigest, digest);
           }
         }
         checkFiles?.();
@@ -532,6 +594,9 @@ export class Runtime {
       });
       return { taskId, accepted: true };
     }
+    if (!proposal.review)
+      throw new AppError(409, "PROPOSAL_REVIEW_REQUIRED", "请在原 Main 会话确认 Explore 范围并审阅 OpenSpec 提案");
+    this.requireReviewedScope(sessionId, proposal.review.scopeId);
     if (this.taskConfirmations.has(proposalId))
       throw new AppError(409, "TASK_CONFIRMATION_IN_PROGRESS", "正在为该目标准备工作区，请等待确认结果");
     const controller = new AbortController();
@@ -540,7 +605,7 @@ export class Runtime {
       signal.throwIfAborted();
       if (this.store.session(sessionId).pendingProposal?.id !== proposalId)
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
-      return this.createConfirmedTask(sessionId, proposal, materials, signal);
+      return this.createConfirmedTask(sessionId, proposal, proposal.review!, materials, signal);
     });
     this.taskConfirmations.set(proposalId, { controller, done });
     try {
@@ -549,7 +614,7 @@ export class Runtime {
       this.taskConfirmations.delete(proposalId);
     }
   }
-  private async createConfirmedTask(sessionId: string, proposal: Proposal, materials: Attachment[], signal: AbortSignal) {
+  private async createConfirmedTask(sessionId: string, proposal: Proposal, review: ProposalReview, materials: Attachment[], signal: AbortSignal) {
     // Retrying a pending proposal must target the same branch and checkout.
     const id = `T-${proposal.id.slice(2)}`;
     const prepared = await this.engineering.prepareWorkspace(id, signal).catch((error: unknown) => {
@@ -572,7 +637,7 @@ export class Runtime {
       phase: "目标已确认，等待启动",
       pauseReason: null,
       ...prepared.workspace,
-      changeName: `task-${id.slice(2)}`,
+      changeName: review.changeName,
       changeRoot: null,
       artifacts: {},
       commitSha: null,
@@ -582,8 +647,18 @@ export class Runtime {
       updatedAt: stamp,
       deletedAt: null,
     };
+    let installed: Awaited<ReturnType<Engineering["installReviewedPlan"]>> | undefined;
     try {
+      if (this.store.session(sessionId).pendingProposal?.id !== proposal.id)
+        throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+      installed = await this.engineering.installReviewedPlan(task, this.proposalSnapshot(sessionId, proposal.id), review.files, signal);
+      Object.assign(task, installed.plan);
       signal.throwIfAborted();
+      if (this.store.session(sessionId).pendingProposal?.id !== proposal.id)
+        throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+      this.requireReviewedScope(sessionId, review.scopeId);
+      if (this.store.reviewedChangeWasCreated(review.changeName))
+        throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task");
       this.commitTaskMaterials(
         sessionId,
         id,
@@ -598,9 +673,11 @@ export class Runtime {
             beforeWrite,
           );
         },
+        true,
       );
     } catch (error) {
       try {
+        await installed?.cleanup();
         if (prepared.discard && !this.store.listTasks().some(saved => saved.id === task.id))
           await prepared.discard();
       } catch (cleanupError) {
@@ -649,12 +726,23 @@ export class Runtime {
           };
         },
       ),
-      tool(
-        "propose_task",
-        "整理候选交付目标，等待用户确认；不会直接执行",
-        goalSchema,
-        (args) => this.proposal(sessionId, args),
-      ),
+      tool("review_task_scope", "发布 Explore 范围卡；用户确认后才能拟提案",
+        z.object({ scope: z.string().trim().min(1).max(5000) }),
+        ({ scope }) => this.reviewTaskScope(sessionId, scope)),
+      tool("prepare_task_plan", "按已确认的 Explore 范围准备 OpenSpec change 草稿",
+        z.object({ scopeId: scopeIdSchema }),
+        ({ scopeId }, signal) => this.prepareTaskPlan(sessionId, scopeId, signal)),
+      tool("propose_task", "发布已写好且可实施的 OpenSpec 提案，在 Chat 等待用户创建任务",
+        goalSchema.extend({ scopeId: scopeIdSchema, changeName: draftNameSchema }),
+        ({ scopeId, changeName, ...goal }, signal) => this.publishTaskProposal(sessionId, goal, scopeId, changeName, signal)),
+      tool("dismiss_task_proposal", "用户明确表示暂不创建时，撤回当前待确认的新 Task 提案",
+        z.object({ proposalId: z.string().regex(/^P-[a-f0-9]+$/) }),
+        ({ proposalId }) => {
+          const pending = this.store.session(sessionId).pendingProposal;
+          if (pending?.id !== proposalId || pending.taskId)
+            throw new AppError(409, "PROPOSAL_CHANGED", "当前新 Task 提案已变化");
+          return this.confirm(sessionId, proposalId, "reject");
+        }),
       tool(
         "prepare_prototype",
         "仅在需要制作原型时使用：准备当前会话的可写目录，返回 writeDirectory 和 prototype 引用。slug 用小写 kebab-case；相同 slug 续改，已进入评审自动升版，保留对比可传 nextVersion。",
@@ -1011,7 +1099,7 @@ export class Runtime {
       session.target === "main" &&
       !inputs.length &&
       !references.length &&
-      session.pendingProposal &&
+      session.pendingProposal?.taskId &&
       /^(确认并执行|确认目标并执行|开始执行|就按这个做)[。！!\s]*$/.test(
         content.trim(),
       )
@@ -1290,6 +1378,7 @@ export class Runtime {
             id: question.id,
             content: question.content,
             kind: question.question?.kind,
+            purpose: question.question?.purpose,
             previewMessageId: question.question?.previewMessageId,
           }
         : { id: answer.replyToQuestionId },
@@ -1845,7 +1934,6 @@ export class Runtime {
       if (!task.worktree || !task.changeRoot)
         task = await this.engineering.prepare(task, scope.controller.signal);
       scope.controller.signal.throwIfAborted();
-      this.store.patchTask(taskId, { phase: task.implementationStarted === false ? "制定计划中" : "TaskLead 正在组织交付" });
       if (scope.lead) {
         await scope.lead.abort();
         scope.lead.dispose();
@@ -1855,7 +1943,11 @@ export class Runtime {
       scope.leadResources = undefined;
       const handoff = scope.mainWait;
       const mainDecision = handoff?.rechecking ? { request: [...handoff.requests].join("\n"), decision: handoff.decision } : undefined;
-      let input = JSON.stringify({ event: "task_start", scope: this.readScope(taskId), mainDecision });
+      const initialScope = await this.scopeWithTodos(taskId, scope.controller.signal);
+      this.store.patchTask(taskId, { phase: task.implementationStarted === false
+        ? initialScope.todos.length ? "计划就绪，等待实施" : "制定计划中"
+        : "TaskLead 正在组织交付" });
+      let input = JSON.stringify({ event: "task_start", scope: initialScope, mainDecision });
       while (
         !scope.controller.signal.aborted &&
         this.store.task(taskId).status === "running"

@@ -536,7 +536,7 @@ export class Store {
       if (session.target !== "main" || session.pendingProposal?.id !== proposal.id)
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
       beforeWrite?.();
-      const confirmation = this.newMessage(session.id, "user", "确认目标并执行", { proposal });
+      const confirmation = this.newMessage(session.id, "user", "创建任务", { proposal });
       const created = this.newMessage(session.id, "system",
         `已创建 ${task.id} · ${task.title}，TaskLead 将自动推进。`, { taskId: task.id });
       return [
@@ -752,6 +752,33 @@ export class Store {
         ...message,
         attachments: files.filter((file) => file.messageId === message.id),
       }));
+  }
+  currentScopeQuestion(sessionId: string): { id: string; confirmed: boolean } | undefined {
+    const row = this.raw.prepare(`
+      SELECT id FROM messages WHERE sessionId = ? AND role = 'assistant'
+        AND json_extract(question, '$.purpose') = 'task-scope'
+      ORDER BY rowid DESC LIMIT 1
+    `).get(sessionId) as { id: string } | undefined;
+    if (!row) return;
+    return { id: row.id, confirmed: this.answerForQuestion(row.id)?.content === "按此范围拟提案" };
+  }
+  reviewProposal(sessionId: string, id: string): Proposal | undefined {
+    const row = this.raw.prepare(`
+      SELECT proposal FROM messages WHERE sessionId = ? AND role = 'assistant'
+        AND json_extract(proposal, '$.id') = ? ORDER BY rowid DESC LIMIT 1
+    `).get(sessionId, id) as { proposal: string } | undefined;
+    return row && JSON.parse(row.proposal) as Proposal;
+  }
+  publishProposal(sessionId: string, content: string, proposal: Proposal) {
+    const session = this.session(sessionId);
+    const message = this.newMessage(sessionId, "assistant", content, { proposal, type: "attention" });
+    this.publish(this.db.transaction(() =>
+      this.writeMessage(message, session.name, { role: "main" }, { pendingProposal: proposal })));
+  }
+  reviewedChangeWasCreated(changeName: string) {
+    return !!this.raw.prepare(`
+      SELECT 1 FROM messages WHERE role = 'user' AND json_extract(proposal, '$.review.changeName') = ? LIMIT 1
+    `).get(changeName);
   }
   sessionAttachments(sessionId: string): Attachment[] {
     return this.db
@@ -976,14 +1003,22 @@ export class Store {
     sessionId: string,
     before: string,
     after: PrototypeReference,
+    sourceDigest: string,
     digest: string,
   ) {
     if (before === after.path) return;
     function relocatedGoal(proposal: Proposal | null) {
       if (!proposal?.prototypes?.some(ref => ref.path === before)) return;
+      const reviewedDigest = proposal.prototypeDigests?.[before];
+      const prototypeDigests = { ...proposal.prototypeDigests };
+      // Renaming and adding the Task header may advance an intact reference,
+      // but an older review of different contents must stay out of date.
+      if (!proposal.review || reviewedDigest === sourceDigest) prototypeDigests[after.path] = digest;
+      else if (reviewedDigest) prototypeDigests[after.path] = reviewedDigest;
+      else delete prototypeDigests[after.path];
       return {
         ...proposal,
-        prototypeDigests: { ...proposal.prototypeDigests, [after.path]: digest },
+        prototypeDigests,
         prototypes: proposal.prototypes.map(ref => ref.path === before ? after : ref),
       };
     }
@@ -1243,6 +1278,7 @@ export class Store {
       }
       event = this.writeMessage(message, session.name, activity, {
         pendingQuestionId: message.id,
+        ...(question.purpose === "task-scope" && !session.pendingProposal?.taskId ? { pendingProposal: null } : {}),
       });
     });
     this.publish(event!);

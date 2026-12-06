@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { PrototypeReference, PrototypeInfo } from "../../shared/prototype";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { defineMessages, useI18n } from "../i18n";
 import { PreviewFrame } from "./preview-frame";
 import { Eye, FileCode2, RefreshCw, Download } from "lucide-react";
@@ -14,6 +14,7 @@ const messages = defineMessages(
     refresh: "刷新",
     download: "导出 ZIP",
     unavailable: "原型文件不可用，请核对路径后刷新。",
+    reviewChanged: "此原型与提案发布时的版本不一致，请让 Main 重新发布提案。",
     loading: "正在读取原型…",
     task: "查看关联 Task",
     file: "源文件",
@@ -27,6 +28,7 @@ const messages = defineMessages(
     refresh: "Refresh",
     download: "Export ZIP",
     unavailable: "Prototype unavailable. Check its path and refresh.",
+    reviewChanged: "This prototype no longer matches the reviewed version. Ask Main to republish the proposal.",
     loading: "Loading prototype…",
     task: "View linked Task",
     file: "Source file",
@@ -66,6 +68,7 @@ export function PrototypeAttachment({
   frame,
   compact = false,
   detail = false,
+  reviewBase,
 }: {
   item: PrototypeReference;
   inline?: boolean;
@@ -73,6 +76,7 @@ export function PrototypeAttachment({
   frame?: (url: string, retry: () => void) => ReactNode;
   compact?: boolean;
   detail?: boolean;
+  reviewBase?: string;
 }) {
   const { t, locale } = useI18n();
   const [mode, setMode] = useState<"preview" | "source" | null>(
@@ -83,19 +87,22 @@ export function PrototypeAttachment({
   const [downloadError, setDownloadError] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [owner, id, , name] = item.path.split("/");
-  const base = `/api/prototypes/${owner}/${id}/${name}`;
+  const base = reviewBase ?? `/api/prototypes/${owner}/${id}/${name}`;
+  const readStatus = (error: unknown) => t(messages,
+    error instanceof ApiError && error.code === "PROPOSAL_CHANGED" ? "reviewChanged" : error ? "unavailable" : "loading");
   const info = useQuery({
-    queryKey: ["prototype", item.path, epoch],
+    queryKey: ["prototype", base, epoch],
+    refetchOnMount: reviewBase ? "always" : undefined,
     retry: false,
     queryFn: ({ signal }) =>
       api<PrototypeInfo>(base + "/info", undefined, { signal }),
   });
-  const available = info.isSuccess;
+  const available = info.isSuccess && (!reviewBase || info.isFetchedAfterMount);
   const textFiles =
     info.data?.files.filter((path) => /\.(html|css|js|svg)$/.test(path)) ?? [];
   const selected = textFiles.includes(file) ? file : "index.html";
   const source = useQuery({
-    queryKey: ["prototype-source", item.path, selected, epoch],
+    queryKey: ["prototype-source", base, selected, epoch],
     enabled: mode === "source" && available,
     retry: false,
     queryFn: ({ signal }) =>
@@ -129,7 +136,7 @@ export function PrototypeAttachment({
   if (compact) return (
     <section className="prototype-compact" aria-label={item.title}>
       {!available ? <div className="prototype-compact-status" role="status">
-        {t(messages, info.isError ? "unavailable" : "loading")}
+        {readStatus(info.error)}
         {info.isError && <button type="button" onClick={() => refresh(n => n + 1)}>{t(messages, "refresh")}</button>}
       </div> : frame ? frame(url, () => refresh(n => n + 1)) : <PreviewFrame key={url} source={url} title={item.title} onRetry={() => refresh(n => n + 1)} />}
     </section>
@@ -187,7 +194,7 @@ export function PrototypeAttachment({
       </div>
       {!available && (
         <p role="status">
-          {t(messages, info.isError ? "unavailable" : "loading")}
+          {readStatus(info.error)}
         </p>
       )}
       {downloadError && available && (
@@ -222,7 +229,7 @@ export function PrototypeAttachment({
             <pre tabIndex={0}>{source.data.text}</pre>
           ) : (
             <p role="status">
-              {t(messages, source.isError ? "unavailable" : "loading")}
+              {readStatus(source.error)}
             </p>
           )}
         </>

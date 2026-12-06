@@ -248,7 +248,7 @@ try {
   await say("restored-main-stop", `停止 ${appUrl} 的当前项目服务。`);
   assert.equal(await health(appUrl), null);
   await say("project-change-still-needs-confirmation", "给当前页面新增一个点击后计数的按钮，先整理具体目标和验收条件供我确认。", true);
-  assert(workbench.store.session(mainId).pendingProposal, "A project change did not produce a candidate goal");
+  assert(workbench.store.currentScopeQuestion(mainId), "A project change did not produce an Explore scope card");
   await workbench.app.close(); workbench = undefined;
 
   const broken = await existingProject("broken-project", true);

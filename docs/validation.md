@@ -162,7 +162,9 @@ OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服
 
 ### Harness 协作与恢复
 
-首次实施前核对 TaskLead 写入规划工件的公开事件、委派时 TaskView 的真实 TODO 及随后 Worker 的开工顺序。目标变更通过同一 TaskLead 的更新控制调用验证，正式交付仍需整合后的测试与浏览器证据。
+首次实施前核对 Main 发布 Explore 范围卡、用户显式确认、Main 编写并提交实际 OpenSpec 提案、用户创建 Task、TaskLead 读回相同 TODO 及首个 Worker 实际开工的顺序。目标变更通过同一 TaskLead 的更新控制调用验证，正式交付仍需整合后的测试与浏览器证据。
+
+受控流程用 `pnpm exec vitest run tests/harness-runtime.test.ts tests/runtime.test.ts tests/prototype.test.ts` 核对两次确认的顺序、工件归属、历史版本、创建失败与重试及原型交接。构建后用 `pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'reviews scope and the actual change artifacts|chosen prototype|ordinary task details'` 核对评审导航、360px 窄屏、原型预览及任务清单交接。
 
 `pnpm exec tsx scripts/verify-harness.ts` 使用现有 ccProfile 接口在独立临时项目执行真实模型协作、目标变更和恢复验收，证据保存在 `.pidone/harness-acceptance/`，结束后关闭该次验收的服务与预览。
 
@@ -276,3 +278,10 @@ Vitest 和工作台 Playwright 另有受控 SDK 边界测试，用于验证路�
 本变更收窄为按目标卡附件开工后，在仓库外副本、只读挂载实际仓库的独立网络沙箱中复核。类型检查、构建、7 个相关 Vitest 文件的 146 项用例、5 项原型专项 Playwright 用例及变更严格校验通过。混合会话样例包含旧单文件原型、目录原型和曾带原型的目标卡；打开无关 Task 时，屏幕外卡片的资源请求为 0，滚动到目录原型后可正常交互。受控 SDK 用例分别检查原型和普通文件的公开读取事件；此轮复核未调用真实模型。
 
 交接失败回归覆盖混合附件在工作区准备期间被移走、TaskLead 因实际读取失败而中断规划、附件完好时保留规划错误、最终挂载失效、恢复后同卡重试，以及期间修改计划或提出后续目标的情况。可用 `pnpm exec vitest run tests/prototype.test.ts -t "mixed card|appropriate goal card|when planning stops before verification"` 单独复验。此组使用隔离目录与受控 SDK。
+
+### 2026-12-06 · 创建 Task 前的两次评审
+
+- **受控检查。** `pnpm typecheck`、`pnpm build` 和 `pnpm test --maxWorkers=3` 通过，49 个 Vitest 文件共 444 项。`pnpm exec vitest run tests/i18n.test.ts` 通过。定向 Playwright 核对目录切换、草稿保留、历史提案、配置错误和 Task 清单交接。
+- **浏览器复验。** `PIDONE_E2E_PORT=4461 PIDONE_E2E_HTTPS_PORT=4462 pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'reviews scope and the actual change artifacts|chosen prototype' --workers=1` 在 Chromium 和 Firefox 各通过两项，包括窄屏评审、试用原型、Esc 返回提案卡及附件交接。
+- **真实模型。** 在独立验证项目用已保存的 `gpt-6.2-sol` 连接运行 `PIDONE_TEST_MODEL_ID=<保存连接ID> pnpm exec tsx scripts/verify-harness.ts`。Main 在范围批准后写入实际 OpenSpec 工件，用户从提案确认创建，TaskLead 首次收到的四条 TODO 与所审清单逐项一致，随后 Worker 实际开工。同一 Task 通过目标修订、整合及运行验证。已在同一验收目录复核完成卡、运行成果与会话恢复，证据见本机 `.pidone/harness-acceptance/2026-12-06T01-23-58-381Z/evidence.json`。初次使用默认 ccProfile 的尝试收到上游 403，另存于 `.pidone/harness-acceptance/2026-12-06T01-22-43-539Z/evidence.json`。
+- **复核修复。** `pnpm exec vitest run tests/prototype.test.ts tests/harness-runtime.test.ts tests/engineering.test.ts tests/i18n.test.ts --maxWorkers=3` 通过 116 项，覆盖原型内容改动后提案读取得到明确版本冲突、交接后历史版本仍按原摘要判定，以及注入部分写入失败后用同一提案重试。重新构建后用上面的 HTTPS 两浏览器命令复验，共通过 4 项，包括提案内的原型版本冲突提示。

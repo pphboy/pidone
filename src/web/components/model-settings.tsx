@@ -19,6 +19,11 @@ import type { Role } from "../../shared/contracts";
 import { ModelUsage } from "./model-usage";
 import "./model-settings.css";
 
+export const isModelConfigurationError = (code?: string) => [
+  "MODEL_CONFIGURATION_REQUIRED", "MODEL_INTERFACE_UNSUPPORTED",
+  "MODEL_SETTINGS_UNAVAILABLE", "INVALID_MODEL_REFERENCE",
+].includes(code ?? "");
+
 const roles: { id: Role; name: string; description: "mainDesc" | "leadDesc" | "workerDesc" }[] = [
   { id: "main", name: "Main", description: "mainDesc" },
   { id: "taskLead", name: "TaskLead", description: "leadDesc" },

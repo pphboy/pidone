@@ -1373,6 +1373,46 @@ it("uses the forked schema's conditional design and full tracking glob for Card 
   } finally { await runner.close(); store.close(); }
 });
 
+it("snapshots and installs a reviewed draft using the committed custom schema", async () => {
+  const project = await gitProject(), store = new Store(":memory:");
+  const data = await tempDir(), runner = new CommandRunner(store);
+  const eng = new Engineering(serverConfig(project, data, 4310), store, runner);
+  const signal = new AbortController().signal;
+  try {
+    await exec("openspec", ["schema", "fork", "spec-driven", "review-plan"], { cwd: project });
+    const schema = join(project, "openspec/schemas/review-plan/schema.yaml");
+    const custom = parseYaml(await readFile(schema, "utf8"));
+    custom.artifacts.find((entry: { id: string }) => entry.id === "tasks").generates = "plan/*.md";
+    custom.apply.tracks = "plan/*.md";
+    await writeFile(schema, stringifyYaml(custom));
+    await writeFile(join(project, "openspec/config.yaml"), "schema: review-plan\n");
+    await exec("git", ["add", "openspec"], { cwd: project });
+    await exec("git", ["-c", "user.name=PiDone Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false",
+      "commit", "-m", "Use custom planning schema"], { cwd: project });
+    const draft = join(data, "draft"), name = "task-review", snapshot = join(data, "review");
+    const root = await eng.prepareDraft(draft, name, signal);
+    await writeFile(join(root, ".openspec.yaml"), "schema: review-plan\nskip_specs: true\n");
+    await writeFile(join(root, "proposal.md"), "Test the custom plan.");
+    await mkdir(join(root, "plan"));
+    await writeFile(join(root, "plan/first.md"), "- [ ] Use the first reviewed item\n");
+    await writeFile(join(root, "plan/second.md"), "- [ ] Use the second reviewed item\n");
+    const files = await eng.snapshotPlan(draft, snapshot, name, signal);
+    expect(files.filter(file => file.tracked).map(file => file.path)).toEqual(["plan/first.md", "plan/second.md"]);
+    expect(files.some(file => file.path === "design.md")).toBe(false);
+    const { workspace } = await eng.prepareWorkspace("T-review", signal);
+    const task = { id: "T-review", ...workspace, changeName: name, changeRoot: null, artifacts: {} };
+    const { plan } = await eng.installReviewedPlan(task, snapshot, files, signal);
+    expect((await eng.todos({ ...task, ...plan })).map(todo => todo.text)).toEqual([
+      "Use the first reviewed item", "Use the second reviewed item",
+    ]);
+    const existing = join(plan.changeRoot, "plan/first.md");
+    await writeFile(existing, "- [ ] Keep the existing local edit\n");
+    await expect(eng.installReviewedPlan(task, snapshot, files, signal))
+      .rejects.toMatchObject({ code: "PROPOSAL_CHANGED" });
+    expect(await readFile(existing, "utf8")).toBe("- [ ] Keep the existing local edit\n");
+  } finally { await runner.close(); store.close(); }
+});
+
 it("retains confirmed project publication when only the Task sync tool is cancelled", async () => {
   const { project, store, runner, task, data } = await checkedIntegration();
   const config = testConfig(project, data, 4310);

@@ -29,6 +29,7 @@ page.on("pageerror", (error) => failures.push(error.message));
 let task: TaskView | undefined;
 try {
   await page.goto(url);
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).waitFor();
   await page.screenshot({
     path: join(folder, "01-workbench.png"),
@@ -41,10 +42,14 @@ try {
         "请在当前独立验证仓库实现一个最小的待办 Web 应用，支持新增、用 checkbox 标记完成、删除。新增输入框可访问名称“新增待办”，添加按钮叫“添加”，每项有 checkbox 和“删除”按钮。不需要账号、持久化或额外功能。使用 Node.js 本地运行，支持 PORT 环境变量，补实际自动测试。请先整理目标摘要供我确认，确认后自主实现、验证、整合并返回正在运行的应用链接。",
       );
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    const approveScope = page.getByRole("button", { name: "按此范围拟提案", exact: true }).last();
+    await approveScope.waitFor({ timeout: 90_000 });
+    await approveScope.click();
   }
-  const confirm = page
-    .locator('button[aria-label="确认目标并执行"]:enabled')
-    .last();
+  const review = page.getByRole("button", { name: "查看提案", exact: true }).last();
+  await review.waitFor({ timeout: 120_000 });
+  await review.click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "创建任务", exact: true });
   await confirm.waitFor({ timeout: 90_000 });
   await confirm.scrollIntoViewIfNeeded();
   await page.screenshot({

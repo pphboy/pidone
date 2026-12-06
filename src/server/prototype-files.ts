@@ -331,9 +331,13 @@ export class PrototypeFiles {
     taskId: string,
     digest: string | undefined,
     moves: FileMoves,
+    requireReviewedVersion = false,
   ) {
     const files = this.readAttachment(ref);
-    if (ref.path.startsWith("tasks/")) return ref;
+    const currentDigest = fingerprint(files);
+    if (requireReviewedVersion && currentDigest !== digest)
+      throw new AppError(409, "PROPOSAL_CHANGED", `原型工件已变化：${ref.title}，请重新发布提案`);
+    if (ref.path.startsWith("tasks/")) return { target: ref, sourceDigest: currentDigest };
     const target = {
       ...ref,
       path: `tasks/${taskId}/attachments/${basename(ref.path)}/`,
@@ -343,7 +347,6 @@ export class PrototypeFiles {
     const original = files.find((f) => f.name === "index.html")!;
     // The proposal digest identifies the existing recovery marker. Its contents
     // describe the files at handoff, including edits to the same attachment.
-    const currentDigest = fingerprint(files);
     moves.rememberIndex(this.recoveryPath(ref, taskId, digest ?? currentDigest),
       Buffer.concat([Buffer.from(currentDigest + "\n"), original.bytes]));
     moves.move(this.directory(ref), this.directory(target));
@@ -352,7 +355,7 @@ export class PrototypeFiles {
     const content = original.bytes.toString("utf8");
     const updated = contractHeader(content, basename(ref.path), taskId);
     if (updated !== content) moves.updateText(index, content, updated);
-    return target;
+    return { target, sourceDigest: currentDigest };
   }
 
   private recoveryPath(
@@ -413,9 +416,9 @@ export class PrototypeFiles {
     rmSync(marker);
   }
 
-  archive(ref: PrototypeReference) {
+  archive(ref: PrototypeReference, files = this.read(ref)) {
     const entries: Record<string, Uint8Array> = Object.create(null);
-    for (const file of this.read(ref))
+    for (const file of files)
       entries[basename(ref.path) + "/" + file.name] = file.bytes;
     return Buffer.from(zipSync(entries, { level: 0 }));
   }

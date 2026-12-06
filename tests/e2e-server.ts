@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, previewTestTls, testConfig as serverConfig } from "./helpers.js";
+import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, reviewedProposalFixture, previewTestTls, testConfig as serverConfig } from "./helpers.js";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
@@ -102,6 +102,31 @@ const fixture = controlledFactory(
         return "";
       }
       if (text.includes("只讨论B")) return "这是 B 的独立讨论。";
+      if (text.includes("fixture:scoped-proposal")) {
+        await invoke(input, "review_task_scope", { scope: "为既有工作台审阅计划。\n\n- 保留会话\n- 审阅真实工件" }, signal);
+        return "请先审阅范围。";
+      }
+      if (text.includes('"purpose":"task-scope"') && text.includes('"event":"question_answer"')) {
+        const { question } = JSON.parse(text);
+        const prepared = await invoke(input, "prepare_task_plan", { scopeId: question.id }, signal);
+        const block = prepared.content[0];
+        if (block?.type !== "text") throw new Error("Missing draft plan");
+        const { changeName, writeDirectory } = JSON.parse(block.text);
+        await writeFixturePlan(writeDirectory, "核对已审计划的真实清单");
+        await invoke(input, "propose_task", {
+          scopeId: question.id, changeName, title: "已评审的计划", goal: "审阅工件", criteria: ["可核对 TODO"],
+        }, signal);
+        return "提案可审阅。";
+      }
+      if (text.includes('"event":"task_created"') || text.includes('"event":"proposal_rejected"'))
+        return "已记录。";
+      if (["确认", "确认目标并执行", "直接做吧"].includes(text))
+        return "请在当前评审入口确认。";
+      if (text === "暂不创建") {
+        const pending = store.session(input.sessionId).pendingProposal;
+        if (pending) await invoke(input, "dismiss_task_proposal", { proposalId: pending.id }, signal);
+        return "已记录。";
+      }
       if (
         text.includes('"event":"question_answer"') &&
         text.includes('"previewMessageId"')
@@ -128,17 +153,13 @@ const fixture = controlledFactory(
         const ref = [
           ...store.prototypeSources(input.sessionId).refs.values(),
         ].find((p) => p.path.endsWith("/details-b-v1/"));
-        await invoke(
-          input,
-          "propose_task",
-          {
+        if (!ref) throw new Error("Missing the second fixture prototype");
+        await reviewedProposalFixture(runtime, input.sessionId, {
             title: "按第二版实施",
             goal: "打开第二版",
             criteria: ["可见日志"],
             prototypes: [ref],
-          },
-          signal,
-        );
+        });
         return "请确认目标";
       }
       if (text.includes("fixture:visual-preview")) {
@@ -292,19 +313,14 @@ const fixture = controlledFactory(
             .messages(input.sessionId)
             .findLast((message) => message.role === "user")?.attachments ?? [])
         : [];
-      await invoke(
-        input,
-        "propose_task",
-        {
+      await reviewedProposalFixture(runtime, input.sessionId, {
           title: "工作台验收任务",
           goal: "Controlled workbench integration test",
           criteria: ["Show real task state"],
           ...(materials.length
             ? { attachmentIds: materials.map((file) => file.id) }
             : {}),
-        },
-        signal,
-      );
+      });
       return "请确认目标。";
     }
     if (input.role === "taskLead") {
@@ -329,7 +345,8 @@ const fixture = controlledFactory(
       }
       if (store.task(input.taskId!).status !== "running")
         return "This is the same task lead.";
-      await writeFixturePlan(store.task(input.taskId!).changeRoot!);
+      const { todos, changeRoot } = await runtime.view(input.taskId!);
+      if (!todos.length) await writeFixturePlan(changeRoot!);
       await invoke(
         input,
         "report_progress",

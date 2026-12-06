@@ -1,5 +1,5 @@
 import { request, type RequestListener } from "node:http";
-import { isPrototypeSubresource, prototypePath } from "../src/shared/prototype.ts";
+import { isPrototypeAddress, isPrototypeSubresource } from "../src/shared/prototype.ts";
 
 function isSandboxedPrototypeRead(method?: string, url?: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false;
@@ -10,7 +10,7 @@ function isSandboxedPrototypeRead(method?: string, url?: string): boolean {
   const [, owner, id, name, file] = match;
   try {
     return (
-      prototypePath.safeParse(`${owner}/${id}/attachments/${name}/`).success &&
+      isPrototypeAddress(owner!, id!, name!) &&
       isPrototypeSubresource(decodeURIComponent(file!))
     );
   } catch {

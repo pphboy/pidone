@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { basename, extname } from "node:path";
 import { randomBytes } from "node:crypto";
-import { isPrototypeSubresource, prototypePath } from "../shared/prototype.js";
+import { isPrototypeAddress, isPrototypeSubresource, prototypePath, reviewedPrototypeAddress } from "../shared/prototype.js";
 import type { Runtime } from "./runtime.js";
-import { prototypeTypes } from "./prototype-files.js";
+import { fingerprint, prototypeTypes } from "./prototype-files.js";
 import { AppError } from "./store.js";
 
 type Params = { owner: string; id: string; name: string; "*": string };
@@ -19,7 +19,7 @@ export function isSandboxedPrototypeRead(request: FastifyRequest): boolean {
   ) return false;
   const { owner, id, name, "*": file } = request.params as Params;
   return (
-    prototypePath.safeParse(`${owner}/${id}/attachments/${name}/`).success &&
+    isPrototypeAddress(owner, id, name) &&
     isPrototypeSubresource(file)
   );
 }
@@ -38,9 +38,25 @@ export function registerPrototypeRoutes(
     if (ref) return ref;
     throw missing();
   }
+  function readPrototype(req: FastifyRequest<{ Params: Params }>) {
+    const { owner, id, name } = req.params;
+    if (owner === "reviews") {
+      const review = reviewedPrototypeAddress(owner, id, name);
+      if (!review) throw missing();
+      const proposal = runtime.store.reviewProposal(id, review.proposalId);
+      const ref = proposal?.review && proposal.prototypes?.[review.index];
+      if (!ref) throw missing();
+      const files = runtime.prototypeFiles.read(ref);
+      if (fingerprint(files) !== proposal.prototypeDigests?.[ref.path])
+        throw new AppError(409, "PROPOSAL_CHANGED", `原型工件已变化：${ref.title}，请重新发布提案`);
+      return { ref, files };
+    }
+    const ref = reference(req);
+    return { ref, files: runtime.prototypeFiles.read(ref) };
+  }
 
   app.get<{ Params: Params }>(route + "/info", (req, reply) => {
-    const files = runtime.prototypeFiles.read(reference(req));
+    const { files } = readPrototype(req);
     return reply.header("Cache-Control", "no-store").send({
       ...(req.params.owner === "tasks" &&
       runtime.store.raw
@@ -53,16 +69,14 @@ export function registerPrototypeRoutes(
     });
   });
   app.get<{ Params: Params }>(route + "/source/*", (req, reply) => {
-    const file = runtime.prototypeFiles
-      .read(reference(req))
-      .find((f) => f.name === req.params["*"]);
+    const file = readPrototype(req).files.find((f) => f.name === req.params["*"]);
     if (!file || !/\.(html|js|css|svg)$/.test(file.name)) throw missing();
     return reply
       .header("Cache-Control", "no-store")
       .send({ text: file.bytes.toString("utf8") });
   });
   app.get<{ Params: Params }>(route + "/archive", (req, reply) => {
-    const ref = reference(req);
+    const { ref, files } = readPrototype(req);
     return reply
       .type("application/zip")
       .header("Cache-Control", "no-store")
@@ -70,13 +84,10 @@ export function registerPrototypeRoutes(
         "Content-Disposition",
         `attachment; filename="${basename(ref.path)}.zip"`,
       )
-      .send(runtime.prototypeFiles.archive(ref));
+      .send(runtime.prototypeFiles.archive(ref, files));
   });
   app.get<{ Params: Params }>(filesRoute, (req, reply) => {
-    const ref = reference(req);
-    const file = runtime.prototypeFiles
-      .read(ref)
-      .find((f) => f.name === req.params["*"]);
+    const file = readPrototype(req).files.find((f) => f.name === req.params["*"]);
     if (!file) throw missing();
     const nonce = randomBytes(16).toString("base64");
     const rules = (source: string) =>

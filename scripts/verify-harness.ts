@@ -125,9 +125,11 @@ async function say(text: string) {
   // These scripted replies answer Main's clarification when one is open.
   // Ordinary messages deliberately do not clear a structured question.
   const questionId = store.session(main.id).pendingQuestionId;
-  const response = await fetch(`http://127.0.0.1:${config.port}/api/sessions/${main.id}/${questionId ? "answers" : "messages"}`, {
+  const question = questionId && store.messages(main.id).find(message => message.id === questionId)?.question;
+  const isClarification = !!questionId && !!question && question.purpose !== "task-scope";
+  const response = await fetch(`http://127.0.0.1:${config.port}/api/sessions/${main.id}/${isClarification ? "answers" : "messages"}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(questionId ? { questionId, optionIds: [], text } : { content: text }),
+    body: JSON.stringify(isClarification ? { questionId, optionIds: [], text } : { content: text }),
   });
   if (!response.ok) throw new Error(`Message rejected: ${await response.text()}`);
   await wait(() => !runtime.snapshot().busySessionIds.includes(main.id), "Main response");
@@ -158,8 +160,10 @@ async function verifyCompletion(taskId: string, applicationUrl?: string) {
   expect(store.eventList(taskId).some(e => e.role === "worker" && e.kind === "tool")).toBe(true);
   const allActions = store.eventList().filter(event => event.kind === "tool" && event.data.phase === "start");
   const edits = allActions.filter(action => ["write", "edit"].includes(String(action.data.toolName)));
-  expect(edits.filter(action => action.role === "main")).toEqual([]);
   if (!existing) {
+    expect(allActions.some(action => action.role === "main" && action.data.toolName === "propose_task")).toBe(true);
+    for (const edit of edits.filter(action => action.role === "main"))
+      expect(edit.summary.replaceAll("\\", "/")).toContain("/planning/");
     const samples = (await Promise.all(plans)).filter(sample => sample.taskId === taskId);
     const first = samples[0];
     if (!first) throw new Error("Missing TaskView before delegation");
@@ -173,9 +177,8 @@ async function verifyCompletion(taskId: string, applicationUrl?: string) {
     const planningWrites = edits.filter(event => event.taskId === taskId && event.role === "taskLead");
     const changePath = `openspec/changes/${task.changeName}/`;
     for (const entry of planningWrites) expect(entry.summary).toContain(changePath);
-    const initial = planChanges.filter(entry => entry.seq < first.seq).flatMap(entry => entry.paths);
-    expect(initial).toContain("tasks.md");
-    expect(initial.some(path => path.startsWith("specs/") && path.endsWith("/spec.md"))).toBe(true);
+    const reviewed = evidence.initialReview as { todos: string[] };
+    expect(first.todos.map(todo => todo.text)).toEqual(reviewed.todos);
     const revisionActor = store.executions(taskId).find(run => run.name === "TaskLead · 目标更新");
     expect(planChanges.some(entry => entry.actor === revisionActor?.id)).toBe(true);
     evidence.planning = { samples, firstStartSeq: started!.seq, authors: planChanges };
@@ -189,8 +192,10 @@ async function verifyCompletion(taskId: string, applicationUrl?: string) {
   await expect(page.getByText("1", { exact: true })).toBeVisible();
   await expect(page.getByText("由 Worker 协作完成", { exact: true })).toBeVisible();
   await page.screenshot({ path: join(folder, "application.png"), fullPage: true });
-  const workbench = await browser.newPage();
+  const workbench = await browser.newPage({ locale: "zh-CN" });
   await workbench.goto(`http://127.0.0.1:${config.port}`);
+  await workbench.getByRole("navigation", { name: "工作区导航" })
+    .getByRole("button", { name: "任务看板", exact: true }).click();
   await expect(workbench.getByRole("region", { name: "已完成", exact: true })
     .getByRole("heading", { name: task.title, exact: true })).toBeVisible();
   await workbench.screenshot({ path: join(folder, "completion.png"), fullPage: true });
@@ -209,12 +214,28 @@ try {
   expect(store.listTasks()).toHaveLength(0);
   expect((await exec("git", ["status", "--porcelain"], { cwd: project })).stdout).toBe("");
   evidence.discussionPreservedProject = true;
-  await say("请整理目标和验收条件供我明确确认：Node.js 本地应用支持 PORT 环境变量；页面标题 Harness Demo，按钮可访问名称“增加”，初始显示 0，点击变成 1；补实际自动测试。确认后按团队方式自主实现、验证、整合并返回运行链接。不要增加功能。");
+  await say("请给我 Explore 范围卡：Node.js 本地应用支持 PORT 环境变量；页面标题 Harness Demo，按钮可访问名称“增加”，初始显示 0，点击变成 1；补实际自动测试。创建后按团队方式自主实现、验证、整合并返回运行链接。不要增加功能。");
+  const scopeId = store.session(main.id).pendingQuestionId;
+  if (!scopeId || store.messages(main.id).find(message => message.id === scopeId)?.question?.purpose !== "task-scope")
+    throw new Error("Main did not publish the Explore scope card");
+  expect(store.listTasks()).toHaveLength(0);
+  await runtime.answer(main.id, { questionId: scopeId, optionIds: ["propose"], text: "" });
+  await wait(() => !!store.session(main.id).pendingProposal?.review, "Main-authored OpenSpec proposal");
   const proposal = store.session(main.id).pendingProposal;
-  if (!proposal) {
+  if (!proposal?.review) {
     const failure = store.messages(main.id).findLast(message => message.role === "system" && message.content.startsWith("操作未完成"));
     throw new Error(failure ? profile.redact(failure.content) : "Main did not propose a goal");
   }
+  expect(proposal.review.scopeId).toBe(scopeId);
+  expect(store.listTasks()).toHaveLength(0);
+  expect((await exec("git", ["status", "--porcelain"], { cwd: project })).stdout).toBe("");
+  const tracked = proposal.review.files.find(file => file.tracked);
+  if (!tracked) throw new Error("No tracking file on the reviewed proposal");
+  const checklist = await runtime.readProposalFile(main.id, proposal.id, tracked.path);
+  evidence.initialReview = {
+    scopeId, proposalId: proposal.id, files: proposal.review.files.map(file => file.path),
+    todos: [...checklist.content.matchAll(/^\s*-\s*\[\s*\]\s+(.+)$/gm)].map(match => match[1]!.trim()),
+  };
   await runtime.confirm(main.id, proposal.id);
   await wait(() => store.listTasks().length === 1, "Task creation");
   const taskId = store.listTasks()[0]!.id;

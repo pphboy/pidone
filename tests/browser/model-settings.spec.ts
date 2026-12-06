@@ -71,13 +71,16 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   });
   await page.setViewportSize({ width: 360, height: 720 });
   await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   const input = page.getByRole("textbox", { name: "输入消息", exact: true });
   await input.fill("准备一个目标供我确认");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
-  const confirm = page.getByRole("button", { name: "确认目标并执行", exact: true });
+  await page.getByRole("button", { name: "查看提案", exact: true }).click();
+  const confirm = page.getByRole("button", { name: "创建任务", exact: true });
   await expect(confirm).toBeEnabled();
-  await expect(page.getByText("请确认目标。", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "返回聊天", exact: true }).click();
   await input.fill("配置过程中保留的草稿");
+  await page.getByRole("button", { name: "查看提案", exact: true }).click();
   const messages = await (await request.get(`/api/sessions/${main.id}/messages`)).json();
   await confirm.click();
 
@@ -97,6 +100,7 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   await dialog.getByRole("button", { name: "保存默认模型", exact: true }).click();
   await dialog.getByRole("button", { name: "完成", exact: true }).click();
   await expect(confirm).toBeEnabled();
+  await page.getByRole("button", { name: "返回聊天", exact: true }).click();
   await expect(input).toHaveJSProperty("textContent", "配置过程中保留的草稿");
   expect(confirmations).toBe(1);
   expect(await (await request.get(`/api/sessions/${main.id}/messages`)).json()).toEqual(messages);
