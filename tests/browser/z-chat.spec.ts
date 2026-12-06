@@ -259,6 +259,7 @@ test("message navigation preserves the visible split and its width", async ({ pa
 });
 
 test("last pending action extinguishes the message dot", async ({ page, request }) => {
+  expect((await request.post("/__test/clear-main-actions")).ok()).toBe(true);
   const session = await openMain(page, request, "最后待处理会话");
   const bell = page.locator(".message-trigger");
   await expect(bell.locator(".message-dot")).toHaveCount(0);
@@ -519,17 +520,19 @@ test("confirm and action questions submit their named button directly without cr
   );
 });
 
-test("pending proposal opens its selected Main chat from the board", async ({ page, request }) => {
+test("pending proposal stays on the board until Chat is selected", async ({ page, request }) => {
   const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
   const session = snapshot.sessions.find((row) => row.target === "main")!;
   await openStoredSession(page, session);
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板" }).click();
   const proposal = await (await request.post("/__test/proposal", { data: {} })).json();
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
+  await rail.getByRole("button", { name: "Chat" }).click();
   await expect(page.locator(`[data-proposal-id="${proposal.id}"]`)).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
 });
 
-test("a new goal opens narrow chat once and preserves the split when space returns", async ({ page, request }) => {
+test("a new goal preserves the narrow view and split when space returns", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
   const session = snapshot.sessions.find((row) => row.target === "main")!;
@@ -547,8 +550,8 @@ test("a new goal opens narrow chat once and preserves the split when space retur
   await expect(files).toHaveAttribute("aria-current", "page");
   const proposal = await (await request.post("/__test/proposal", { data: {} })).json();
   const card = page.locator(`[data-proposal-id="${proposal.id}"]`);
-  await expect(card).toBeVisible();
-  await expect(rail.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+  await expect(files).toHaveAttribute("aria-current", "page");
+  await expect(card).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -933,6 +936,7 @@ test("attachment-only messages retain history, original bytes and goal material 
   await expect(material).toHaveAttribute("target", "_blank");
   await expect(material).toHaveAttribute("href", (await image.locator("img").getAttribute("src"))!);
   await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.locator(".message.user .sent-file")).toHaveCount(2);
   await expect(page.locator(".draft-file")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
@@ -2322,7 +2326,7 @@ for (const target of ["main", "taskLead"] as const) {
     await request.post(`/api/agent-resources/roles/${target}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
     let session: ChatSession;
     let taskId: string | null = null;
-    if (target === "main") session = await openMain(page, request, "Reference acceptance", true);
+    if (target === "main") session = await openMain(page, request, "Reference acceptance");
     else {
       const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
       session = setup.session; taskId = setup.task.id;
@@ -2345,9 +2349,10 @@ for (const target of ["main", "taskLead"] as const) {
     expect(run.text).toContain(`acceptance-${target}.txt`);
     await page.reload();
     await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
-    await expect(page.locator(".message.user").last()).toContainText("@README.md");
-    await expect(page.locator(".message.user").last()).toContainText(`$${skill.name}`);
-    await expect(page.locator(".message.user").last()).toContainText(`acceptance-${target}.txt`);
+    const sent = page.locator(".message.user").filter({ hasText: "@README.md" });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toContainText(`$${skill.name}`);
+    await expect(sent).toContainText(`acceptance-${target}.txt`);
   });
 }
 

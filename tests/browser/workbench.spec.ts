@@ -1881,6 +1881,7 @@ test("compact cards retain long titles, real members and live log previews", asy
   await page.keyboard.press("Enter");
   const narrowDetails = page.getByRole("dialog", { name: "Task 详情" });
   await expect(narrowDetails).toBeVisible();
+  await narrowDetails.getByRole("tab", { name: "执行日志" }).click();
   const narrowLogs = narrowDetails.getByRole("log", {
     name: "Task 执行日志",
   });
@@ -1992,6 +1993,7 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
     await request.post("/__test/proposal", { data: { tags: [" 聊天 ", "UX"] } })
   ).json();
   const taggedProposal = page.locator(`[data-proposal-id="${tagged.id}"]`);
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(taggedProposal.locator(".goal-tags .task-tag")).toHaveText([
     "聊天",
     "UX",
@@ -2006,7 +2008,8 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   // The controlled server persists between tests; resolve the last proposal so
   // later tests do not inherit a pending Main confirmation.
   await legacyProposal.getByRole("button", { name: "暂不创建任务" }).click();
-  await expect(legacyProposal.getByText("摘要已处理")).toBeVisible();
+  await expect(legacyProposal.getByRole("button", { name: "暂不创建任务" })).toBeDisabled();
+  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.some(session => session.pendingProposal?.id === legacy.id)).toBe(false);
 });
 
 test("tag filtering composes with text search and clears independently", async ({ page, request }) => {

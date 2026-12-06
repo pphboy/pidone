@@ -1334,6 +1334,13 @@ app.post<{ Body: { suffix?: string } }>("/__test/tags/setup", async (request) =>
     none = make(`无标签任务 ${stamp}`, []);
   return { five, repair, plan, upper, lower, long, none, suffix, total: store.listTasks().length };
 });
+// Isolate tests that assert the project-wide pending indicator from earlier fixtures.
+app.post("/__test/clear-main-actions", async () => {
+  for (const session of store.sessions().filter(row => row.target === "main")) {
+    store.patchSession(session.id, { pendingProposal: null, pendingQuestionId: null });
+  }
+  return { ok: true };
+});
 app.post<{ Body: { tags?: string[] } }>("/__test/proposal", async (request) => {
   const session = store.sessions().find((row) => row.target === "main")!,
     id = `P-${Date.now()}`,
