@@ -187,6 +187,143 @@ test("a wide Markdown pipe table scrolls inside a narrow chat message", async ({
   await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeInViewport();
 });
 
+test("message center returns to pending cards across sessions and retains history after reload", async ({ page, request }) => {
+  const first = await openMain(page, request, "消息中心第一会话");
+  const firstId = await sendQuestion(page, request, first);
+  await page.getByRole("textbox", { name: "输入消息" }).fill("第一会话未发送草稿");
+  await choose(page, file("消息附件.txt"));
+  await expect(page.getByText("消息附件.txt")).toBeVisible();
+  const second = (await (await request.post("/api/sessions", { data: { name: "消息中心第二会话" } })).json()) as ChatSession;
+  await selectSession(page, second.id, "main");
+  const secondId = await sendQuestion(page, request, second, "fixture:question:confirm");
+  const bell = page.locator(".message-trigger");
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+  await bell.click();
+  const panel = page.locator("#message-center-panel");
+  await expect(panel.getByText("这轮先完善哪一块")).toBeVisible();
+  await expect(panel.getByText("是否创建这个任务？")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+  await bell.click();
+  await panel.getByRole("button").filter({ hasText: "这轮先完善哪一块" }).click();
+  const firstCard = page.locator(`.question-card[data-question-id="${firstId}"]`);
+  await expect(firstCard).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveText("第一会话未发送草稿");
+  await expect(page.getByText("消息附件.txt")).toBeVisible();
+  await expect(firstCard.locator("xpath=ancestor::*[@data-message-id][1]")).toBeFocused();
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+  await firstCard.getByText("先统一任务确认样式", { exact: true }).click();
+  await firstCard.getByRole("button", { name: "确认发送" }).click();
+  await expect(firstCard).toHaveClass(/answered/);
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+  await bell.click();
+  await panel.getByRole("button").filter({ hasText: "是否创建这个任务？" }).click();
+  const secondCard = page.locator(`.question-card[data-question-id="${secondId}"]`);
+  await expect(secondCard).toBeVisible();
+  await expect(secondCard.locator("xpath=ancestor::*[@data-message-id][1]")).toBeFocused();
+  await secondCard.getByRole("button", { name: "暂不创建", exact: true }).click();
+  await expect(secondCard).toHaveClass(/answered/);
+  // Other tests share the server; only assert the two created entries are no longer pending.
+  await bell.click();
+  await expect(panel.locator(".message-group").first().getByText("这轮先完善哪一块")).toHaveCount(0);
+  await expect(panel.locator(".message-group").first().getByText("是否创建这个任务？")).toHaveCount(0);
+  await page.reload();
+  await bell.click();
+  await expect(panel.getByText("这轮先完善哪一块")).toBeVisible();
+  await panel.getByRole("button").filter({ hasText: "这轮先完善哪一块" }).click();
+  await expect(firstCard).toHaveClass(/answered/);
+  await expect(firstCard.getByRole("button")).toHaveCount(0);
+});
+
+test("message navigation preserves the visible split and its width", async ({ page, request }) => {
+  const session = await openMain(page, request, "并排定位会话");
+  const id = await sendQuestion(page, request, session);
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
+  const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await separator.focus();
+  await page.keyboard.press("ArrowRight");
+  const width = await separator.getAttribute("aria-valuenow");
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  await rail.getByRole("button", { name: "项目文件" }).click();
+  await page.locator(".message-trigger").click();
+  await page.locator("#message-center-panel").getByRole("button").filter({ hasText: "这轮先完善哪一块" }).first().click();
+  const card = page.locator(`.question-card[data-question-id="${id}"]`);
+  await expect(card.locator("xpath=ancestor::*[@data-message-id][1]")).toBeFocused();
+  await expect(rail.getByRole("button", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".project-files")).toBeVisible();
+  await expect(separator).toHaveAttribute("aria-valuenow", width!);
+  await card.getByText("先统一任务确认样式", { exact: true }).click();
+  await card.getByRole("button", { name: "确认发送" }).click();
+  await expect(card).toHaveClass(/answered/);
+  await expect(separator).toHaveAttribute("aria-valuenow", width!);
+});
+
+test("last pending action extinguishes the message dot", async ({ page, request }) => {
+  const session = await openMain(page, request, "最后待处理会话");
+  const bell = page.locator(".message-trigger");
+  await expect(bell.locator(".message-dot")).toHaveCount(0);
+  const id = await sendQuestion(page, request, session);
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+  const card = page.locator(`.question-card[data-question-id="${id}"]`);
+  await card.getByText("先统一任务确认样式", { exact: true }).click();
+  await card.getByRole("button", { name: "确认发送" }).click();
+  await expect(card).toHaveClass(/answered/);
+  await expect(bell.locator(".message-dot")).toHaveCount(0);
+});
+
+test("new pending card does not open hidden Chat", async ({ page, request }) => {
+  const session = await openMain(page, request, "隐藏聊天会话");
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  await page.route(`**/api/sessions/${session.id}/messages`, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    entered(); await gate; await route.continue();
+  });
+  await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:question:single");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await started;
+  const rail = page.getByRole("navigation", { name: "工作区导航" });
+  await rail.getByRole("button", { name: "任务看板" }).click();
+  release();
+  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.find(row => row.id === session.id)?.pendingQuestionId).toBeTruthy();
+  await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("#message-center-panel")).toHaveCount(0);
+  await rail.getByRole("button", { name: "Chat" }).click();
+  const card = page.locator('.question-card').last();
+  await expect(card).toBeVisible();
+  await card.getByText("先统一任务确认样式", { exact: true }).click();
+  await card.getByRole("button", { name: "确认发送" }).click();
+  await expect(card).toHaveClass(/answered/);
+});
+
+test("superseded slow navigation cannot steal focus and live messages do not scroll away", async ({ page, request }) => {
+  const first = await openMain(page, request, "慢定位第一会话");
+  const firstId = await sendQuestion(page, request, first);
+  const second = (await (await request.post("/api/sessions", { data: { name: "慢定位第二会话" } })).json()) as ChatSession;
+  await selectSession(page, second.id, "main");
+  const secondId = await sendQuestion(page, request, second, "fixture:question:confirm");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let entered!: () => void;
+  const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+  await page.route(`**/api/sessions/${first.id}/messages`, async route => { entered(); await gate; await route.continue(); });
+  const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
+  await bell.click();
+  await panel.locator(".message-group").first().getByRole("button").filter({ hasText: "这轮先完善哪一块" }).first().click();
+  await enteredPromise;
+  await panel.locator(".message-group").first().getByRole("button").filter({ hasText: "是否创建这个任务？" }).first().click();
+  const card = page.locator(`.question-card[data-question-id="${secondId}"]`);
+  const target = card.locator("xpath=ancestor::*[@data-message-id][1]");
+  await expect(target).toBeFocused();
+  release();
+  await expect(page.locator(`.question-card[data-question-id="${firstId}"]`)).toHaveCount(0);
+  await request.post(`/__test/messages/${second.id}`, { data: { type: "normal", content: "定位后的实时追加" } });
+  await expect(page.getByText("定位后的实时追加")).toBeAttached();
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+});
+
 test("a single question selects without sending, submits once and stays answered after reload", async ({
   page,
   request,
@@ -545,6 +682,10 @@ test("reviews scope and the actual change artifacts before starting a new task",
   expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks
     .some(task => task.originMainSessionId === session.id)).toBe(false);
   await composer.fill("继续讨论的草稿");
+  await page.locator(".message-trigger").click();
+  const messagePanel = page.locator("#message-center-panel");
+  await messagePanel.getByRole("button").filter({ hasText: "已评审的计划" }).click();
+  await expect(open.locator("xpath=ancestor::*[@data-message-id][1]")).toBeFocused();
   await open.click();
   const dialog = page.getByRole("dialog", { name: "已评审的计划" });
   const directory = dialog.getByRole("navigation", { name: "Change 目录" });

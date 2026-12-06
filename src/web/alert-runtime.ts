@@ -5,7 +5,7 @@ import type {
   TaskEvent,
 } from "../shared/contracts";
 import { MessageAlerts, alertSummary, alertTitle } from "./alerts";
-import { useUI } from "./state";
+import { openSource } from "./message-navigation";
 
 export type NotificationStatus =
   | "unsupported"
@@ -172,12 +172,9 @@ function deliverAlert(message: Message, sessionName: string) {
       liveNotifications.add(notification);
       notification.onclick = () => {
         window.focus();
-        useUI.getState().set({
-          sessionId: message.sessionId,
-          view: "chat",
-          split: false,
-          selectedTask: null,
-        });
+        void openSource(message.sessionId, message.id).then(found => {
+          if (!found) window.dispatchEvent(new CustomEvent("message-source-unavailable", { detail: message.id }));
+        }).catch(() => {});
         liveNotifications.delete(notification);
         notification.close();
       };

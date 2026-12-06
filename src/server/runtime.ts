@@ -226,7 +226,10 @@ export class Runtime {
       store.createSession("Main · 新的讨论");
   }
   snapshot(): Snapshot {
+    const pendingMainActionIds = this.store.pendingMainActions().map(item => item.id);
     return {
+      hasPendingMainActions: pendingMainActionIds.length > 0,
+      pendingMainActionIds,
       project: basename(this.config.project),
       sessions: this.store.visibleSessions(),
       tasks: this.store.listTasks(),

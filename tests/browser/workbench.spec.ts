@@ -242,6 +242,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   await expect(textbox).toHaveJSProperty("textContent", "A 草稿");
   await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
   await expect(page.getByText("需要处理的事项")).toBeVisible();
+  await expect(page.locator(`[data-message-id="${attention.id}"]`)).toBeFocused();
   await expect(page.locator(".message-type.attention")).toHaveText("需关注");
   await expect(page.getByText("交付已完成")).toBeVisible();
   await expect(page.locator(".message-type.completion")).toHaveText("已完成");
@@ -265,7 +266,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications).toHaveLength(quiet.notifications.length);
   expect(fixture.beeps).toBe(quiet.beeps);
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
     .toBe('{"state":{"enabled":false},"version":0}');
   await openReminders(page);
@@ -274,6 +275,13 @@ test("alerts once for typed Main messages and returns to the source conversation
   ).toBeVisible();
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   expect((await readFixture(page)).permissionRequests).toBe(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".message-trigger").click();
+  const panel = page.locator("#message-center-panel");
+  await expect(panel.getByText("关闭后的提醒")).toBeVisible();
+  expect((await readFixture(page)).notifications).toHaveLength(0);
+  await panel.getByRole("button").filter({ hasText: "关闭后的提醒" }).click();
+  await expect(page.getByText("关闭后的提醒")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

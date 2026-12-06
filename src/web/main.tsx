@@ -32,6 +32,8 @@ import {
 import { Avatar, Button, DisclosureIcon, Sheet, cn } from "./components/ui";
 import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
 import { useUI } from "./state";
+import { registerMessageNavigation } from "./message-navigation";
+import type { Message } from "../shared/contracts";
 import {
   taskLogPreview, logIdentityName,
   type LogPreviewEntry,
@@ -155,6 +157,37 @@ function App() {
   const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [memoryTarget, setMemoryTarget] = useState<string | null>(null);
+  const query = useQueryClient();
+  const navigation = useRef(0);
+  const [source, setSource] = useState<{ sessionId: string; messageId: string; done: (ok: boolean) => void; cancel: () => void } | null>(null);
+  const sourceRef = useRef<typeof source>(null);
+  useEffect(() => registerMessageNavigation(async (sessionId, messageId) => {
+    const token = ++navigation.current;
+    sourceRef.current?.cancel();
+    sourceRef.current = null;
+    setSource(null);
+    const initial = useUI.getState();
+    const initialSession = initial.sessionId, initialView = initial.view;
+    try {
+      const sessions = query.getQueryData<Snapshot>(["snapshot"])?.sessions;
+      if (!sessions?.some(row => row.id === sessionId && row.target === "main")) return false;
+      const messages = await api<Message[]>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`);
+      if (token !== navigation.current || useUI.getState().sessionId !== initialSession || useUI.getState().view !== initialView) throw new DOMException("Superseded", "AbortError");
+      if (!messages.some(row => row.id === messageId)) return false;
+      query.setQueryData(["messages", sessionId], messages);
+      return await new Promise<boolean>((resolve, reject) => {
+        const target = { sessionId, messageId, done: resolve, cancel: () => reject(new DOMException("Superseded", "AbortError")) };
+        sourceRef.current = target;
+        setSource(target);
+        const current = useUI.getState();
+        const visibleSplit = current.split && current.view !== "chat" && window.innerWidth >= 970 && window.innerHeight >= 360;
+        current.set({ sessionId, ...(visibleSplit ? {} : { view: "chat", split: false, selectedTask: null }), showSessions: false });
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      return false;
+    }
+  }), [query]);
   useEffect(() => {
     const resize = () => { setViewportWidth(window.innerWidth); setViewportHeight(window.innerHeight); };
     window.addEventListener("resize", resize);
@@ -176,8 +209,7 @@ function App() {
     return () => window.removeEventListener("keydown", preserveSelectEscape, true);
   }, []);
   const wide = viewportWidth >= 970 && viewportHeight >= 360;
-  useEffect(() => { if (wide && useUI.getState().autoShowChat) useUI.getState().set({ autoShowChat: false }); }, [wide]);
-  const view = ui.autoShowChat && ui.split && !wide ? "chat" : ui.view;
+  const view = ui.view;
   const split = ui.split && wide && view !== "chat";
   const sidebarLimit = Math.max(320, Math.min(Math.round((viewportWidth - 54) * 0.6), viewportWidth - 54 - 360));
   const sidebarWidth = Math.max(320, Math.min(ui.sidebarWidth, sidebarLimit));
@@ -219,14 +251,14 @@ function App() {
   return (
     <div className={cn("workbench", "chat-docked", split && "workbench-split")}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
-      <WorkspaceHeader project={data.project} />
+      <WorkspaceHeader project={data.project} hasPending={data.hasPendingMainActions} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
         {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder], ["memory", BookOpen] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
-          <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName && !ui.autoShowChat) return; ui.set(viewName === "chat" ? { view: viewName, split: false, autoShowChat: false } : { view: viewName, lastWork: viewName, autoShowChat: false }); }}><Icon size={19} aria-hidden="true" /></button>
+          <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName) return; ui.set(viewName === "chat" ? { view: viewName, split: false } : { view: viewName, lastWork: viewName }); }}><Icon size={19} aria-hidden="true" /></button>
           <span className="workspace-rail-tip" aria-hidden="true">{viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)}</span>
         </div>)}
       </nav>
-      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} visible={view === "chat" || split} /></div>
+      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} visible={view === "chat" || split} source={source} onSourceDone={(ok) => { sourceRef.current?.done(ok); sourceRef.current = null; setSource(null); }} /></div>
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} active={split} />
       <main className="task-area" hidden={view !== "board"}>
         <ModelSetupNotice />
@@ -311,7 +343,7 @@ function App() {
       <div className="workspace-files" hidden={view !== "files"}><ProjectFiles active={view === "files"} /></div>
       <div className="workspace-files" hidden={view !== "memory"}><MemoryLibrary target={memoryTarget} clearTarget={() => setMemoryTarget(null)} /></div>
       <Evolution data={data} active={view === "evolution"} />
-      <TaskDetails onOpenMemory={id => { setMemoryTarget(id); ui.set({ view: "memory", lastWork: "memory", selectedTask: null, autoShowChat: false }); }} />
+      <TaskDetails onOpenMemory={id => { setMemoryTarget(id); ui.set({ view: "memory", lastWork: "memory", selectedTask: null }); }} />
       <TaskNotice />
     </div>
   );
