@@ -426,7 +426,7 @@ test("a new goal opens narrow chat once and preserves the split when space retur
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-for (const action of ["确认目标并执行", "暂不创建任务"] as const) {
+for (const action of ["创建任务", "返回聊天"] as const) {
   test(`goal ${action} preserves the visible split`, async ({ page, request }) => {
     await openMain(page, request);
     await page.getByRole("button", { name: "与任务看板并排" }).click();
@@ -439,11 +439,13 @@ for (const action of ["确认目标并执行", "暂不创建任务"] as const) {
     await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
     const card = page.locator(".question-card.goal-question").last();
-    await expect(card.getByRole("button", { name: action, exact: true })).toBeEnabled();
     await expect(rail.getByRole("button", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
     await expect(separator).toHaveAttribute("aria-valuenow", width!);
-    await card.getByRole("button", { name: action, exact: true }).click();
-    await expect(card.getByRole("button", { name: action, exact: true })).toBeDisabled();
+    await card.getByRole("button", { name: "查看提案", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "工作台验收任务" });
+    await expect(dialog.getByRole("button", { name: action, exact: true })).toBeEnabled();
+    await dialog.getByRole("button", { name: action, exact: true }).click();
+    await expect(dialog).toBeHidden();
     await expect(rail.getByRole("button", { name: "项目文件" })).toHaveAttribute("aria-current", "page");
     await expect(separator).toHaveAttribute("aria-valuenow", width!);
   });
@@ -459,18 +461,18 @@ test("a rejected goal confirmation stays dialogue and invalidates the old card",
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   const card = page.locator(".question-card.goal-question").last();
   await expect(
-    card.getByRole("button", { name: "确认目标并执行", exact: true }),
+    card.getByRole("button", { name: "查看提案", exact: true }),
   ).toBeEnabled();
-  await card
-    .getByRole("button", { name: "暂不创建任务", exact: true })
-    .click();
+  await page.getByRole("textbox", { name: "输入消息" }).fill("暂不创建");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.locator(".message.user").last()).toContainText(
     "暂不创建任务：工作台验收任务",
   );
-  await expect(card.locator(".selection-hint")).toContainText("摘要已处理");
+  await expect(card.locator(".selection-hint")).toContainText("仅供回看");
+  await card.getByRole("button", { name: "查看提案", exact: true }).click();
   await expect(
-    card.getByRole("button", { name: "确认目标并执行", exact: true }),
-  ).toBeDisabled();
+    page.getByRole("dialog").getByRole("button", { name: "创建任务", exact: true }),
+  ).toHaveCount(0);
   expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
     before,
   );
@@ -518,7 +520,7 @@ test("bare confirmation remains dialogue instead of calling the execution confir
   page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
   await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
-  await expect(page.locator('button[aria-label="确认目标并执行"]:enabled')).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看提案", exact: true }).last()).toBeVisible();
   await page.getByRole("textbox", { name: "输入消息" }).fill("确认");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.locator(".message.user").last()).toContainText("确认");
@@ -526,6 +528,45 @@ test("bare confirmation remains dialogue instead of calling the execution confir
   expect(confirmations).toEqual([]);
   const after = await (await request.get("/api/snapshot")).json();
   expect(after.tasks.length).toBe(before.tasks.length);
+});
+
+test("reviews scope and the actual change artifacts before starting a new task", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  const session = await openMain(page, request);
+  const composer = page.getByRole("textbox", { name: "输入消息" });
+  await composer.fill("fixture:scoped-proposal");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const scope = page.getByRole("button", { name: "按此范围拟提案", exact: true });
+  await expect(scope).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看提案" })).toHaveCount(0);
+  await scope.click();
+  const open = page.getByRole("button", { name: "查看提案", exact: true });
+  await expect(open).toBeVisible();
+  expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks
+    .some(task => task.originMainSessionId === session.id)).toBe(false);
+  await composer.fill("继续讨论的草稿");
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "已评审的计划" });
+  const directory = dialog.getByRole("navigation", { name: "Change 目录" });
+  await expect(directory.getByRole("button", { name: "tasks.md" })).toHaveAttribute("aria-current", "true");
+  await expect(dialog.locator(".proposal-preview")).toContainText("核对已审计划的真实清单");
+  await expect(directory.getByText("原型", { exact: true })).toHaveCount(0);
+  await directory.getByRole("button", { name: "proposal.md" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.locator(".proposal-preview")).toContainText("Exercise the confirmed workflow.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await dialog.getByRole("button", { name: "返回聊天" }).click();
+  await expect(open).toBeFocused();
+  await expect(composer).toHaveText("继续讨论的草稿");
+  await open.click();
+  await dialog.getByRole("button", { name: "创建任务", exact: true }).click();
+  await expect.poll(async () => {
+    const data = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+    const task = data.tasks.find(row => row.originMainSessionId === session.id);
+    if (!task) return [];
+    return (await (await request.get("/api/tasks/" + task.id)).json()).todos
+      .map((todo: { text: string }) => todo.text);
+  }).toEqual(["核对已审计划的真实清单"]);
 });
 
 for (const status of ["paused", "completed"] as const) {
@@ -2741,14 +2782,27 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     .locator(".goal-question")
     .filter({ hasText: "按第二版实施" })
     .last();
-  const file = goalCard.locator(".prototype-attachment");
+  await goalCard.getByRole("button", { name: "查看提案" }).click();
+  const review = page.getByRole("dialog", { name: "按第二版实施" });
+  await page.route("**/api/prototypes/reviews/**/info", route => route.fulfill({
+    status: 409, json: { code: "PROPOSAL_CHANGED" },
+  }), { times: 1 });
+  await review.locator(".proposal-prototypes button").first().click();
+  const file = review.locator(".prototype-attachment");
+  await expect(file.getByText("此原型与提案发布时的版本不一致", { exact: false })).toBeVisible();
+  await expect(file.locator("iframe")).toHaveCount(0);
+  await file.getByRole("button", { name: "刷新" }).click();
+  await file.frameLocator("iframe").getByRole("button", { name: "查看日志" }).press("Escape");
+  await expect(review).toBeHidden();
+  await goalCard.getByRole("button", { name: "查看提案" }).click();
+  await review.locator(".proposal-prototypes button").first().click();
   await file.getByRole("button", { name: "只读源码" }).click();
   await file
     .getByRole("group", { name: "源文件" })
     .getByRole("button", { name: "app.js" })
     .click();
   await expect(file.locator("pre")).toContainText("function show");
-  await goalCard.getByRole("button", { name: "确认目标并执行" }).click();
+  await review.getByRole("button", { name: "创建任务" }).click();
   await expect
     .poll(
       async () =>
@@ -2827,7 +2881,8 @@ test("ordinary task details and confirmation make no prototype requests",async({
   const card=page.locator(".goal-question").last();
   await expect(card).toBeVisible();
   await expect(card.locator(".prototype-list")).toHaveCount(0);
-  await card.getByRole("button",{name:"确认目标并执行"}).click();
+  await card.getByRole("button",{name:"查看提案"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"创建任务"}).click();
   const task=async()=>((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(t=>t.originMainSessionId===session.id);
   await expect.poll(async()=>(await task())?.id).toBeTruthy();
   await page.goto("/?task="+(await task())!.id);
@@ -2850,13 +2905,16 @@ test("opening an unrelated task with expanded history leaves offscreen prototype
   const send = (content: string) => request.post("/api/sessions/"+session.id+"/messages", {data:{content}});
   await send("fixture:adopt-second");
   const selected = page.locator(".goal-question").filter({hasText:"按第二版实施"}).last();
-  await selected.getByRole("button",{name:"暂不创建任务"}).click();
+  await expect(selected.getByRole("button",{name:"查看提案"})).toBeVisible();
+  await send("暂不创建");
+  await expect(selected.locator(".selection-hint")).toHaveText("仅供回看");
 
   // Long ordinary history puts both the old preview and its old goal card
   // above the scrollport when the same conversation is opened again.
   await send(Array.from({length: 45}, (_,i) => "日志排序讨论 " + i).join("\n\n"));
   const ordinary = page.locator(".goal-question").filter({hasText:"工作台验收任务"}).last();
-  await ordinary.getByRole("button",{name:"确认目标并执行"}).click();
+  await ordinary.getByRole("button",{name:"查看提案"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"创建任务"}).click();
   const findTask = async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot)
     .tasks.find(t => t.originMainSessionId === session.id);
   await expect.poll(async () => (await findTask())?.id).toBeTruthy();

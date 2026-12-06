@@ -1,12 +1,52 @@
 import { it, expect, vi } from "vitest";
-import { mkdir, readdir, readFile, writeFile, rm, rename, symlink } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, writeFile, rm, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
-import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan } from "./helpers.js";
+import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
+
+it("binds a published plan to its confirmed scope, session and exact task checklist", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const main = store.sessions()[0]!, other = store.createSession("Other Main");
+  const goal = { title: "Scoped", goal: "Deliver only the reviewed change", criteria: ["Uses the presented checklist"] };
+  try {
+    const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
+    await expect(runtime.prepareTaskPlan(main.id, questionId)).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
+    await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
+    expect(store.listTasks()).toEqual([]);
+    await expect(runtime.prepareTaskPlan(other.id, questionId)).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
+    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    expect((await exec("git", ["status", "--porcelain"], { cwd: config.project })).stdout).toBe("");
+    expect(await exists(join(config.project, ".pidone/worktrees"))).toBe(false);
+    await expect(runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName))
+      .rejects.toMatchObject({ code: "PLAN_NOT_READY" });
+    await writeFixturePlan(draft.writeDirectory, "First review");
+    await rm(join(draft.writeDirectory, "design.md"));
+    const checklist = join(draft.writeDirectory, "tasks.md");
+    await writeFile(checklist, "- [ ]\n");
+    await expect(runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName)).rejects.toThrow();
+    await writeFile(checklist, "- [ ] First review\n");
+    const first = await runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName);
+    await writeFile(checklist, "- [ ] Final review\n");
+    const current = await runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName);
+    expect(await runtime.readProposalFile(main.id, first.proposalId, "tasks.md")).toMatchObject({ content: "- [ ] First review\n" });
+    await expect(runtime.readProposalFile(other.id, current.proposalId, "tasks.md")).rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+    await expect(runtime.readProposalFile(main.id, current.proposalId, "../tasks.md")).rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+    await expect(runtime.confirm(main.id, first.proposalId)).rejects.toMatchObject({ code: "PROPOSAL_CHANGED" });
+    await runtime.send(main.id, "确认目标并执行");
+    expect(store.listTasks()).toEqual([]);
+    const task = await runtime.confirm(main.id, current.proposalId);
+    expect("changeRoot" in task && await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toBe("- [ ] Final review\n");
+    expect(store.listTasks()).toHaveLength(1);
+    expect(await runtime.readProposalFile(main.id, current.proposalId, "tasks.md")).toMatchObject({ content: "- [ ] Final review\n" });
+  } finally { await runtime.close(); store.close(); }
+});
 
 it("starts three confirmed TaskLeads in separate worktrees while earlier leads are still running", async () => {
   const config = testConfig(await gitProject(), await tempDir(), 4310);
@@ -20,13 +60,15 @@ it("starts three confirmed TaskLeads in separate worktrees while earlier leads a
   const runtime = new Runtime(config, store, controlled.factory);
   try {
     const main = store.sessions()[0]!;
-    runtime.proposal(main.id, { title: "Scope", goal: "Confirmed goal", criteria: ["Works"] });
+    await reviewedProposalFixture(runtime, main.id, { title: "Scope", goal: "Confirmed goal", criteria: ["Works"] });
     const id = store.session(main.id).pendingProposal!.id;
     await runtime.send(main.id, "确认");
     await waitFor(() => controlled.runs.some(run => run.text === "确认"));
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(id);
     await runtime.send(main.id, "确认目标并执行");
+    expect(store.listTasks()).toHaveLength(0);
+    await runtime.confirm(main.id, id);
     expect(store.listTasks()).toHaveLength(1);
     const task = store.listTasks()[0]!;
     await waitFor(() => controlled.runs.some(run => run.input.role === "taskLead"), 15_000);
@@ -38,7 +80,7 @@ it("starts three confirmed TaskLeads in separate worktrees while earlier leads a
     const tasks = [task];
     const starts = () => controlled.runs.filter(run => run.input.role === "taskLead");
     for (const title of ["B", "C"]) {
-      const next = runtime.proposal(main.id, { title, goal: title, criteria: ["Works"] });
+      const next = await reviewedProposalFixture(runtime, main.id, { title, goal: title, criteria: ["Works"] });
       const confirmation = runtime.confirm(main.id, next.proposalId);
       await expect(runtime.confirm(main.id, next.proposalId)).rejects.toMatchObject({ code: "TASK_CONFIRMATION_IN_PROGRESS" });
       await confirmation;
@@ -82,13 +124,13 @@ it("keeps confirmation pending until its worktree has a readable OpenSpec config
   await writeFile(hook, "#!/bin/sh\nmkdir -p dist\nprintf 'local output' > dist/keep.txt\nrm openspec/config.yaml\nexit 1\n", { mode: 0o700 });
   try {
     const main = store.sessions()[0]!;
-    const pending = runtime.proposal(main.id, { title: "Retry", goal: "Prepare the worktree", criteria: ["Works"] });
+    const pending = await reviewedProposalFixture(runtime, main.id, { title: "Retry", goal: "Prepare the worktree", criteria: ["Works"] });
     await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({
       code: "WORKTREE_PREPARE_FAILED", message: expect.stringContaining("已保留"),
     });
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
-    expect(store.messages(main.id).filter(message => message.taskId || message.role === "user")).toEqual([]);
+    expect(store.messages(main.id).filter(message => message.taskId || message.role === "user" && !message.replyToQuestionId)).toEqual([]);
     const worktrees = join(project, ".pidone/worktrees");
     const entries = await readdir(worktrees);
     expect(entries).toHaveLength(1);
@@ -102,7 +144,7 @@ it("keeps confirmation pending until its worktree has a readable OpenSpec config
     });
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
-    expect(store.messages(main.id).filter(message => message.taskId || message.role === "user")).toEqual([]);
+    expect(store.messages(main.id).filter(message => message.taskId || message.role === "user" && !message.replyToQuestionId)).toEqual([]);
 
     await writeFile(configPath, await readFile(join(project, "openspec/config.yaml"), "utf8"));
     await runtime.confirm(main.id, pending.proposalId);
@@ -123,11 +165,11 @@ it("discards an unpublished clean checkout when the goal is replaced during prep
   try {
     const main = store.sessions()[0]!;
     const goal = { title: "Old goal", goal: "Prepare the first option", criteria: ["Works"] };
-    const pending = runtime.proposal(main.id, goal);
+    const pending = await reviewedProposalFixture(runtime, main.id, goal);
     const prepare = runtime.engineering.prepareWorkspace.bind(runtime.engineering);
     vi.spyOn(runtime.engineering, "prepareWorkspace").mockImplementationOnce(async (id, signal) => {
       const ready = await prepare(id, signal);
-      runtime.proposal(main.id, { ...goal, title: "New goal" });
+      await reviewedProposalFixture(runtime, main.id, { ...goal, title: "New goal" });
       return ready;
     });
 
@@ -137,6 +179,44 @@ it("discards an unpublished clean checkout when the goal is replaced during prep
     expect(await readdir(join(project, ".pidone/worktrees"))).toEqual([]);
     const refs = await exec("git", ["branch", "--list", "pidone/*"], { cwd: project });
     expect(refs.stdout).toBe("");
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("can retry the same proposal after an artifact write fails partway", async () => {
+  const project = await gitProject();
+  const config = testConfig(project, await tempDir(), 4310);
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  const runtime = new Runtime(config, store, controlledFactory(config, store, async () => "Ready").factory);
+  try {
+    const main = store.sessions()[0]!;
+    const { proposalId } = await reviewedProposalFixture(runtime, main.id, {
+      title: "Retry", goal: "Exercise the reviewed artifact handoff", criteria: ["The same proposal can be retried"],
+    });
+    const pending = store.session(main.id).pendingProposal!;
+    const taskId = "T-" + proposalId.slice(2);
+    const directory = join(project, ".pidone", "worktrees", taskId);
+    const probe = await open(join(config.dataDir, "fault-injection-probe"), "wx");
+    const handleType = Object.getPrototypeOf(probe) as typeof probe;
+    await probe.close();
+    const write = handleType.writeFile;
+    const fail = vi.spyOn(handleType, "writeFile").mockImplementationOnce(async function (this: typeof probe, bytes) {
+      expect(Buffer.isBuffer(bytes)).toBe(true);
+      await write.call(this, (bytes as Buffer).subarray(0, 4));
+      throw Object.assign(new Error("Controlled partial write"), { code: "ENOSPC" });
+    });
+    try {
+      await expect(runtime.confirm(main.id, proposalId)).rejects.toThrow("Controlled partial write");
+      expect(fail).toHaveBeenCalledTimes(1);
+    } finally { fail.mockRestore(); }
+    expect(store.listTasks()).toEqual([]);
+    expect(store.session(main.id).pendingProposal?.id).toBe(proposalId);
+    expect(await exists(directory)).toBe(false);
+    const result = await runtime.confirm(main.id, proposalId);
+    expect(result).toMatchObject({ id: taskId, changeName: pending.review!.changeName });
+    const first = pending.review!.files[0]!.path;
+    expect(await readFile(join(directory, "openspec", "changes", pending.review!.changeName, first), "utf8"))
+      .toBe((await runtime.readProposalFile(main.id, proposalId, first)).content);
   } finally { await runtime.close(); store.close(); }
 });
 

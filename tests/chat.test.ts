@@ -11,7 +11,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { exec, tempDir, taskFixture, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
+import { exec, tempDir, taskFixture, testConfig, testConfig as serverConfig, writeFixturePlan, gitProject, reviewedProposalFixture } from "./helpers.js";
 import { anthropicTextResponse } from "./model-http.js";
 
 const png =
@@ -23,8 +23,8 @@ const text = (name: string, value: string) => ({
   data: Buffer.from(value).toString("base64"),
 });
 const headers = { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" };
-async function fixture(behavior: Behavior = async () => "Received") {
-  const config = serverConfig(await tempDir(), await tempDir(), 4310);
+async function fixture(behavior: Behavior = async () => "Received", project?: string) {
+  const config = serverConfig(project ?? await tempDir(), await tempDir(), 4310);
   await loadSettings(config);
   const store = new Store(join(config.dataDir, "chat.sqlite"));
   const controlled = controlledFactory(config, store, behavior);
@@ -691,7 +691,7 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
       );
     }
     return "Read";
-  });
+  }, await gitProject());
   try {
     vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
     vi.spyOn(f.runtime.engineering, "prepareWorkspace").mockResolvedValue({
@@ -718,7 +718,7 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
       attachmentIds: [file.id],
     };
     expect(() => f.runtime.proposal(b.id, goal)).toThrow("未关联");
-    f.runtime.proposal(a.id, goal);
+    await reviewedProposalFixture(f.runtime, a.id, goal);
     const proposal = f.store.session(a.id).pendingProposal!;
     expect(proposal.attachments?.[0]?.name).toBe("reference.ts");
     await f.request("POST", `/api/sessions/${a.id}/messages`, {

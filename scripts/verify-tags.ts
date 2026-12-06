@@ -142,6 +142,11 @@ try {
   await say(
     `这是一次独立的标签验收，不修改项目、不执行工程任务。项目中已有任务 ${chat.id} 使用标签 聊天，${repair.id} 使用标签 修复。现在只整理一个新目标“修复切换会话丢草稿”，给出标题、目标和验收条件，并按默认方法提供 2–3 个标签供我确认。`,
   );
+  const scopeId = store.session(main.id).pendingQuestionId;
+  if (!scopeId || store.messages(main.id).find(message => message.id === scopeId)?.question?.purpose !== "task-scope")
+    throw new Error("Main did not publish an Explore scope card");
+  await runtime.answer(main.id, { questionId: scopeId, optionIds: ["propose"], text: "" });
+  await waitFor(() => !!store.session(main.id).pendingProposal?.review, "Reviewed tagged proposal");
   const proposal = store.session(main.id).pendingProposal;
   if (!proposal) throw new Error("Main did not propose a tagged goal");
   evidence.proposal = {

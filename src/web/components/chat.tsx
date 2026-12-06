@@ -32,8 +32,9 @@ import { TaskTagList } from "./task-tags";
 import { PrototypeAttachments } from "./prototype-attachment";
 import { MessagePreview } from "./visual-preview";
 import { UserQuestion } from "./user-question";
+import { ProposalReviewCard } from "./proposal-review";
 import { MemoryProposals } from "./memory-proposals";
-import { useModelConfiguration } from "./model-settings";
+import { isModelConfigurationError, useModelConfiguration } from "./model-settings";
 import {
   api,
   ApiError,
@@ -73,12 +74,6 @@ const sizeLabel = (bytes: number, locale: string) =>
       : `${(bytes / 1024 / 1024).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MiB`;
 const fileUrl = (file: Attachment) =>
   `/api/sessions/${file.sessionId}/attachments/${file.id}`;
-const isModelConfigurationError = (code?: string) => [
-  "MODEL_CONFIGURATION_REQUIRED",
-  "MODEL_INTERFACE_UNSUPPORTED",
-  "MODEL_SETTINGS_UNAVAILABLE",
-  "INVALID_MODEL_REFERENCE",
-].includes(code ?? "");
 type PopoverPosition = {
   left: number;
   top?: number;
@@ -1296,11 +1291,17 @@ function ChatMessage({
           senderName={senderName}
           onError={onError}
         />
-      ) : (
-        <ChatMarkdown>{message.content}</ChatMarkdown>
+      ) : proposal?.review ? null : (
+        <ChatMarkdown>{replyQuestion?.question?.purpose === "task-scope" ? t(m, "approveScope")
+          : message.role === "user" && message.proposal?.review ? t(m, "proposalCreate") : message.content}</ChatMarkdown>
       )}
       <Attachments files={message.attachments ?? []} />
-      {proposal && (
+      {proposal?.review ? (
+        <ProposalReviewCard sessionId={message.sessionId} proposal={proposal} pending={pending}>
+          <TaskTagList tags={proposal.tags} className="goal-tags" />
+          <Attachments files={proposal.attachments ?? []} compact />
+        </ProposalReviewCard>
+      ) : proposal && (
         <div
           className="question-card goal-question"
           data-proposal-id={proposal.id}
@@ -1329,7 +1330,7 @@ function ChatMessage({
           </div>
           <div className="question-footer action-footer">
             <span className="selection-hint">
-              {pending ? t(m, "autoExecute") : t(m, "handled")}
+              {proposal.taskId ? t(m, pending ? "autoExecute" : "handled") : t(m, "legacyProposal")}
             </span>
             <div className="action-group">
               <Button
@@ -1352,7 +1353,7 @@ function ChatMessage({
                 aria-label={t(m, "confirmGoal")}
                 title={t(m, "confirmGoal")}
                 onClick={() => void confirm("confirm")}
-                disabled={!pending || confirming !== null}
+                disabled={!proposal.taskId || !pending || confirming !== null}
               >
                 <CheckCheck size={16} />
                 {proposal.taskId ? t(m, "confirmChange") : t(m, "confirmCreate")}

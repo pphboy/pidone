@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Task } from "../src/shared/contracts.js";
+import type { Goal, Task } from "../src/shared/contracts.js";
+import type { Runtime } from "../src/server/runtime.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { serverConfig } from "../src/server/config.js";
 import { exec } from "../scripts/validation-process.js";
@@ -98,6 +99,14 @@ export async function writeFixturePlan(changeRoot: string, description = "Verify
   await writeFile(join(changeRoot, "proposal.md"), "# Proposal\n\nExercise the confirmed workflow.\n");
   await writeFile(join(changeRoot, "design.md"), "# Design\n\nUse the existing fixture.\n");
   await writeFile(join(changeRoot, "tasks.md"), `# Tasks\n\n- [ ] ${description}\n`);
+}
+
+export async function reviewedProposalFixture(runtime: Runtime, sessionId: string, goal: Goal) {
+  const { questionId } = runtime.reviewTaskScope(sessionId, goal.goal);
+  runtime.store.answerQuestion(sessionId, questionId, "按此范围拟提案");
+  const { changeName, writeDirectory } = await runtime.prepareTaskPlan(sessionId, questionId);
+  await writeFixturePlan(writeDirectory);
+  return runtime.publishTaskProposal(sessionId, goal, questionId, changeName);
 }
 
 // Goal-control unit fixtures model a single declared proposal file.

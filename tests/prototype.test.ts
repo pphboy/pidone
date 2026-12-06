@@ -7,7 +7,7 @@ import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
 import { loadSettings } from "../src/server/config.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
-import { tempDir, testConfig } from "./helpers.js";
+import { tempDir, testConfig, reviewedProposalFixture, gitProject } from "./helpers.js";
 import type { Goal } from "../src/shared/contracts.js";
 import type { PrototypeReference } from "../src/shared/prototype.js";
 import { buildServer } from "../src/server/app.js";
@@ -19,7 +19,7 @@ const goal = {
   criteria: ["Click the avatar"],
 };
 async function fixture(behavior: Behavior = async () => "") {
-  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
   await loadSettings(config);
   const dbPath = join(config.dataDir, "test.sqlite");
   const store = new Store(dbPath);
@@ -253,10 +253,10 @@ it("moves only log on successful confirmation, rolls back failed writes and deli
         prototypes: [b],
       }),
     ).toThrow();
-    const reject = f.runtime.proposal(f.session, { ...goal, prototypes: [b] });
+    const reject = await reviewedProposalFixture(f.runtime, f.session, { ...goal, prototypes: [b] });
     await f.runtime.confirm(f.session, reject.proposalId, "reject");
     expect(f.store.listTasks()).toHaveLength(0);
-    const proposal = f.runtime.proposal(f.session, {
+    const proposal = await reviewedProposalFixture(f.runtime, f.session, {
       ...goal,
       prototypes: [b],
     });
@@ -349,7 +349,7 @@ it("preserves an adopted version until the revised goal and its planning artifac
     ).mockImplementation(() => {});
     const first = await f.draft("log"),
       card = await f.publish([first]);
-    const { proposalId } = f.runtime.proposal(f.session, {
+    const { proposalId } = await reviewedProposalFixture(f.runtime, f.session, {
       ...goal,
       prototypes: [first],
     });
@@ -422,9 +422,10 @@ it("completes an unrelated confirmed goal with its original engineering gates an
   try {
     const ref = await f.draft("log");
     await f.publish([ref]);
-    const prepare = vi
-      .spyOn(f.runtime.engineering, "prepare")
-      .mockImplementation(async (task) => {
+    const insert = f.store.insertConfirmedTask.bind(f.store);
+    const prepare = vi.spyOn(f.runtime.engineering, "prepare");
+    vi.spyOn(f.store, "insertConfirmedTask").mockImplementation((task, proposal, beforeWrite) => {
+        insert(task, proposal, beforeWrite);
         for (const kind of ["test", "browser"] as const)
           f.store.check({
             id: "check-" + kind,
@@ -439,11 +440,11 @@ it("completes an unrelated confirmed goal with its original engineering gates an
             createdAt: new Date().toISOString(),
           });
         return f.store.patchTask(task.id, {
-          changeRoot: f.config.project,
           commitSha: "current",
           mergeSha: "current",
         });
       });
+    const { proposalId } = await reviewedProposalFixture(f.runtime, f.session, goal);
     vi.spyOn(f.runtime.engineering, "git").mockImplementation(
       async (_id, _cwd, args) => (args[0] === "rev-parse" ? "current" : ""),
     );
@@ -457,11 +458,10 @@ it("completes an unrelated confirmed goal with its original engineering gates an
       url: "http://127.0.0.1:9999",
     } as never);
     const read = vi.spyOn(f.runtime.prototypeFiles, "read");
-    const { proposalId } = f.runtime.proposal(f.session, goal);
     await f.runtime.confirm(f.session, proposalId);
     const id = "T-" + proposalId.slice(2);
     await waitFor(() => f.store.task(id).status === "completed");
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     expect(existsSync(join(f.config.dataDir, "tasks", id, "attachments"))).toBe(
       false,
@@ -480,14 +480,14 @@ it("restores a draft after restart if its directory moved before its SQLite conf
   try {
     const ref = await f.draft("log");
     await f.publish([ref]);
-    const { proposalId } = f.runtime.proposal(f.session, {
+    const { proposalId } = await reviewedProposalFixture(f.runtime, f.session, {
       ...goal,
       prototypes: [ref],
     });
     const pending = f.store.session(f.session).pendingProposal!;
     const { FileMoves } = await import("../src/server/prototype-files.js");
     await writeFile(join(f.config.dataDir, ref.path, "style.css"), "p { color: green }");
-    const target = f.runtime.prototypeFiles.attach(
+    const { target } = f.runtime.prototypeFiles.attach(
       ref,
       "T-" + proposalId.slice(2),
       pending.prototypeDigests![ref.path],
@@ -519,7 +519,7 @@ it("starts from the goal card's attachment list and identifies a missing attachm
     const item = await f.draft("log");
     await f.publish([item]);
     const history = vi.spyOn(f.store, "prototypeSources");
-    const {proposalId} = f.runtime.proposal(f.session, {...goal, prototypes: [item]});
+    const {proposalId} = await reviewedProposalFixture(f.runtime, f.session, {...goal, prototypes: [item]});
     const original = join(f.config.dataDir, item.path);
     const moved = join(f.config.dataDir, "unavailable-draft");
     await rename(original, moved);
@@ -534,13 +534,47 @@ it("starts from the goal card's attachment list and identifies a missing attachm
     expect(f.store.listTasks()).toHaveLength(0);
 
     await rename(moved, original);
-    await writeFile(join(original,"style.css"), "button {color: green}");
+    const style = join(original,"style.css");
+    const reviewedStyle = await readFile(style);
+    const reviewedGet = (suffix: string, origin = "http://127.0.0.1:4310") => f.app.inject({
+      method: "GET", url: `/api/prototypes/reviews/${f.session}/${proposalId}-0/${suffix}`,
+      headers: {host: "127.0.0.1:4310", origin},
+    });
+    expect((await reviewedGet("files/style.css", "null")).body).toBe(reviewedStyle.toString());
+    expect((await reviewedGet("info", "null")).statusCode).toBe(403);
+    expect((await reviewedGet("files/index.html", "null")).statusCode).toBe(403);
+    await writeFile(style, "button {color: green}");
+    for (const suffix of ["info", "source/style.css", "files/index.html", "files/style.css", "archive"])
+      expect((await reviewedGet(suffix)).json()).toMatchObject({code: "PROPOSAL_CHANGED"});
+    expect((await confirm()).json()).toMatchObject({code: "PROPOSAL_CHANGED"});
+    await writeFile(style, reviewedStyle);
     expect((await confirm()).statusCode).toBe(202);
     const [task] = f.store.listTasks();
     const attached = task?.prototypes?.[0];
     expect(attached?.title).toBe(item.title);
-    expect(await readFile(join(f.config.dataDir, attached!.path, "style.css"), "utf8")).toContain("green");
+    expect(await readFile(join(f.config.dataDir, attached!.path, "style.css"))).toEqual(reviewedStyle);
+    expect((await reviewedGet("files/style.css", "null")).body).toBe(reviewedStyle.toString());
     expect(history).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it("keeps a superseded review bound to its original prototype after later adoption", async () => {
+  const f = await fixture();
+  try {
+    const ref = await f.draft("log");
+    await f.publish([ref]);
+    const first = await reviewedProposalFixture(f.runtime, f.session, {...goal, prototypes: [ref]});
+    await writeFile(join(f.config.dataDir, ref.path, "style.css"), "button {color: green}");
+    const later = await reviewedProposalFixture(f.runtime, f.session, {...goal, prototypes: [ref]});
+    await f.runtime.confirm(f.session, later.proposalId);
+    const read = (session: string, proposalId: string, slot = 0) => f.app.inject({
+      method: "GET", url: `/api/prototypes/reviews/${session}/${proposalId}-${slot}/source/style.css`,
+      headers: {host: "127.0.0.1:4310"},
+    });
+    expect((await read(f.session, later.proposalId)).json().text).toBe("button {color: green}");
+    expect((await read(f.session, first.proposalId)).json()).toMatchObject({code: "PROPOSAL_CHANGED"});
+    expect((await read(f.session, later.proposalId, 1)).statusCode).toBe(404);
+    expect((await read(f.store.createSession("Other").id, later.proposalId)).statusCode).toBe(404);
   } finally { await f.close(); }
 });
 
@@ -555,7 +589,7 @@ it("rechecks a mixed card after workspace preparation and retries without starti
       payload: {attachments: [{name: "requirements.txt", mimeType: "text/plain", data: Buffer.from("example").toString("base64")}]},
     });
     const file = sent.json().message.attachments[0];
-    const {proposalId} = f.runtime.proposal(f.session, {...goal, attachmentIds: [file.id], prototypes: [ref]});
+    const {proposalId} = await reviewedProposalFixture(f.runtime, f.session, {...goal, attachmentIds: [file.id], prototypes: [ref]});
     const original = join(f.config.dataDir, "attachments", file.id);
     const discard = vi.fn(async () => {});
     vi.mocked(f.runtime.engineering.prepareWorkspace).mockImplementationOnce(async () => {
@@ -581,7 +615,7 @@ it("rechecks a mixed card after workspace preparation and retries without starti
 
 async function pausedTaskForPlanning(f: Awaited<ReturnType<typeof fixture>>, getPlan: () => string) {
   vi.spyOn(f.runtime as unknown as {schedule(): void}, "schedule").mockImplementation(() => {});
-  const first = f.runtime.proposal(f.session, goal);
+  const first = await reviewedProposalFixture(f.runtime, f.session, goal);
   await f.runtime.confirm(f.session, first.proposalId);
   const task = f.store.listTasks()[0]!;
   const changeRoot = join(f.config.project, "openspec", "changes", task.changeName);

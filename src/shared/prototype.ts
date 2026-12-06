@@ -18,6 +18,17 @@ export const prototypeReference = z.object({
 
 export const prototypeFileSegment = /^(?!\.)[\p{L}\p{N}_. -]+$/u;
 
+export function reviewedPrototypeAddress(owner: string, id: string, name: string) {
+  if (owner !== "reviews" || !/^S-[a-zA-Z0-9-]+$/.test(id)) return;
+  const entry = /^(P-[a-f0-9]+)-(0|[1-9]\d?)$/.exec(name);
+  if (entry) return { proposalId: entry[1]!, index: Number(entry[2]) };
+}
+
+export function isPrototypeAddress(owner: string, id: string, name: string) {
+  return prototypePath.safeParse(`${owner}/${id}/attachments/${name}/`).success ||
+    !!reviewedPrototypeAddress(owner, id, name);
+}
+
 export function isPrototypeAsset(path: string): boolean {
   return path.startsWith("assets/") && /\.(png|jpe?g|webp|svg|gif|woff2)$/i.test(path);
 }

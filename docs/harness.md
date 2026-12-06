@@ -2,7 +2,7 @@
 
 [返回 README](../README.md) · [使用指南](usage.md) · [验证指南](validation.md)
 
-Agent 的默认认知和工作方法在 Pi package 内维护。Main 直接完成用户明确要求的现有项目运行操作，并对需要实施和交付的项目变更理解、确认需求和创建 Task；TaskLead 亲自维护规格和可验证 TODO，再组织 AgentTeam 并复核成果。Workers 按计划实现、测试和修复。各角色使用同一 Pi SDK 底座，均具备文件读取、编辑、创建和命令执行能力，Task 协作工具在此基础上追加；职责约定不会注册工具拦截或切换只读模式。SDK 基础提示、Pi 用户配置、项目通用指令、extensions 和提示模板继续保留，既有会话恢复后使用同一完整能力。
+Agent 的默认工作方法在 Pi package 内维护。Main 直接完成明确要求的项目运行操作，对新实施需求先探索范围，再编写供用户评审的 OpenSpec 工件。TaskLead 核对 Main 交接的计划，组织 AgentTeam 并复核成果；Workers 按计划实现、测试和修复。各角色使用同一 Pi SDK 底座，均具备文件读取、编辑、创建和命令执行能力，Task 协作工具在此基础上追加。SDK 基础提示、Pi 用户配置、项目通用指令、extensions 和提示模板继续保留。
 
 ## 按需记忆
 
@@ -194,7 +194,9 @@ Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工�
 
 回答保存后界面立即显示已回答；活动 TaskLead 或目标更新回合持有的 waiter 则保留到执行方消费答案后才释放。提前到达的回答同样只交接一次，新问题不会丢弃已有回答；尚有待交接的回答时不能完成 Task。暂停、失败及关闭仍清理该执行方的等待，历史记录保持可读，不自动重发或恢复任务。
 
-普通公开沟通仍用 `send_message` 或普通聊天输入；创建 Task、目标变更和变更确认仍使用 `propose_task` / `propose_change` 与确认卡。即使用户回答问题时的文字恰好是“确认目标并执行”，也只保存和投递该回答，不触发任务确认。
+普通沟通用 `send_message` 或普通聊天输入。新 Task 的范围由 `review_task_scope` 发布，显式回答把范围 ID 交回同一 Main。Main 用 `prepare_task_plan` 在项目数据目录的 `sessions/<session-id>/planning/<scope-id>/<change-name>/` 取得候选 OpenSpec 根目录。按返回的路径和项目实际 schema 写齐工件，再用 `propose_task` 发布。Runtime 从就绪工件固化评审版本，保存在该会话的 `proposal-reviews/<proposal-id>/`，历史提案按已发布版本读取。
+
+用户点「创建任务」后，Runtime 将对应版本交接到正式 Worktree、校验工件和材料，再发布 Task。初次 `task_start` 含工作区、change 和实际 TODO，TaskLead 核对后开始委派。已有 Task 的目标变更继续使用 `propose_change` 和独立确认；普通问题的回答不会触发新 Task 或目标变更。
 
 提问后提问 Agent 结束当前回合并等待回答：Main 的后台 Task 通知继续写入 Task/事件记录，但不自动启动等待中的 Main；运行中 TaskLead 的自动继续和 Worker 结果都不能越过待回答问题，已委派 Workers 仍正常完成。用户暂停或关闭服务会取消等待而不要求先回答；暂停后的回答只进入 Task 对话，不自动恢复交付。回答已被接收后模型调用失败，保留已保存的用户消息并按原会话报告真实失败，不自动重发。普通聊天消息不会因为文字相似而被猜作正式回答。
 

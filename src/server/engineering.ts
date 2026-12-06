@@ -3,15 +3,18 @@ import { parse as parseYaml } from "yaml";
 import { spawnCommand } from "./command-process.js";
 import { executeGit, gitDiagnostic } from "./git-executor.js";
 import { spawn } from "node:child_process";
-import { access, appendFile, constants, copyFile, glob, lstat, mkdir, mkdtemp, open,
-  readFile, readdir, realpath, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
+import { access, appendFile, constants, copyFile, glob, link, lstat, mkdir, mkdtemp, open,
+  readFile, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { resolve, relative, isAbsolute, join, dirname, basename, sep } from "node:path";
-import { AppError, errorText, newId, redactText, Store } from "./store.js";
+import { AppError, errorText, hasRegisteredSecret, newId, redactText, Store } from "./store.js";
 import type { IntegrationRecord } from "./store.js";
 import { applyToBranch, CheckoutChanged, CheckoutRetainedPaths, LocalWorkConflict } from "./git-fast-forward.js";
 import { ActivityOutput } from "./activity.js";
 import type { ServerConfig } from "./config.js";
-import type { Execution, Task, Todo } from "../shared/contracts.js";
+import type { Execution, ProposalReview, Task, Todo } from "../shared/contracts.js";
+
+type PlanLocation = Pick<Task, "id" | "worktree" | "changeName" | "changeRoot" | "artifacts">;
+const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 export interface CommandResult {
   command: string;
@@ -361,7 +364,7 @@ export class Engineering {
   private readonly schemaLocations = new Map<string, string>();
   private readonly integrationWaiters = new Map<string, Set<() => void>>();
 
-  async workflowSchema(task: Task, signal?: AbortSignal, resolvedName?: string): Promise<WorkflowSchema> {
+  async workflowSchema(task: PlanLocation, signal?: AbortSignal, resolvedName?: string): Promise<WorkflowSchema> {
     if (!task.worktree || !task.changeRoot) throw new AppError(409, "WORKSPACE_NOT_READY", "任务工作区尚未就绪");
     const root = await existingWithin(task.worktree, task.changeRoot);
     let name = resolvedName;
@@ -389,7 +392,7 @@ export class Engineering {
     return parseYaml(await readFile(path, "utf8"));
   }
 
-  async planContent(task: Task, signal?: AbortSignal): Promise<string> {
+  private async planPaths(task: PlanLocation, signal?: AbortSignal) {
     const schema = await this.workflowSchema(task, signal);
     const root = task.changeRoot!;
     const patterns = new Set(schema.artifacts.map(item => item.generates));
@@ -397,10 +400,14 @@ export class Engineering {
     const files = new Set<string>();
     for (const pattern of patterns)
       for (const path of await matchingFiles(root, pattern)) files.add(path);
+    return [...files].sort();
+  }
+
+  async planContent(task: PlanLocation, signal?: AbortSignal): Promise<string> {
     const contents: [string, string][] = [];
-    for (const path of [...files].sort()) {
+    for (const path of await this.planPaths(task, signal)) {
       const bytes = await readFile(path, { signal });
-      contents.push([relative(root, path), createHash("sha256").update(bytes).digest("hex")]);
+      contents.push([relative(task.changeRoot!, path), digest(bytes)]);
     }
     return JSON.stringify(contents);
   }
@@ -483,6 +490,36 @@ export class Engineering {
     if (result.exitCode)
       throw new AppError(409, "OPENSPEC_FAILED", result.output);
     return result.output;
+  }
+  async prepareDraft(directory: string, changeName: string, signal: AbortSignal) {
+    const { root, env, git } = await this.projectRepository("", signal);
+    const commit = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
+    const tree = await git(["ls-tree", "-rz", commit, "--", "openspec/config.yaml", "openspec/schemas", "openspec/specs"]);
+    await mkdir(dirname(directory), { recursive: true });
+    await existingWithin(this.config.dataDir, dirname(directory));
+    await mkdir(directory);
+    try {
+      for (const entry of tree.split("\0").filter(Boolean)) {
+        const match = /^(100644|100755) blob ([a-f\d]+)\t([\s\S]+)$/.exec(entry);
+        if (!match) throw new AppError(409, "PLANNING_ROOT", "已提交的 OpenSpec 配置、schema 和规格必须是普通文件");
+        const [, , hash, path] = match;
+        const file = within(directory, path!);
+        const result = await executeGit(["cat-file", "blob", hash!], { cwd: root, env, signal });
+        signal.throwIfAborted();
+        if (result.exitCode) throw new AppError(409, "PLANNING_ROOT", "无法从绑定项目读取已提交的 OpenSpec 工件");
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, result.stdout, { flag: "wx", signal });
+      }
+      await requireOpenSpecConfig(directory);
+      const context = parseJson(await this.cli("", directory, ["context", "--json"], signal, true)) as { root?: { path: string } };
+      if (!context.root || await realpath(context.root.path) !== await realpath(directory))
+        throw new AppError(409, "PLANNING_ROOT", "无法在会话规划区解析项目的 OpenSpec root");
+      await this.cli("", directory, ["new", "change", changeName], signal, true);
+      return join(directory, "openspec", "changes", changeName);
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
   }
   private async ignoreTaskWorktrees(git: ProjectGit) {
     const pattern = "/.pidone/worktrees/";
@@ -629,9 +666,18 @@ export class Engineering {
     return this.refresh(task.id, signal);
   }
   async refresh(taskId: string, signal?: AbortSignal, check: "inspect" | "ready" | "complete" = "inspect") {
-    const requirePlan = check !== "inspect";
     const task = this.store.task(taskId);
     if (!task.worktree) return task;
+    const result = await this.inspectPlan(task, signal, check);
+    signal?.throwIfAborted();
+    if (this.store.task(taskId).goalRevision !== task.goalRevision)
+      throw new AppError(409, "STALE_GOAL", "目标版本已变化，请重新读取计划");
+    return this.store.patchTask(taskId, result);
+  }
+  private async inspectPlan(task: PlanLocation, signal?: AbortSignal, check: "inspect" | "ready" | "complete" = "ready") {
+    if (!task.worktree) throw new AppError(409, "WORKSPACE_NOT_READY", "任务工作区尚未就绪");
+    const taskId = task.id;
+    const requirePlan = check !== "inspect";
     const status = parseJson(
       await this.cli(
         task.id,
@@ -712,12 +758,127 @@ export class Engineering {
         throw new AppError(409, "PLAN_NOT_READY", "请在当前 change 写入至少一条有内容的 TODO");
     }
     signal?.throwIfAborted();
-    if (this.store.task(taskId).goalRevision !== task.goalRevision)
-      throw new AppError(409, "STALE_GOAL", "目标版本已变化，请重新读取计划");
-    return this.store.patchTask(taskId, {
-      changeRoot: status.changeRoot,
-      artifacts,
-    });
+    return { changeRoot: status.changeRoot, artifacts };
+  }
+  async validatePlan(task: PlanLocation, signal: AbortSignal) {
+    const plan = await this.inspectPlan(task, signal);
+    await this.cli(task.id, task.worktree!,
+      ["validate", task.changeName, "--type", "change", "--strict", "--no-interactive"], signal);
+    return plan;
+  }
+  async snapshotPlan(draft: string, snapshot: string, changeName: string, signal: AbortSignal): Promise<ProposalReview["files"]> {
+    const worktree = await existingWithin(this.config.dataDir, draft);
+    const changeRoot = await existingWithin(worktree, join("openspec", "changes", changeName));
+    const task = { id: "", worktree, changeName, changeRoot, artifacts: {} };
+    const metadata = await existingWithin(changeRoot, ".openspec.yaml");
+    const metadataDigest = digest(await readFile(metadata, { signal }));
+    const before = await this.planContent(task, signal);
+    const plan = await this.validatePlan(task, signal);
+    const paths = await this.planPaths(task, signal);
+    const tracked = new Set(plan.artifacts.tasks);
+    await mkdir(dirname(snapshot), { recursive: true });
+    await existingWithin(this.config.dataDir, dirname(snapshot));
+    await mkdir(snapshot);
+    try {
+      const files = [];
+      for (const source of new Set([...paths, metadata])) {
+        const bytes = await readFile(source, { signal });
+        const path = relative(changeRoot, source);
+        if (hasRegisteredSecret(path) || hasRegisteredSecret(bytes))
+          throw new AppError(409, "INVALID_MATERIAL", "评审工件含受保护的数据");
+        const file = within(snapshot, path);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(file, bytes, { flag: "wx", signal });
+        files.push({ path: path.split(sep).join("/"), digest: digest(bytes),
+          ...(tracked.has(source) ? { tracked: true } : {}) });
+      }
+      const captured = files.filter(file => file.path !== ".openspec.yaml")
+        .map(file => [file.path.split("/").join(sep), file.digest]);
+      if (JSON.stringify(captured) !== before || await this.planContent(task, signal) !== before ||
+          files.find(file => file.path === ".openspec.yaml")?.digest !== metadataDigest ||
+          digest(await readFile(metadata, { signal })) !== metadataDigest)
+        throw new AppError(409, "PROPOSAL_CHANGED", "读取期间规划工件已变化，请重新发布提案");
+      return files;
+    } catch (error) {
+      await rm(snapshot, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  async readReviewedFile(snapshot: string, file: ProposalReview["files"][number], signal?: AbortSignal, owner = this.config.dataDir) {
+    try {
+      const root = await existingWithin(owner, snapshot);
+      const path = await existingWithin(root, file.path);
+      const bytes = await readFile(path, { signal });
+      if (digest(bytes) !== file.digest)
+        throw new AppError(409, "PROPOSAL_CHANGED", `评审工件已变化：${file.path}`);
+      return bytes;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof AppError) throw error;
+      throw new AppError(409, "PLAN_NOT_READY", `无法读取评审工件：${file.path}`);
+    }
+  }
+  async installReviewedPlan(task: PlanLocation, snapshot: string, files: ProposalReview["files"], signal: AbortSignal) {
+    const worktree = task.worktree!;
+    const openspec = await existingWithin(worktree, "openspec");
+    await mkdir(join(openspec, "changes"), { recursive: true });
+    const parent = await existingWithin(worktree, "openspec/changes");
+    const root = within(parent, task.changeName);
+    const ownedFiles: { path: string; hash: string }[] = [];
+    const ownedDirectories: string[] = [];
+    const cleanup = async () => {
+      for (const { path, hash } of ownedFiles.reverse()) {
+        if (await exists(path) && (await realpath(path)) === path && digest(await readFile(path)) === hash) await unlink(path);
+      }
+      for (const path of ownedDirectories.reverse())
+        await rmdir(path).catch(error => { if (error.code !== "ENOTEMPTY" && error.code !== "ENOENT") throw error; });
+    };
+    const makeDirectory = async (path: string): Promise<void> => {
+      if (await exists(path)) {
+        if ((await realpath(path)) !== path)
+          throw new AppError(409, "PLANNING_ROOT", "正式 change 的目录归属不可确认");
+      } else {
+        if (path !== root) await makeDirectory(dirname(path));
+        await mkdir(path);
+        ownedDirectories.push(path);
+      }
+    };
+    try {
+      await makeDirectory(root);
+      for (const file of files) {
+        const bytes = await this.readReviewedFile(snapshot, file, signal);
+        const output = within(root, file.path);
+        await makeDirectory(dirname(output));
+        if (await exists(output)) {
+          if ((await realpath(output)) !== output || digest(await readFile(output, { signal })) !== file.digest)
+            throw new AppError(409, "PROPOSAL_CHANGED", `正式工作区已有不同工件：${file.path}`);
+        } else {
+          // Publish only complete files, and never replace a concurrently created destination.
+          const staging = await mkdtemp(join(dirname(output), ".pidone-plan-"));
+          try {
+            const staged = join(staging, "artifact");
+            const holder = await open(staged, "wx");
+            try {
+              await holder.writeFile(bytes);
+            } finally { await holder.close(); }
+            signal.throwIfAborted();
+            await link(staged, output);
+            ownedFiles.push({ path: output, hash: file.digest });
+          } finally { await rm(staging, { recursive: true, force: true }); }
+        }
+      }
+      const plan = await this.validatePlan({ ...task, changeRoot: root }, signal);
+      const plannedFiles = new Set(files.filter(file => file.path !== ".openspec.yaml").map(file => within(root, file.path)));
+      const trackedFiles = new Set(files.filter(file => file.tracked).map(file => within(root, file.path)));
+      if ((await this.planPaths({ ...task, ...plan }, signal)).some(path => !plannedFiles.delete(path)) || plannedFiles.size ||
+          plan.artifacts.tasks!.some(path => !trackedFiles.delete(path)) || trackedFiles.size)
+        throw new AppError(409, "PROPOSAL_CHANGED", "正式工作区的工件与所审提案不一致");
+      for (const file of files) await this.readReviewedFile(root, file, signal, worktree);
+      return { plan, cleanup };
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
   }
   async requirePlan(task: Task, signal: AbortSignal) {
     if (!task.worktree || !task.changeRoot)
@@ -736,10 +897,10 @@ export class Engineering {
     await this.cli(task.id, task.worktree,
       ["validate", task.changeName, "--type", "change", "--strict", "--no-interactive"], signal);
   }
-  async todos(task: Task, signal?: AbortSignal): Promise<Todo[]> {
+  async todos(task: PlanLocation, signal?: AbortSignal): Promise<Todo[]> {
     return (await this.readChecklist(task, signal)).todos;
   }
-  async readChecklist(task: Task, signal?: AbortSignal) {
+  async readChecklist(task: PlanLocation, signal?: AbortSignal) {
     let artifacts = task.artifacts;
     const todos: Todo[] = [];
     if (!task.worktree) return { artifacts, todos };

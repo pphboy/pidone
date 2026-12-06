@@ -8,6 +8,11 @@ export const chatMessages = defineMessages({
   prototypeRendering: "正在渲染原型…", prototypeRenderFailed: "原型渲染失败，请刷新后重试。",
   you: "你", update: "工作台更新", attentionHint: "这条消息需要你的关注或处理", completionHint: "这条消息是已验证的交付成果", reply: "回复：", goalChange: "目标变更", deliveryGoal: "交付目标", autoExecute: "确认后自动执行", handled: "摘要已处理", deferChange: "暂不修改目标", deferCreate: "暂不创建任务", deferChangeShort: "暂不修改", deferCreateShort: "暂不创建", confirmGoal: "确认目标并执行", confirmChange: "确认修改", confirmCreate: "确认并创建", delivered: "成果已交付", version: "版本 {version}", openApp: "打开运行中的应用", stoppedApp: "应用进程已停止，代码与验证记录仍保留。", checks: "{count} 项真实验证记录", viewTask: "查看 Task", viewDelivery: "查看交付 Task",
   completion: "已完成", attention: "需关注", message: "消息",
+  scopeReview: "Explore · 范围评审", approveScope: "按此范围拟提案", scopeHint: "确认后由 Main 拟定提案。",
+  planReview: "OpenSpec 提案", viewProposal: "查看提案", proposalHistory: "仅供回看", proposalDirectory: "Change 目录",
+  proposalCreate: "创建任务", proposalBack: "返回聊天", proposalCreating: "正在创建任务…", proposalExecute: "创建后自动开始执行。",
+  proposalFileLoading: "正在读取工件…", proposalRetry: "重新读取", proposalPrototype: "原型",
+  legacyProposal: "此目标需要先在原会话完成范围与提案评审。",
 }, {
   searchUnavailable: "Candidate search unavailable", input: "Enter message", taskPlaceholder: "Ask TaskLead or add materials… Enter /, @, or $", mainPlaceholder: "Describe your request… Enter /, @, or $", candidates: "Input suggestions", commands: "Commands", files: "Workspace files", skills: "Available Skills", searching: "Searching…", noCandidates: "No matching suggestions",
   ambiguous: "Send status is unconfirmed. Check the conversation before retrying.", answered: "Answered question", updated: "Updated question", answeredTo: "Answered and sent to {name}", updatedNoSubmit: "This question has changed and can no longer be submitted", yourAnswer: "Your answer", enterAnswer: "Enter your answer", recommended: "Recommended", supplement: "Additional notes or text answer", supplementPlaceholder: "Add notes or enter your answer", pendingQuestion: "Question awaiting answer", replyTo: "Reply to {name}", selectedTo: "{count} selected, send to {name}", textReady: "Text answer ready", sendTo: "Send to {name}", confirmSend: "Confirm and send",
@@ -16,4 +21,9 @@ export const chatMessages = defineMessages({
   prototypeRendering: "Rendering prototype…", prototypeRenderFailed: "The prototype failed to render. Refresh to try again.",
   you: "You", update: "Workbench update", attentionHint: "This message needs your attention or action", completionHint: "This message is a verified delivery", reply: "Reply: ", goalChange: "Goal change", deliveryGoal: "Delivery goal", autoExecute: "Runs automatically after confirmation", handled: "Summary handled", deferChange: "Do not change goal yet", deferCreate: "Do not create task yet", deferChangeShort: "Not now", deferCreateShort: "Not now", confirmGoal: "Confirm goal and execute", confirmChange: "Confirm change", confirmCreate: "Confirm and create", delivered: "Delivered", version: "Version {version}", openApp: "Open running application", stoppedApp: "The application has stopped; code and verification records remain.", checks: "{count} verification records", viewTask: "View Task", viewDelivery: "View delivered Task",
   completion: "Completed", attention: "Needs attention", message: "Message",
+  scopeReview: "Explore · Scope review", approveScope: "Draft proposal for this scope", scopeHint: "Main will draft the proposal after confirmation.",
+  planReview: "OpenSpec proposal", viewProposal: "View proposal", proposalHistory: "Read-only history", proposalDirectory: "Change directory",
+  proposalCreate: "Create task", proposalBack: "Back to chat", proposalCreating: "Creating task…", proposalExecute: "Execution starts automatically after creation.",
+  proposalFileLoading: "Reading artifact…", proposalRetry: "Retry reading", proposalPrototype: "Prototype",
+  legacyProposal: "Review the scope and proposal in the original conversation before creating a task.",
 });

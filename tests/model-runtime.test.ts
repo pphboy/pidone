@@ -9,7 +9,7 @@ import { createManagedModelRuntime } from "../src/server/model-runtime.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
 import { Store } from "../src/server/store.js";
-import { tempDir, testConfig, taskFixture } from "./helpers.js";
+import { tempDir, testConfig, taskFixture, gitProject, reviewedProposalFixture } from "./helpers.js";
 import { waitFor } from "./fakes.js";
 import { anthropicTextResponse } from "./model-http.js";
 
@@ -29,8 +29,8 @@ async function provider(hold = false) {
   return { requests, release, baseUrl: `http://127.0.0.1:${address.port}`,
     close: async () => { release(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); } };
 }
-async function workbench(globalFile?: string) {
-  const root = await tempDir(), config = testConfig(root, root, 4310);
+async function workbench(globalFile?: string, project?: string) {
+  const root = project ?? await tempDir(), config = testConfig(root, root, 4310);
   if (globalFile) config.globalModelSettingsFile = globalFile;
   await loadSettings(config);
   const store = new Store(":memory:"), runtime = new Runtime(config, store);
@@ -54,7 +54,7 @@ it.each([
   ["taskLead", "TaskLead"],
   ["worker", "Worker"],
 ] as const)("identifies missing %s configuration and keeps the pending goal", async (role, label) => {
-  const f = await workbench();
+  const f = await workbench(undefined, await gitProject());
   try {
     const settings = await loadSettings(f.config);
     settings.roles.main = { ...settings.roles.main, provider: "pidone-legacy", model: "fixture-a" };
@@ -65,7 +65,7 @@ it.each([
     const registry = await createManagedModelRuntime([{ ...model, id: "legacy", baseUrl: "http://127.0.0.1:9" }]);
     f.runtime.factory.models = () => Promise.resolve(registry);
     const main = f.store.sessions()[0]!;
-    f.runtime.proposal(main.id, { title: "Goal", goal: "Build it", criteria: ["Works"] });
+    await reviewedProposalFixture(f.runtime, main.id, { title: "Goal", goal: "Build it", criteria: ["Works"] });
     const pending = f.store.session(main.id).pendingProposal!;
     const messages = f.store.messages(main.id);
     await expect(f.runtime.confirm(main.id, pending.id)).rejects.toMatchObject({
