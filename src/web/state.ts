@@ -14,8 +14,6 @@ interface UIState {
   view: "chat" | "board" | "evolution" | "files" | "memory";
   lastWork: "board" | "evolution" | "files" | "memory";
   split: boolean;
-  /** Temporarily reveal a newly pending goal while a split is too narrow to show Chat. */
-  autoShowChat: boolean;
   sidebarWidth: number;
   sessionId: string | null;
   drafts: Record<string, string>;
@@ -50,7 +48,6 @@ export const useUI = create<UIState>()(
       view: "board",
       lastWork: "board",
       split: false,
-      autoShowChat: false,
       sidebarWidth: 380,
       sessionId: null,
       drafts: {},
@@ -65,7 +62,7 @@ export const useUI = create<UIState>()(
       pendingReplyMessages: {},
       activeWorkers: null,
       notice: null,
-      set: (patch) => set((state) => ({ ...patch, ...(("view" in patch || patch.split === false) && !("autoShowChat" in patch) && state.autoShowChat ? { autoShowChat: false } : {}) })),
+      set: (patch) => set(patch),
       notify: (text) => set({ notice: { id: Date.now(), text } }),
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),

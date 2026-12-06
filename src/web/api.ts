@@ -378,8 +378,10 @@ export function useEvents(after: number | undefined) {
       const chatMessage = event.data.message as Message | undefined;
       const incremental =
         event.data.phase === "update" || event.data.phase === "start";
-      if (!incremental && event.kind !== "tool" && event.kind !== "error")
+      if (!incremental && event.kind !== "tool" && event.kind !== "error") {
         void query.invalidateQueries({ queryKey: ["snapshot"] });
+        void query.invalidateQueries({ queryKey: ["message-center"] });
+      }
       if (event.sessionId && event.data.previewUpdated)
         void query.invalidateQueries({ queryKey: ["messages", event.sessionId] });
       handleAlertEvent(
@@ -429,6 +431,7 @@ export function useEvents(after: number | undefined) {
       setEvolutionConnected(true);
       void query.invalidateQueries({ queryKey: ["evolution"] });
       void query.invalidateQueries({ queryKey: ["snapshot"] });
+      void query.invalidateQueries({ queryKey: ["message-center"] });
       void query.invalidateQueries({ queryKey: ["main-settings"] });
       void query.invalidateQueries({
         queryKey: ["task"],

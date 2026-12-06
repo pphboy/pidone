@@ -16,6 +16,8 @@ import type {
   Delivery,
   Execution,
   Message,
+  MessageCenterItem,
+  MessageCenterPage,
   Proposal,
   Question,
   Task,
@@ -24,6 +26,23 @@ import type {
   ThinkingLevel,
   ReplyActivity,
 } from "../shared/contracts.js";
+
+interface CenterRow {
+  id: string; sessionId: string; createdAt: string; content: string; type: string;
+  proposal: string | null; question: string | null;
+}
+function centerItem(row: CenterRow, sessionName: string, pending: boolean): MessageCenterItem {
+  const proposal: Proposal | null = row.proposal ? JSON.parse(row.proposal) : null;
+  const question: Question | null = row.question ? JSON.parse(row.question) : null;
+  const kind = question ? (question.purpose === "task-scope" ? "scope" : "question")
+    : proposal ? (proposal.taskId ? "goal" : "proposal")
+    : row.type === "completion" ? "completion" : "attention";
+  return { id: row.id, sessionId: row.sessionId, sessionName, createdAt: row.createdAt, kind,
+    summary: (proposal?.title || row.content).replace(/\s+/g, " ").trim().slice(0, 240), pending };
+}
+function centerOrder(a: MessageCenterItem, b: MessageCenterItem) {
+  return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
+}
 
 export interface IntegrationRecord {
   goalRevision: number;
@@ -738,6 +757,54 @@ export class Store {
       return this.writeMessage(notice, session.name, {}, {pendingProposal});
     }, {behavior: "immediate"});
     if (event) this.publish(event);
+  }
+  /** Derive actions from current session pointers and the original assistant cards. */
+  pendingMainActions(): MessageCenterItem[] {
+    const result: MessageCenterItem[] = [];
+    const card = this.raw.prepare(`SELECT id, sessionId, createdAt, content, type, proposal, question FROM messages
+      WHERE sessionId = ? AND role = 'assistant' AND id = ?`);
+    const proposalCard = this.raw.prepare(`SELECT id, sessionId, createdAt, content, type, proposal, question FROM messages
+      WHERE sessionId = ? AND role = 'assistant' AND json_extract(proposal, '$.id') = ? ORDER BY rowid DESC LIMIT 1`);
+    for (const session of this.sessions().filter(s => s.target === "main")) {
+      if (session.pendingQuestionId && !this.answerForQuestion(session.pendingQuestionId)) {
+        const row = card.get(session.id, session.pendingQuestionId) as CenterRow | undefined;
+        if (row?.question) result.push(centerItem(row, session.name, true));
+      }
+      const proposal = session.pendingProposal;
+      if (!proposal) continue;
+      if (proposal.taskId) {
+        const task = this.db.select().from(tasks).where(eq(tasks.id, proposal.taskId)).get();
+        if (!task || task.deletedAt || task.status === "completed" || task.goalRevision !== proposal.baseRevision) continue;
+      } else if (proposal.review) {
+        const scope = this.currentScopeQuestion(session.id);
+        if (!scope?.confirmed || scope.id !== proposal.review.scopeId || this.reviewedChangeWasCreated(proposal.review.changeName)) continue;
+      }
+      const row = proposalCard.get(session.id, proposal.id) as CenterRow | undefined;
+      if (row) result.push(centerItem(row, session.name, true));
+    }
+    return result.sort(centerOrder);
+  }
+  messageCenter(cursor?: string): MessageCenterPage {
+    let boundary: [string, string] | undefined;
+    if (cursor) {
+      try {
+        const decoded: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+        if (!Array.isArray(decoded) || decoded.length !== 2 || !decoded.every(v => typeof v === "string" && v.length > 0 && v.length <= 100)) throw new Error();
+        boundary = decoded as [string, string];
+      } catch { throw new AppError(400, "INVALID_CURSOR", "无效的消息游标"); }
+    }
+    const pending = this.pendingMainActions(), pendingIds = new Set(pending.map(item => item.id));
+    // Exclude pending before applying the page bound, including very old cards.
+    const exclusions = [...pendingIds];
+    const where = exclusions.length ? `AND m.id NOT IN (${exclusions.map(() => "?").join(",")})` : "";
+    const before = boundary ? "AND (m.createdAt < ? OR (m.createdAt = ? AND m.id < ?))" : "";
+    const rows = this.raw.prepare(`SELECT m.id, m.sessionId, m.createdAt, m.content, m.type, m.proposal, m.question, s.name AS sessionName
+      FROM messages m JOIN sessions s ON s.id = m.sessionId
+      WHERE s.target = 'main' AND m.role = 'assistant' AND m.type IN ('attention', 'completion') ${where} ${before}
+      ORDER BY m.createdAt DESC, m.id DESC LIMIT 31`).all(...exclusions, ...(boundary ? [boundary[0], boundary[0], boundary[1]] : [])) as (CenterRow & {sessionName: string})[];
+    const history = rows.slice(0, 30).map(row => centerItem(row, row.sessionName, false));
+    const last = history.at(-1);
+    return { pending, history, nextCursor: rows.length > 30 && last ? Buffer.from(JSON.stringify([last.createdAt, last.id])).toString("base64url") : null };
   }
   messages(id: string): Message[] {
     this.session(id);

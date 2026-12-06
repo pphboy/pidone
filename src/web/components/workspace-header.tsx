@@ -4,11 +4,12 @@ import type { Task } from "../../shared/contracts";
 import { useUI } from "../state";
 import { Avatar, cn } from "./ui";
 import { ModelSettingsButton } from "./model-settings";
+import { MessageCenter } from "./message-center";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
 import logo from "../assets/pidone-logo.png?no-inline";
 
-export function WorkspaceHeader({ project }: { project: string }) {
+export function WorkspaceHeader({ project, hasPending }: { project: string; hasPending: boolean }) {
   const { t } = useI18n();
   return (
     <header className="project-header">
@@ -19,7 +20,7 @@ export function WorkspaceHeader({ project }: { project: string }) {
           <span className="current-project" title={t(m, "project", { project })}><Folder size={13} /><span>{project}</span></span>
           <span className="local-status" title={t(m, "localWorkbench")}><i /><span>{t(m, "local")}</span></span>
         </div>
-        <ModelSettingsButton />
+        <div className="project-header-actions"><MessageCenter hasPending={hasPending} /><ModelSettingsButton /></div>
       </div>
     </header>
   );

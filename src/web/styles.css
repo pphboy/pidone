@@ -993,6 +993,7 @@ svg.lucide {
   scrollbar-color: var(--aw-line) transparent;
   overscroll-behavior: contain;
 }
+.message[data-message-id]:focus-visible { outline: 2px solid var(--accent, #635bff); outline-offset: 3px; }
 .message {
   padding: 9px 2px;
   overflow-wrap: anywhere;

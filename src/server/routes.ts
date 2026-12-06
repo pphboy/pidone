@@ -107,6 +107,11 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
     );
     return reply.code(201).send(session);
   });
+  app.get("/api/message-center", (request, reply) => {
+    const { cursor } = z.object({ cursor: z.string().min(1).max(1024).optional() }).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return store.messageCenter(cursor);
+  });
   app.get("/api/sessions/:id/messages", async (request) =>
     store.messages(idParams.parse(request.params).id),
   );

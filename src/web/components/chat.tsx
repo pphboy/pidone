@@ -622,7 +622,7 @@ function Attachments({
   );
 }
 
-export function Chat({ data, visible }: { data: Snapshot; visible: boolean }) {
+export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; visible: boolean; source: { sessionId: string; messageId: string } | null; onSourceDone(ok: boolean): void }) {
   const { t, locale } = useI18n();
   const ui = useUI(),
     query = useQueryClient();
@@ -657,6 +657,7 @@ export function Chat({ data, visible }: { data: Snapshot; visible: boolean }) {
     messageList = useRef<HTMLDivElement>(null);
   const inFlight = useRef(new Set<string>());
   const initiallyPositioned = useRef(false);
+  const following = useRef(true);
   const [sending, setSending] = useState(new Set<string>()),
     [creatingMain, setCreatingMain] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
@@ -693,23 +694,27 @@ export function Chat({ data, visible }: { data: Snapshot; visible: boolean }) {
   }, [draft, inputExpanded, sessionId, viewport.height]);
   useLayoutEffect(() => {
     const list = messageList.current;
-    if (!initiallyPositioned.current && visible && list && history.isSuccess) {
+    if (source && visible && sessionId === source.sessionId && list && history.isSuccess) {
+      const target = Array.from(list.querySelectorAll<HTMLElement>("[data-message-id]"))
+        .find(node => node.dataset.messageId === source.messageId);
+      if (target) {
+        following.current = false;
+        initiallyPositioned.current = true;
+        target.scrollIntoView({ block: "center" });
+        target.focus({ preventScroll: true });
+        onSourceDone(true);
+      } else onSourceDone(false);
+      return;
+    }
+    if (!source && !initiallyPositioned.current && visible && list && history.isSuccess) {
       list.scrollTo({ top: list.scrollHeight, behavior: "instant" });
       initiallyPositioned.current = true;
     }
-  }, [visible, history.isSuccess, sessionId, ui.showSessions]);
+  }, [source, visible, history.isSuccess, sessionId, ui.showSessions]);
   useLayoutEffect(() => {
-    if (messageList.current)
+    if (!source && following.current && messageList.current)
       messageList.current.scrollTop = messageList.current.scrollHeight;
-  }, [messages.length, ui.streams[sessionId], ui.showSessions, sessionId]);
-  useEffect(() => {
-    if (!session?.pendingProposal) return;
-    const current = useUI.getState();
-    const wide = window.innerWidth >= 970 && window.innerHeight >= 360;
-    if (current.view === "chat" || (current.split && wide) || current.autoShowChat) return;
-    if (current.split) current.set({ autoShowChat: true });
-    else current.set({ view: "chat", split: false });
-  }, [sessionId, session?.pendingProposal?.id]);
+  }, [source, messages.length, ui.streams[sessionId], ui.showSessions, sessionId]);
   useEffect(() => {
     if (session?.target === "main")
       void query.invalidateQueries({ queryKey: ["main-settings"] });
@@ -1017,7 +1022,7 @@ export function Chat({ data, visible }: { data: Snapshot; visible: boolean }) {
               onSelect={chooseSession}
             />
           ) : (
-          <div ref={messageList} className="messages" aria-label={t(uiMessages, "uiChatMessages")}>
+          <div ref={messageList} className="messages" aria-label={t(uiMessages, "uiChatMessages")} onScroll={event => { const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 8; }}>
             {history.isPending ? (
               <p className="chat-notice" role="status">
                 {t(uiMessages, "uiLoadingMessages")}
@@ -1042,13 +1047,13 @@ export function Chat({ data, visible }: { data: Snapshot; visible: boolean }) {
                 </div>
               )
             )}
-            {messages.filter((message) => message.id !== pendingReply?.id).map((message) => (
+            {messages.filter((message) => message.id !== pendingReply?.id || message.id === source?.messageId).map((message) => (
               <ChatMessage
                 key={message.id}
                 message={message}
                 senderName={targetName}
-                pending={session.pendingProposal?.id === message.proposal?.id}
-                questionPending={session.pendingQuestionId === message.id}
+                pending={session.target === "main" ? data.pendingMainActionIds.includes(message.id) : session.pendingProposal?.id === message.proposal?.id}
+                questionPending={session.target === "main" ? data.pendingMainActionIds.includes(message.id) : session.pendingQuestionId === message.id}
                 answer={answers.get(message.id)}
                 replyQuestion={
                   message.replyToQuestionId
@@ -1255,7 +1260,7 @@ function ChatMessage({
     }
   };
   return (
-    <div className={cn("message", message.role)}>
+    <div className={cn("message", message.role)} data-message-id={message.id} tabIndex={-1}>
       <div className="message-by">
         {message.role === "user"
           ? t(m, "you")

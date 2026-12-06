@@ -316,7 +316,25 @@ export interface ActiveWorkersEvent {
   outputWorkerId?: string;
 }
 
+export type MessageCenterKind = "question" | "scope" | "proposal" | "goal" | "attention" | "completion";
+export interface MessageCenterItem {
+  id: string;
+  sessionId: string;
+  sessionName: string;
+  createdAt: string;
+  kind: MessageCenterKind;
+  summary: string;
+  pending: boolean;
+}
+export interface MessageCenterPage {
+  pending: MessageCenterItem[];
+  history: MessageCenterItem[];
+  nextCursor: string | null;
+}
+
 export interface Snapshot {
+  hasPendingMainActions: boolean;
+  pendingMainActionIds: string[];
   project: string;
   sessions: ChatSession[];
   tasks: Task[];

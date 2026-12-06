@@ -242,6 +242,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   await expect(textbox).toHaveJSProperty("textContent", "A 草稿");
   await expect(page.locator(".command-deck.docked-chat")).toBeVisible();
   await expect(page.getByText("需要处理的事项")).toBeVisible();
+  await expect(page.locator(`[data-message-id="${attention.id}"]`)).toBeFocused();
   await expect(page.locator(".message-type.attention")).toHaveText("需关注");
   await expect(page.getByText("交付已完成")).toBeVisible();
   await expect(page.locator(".message-type.completion")).toHaveText("已完成");
@@ -265,7 +266,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect(fixture.notifications).toHaveLength(quiet.notifications.length);
   expect(fixture.beeps).toBe(quiet.beeps);
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await page.evaluate(() => localStorage.getItem("pidone-alerts")))
     .toBe('{"state":{"enabled":false},"version":0}');
   await openReminders(page);
@@ -274,6 +275,13 @@ test("alerts once for typed Main messages and returns to the source conversation
   ).toBeVisible();
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   expect((await readFixture(page)).permissionRequests).toBe(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".message-trigger").click();
+  const panel = page.locator("#message-center-panel");
+  await expect(panel.getByText("关闭后的提醒")).toBeVisible();
+  expect((await readFixture(page)).notifications).toHaveLength(0);
+  await panel.getByRole("button").filter({ hasText: "关闭后的提醒" }).click();
+  await expect(page.getByText("关闭后的提醒")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -1873,6 +1881,7 @@ test("compact cards retain long titles, real members and live log previews", asy
   await page.keyboard.press("Enter");
   const narrowDetails = page.getByRole("dialog", { name: "Task 详情" });
   await expect(narrowDetails).toBeVisible();
+  await narrowDetails.getByRole("tab", { name: "执行日志" }).click();
   const narrowLogs = narrowDetails.getByRole("log", {
     name: "Task 执行日志",
   });
@@ -1984,6 +1993,7 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
     await request.post("/__test/proposal", { data: { tags: [" 聊天 ", "UX"] } })
   ).json();
   const taggedProposal = page.locator(`[data-proposal-id="${tagged.id}"]`);
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(taggedProposal.locator(".goal-tags .task-tag")).toHaveText([
     "聊天",
     "UX",
@@ -1998,7 +2008,8 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   // The controlled server persists between tests; resolve the last proposal so
   // later tests do not inherit a pending Main confirmation.
   await legacyProposal.getByRole("button", { name: "暂不创建任务" }).click();
-  await expect(legacyProposal.getByText("摘要已处理")).toBeVisible();
+  await expect(legacyProposal.getByRole("button", { name: "暂不创建任务" })).toBeDisabled();
+  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.some(session => session.pendingProposal?.id === legacy.id)).toBe(false);
 });
 
 test("tag filtering composes with text search and clears independently", async ({ page, request }) => {
