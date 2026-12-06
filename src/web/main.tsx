@@ -334,7 +334,7 @@ function TaskCard({
     workers = data?.executions.filter((e) => e.role === "worker") ?? [],
     todos = data?.todos ?? [],
     done = todos.filter((t) => t.done).length,
-    preview = data ? taskLogPreview(data).at(-1) : undefined;
+    preview = data ? taskLogPreview(data, locale).at(-1) : undefined;
   return (
     <article
       className="task-card"

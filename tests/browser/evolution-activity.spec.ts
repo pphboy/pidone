@@ -11,6 +11,25 @@ async function output(request: APIRequestContext, id: string, text: string, extr
 }
 test.afterEach(async ({ request }) => { await request.post("/__test/evolution/cleanup"); });
 
+test("Worker availability appears in the existing task log in both languages", async ({ page, request }) => {
+  const f = await setup(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await page.locator(`.tree-task[data-task-id="${f.active}"]`).click();
+  const detail = page.getByRole("dialog", { name: "Task 详情" });
+  const log = detail.getByRole("log", { name: "Task 执行日志" });
+  await request.post(`/__test/evolution/${f.active}/availability`, { data: { state: "waiting" } });
+  await expect(log).toContainText("模型接口暂不可用（503），等待自动重试");
+  await request.post(`/__test/evolution/${f.active}/availability`, { data: { state: "recovered" } });
+  await expect(log).toContainText("模型接口已恢复，继续执行");
+  await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
+  await page.reload();
+  await page.getByRole("button", { name: "Task evolution", exact: true }).click();
+  await page.locator(`.tree-task[data-task-id="${f.active}"]`).click();
+  await expect(page.locator('[role="log"]')).toContainText("Model API unavailable (503), waiting to retry automatically");
+  await expect(page.locator('[role="log"]')).toContainText("Model API recovered, continuing execution");
+});
+
 for (const width of [1280, 360]) {
   test(`live worker output stays on its card at ${width}px`, async ({ page, request }) => {
     const f = await setup(request);

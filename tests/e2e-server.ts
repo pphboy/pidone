@@ -460,6 +460,7 @@ const monitorFactory = new AgentFactory(config, store, createAgentSession, {
 });
 // Opt-in SDK event fixture: AgentFactory still owns event sanitization, persistence and SSE.
 const activityFixtureSessions = new Set<string>();
+const availabilityControls = new Map<string, (state: "waiting" | "recovered") => void>();
 const activityControls = new Map<string, { emit: (event: AgentSessionEvent) => void; finish: (mode: string) => void }>();
 const activityCreate: typeof createAgentSession = async (options) => {
   const result = await createAgentSession(options);
@@ -482,7 +483,13 @@ const activityCreate: typeof createAgentSession = async (options) => {
 };
 const activityFactory = new AgentFactory(config, store, activityCreate, { models: monitorModels, provider: "e2e-monitor", model: "fixture" });
 const originalCreateActor = fixture.factory.createActor.bind(fixture.factory);
-fixture.factory.createActor = (input) => activityFixtureSessions.has(input.sessionId) && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
+fixture.factory.createActor = (input) => {
+  if (activityFixtureSessions.has(input.sessionId) && input.role !== "worker") {
+    if (input.onModelAvailability) availabilityControls.set(input.sessionId, input.onModelAvailability);
+    return activityFactory.createActor(input);
+  }
+  return originalCreateActor(input);
+};
 runtime = new Runtime(config, store, fixture.factory);
 const logs = new ServiceLogs(data);
 await logs.init();
@@ -669,6 +676,12 @@ app.post<{ Body: { active: boolean } }>("/__test/evolution/unlinked-first", asyn
   if (request.body.active) store.patchTask(graph.queued, { status: "running", implementationStarted: true });
   else store.raw.prepare("UPDATE tasks SET updatedAt = ? WHERE id = ?").run("9999-01-01T00:00:00.000Z", graph.a);
   return graph;
+});
+app.post<{ Params: { id: string }; Body: { state: "waiting" | "recovered" } }>("/__test/evolution/:id/availability", request => {
+  const { id } = request.params;
+  if (!evolutionTasks.has(id)) throw new Error("Unknown graph fixture");
+  store.event({ taskId: id, actorId: `${id}-worker`, role: "worker", kind: "agent", summary: "fixture availability", data: { modelAvailability: request.body.state } });
+  return { ok: true };
 });
 app.post<{ Params: { id: string }; Body: { text: string; unknown?: boolean; hidden?: boolean } }>("/__test/evolution/:id/output", request => {
   const { id } = request.params;
@@ -1052,8 +1065,12 @@ app.post<{ Body: { sessionId: string } }>("/__test/activity/disable", async (req
 app.get<{ Params: { id: string } }>("/__test/activity/:id", (request) => ({ ready: activityControls.has(request.params.id) }));
 app.post<{ Params: { id: string }; Body: { kind: string; tool?: string } }>("/__test/activity/:id", async (request) => {
   const control = activityControls.get(request.params.id);
-  if (!control) throw new Error("Activity fixture not running");
   const { kind, tool = "bash" } = request.body;
+  if (kind === "waiting" || kind === "recovered") {
+    availabilityControls.get(request.params.id)?.(kind);
+    return { accepted: true };
+  }
+  if (!control) throw new Error("Activity fixture not running");
   if (["completed", "failed", "paused"].includes(kind)) control.finish(kind);
   else if (kind === "unrelated") store.message(request.params.id, "assistant", "独立消息");
   else if (kind === "text" || kind === "delta" || kind === "message_end") {

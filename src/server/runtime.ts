@@ -956,11 +956,31 @@ export class Runtime {
       });
     });
   }
+  private modelAvailability(sessionId: string, taskId?: string, worker?: () => Actor | undefined, isCurrent: () => boolean = () => true) {
+    return (state: "waiting" | "recovered") => {
+      if (this.closed || !isCurrent()) return;
+      if (worker) {
+        const actor = worker();
+        if (!actor || !taskId || actor.record.status !== "running") return;
+        this.store.event({ taskId, sessionId, actorId: actor.record.id, role: "worker", model: actor.record.model,
+          kind: "agent", summary: state === "waiting" ? "模型接口暂不可用（503），等待自动重试" : "模型接口已恢复，继续执行",
+          data: { modelAvailability: state } });
+        return;
+      }
+      const reply = this.store.currentReplyActivities().find(item => item.sessionId === sessionId && item.status === "running");
+      if (!reply) return;
+      // The actor owns this activity and persists it at completion. Append to
+      // its current event array so subsequent SDK events retain this evidence.
+      reply.events.push({ kind: state === "waiting" ? "model_waiting" : "model_recovered" });
+      this.store.replyActivity({ ...reply });
+    };
+  }
   private startMain(slot: ActorSlot, sessionId: string) {
     return slot.promise ??= this.factory.createActor({
       role: "main", taskId: null, sessionId, name: "Main", cwd: this.config.project,
       tools: this.mainTools(sessionId), persistConversation: true, preparedModel: slot.prepared,
       resources: slot.resources,
+      onModelAvailability: this.modelAvailability(sessionId, undefined, undefined, () => this.mainLayer.agents.get(sessionId) === slot),
     }).then((actor) => { slot.actor = actor; return actor; })
       .catch((error) => { slot.failed = true; throw error; });
   }
@@ -1787,6 +1807,7 @@ export class Runtime {
       tools: this.leadTools(session.id, task.id),
       persistConversation: true, preparedModel: slot.prepared,
       resources: slot.resources,
+      onModelAvailability: this.modelAvailability(session.id, task.id, undefined, () => scope.leadSlot === slot && this.store.task(task.id).status !== "pausing"),
     }).then((actor) => { slot.actor = actor; scope.lead = actor; return actor; })
       .catch((error) => { slot.failed = true; throw error; })
       .finally(() => { if (scope.leadPromise === promise) scope.leadPromise = undefined; });
@@ -1973,6 +1994,7 @@ export class Runtime {
       combined.throwIfAborted();
       const preparedModel = await this.factory.resolveModel("worker", "worker");
       ensureCurrent();
+      const workerSession = this.store.createSession(task.title, taskId);
       actor = await this.factory.createActor({
         preparedModel,
         resources,
@@ -1980,9 +2002,10 @@ export class Runtime {
         role: "worker",
         thinkingLevel,
         taskId,
-        sessionId: this.store.createSession(task.title, taskId).id,
+        sessionId: workerSession.id,
         name,
         cwd: task.worktree,
+        onModelAvailability: this.modelAvailability(workerSession.id, taskId, () => actor, () => !combined.aborted && this.store.task(taskId).status === "running" && this.store.task(taskId).goalRevision === task.goalRevision),
         tools: [
           ...this.memoryTools("worker"),
           tool(
@@ -2642,6 +2665,7 @@ export class Runtime {
             sessionId: session.id,
             name: "TaskLead · 目标更新",
             cwd: task.worktree!,
+            onModelAvailability: this.modelAvailability(session.id, taskId, undefined, () => scope.control === control && !control.signal.aborted),
             persistConversation: true,
             tools: [
               ...this.leadTools(session.id, taskId, control),

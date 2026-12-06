@@ -8,11 +8,13 @@ const messages = defineMessages({
   read: "读取", write: "编辑", command: "运行命令", search: "搜索", other: "工具",
   started: "开始处理", tool_start: "正在{tool}", tool_end: "{tool}完成", tool_error: "{tool}遇到问题",
   text: "正在回复", completed: "回复完成", paused: "已停止", failed: "回复失败",
+  model_waiting: "模型接口暂不可用（503），等待自动重试", model_recovered: "模型接口已恢复，继续执行",
   waiting: "等待执行动态", unknown: "未知", log: "本轮公开执行日志",
 }, {
   read: "Read", write: "Edit", command: "Command", search: "Search", other: "Tool",
   started: "Started", tool_start: "{tool} in progress", tool_end: "{tool} completed", tool_error: "{tool} encountered a problem",
   text: "Responding", completed: "Reply completed", paused: "Stopped", failed: "Reply failed",
+  model_waiting: "Model API unavailable (503), waiting to retry automatically", model_recovered: "Model API recovered, continuing execution",
   waiting: "Waiting for activity", unknown: "Unknown", log: "Public activity for this reply",
 });
 function label(event: Activity["events"][number], locale: Locale): string {
@@ -45,12 +47,12 @@ export function ReplyActivityLine({ activity }: { activity: Activity }) {
     if (priorStatus.current === "running" && activity.status !== "running") setOpen(false);
     priorStatus.current = activity.status;
   }, [activity.status]);
-  return <div className="reply-activity" data-status={activity.status}>
+  return <div className="reply-activity" data-status={activity.status} data-model-waiting={latest?.kind === "model_waiting" || undefined}>
     <button type="button" className="reply-activity-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="reply-activity-dot" aria-hidden="true" />
       <span className="reply-activity-level">Thinking: {activity.thinkingLevel ?? t(messages, "unknown")}</span>
       <span className="reply-activity-separator" aria-hidden="true" />
-      <span className="reply-activity-slot">
+      <span className="reply-activity-slot" role="status">
         {transition && transition.current === current && activity.status === "running" ? <React.Fragment key={transition.sequence}>
           <span className="reply-activity-old" aria-hidden="true">{transition.previous}</span><span className="reply-activity-new">{current}</span>
         </React.Fragment> : <span>{current}</span>}
