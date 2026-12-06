@@ -109,7 +109,7 @@ PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.
 
 ### 本机接入与隔离
 
-需要已有可用上游接入、已准备的内置 Git 和可执行 OpenSpec CLI；涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
+需要已有可用上游接入、已准备的内置 Git 和应用依赖。涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
 
 `serve-cc.ts` 是已有本机接入的可选验证启动器。日常启动使用 README 中的 `pnpm start`，模型按已保存的全局配置或尚未启用时的受支持 Pi 配置解析。
 

@@ -1,6 +1,6 @@
 # PiDone
 
-本包提供已构建的 PiDone、生产 Node 依赖和当前平台完整的 Dugite-native Git。请在与包名对应的 x64 操作系统上解包，安装 Node.js 24 及 OpenSpec CLI 2。先在目标 Git 仓库完成初始提交及 OpenSpec 初始化。
+本包提供已构建的 PiDone、生产 Node 依赖、OpenSpec CLI 和当前平台完整的 Dugite-native Git。请在与包名对应的 x64 操作系统上解包并使用 Node.js 24。目标 Git 仓库需要初始提交及 OpenSpec 配置。
 
 从解包后的 pidone 目录启动，默认地址为 http://127.0.0.1:4310。
 

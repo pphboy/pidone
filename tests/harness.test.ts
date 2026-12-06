@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { AgentFactory, type Actor } from "../src/server/agents.js";
 import { loadSettings } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
@@ -98,8 +99,20 @@ it("loads each default Harness before its first real SDK model request without r
         expect(system).toContain("## 任务标签");
         expect(system).toContain("通常 2–3 个");
         expect(system).toContain("set_task_tags");
+        const mainRoot = process.env.PIDONE_TEST_HARNESS_ROOT
+          ? join(process.env.PIDONE_TEST_HARNESS_ROOT, "main")
+          : fileURLToPath(new URL("../src/harness/main", import.meta.url));
+        for (const name of ["openspec-explore", "openspec-propose"]) {
+          const path = join(mainRoot, "skills", name, "SKILL.md");
+          const skill = await readFile(path, "utf8");
+          expect(skill).toContain(`name: ${name}`);
+          expect(system).toContain(JSON.stringify(path).slice(1, -1));
+          expect(system).not.toContain(JSON.stringify(skill.trim()).slice(1, -1));
+        }
+        expect(actor.resources?.skillDirs).toEqual([]);
       } else {
         expect(system).not.toContain("set_task_tags");
+        expect(system).not.toContain("Main 的 OpenSpec 阶段资源");
       }
       if (role === "worker") expect(system).not.toContain("ask_user");
       else expect(system).toContain("ask_user");
@@ -127,6 +140,7 @@ it("selects a custom Harness relative to settings and uses updated package conte
       await actor.run(input);
       expect(f.system().match(/CUSTOM_HARNESS_ALPHA/g)).toHaveLength(1);
       expect(f.system()).not.toContain("# PiDone Main Harness");
+      expect(f.system()).not.toContain("Main 的 OpenSpec 阶段资源");
       expect(f.system()).not.toContain("通常 2–3 个");
     }
     const sessionId = actor.record.sessionId;

@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import assets from "../runtime/assets.json" with { type: "json" };
 import { assertPackagedAgent } from "./git-test-agent.mjs";
 import { verifyHttps, verifySsh } from "./git-test-transports.mjs";
+import packageJson from "../package.json" with { type: "json" };
 
 const exec = promisify(execFile);
 const windows = process.platform === "win32";
@@ -157,7 +158,8 @@ async function assertApp(runtime) {
     const result = await fetch(url + "/api/sessions/" + session.id + "/candidates?kind=file&q=common");
     assert.equal(result.status, 200, logs);
     assert.deepEqual((await result.json()).map(file => file.path), ["common.txt"]);
-    await assertPackagedAgent(url, session.id, runtime);
+    const openSpecShim = join(stage, "node_modules/.bin/openspec");
+    await assertPackagedAgent(url, session.id, runtime, packageJson.dependencies["@fission-ai/openspec"], openSpecShim);
   } finally {
     child.kill();
     await closed;
@@ -232,7 +234,7 @@ try {
   const openssl = await available(windows ? "openssl.exe" : "openssl", controllerPath);
   if (!windows) {
     for (const name of ["sh", "uname", "cat", "rm", "sed", "basename", "dirname", "tr", "mkdir",
-      "head", "sort", "wc", "expr", "grep", "cut", "awk", "printf", "touch", "mktemp",
+      "head", "sort", "wc", "expr", "grep", "cut", "awk", "printf", "touch", "mktemp", "sleep",
       "ssh", "chmod", "pwd", "cp", "ln", "mv", "xargs", "getopt", "readlink", "env", "true", "false"]) {
       const file = await available(name, systemPath).catch(() => undefined);
       if (file) await symlink(file, join(privateBin, name));
@@ -244,7 +246,7 @@ try {
   for (const key of Object.keys(process.env)) {
     if (/^(GIT_|GCM_|SSH_|.*_PROXY$|ALL_PROXY$)/i.test(key)) delete process.env[key];
   }
-  Object.assign(process.env, { PATH: allowed.join(delimiter), HOME: home, USERPROFILE: home,
+  Object.assign(process.env, { PATH: allowed.join(delimiter), HOME: home, USERPROFILE: home, OPENSPEC_TELEMETRY: "0",
     XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"), XDG_DATA_HOME: join(home, ".local/share"), NO_PROXY: "127.0.0.1,localhost",
     GIT_EXEC_PATH: join(base, "bad-helpers"), GIT_CONFIG_SYSTEM: join(base, "bad-config"),
     GIT_SSL_CAINFO: join(base, "bad-ca"), GIT_TEMPLATE_DIR: join(base, "bad-templates"), PREFIX: join(base, "bad-prefix") });
@@ -277,12 +279,16 @@ try {
   if (windows) await copyFile(join(process.env.SystemRoot, "System32/whoami.exe"), join(fakeBin, "git.exe"));
   await writeFile(join(fakeBin, "git"), "#!/bin/sh\nexit 93\n", { mode: 0o755 });
   await writeFile(join(fakeBin, "git.cmd"), "@exit /b 93\r\n");
+  await writeFile(join(fakeBin, "openspec"), "#!/bin/sh\nexit 94\n", { mode: 0o755 });
+  await writeFile(join(fakeBin, "openspec.cmd"), "@exit /b 94\r\n");
   process.env.PATH = [fakeBin, ...allowed].join(delimiter);
   await checked("fake Git precedes host tools; bundled Git still initializes project", async () => {
     await assert.rejects(exec("git", ["--version"], { cwd: base }));
     await git(project, ["init", "--initial-branch=main"]);
     await writeFile(join(project, "common.txt"), "base\n");
-    await git(project, ["add", "common.txt"]);
+    await mkdir(join(project, "openspec"));
+    await writeFile(join(project, "openspec/config.yaml"), "schema: spec-driven\n");
+    await git(project, ["add", "common.txt", "openspec/config.yaml"]);
     await git(project, ["commit", "-m", "seed"]);
     assert.equal(await git(project, ["status", "--porcelain"]), "");
     assert.equal(await git(project, ["log", "-1", "--format=%s"]), "seed");
@@ -311,7 +317,16 @@ try {
   await checked("submodules, hooks, Git LFS clean/smudge and GCM store/get", () => assertExtensions(git, runtime, remote));
   await checked("TLS refusal and trusted HTTPS clone/fetch/push", () => verifyHttps({ base, remote, git, executeGit, openssl }));
   await checked("SSH clone/fetch/push, pinned host and temporary public-key authentication", () => verifySsh({ base, remote, git, spawnGit }));
-  await checked("packaged HTTP file search and real SDK shell with fake Git on PATH", () => assertApp(runtime));
+  await checked("packaged SDK and OpenSpec draft with competing host commands and in-flight launcher removal", () => assertApp(runtime));
+  await checked("missing packaged OpenSpec reports the installation error", async () => {
+    const entry = join(stage, "node_modules/@fission-ai/openspec/bin/openspec.js");
+    const backup = entry + ".package-test";
+    await rename(entry, backup);
+    try {
+      await assert.rejects(exec(process.execPath, [join(stage, "dist/server/cli.js"), "--help"], { cwd: project }),
+        /PiDone 内置 OpenSpec CLI 无法执行/);
+    } finally { await rename(backup, entry); }
+  });
   await checked("missing and corrupt bundled files fail at startup and during dispatch with external LFS on PATH", () => assertDamagedRuntime(runtime, executeGit));
 } finally {
   await rm(base, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
