@@ -218,6 +218,12 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
 .message-panel > header { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px 7px 16px; }
 .message-panel h2 { display: flex; align-items: center; gap: 9px; font-size: 17px; margin: 0; }
 .message-panel h2:focus { outline: none; }
+.message-header-actions { display: flex; align-items: center; gap: 4px; }
+.message-read-tool { position: relative; }
+.message-read-button { color: var(--aw-accent); }
+.message-read-button[aria-disabled="true"] { color: var(--aw-secondary); opacity: .55; cursor: default; }
+.message-read-hint { visibility: hidden; position: absolute; z-index: 1; top: calc(100% + 4px); right: 0; padding: 4px 7px; border-radius: 5px; background: var(--aw-ink); color: var(--aw-canvas); font-size: 13px; white-space: nowrap; pointer-events: none; }
+.message-read-tool:hover .message-read-hint, .message-read-tool:focus-within .message-read-hint { visibility: visible; }
 .message-scroll { overflow: auto; min-height: 0; padding: 0 8px 8px; overscroll-behavior: contain; }
 .message-group + .message-group { border-top: 1px solid var(--aw-line); margin-top: 6px; padding-top: 7px; }
 .message-group h3 { display: flex; gap: 7px; align-items: center; padding: 6px 8px; margin: 0; color: var(--aw-secondary); font-size: 12px; }

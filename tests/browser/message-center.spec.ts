@@ -1,5 +1,75 @@
 import { test, expect } from "@playwright/test";
 
+for (const width of [1440, 360]) for (const locale of ["zh-CN", "en"]) {
+  test(`mark read icon keyboard and tooltip ${locale} ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(language => localStorage.setItem("pidone.language", language), locale);
+    await page.route("**/api/snapshot", async route => {
+      const response = await route.fetch();
+      const snapshot = await response.json();
+      snapshot.pendingMainActionIds = ["controlled-pending"];
+      await route.fulfill({ response, json: snapshot });
+    });
+    await page.goto("/");
+    const bell = page.locator(".message-trigger");
+    await expect(bell.locator(".message-dot")).toHaveCount(1);
+    await bell.click();
+    const panel = page.locator("#message-center-panel");
+    const mark = panel.getByRole("button", { name: locale === "en" ? "Mark all as read" : "全部标为已读" });
+    const hint = panel.locator(".message-read-hint");
+    await expect(mark).toHaveText("");
+    await expect(mark.locator("svg")).toHaveCount(1);
+    await expect(hint).toBeHidden();
+    await mark.hover();
+    await expect(hint).toHaveText(locale === "en" ? "Mark all as read" : "全部标为已读");
+    await expect(hint).toBeVisible();
+    await page.mouse.move(0, 0);
+    await panel.locator("h2").focus();
+    await page.keyboard.press("Tab");
+    await expect(mark).toBeFocused();
+    await expect(hint).toBeVisible();
+    expect(await mark.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(bell.locator(".message-dot")).toHaveCount(0);
+    await expect(mark).toHaveAttribute("aria-disabled", "true");
+    await expect(mark).toBeFocused();
+    await expect(hint).toHaveText(locale === "en" ? "No unread messages" : "没有未读消息");
+    await page.keyboard.press("Space");
+    await expect(bell.locator(".message-dot")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(bell).toBeFocused();
+    await page.reload();
+    await expect(bell.locator(".message-dot")).toHaveCount(0);
+  });
+}
+
+test("read storage failure stays on this page and is reported locally", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === "pidone-message-read-v1") throw new DOMException("Blocked", "SecurityError");
+      return original.call(this, key, value);
+    };
+  });
+  await page.route("**/api/snapshot", async route => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    snapshot.pendingMainActionIds = ["controlled-pending"];
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.goto("/");
+  const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+  await bell.click();
+  await panel.getByRole("button", { name: "全部标为已读" }).click();
+  await expect(bell.locator(".message-dot")).toHaveCount(0);
+  await expect(panel.getByRole("status").filter({ hasText: "无法保存已读状态" })).toBeVisible();
+  await page.reload();
+  await expect(bell.locator(".message-dot")).toHaveCount(1);
+});
+
 for (const width of [1440, 360]) {
   test(`message center retry, pending priority and keyboard dismissal at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
