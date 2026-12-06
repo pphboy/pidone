@@ -2531,6 +2531,8 @@ details[open] > summary > .disclosure-icon,
 .reply-activity { min-width: 0; }
 .reply-activity-toggle { display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 4px 0 0; border: 0; border-radius: 5px; background: transparent; color: var(--aw-secondary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .reply-activity-toggle:hover, .reply-activity-toggle[aria-expanded="true"] { background: #f3f5f8; }
+.reply-activity[data-model-waiting] .reply-activity-toggle { background: var(--aw-attention-bg); color: var(--aw-attention); }
+.reply-activity[data-model-waiting] .reply-activity-slot span { color: var(--aw-attention); font-weight: 600; }
 .reply-activity-toggle:focus-visible, .reply-activity-list:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: 2px; }
 .reply-activity-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: #679682; }
 .reply-activity:not([data-status="running"]) .reply-activity-dot { background: #929da7; }

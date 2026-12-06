@@ -207,7 +207,7 @@ export interface ChatSession {
   createdAt: string;
   updatedAt: string;
 }
-export type ReplyActivityKind = "started" | "tool_start" | "tool_end" | "tool_error" | "text" | "completed" | "paused" | "failed";
+export type ReplyActivityKind = "started" | "tool_start" | "tool_end" | "tool_error" | "text" | "completed" | "paused" | "failed" | "model_waiting" | "model_recovered";
 export type ReplyTool = "read" | "write" | "command" | "search" | "other";
 export interface ReplyActivity {
   id: string;
@@ -267,6 +267,7 @@ export interface ActivityData {
   logOnly?: boolean;
   hideFromLog?: boolean;
   sessionName?: string;
+  modelAvailability?: "waiting" | "recovered";
 }
 export interface TaskEvent {
   seq: number;

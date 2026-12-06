@@ -35,6 +35,7 @@ import { resolveGitRuntime } from "./git-runtime.js";
 import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
 import { memoryCreateSchema } from "../shared/memory.js";
+import { modelRetryFetch, type ModelAvailability } from "./model-retry.js";
 
 export interface Actor {
   preparedModel?: ModelResolution;
@@ -53,6 +54,7 @@ export interface Actor {
 export interface ActorInput {
   /** This Worker will run an admitted implementation assignment. */
   implementationWorker?: boolean;
+  onModelAvailability?: (state: ModelAvailability) => void;
   preparedModel?: ModelResolution;
   role: Role;
   taskId: string | null;
@@ -373,6 +375,25 @@ export class AgentFactory {
       customTools: input.tools,
     });
     await session.bindExtensions({});
+    // Wrap this session only, preserving SDK request preparation and provider routing.
+    const streamFunction = session.agent.streamFunction;
+    let transportAbort = new AbortController();
+    let transportActive = false;
+    session.agent.streamFunction = (model, context, options) => {
+      const controller = transportAbort;
+      const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+      return streamFunction(model, context, {
+        ...options,
+        signal,
+        // Provider client timeouts cover the entire fetch, including our 503
+        // waits. Keep that outer timer from ending a long outage; cancellation
+        // remains controlled by the execution signal.
+        timeoutMs: 2_147_483_647,
+        fetch: modelRetryFetch((state) => {
+          if (transportActive && !signal.aborted) input.onModelAvailability?.(state);
+        }, options?.fetch, options?.timeoutMs),
+      });
+    };
     const record: Execution = {
       id: newId(
         input.role === "worker" ? "W" : input.role === "main" ? "M" : "L",
@@ -650,6 +671,8 @@ export class AgentFactory {
       trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
       run: async (text, behavior = "followUp", images) => {
         const revision = abortRevision;
+        if (transportAbort.signal.aborted) transportAbort = new AbortController();
+        transportActive = true;
         const checkAbort = () => {
           if (revision !== abortRevision)
             throw new DOMException("Agent execution aborted", "AbortError");
@@ -701,6 +724,7 @@ export class AgentFactory {
               : "failed";
           throw failure;
         } finally {
+          transportActive = false;
           if (reply) {
             const status = record.status === "running" ? "failed" : record.status;
             reply = { ...reply, status, events: [...reply.events, { kind: status }] };
@@ -722,6 +746,8 @@ export class AgentFactory {
         skillPrompts.clear();
         skillReadCalls.clear();
         abortRevision++;
+        transportActive = false;
+        transportAbort.abort();
         try {
           await session.abort();
           if (session.isIdle && record.status === "running") {
@@ -735,6 +761,9 @@ export class AgentFactory {
         }
       },
       dispose: () => {
+        transportActive = false;
+        transportAbort.abort();
+        abortRevision++;
         skillPrompts.clear();
         skillReadCalls.clear();
         flushOutputs();

@@ -9,7 +9,7 @@ import { CircleHelp, Terminal, UserRound } from "lucide-react";
 import { Avatar, DisclosureIcon, Select, cn } from "./ui";
 import {
   outputPreview,
-  resolveLogIdentity, logIdentityName,
+  resolveLogIdentity, logIdentityName, logSummary,
   summaryPreview,
   type LogIdentity,
 } from "../logs";
@@ -181,7 +181,7 @@ export function TaskLog({
     const newest = events.at(-1);
     if (!newest || newest.seq !== taskLatestSeq) return;
     setAnnouncement(
-      `${logIdentityName(resolveLogIdentity(task, newest), locale)}：${summaryPreview(newest.summary)}`,
+      `${logIdentityName(resolveLogIdentity(task, newest), locale)}：${summaryPreview(logSummary(newest, locale))}`,
     );
   }, [taskLatestSeq, events, task, locale]);
 
@@ -360,7 +360,7 @@ export function TaskLog({
                       </time>
                     </div>
                     <div className="log-text">
-                      {summaryPreview(event.summary)}
+                      {summaryPreview(logSummary(event, locale))}
                     </div>
                     {visibleOutput && (
                       <div className="log-output" title={output}>
@@ -385,7 +385,7 @@ export function TaskLog({
                             {event.model ?? actor?.model ?? ""}{" "}
                             {event.actorId ?? ""}
                           </small>
-                          <div className="log-command">{event.summary}</div>
+                          <div className="log-command">{logSummary(event, locale)}</div>
                           {chat?.content && (
                             <pre className="log-message">{chat.content}</pre>
                           )}

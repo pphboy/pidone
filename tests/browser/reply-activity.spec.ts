@@ -64,14 +64,40 @@ test("Main activity follows SDK events, preserves scroll and terminal history", 
   await expect(translated.getByRole("list", { name: "Public activity for this reply" })).toContainText("Command");
 });
 
+test("503 uses the same activity row and retains bilingual evidence", async ({ page, request }, testInfo) => {
+  const session = await (await request.post("/api/sessions", { data: { name: "503 fixture" } })).json();
+  await open(page, session.id);
+  await start(page, request, session.id);
+  const row = page.locator('.reply-activity[data-status="running"]');
+  await event(request, session.id, "waiting");
+  await expect(row.locator(".reply-activity-slot")).toContainText("模型接口暂不可用（503），等待自动重试");
+  await row.locator("button").click();
+  await expect(row.locator("ol")).toContainText("模型接口暂不可用（503）");
+  await page.screenshot({ path: testInfo.outputPath("503-waiting.png") });
+  await event(request, session.id, "recovered");
+  await expect(row.locator(".reply-activity-slot")).toContainText("模型接口已恢复，继续执行");
+  await event(request, session.id, "completed");
+  await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
+  await page.reload();
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
+  const done = page.locator('.reply-activity[data-status="completed"]');
+  await done.locator("button").click();
+  await expect(done.locator("ol")).toContainText("Model API unavailable (503), waiting to retry automatically");
+  await expect(done.locator("ol")).toContainText("Model API recovered, continuing execution");
+});
+
 test("narrow TaskLead failure remains isolated from Main and can be reopened", async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 740 });
   const main = await (await request.post("/api/sessions", { data: { name: "隔离 Main" } })).json();
   const { session } = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
   await open(page, session.id);
   await start(page, request, session.id);
-  await event(request, session.id, "start", "read");
   const row = page.locator('.reply-activity[data-status="running"]');
+  await event(request, session.id, "waiting");
+  await expect(row.locator(".reply-activity-slot")).toContainText("模型接口暂不可用（503），等待自动重试");
+  await event(request, session.id, "recovered");
+  await expect(row.locator(".reply-activity-slot")).toContainText("模型接口已恢复，继续执行");
+  await event(request, session.id, "start", "read");
   await expect(row).toContainText("正在读取");
   await page.screenshot({ path: testInfo.outputPath("narrow-task.png") });
   await event(request, session.id, "failed");
@@ -84,8 +110,14 @@ test("narrow TaskLead failure remains isolated from Main and can be reopened", a
   await page.locator(`button[data-session-id="${main.id}"]`).click();
   await expect(page.locator(".reply-activity")).toHaveCount(0);
   await start(page, request, main.id);
+  await event(request, main.id, "waiting");
+  await expect(page.locator('.reply-activity[data-status="running"]')).toContainText("模型接口暂不可用（503）");
   await page.getByRole("button", { name: "停止生成", exact: true }).click();
   const stopped = page.locator('.reply-activity[data-status="paused"]');
   await expect(stopped).toContainText("已停止");
   await expect(stopped.locator(".reply-activity-new")).toHaveCount(0);
+  await expect.poll(async () => (await (await request.get(`/__test/activity/${main.id}`)).json()).ready).toBe(false);
+  // A late callback from an invalidated reply must not revive its activity.
+  expect((await request.post(`/__test/activity/${main.id}`, { data: { kind: "recovered" } })).ok()).toBeTruthy();
+  await expect(stopped).not.toContainText("模型接口已恢复");
 });

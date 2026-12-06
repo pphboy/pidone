@@ -1,6 +1,13 @@
 import type { Message, TaskEvent, TaskView } from "../shared/contracts.js";
-import { translate, type Locale } from "./i18n";
+import { defineMessages, translate, type Locale } from "./i18n";
 import { miscMessages } from "./i18n/misc.messages";
+
+const availabilityMessages = defineMessages({ waiting: "模型接口暂不可用（503），等待自动重试", recovered: "模型接口已恢复，继续执行" }, {
+  waiting: "Model API unavailable (503), waiting to retry automatically", recovered: "Model API recovered, continuing execution",
+});
+export function logSummary(event: TaskEvent, locale: Locale) {
+  return event.data.modelAvailability ? translate(locale, availabilityMessages, event.data.modelAvailability) : event.summary;
+}
 
 export type LogIdentity =
   | { kind: "agent"; name: string; seed: string }
@@ -75,7 +82,7 @@ function visibleInPreview(event: TaskEvent) {
   return true;
 }
 
-function previewText(event: TaskEvent) {
+function previewText(event: TaskEvent, locale: Locale) {
   const output = event.data.output;
   if (output) {
     const preview = outputPreview(output);
@@ -83,18 +90,19 @@ function previewText(event: TaskEvent) {
   }
   const message = event.data.message as Message | undefined;
   if (message?.content) return summaryPreview(message.content, 400);
-  return summaryPreview(event.summary, 400) || null;
+  return summaryPreview(logSummary(event, locale), 400) || null;
 }
 
 // One entry per activity: streamed chunks update the current line, and the
 // final event replaces the same line instead of replaying its output.
 export function taskLogPreview(
   task: Pick<TaskView, "executions" | "events">,
+  locale: Locale = "zh-CN",
 ): LogPreviewEntry[] {
   const entries = new Map<string, LogPreviewEntry>();
   for (const event of task.events) {
     if (!visibleInPreview(event)) continue;
-    const text = previewText(event);
+    const text = previewText(event, locale);
     if (!text) continue;
     const key = event.data.activityId ?? `seq-${event.seq}`;
     // Move the updated activity to the end: the card follows the latest actual
@@ -104,7 +112,7 @@ export function taskLogPreview(
       key,
       identity: resolveLogIdentity(task, event),
       text,
-      action: summaryPreview(event.summary),
+      action: summaryPreview(logSummary(event, locale)),
       createdAt: event.createdAt,
     });
   }
