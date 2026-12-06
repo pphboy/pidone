@@ -251,7 +251,7 @@ function App() {
   return (
     <div className={cn("workbench", "chat-docked", split && "workbench-split")}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
-      <WorkspaceHeader project={data.project} hasPending={data.hasPendingMainActions} />
+      <WorkspaceHeader project={data.project} pendingIds={data.pendingMainActionIds} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
         {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder], ["memory", BookOpen] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
           <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName) return; ui.set(viewName === "chat" ? { view: viewName, split: false } : { view: viewName, lastWork: viewName }); }}><Icon size={19} aria-hidden="true" /></button>
