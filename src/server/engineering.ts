@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { parse as parseYaml } from "yaml";
 import { spawnCommand } from "./command-process.js";
+import { bundledOpenSpecEntry } from "./openspec-runtime.js";
 import { executeGit, gitDiagnostic } from "./git-executor.js";
 import { spawn } from "node:child_process";
 import { access, appendFile, constants, copyFile, glob, link, lstat, mkdir, mkdtemp, open,
@@ -142,6 +143,13 @@ export class CommandRunner {
       });
       return this.track(taskId, done, () => stop.abort());
     }
+    if (file === "openspec") {
+      options.signal?.throwIfAborted();
+      const entry = bundledOpenSpecEntry();
+      return this.execute(taskId, cwd, process.execPath, [entry, ...args], {
+        ...options, shell: false, display: [file, ...args].join(" "),
+      });
+    }
     return this.execute(taskId, cwd, file, args, { ...options, shell: false });
   }
   private async execute(
@@ -155,11 +163,12 @@ export class CommandRunner {
       silent?: boolean;
       env?: NodeJS.ProcessEnv;
       shell: boolean;
+      display?: string;
       actor?: Pick<Execution, "id" | "sessionId" | "role" | "model">;
     },
   ): Promise<CommandResult> {
     options.signal?.throwIfAborted();
-    const display = options.shell ? file : [file, ...args].join(" ");
+    const display = options.display ?? (options.shell ? file : [file, ...args].join(" "));
     const context = {
       taskId: taskId || null,
       actorId: options.actor?.id,

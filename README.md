@@ -11,7 +11,7 @@
 - Node.js 24，见 [.node-version](.node-version)。
 - 从源码构建时使用 pnpm 10，版本由 [package.json](package.json) 锁定。
 - Windows x64 或 Linux x64。PiDone 随包提供原生 Git，开发构建会下载并校验锁定版本。平台要求与更新步骤见 [Git 发行说明](docs/git-distribution.md)。
-- 可从 `PATH` 执行的 OpenSpec CLI。
+- PiDone 随包提供锁定版本的 OpenSpec CLI，供服务端和 Agent 使用。
 - 目标项目为 Git 仓库根目录，已有初始提交和本地 `openspec/config.yaml` 配置。
 
 使用发行包时，解压与本机平台对应的 PiDone 发行包，在解压后的 `pidone/` 中运行：

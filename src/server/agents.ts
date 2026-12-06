@@ -32,6 +32,7 @@ import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, Reply
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
+import { bundledOpenSpecBashPrefix, bundledOpenSpecPowerShellPrefix } from "./openspec-runtime.js";
 import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
 import { memoryCreateSchema } from "../shared/memory.js";
@@ -117,6 +118,10 @@ class RoleResourceLoader extends DefaultResourceLoader {
     await super.reload(...args);
     // SDK reloads discard in-memory settings overrides. MinGit provides
     // GNU Bash as sh.exe; an explicitly selected shell takes precedence.
+    this.roleSettings.applyOverrides({
+      shellCommandPrefix: [bundledOpenSpecBashPrefix(), this.roleSettings.getShellCommandPrefix()]
+        .filter(Boolean).join("\n"),
+    });
     if (process.platform === "win32" && !this.roleSettings.getShellPath()) {
       this.roleSettings.applyOverrides({ shellPath: join(resolveGitRuntime().root, "usr", "bin", "sh.exe") });
     }
@@ -309,12 +314,16 @@ export class AgentFactory {
     const loader = new RoleResourceLoader(settingsManager, {
       cwd: input.cwd,
       agentDir: this.config.piDir,
-      // An established SDK session keeps its PATH. Refuse the next tool
-      // dispatch if the installed binary disappeared between model turns.
+      // An established SDK session keeps its PATH. Refuse dispatch if Git's
+      // installed binary disappeared between model turns.
       extensionFactories: [pi => {
-        pi.on("tool_call", () => {
-          try { resolveGitRuntime(); }
-          catch (error) { return { block: true, reason: errorText(error) }; }
+        pi.on("tool_call", (event) => {
+          try {
+            resolveGitRuntime();
+            if (event.toolName === "powershell" && typeof event.input.command === "string") {
+              event.input.command = `${bundledOpenSpecPowerShellPrefix()}\n${event.input.command}`;
+            }
+          } catch (error) { return { block: true, reason: errorText(error) }; }
         });
       }],
       additionalExtensionPaths: supplemental(resources.extensions),

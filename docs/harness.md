@@ -194,7 +194,9 @@ Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工�
 
 回答保存后界面立即显示已回答；活动 TaskLead 或目标更新回合持有的 waiter 则保留到执行方消费答案后才释放。提前到达的回答同样只交接一次，新问题不会丢弃已有回答；尚有待交接的回答时不能完成 Task。暂停、失败及关闭仍清理该执行方的等待，历史记录保持可读，不自动重发或恢复任务。
 
-普通沟通用 `send_message` 或普通聊天输入。新 Task 的范围由 `review_task_scope` 发布，显式回答把范围 ID 交回同一 Main。Main 用 `prepare_task_plan` 在项目数据目录的 `sessions/<session-id>/planning/<scope-id>/<change-name>/` 取得候选 OpenSpec 根目录。按返回的路径和项目实际 schema 写齐工件，再用 `propose_task` 发布。Runtime 从就绪工件固化评审版本，保存在该会话的 `proposal-reviews/<proposal-id>/`，历史提案按已发布版本读取。
+普通沟通用 `send_message` 或普通聊天输入。默认 Main 进入新变更探索时读取自身 Harness 包内的 `openspec-explore`，并用 `review_task_scope` 发布范围卡。用户回答该卡后，Main 读取包内的 `openspec-propose`，用 `prepare_task_plan` 在 `sessions/<session-id>/planning/<scope-id>/<change-name>/` 取得候选 OpenSpec 根目录。两个阶段资源由默认 Main Harness 提供，项目可选 Skill 仍通过角色的原生 Skill 清单发现。
+
+服务端准备草稿与 Agent 调查、校验所用的 `openspec` 来自同一 PiDone 生产依赖。SDK 原生 shell 通过固定的绝对路径调用随包启动器，调用时入口缺失会报告安装故障。Main 按返回的路径和项目实际 schema 写齐工件，再用 `propose_task` 发布。Runtime 从就绪工件固化评审版本，保存在该会话的 `proposal-reviews/<proposal-id>/`，历史提案按已发布版本读取。
 
 用户点「创建任务」后，Runtime 将对应版本交接到正式 Worktree、校验工件和材料，再发布 Task。初次 `task_start` 含工作区、change 和实际 TODO，TaskLead 核对后开始委派。已有 Task 的目标变更继续使用 `propose_change` 和独立确认；普通问题的回答不会触发新 Task 或目标变更。
 
