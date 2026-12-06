@@ -45,6 +45,48 @@ for (const width of [1440, 360]) for (const locale of ["zh-CN", "en"]) {
   });
 }
 
+for (const width of [1440, 360]) for (const locale of ["zh-CN", "en"]) {
+  test(`mixed pending read states ${locale} ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(language => {
+      localStorage.setItem("pidone.language", language);
+      if (!localStorage.getItem("pidone-message-read-v1")) localStorage.setItem("pidone-message-read-v1", JSON.stringify(["read"]));
+    }, locale);
+    await page.route("**/api/snapshot", async route => {
+      const response = await route.fetch(), snapshot = await response.json();
+      snapshot.pendingMainActionIds = ["read", "unread"];
+      await route.fulfill({ response, json: snapshot });
+    });
+    const item = (id: string, summary: string, pending: boolean, kind = "question") => ({ id, summary, pending, kind, sessionId: "missing", sessionName: "Main", createdAt: "2026-01-01T00:00:00Z" });
+    await page.route("**/api/message-center**", route => route.fulfill({ json: { pending: [item("unread", "未读问题", true), item("read", "已读提案", true, "proposal"), item("stale", "快照外问题", true)], history: [item("history", "历史交付", false, "completion")], nextCursor: null } }));
+    await page.goto("/");
+    const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
+    await bell.click();
+    const unread = panel.getByRole("button", { name: /未读问题/ }), read = panel.getByRole("button", { name: /已读提案/ });
+    await expect(unread).toHaveAttribute("data-unread", "true");
+    await expect(read).not.toHaveAttribute("data-unread");
+    await expect(panel.getByRole("button", { name: /快照外问题/ })).not.toHaveAttribute("data-unread");
+    await expect(panel.getByRole("button", { name: /历史交付/ })).not.toHaveAttribute("data-unread");
+    await expect(unread).toHaveAccessibleName(locale === "en" ? /Pending.*Unread/ : /待处理.*未读/);
+    await expect(read).toHaveAccessibleName(locale === "en" ? /Pending.*Read/ : /待处理.*已读/);
+    expect(await unread.evaluate(el => getComputedStyle(el).backgroundColor)).toBe("rgb(239, 245, 250)");
+    expect(await unread.evaluate(el => getComputedStyle(el, "::before").width)).toBe("2px");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (locale === "zh-CN") await page.screenshot({ path: testInfo.outputPath(`mixed-${width}.png`) });
+    const before = await unread.boundingBox();
+    const mark = panel.getByRole("button", { name: locale === "en" ? "Mark all as read" : "全部标为已读" });
+    await mark.focus();
+    await page.keyboard.press("Enter");
+    await expect(unread).not.toHaveAttribute("data-unread");
+    await expect(unread).toHaveAccessibleName(locale === "en" ? /Pending.*Read/ : /待处理.*已读/);
+    expect(await unread.boundingBox()).toEqual(before);
+    await expect(bell.locator(".message-dot")).toHaveCount(0);
+    await page.reload();
+    await bell.click();
+    await expect(panel.getByRole("button", { name: /未读问题/ })).not.toHaveAttribute("data-unread");
+  });
+}
+
 test("read storage failure stays on this page and is reported locally", async ({ page }) => {
   await page.addInitScript(() => {
     const original = Storage.prototype.setItem;
