@@ -34,9 +34,13 @@ Runtime 为三个角色提供 `search_memory` 和 `read_memory`；搜索默认�
 }
 ```
 
-`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。所有 Worker 共用 Worker 角色的模型、Harness、项目 Skills 和补充指令。TaskLead 委派 Worker 时只提供名称、assignment 和 ThinkingLevel，不再选择 profile；旧调用携带 profile 会被明确拒绝。安装资源在 Server 端共享，不复制到每个 Task。
+`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。所有 Worker 共用 Worker 角色的模型、Harness、项目 Skills 和补充指令。TaskLead 委派每个 Worker 时提供名称、assignment 和 ThinkingLevel。多项工作由 TaskLead 自主判断产物依赖与文件归属，通过 delegate_worker 的 workItems 一次提交，每项附 id、dependencies、acceptanceCriteria、ownedPaths 和 expectedArtifacts。Worker 按自己的范围实施，遇到额外写入需求先交回 TaskLead。旧单项委派仍可用，携带 profile 会被拒绝。安装资源在 Server 端共享，不复制到每个 Task。
 
 应用不设置模型轮数、连续执行时间或命令执行总额度；旧配置中的 limits 字段仍能读取，但不再触发自动暂停或中断。用户可主动停止当前执行或暂停后台 Task。
+
+组委派的 Worker 按 `worker_assignment.resultSchema` 返回 `{ status, summary }`。Runtime 校验实际分工状态，只有 `completed` 解锁下游。失败、受阻或格式不符合契约的回复会留下原因，供 TaskLead 复核。单项委派沿用文本结果。
+
+Runtime 在开工前有限检查声明的目录。目录存在写入别名或范围无法核对时，分工独占工作区。TaskLead 续接时可从 `read_scope.workItems` 读取当前目标版本已保存的逐项状态、执行 ID 和原因。仅有认领记录时，应先核对现场。
 
 Main、TaskLead 和 Worker 的命令工具、SDK 的 Git 包加载以及扩展的子进程继承 PiDone 服务进程的 Git 环境。内置 Git 的目录优先于 Pi 工具目录和原有 PATH。服务启动时清除继承的 `BASH_ENV` 及导出的 `git()` 函数，避免非交互 Bash 在启动时改写 Git 的解析。Windows 的 SDK Bash 工具默认使用发行包中的 `usr/bin/sh.exe`，这是以 `sh` 名称启动的 GNU Bash。显式的 Pi `shellPath` 和命令前缀仍可自定义 Shell，命令本身也可选择其他程序。相关平台依赖见 [内置 Git](usage.md#内置-git)。
 

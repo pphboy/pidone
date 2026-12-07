@@ -461,6 +461,32 @@ export class Store {
       .all()
       .map((event) => normalizeMessageEvent(event));
   }
+  claimedWorkItems(taskId: string, goalRevision: number) {
+    const rows = this.raw.prepare(`
+      SELECT json_extract(data, '$.workItemId') AS id FROM events
+      WHERE taskId = ? AND kind = 'task' AND json_extract(data, '$.goalRevision') = ?
+        AND json_extract(data, '$.workItemStatus') = 'claimed'
+    `).all(taskId, goalRevision) as { id: string }[];
+    return new Set(rows.map(row => row.id));
+  }
+  workItemOutcomes(taskId: string, goalRevision: number) {
+    return this.raw.prepare(`
+      SELECT id, status, workerId, reason FROM (
+        SELECT json_extract(data, '$.workItemId') AS id,
+          json_extract(data, '$.workItemStatus') AS status,
+          actorId AS workerId,
+          json_extract(data, '$.reason') AS reason,
+          row_number() OVER (
+            PARTITION BY json_extract(data, '$.workItemId') ORDER BY seq DESC
+          ) AS newest
+        FROM events
+        WHERE taskId = ? AND kind = 'task' AND json_extract(data, '$.goalRevision') = ?
+          AND json_type(data, '$.workItemId') = 'text' AND json_type(data, '$.workItemStatus') = 'text'
+      )
+      WHERE newest = 1
+      ORDER BY id
+    `).all(taskId, goalRevision) as { id: string; status: string; workerId: string | null; reason: string | null }[];
+  }
   taskExportEvents(taskId: string): TaskEvent[] {
     return this.db.select().from(events).where(eq(events.taskId, taskId))
       .orderBy(asc(events.seq)).all().map(normalizeMessageEvent);

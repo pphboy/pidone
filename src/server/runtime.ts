@@ -12,6 +12,7 @@ import { realpath, rename } from "node:fs/promises";
 import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
+import { delegation, delegationInput, WorkerPool, workItemResultJsonSchema, type WorkItem } from "./worker-dispatch.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
 import { fileCandidates, referencePrompt, skillCandidates } from "./chat-candidates.js";
@@ -52,7 +53,6 @@ import {
   type Attachment,
   type ChatReference,
   type Check,
-  thinkingLevelSchema,
   type BrowserStep,
   type Goal,
   type Message,
@@ -109,6 +109,7 @@ interface Scope {
   lead?: Actor;
   workers: Map<string, Actor>;
   workerJobs: Set<Promise<unknown>>;
+  workerPool: WorkerPool;
   job?: Promise<void>;
   stopping: boolean;
   mainWait?: MainWait;
@@ -254,6 +255,7 @@ export class Runtime {
         controller: new AbortController(),
         workers: new Map(),
         workerJobs: new Set(),
+        workerPool: new WorkerPool(),
         stopping: false,
       };
       this.taskLayer.scopes.set(taskId, scope);
@@ -1667,9 +1669,12 @@ export class Runtime {
     const contextTools = [
       tool(
         "read_scope",
-        "读取此 Task 的目标、工件位置、共享结果及证据",
+        "读取此 Task 的目标、工件位置、WorkItem 状态、共享结果及证据",
         z.object({}),
-        (_args, signal) => this.scopeWithTodos(taskId, signal),
+        async (_args, signal) => {
+          const context = await this.scopeWithTodos(taskId, signal);
+          return { ...context, workItems: this.store.workItemOutcomes(taskId, context.task.goalRevision) };
+        },
       ),
       tool(
         "ask_main",
@@ -1724,22 +1729,13 @@ export class Runtime {
       ...planningTools,
       tool(
         "delegate_worker",
-        "委派完整功能的独立 Worker，按本次分工选择 thinkingLevel；所有 Worker 共用 Worker 配置",
-        z.object({
-          name: z.string().min(1).max(80),
-          assignment: z.string().min(1).max(30_000),
-          thinkingLevel: thinkingLevelSchema.describe(
-            "根据本次分工的复杂度和判断需求选择思考档位，模型能力适配后采用可用值",
-          ),
-        }).strict(),
-        (args, signal) =>
-          work(() => this.delegate(
-            taskId,
-            args.name,
-            args.assignment,
-            args.thinkingLevel,
-            signal,
-          )),
+        "委派独立 Worker。多个分工通过 workItems 一次提交，每项指定依赖、写入范围和 thinkingLevel",
+        delegationInput,
+        (params, signal) => {
+          const args = delegation.parse(params);
+          return work(() => this.delegate(taskId, args, signal),
+            result => !("results" in result) || result.results.some(item => item.status === "completed"));
+        },
       ),
       tool(
         "run_check",
@@ -2043,15 +2039,24 @@ export class Runtime {
       this.cancelQuestionWaitsForTask(taskId);
     }
   }
-  private delegate(
-    taskId: string,
-    name: string,
-    assignment: string,
-    thinkingLevel: ThinkingLevel,
-    signal?: AbortSignal,
-  ) {
-    const scope = this.scope(taskId);
-    const job = this.runWorker(taskId, name, assignment, thinkingLevel, signal);
+  private async delegate(taskId: string, args: z.infer<typeof delegation>, signal?: AbortSignal) {
+    const { task, scope } = this.requireRunning(taskId);
+    if (!task.worktree) throw new Error("Missing workspace");
+    const combined = AbortSignal.any([scope.controller.signal, ...(signal ? [signal] : [])]);
+    const checkCurrent = () => {
+      combined.throwIfAborted();
+      if (this.requireRunning(taskId).task.goalRevision !== task.goalRevision)
+        throw new AppError(409, "STALE_GOAL", "实施委派的目标版本已变化");
+    };
+    const job = "workItems" in args
+      ? scope.workerPool.dispatch(task, args.workItems, this.store, combined,
+          () => this.engineering.requirePlan(task, combined), checkCurrent,
+          (item, prerequisites, created) => this.runWorker(taskId, item.name, item.assignment,
+            item.thinkingLevel, combined, { item, prerequisites, created }))
+      : scope.workerPool.run([], combined, () => {
+          checkCurrent();
+          return this.runWorker(taskId, args.name, args.assignment, args.thinkingLevel, combined);
+        });
     scope.workerJobs.add(job);
     void job.then(
       () => scope.workerJobs.delete(job),
@@ -2065,6 +2070,7 @@ export class Runtime {
     assignment: string,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
+    work?: { item: WorkItem; prerequisites: { id: string; result?: string; workerId?: string }[]; created(id: string): void },
   ) {
     const { task, scope } = this.requireRunning(taskId);
     if (!task.worktree) throw new Error("Missing workspace");
@@ -2081,7 +2087,7 @@ export class Runtime {
     };
     try {
       ensureCurrent();
-      await this.engineering.requirePlan(task, combined);
+      if (!work) await this.engineering.requirePlan(task, combined);
       ensureCurrent();
       if (this.store.task(taskId).implementationStarted === false)
         this.store.patchTask(taskId, { phase: "计划就绪，等待实施" });
@@ -2111,6 +2117,7 @@ export class Runtime {
           ),
         ],
       });
+      work?.created(actor.record.id);
       scope.workers.set(actor.record.id, actor);
       const activeActor = actor;
       const abort = () => {
@@ -2120,7 +2127,10 @@ export class Runtime {
       try {
         ensureCurrent();
         const result = await actor.run(
-          JSON.stringify({ event: "worker_assignment", scope: this.readScope(taskId), assignment }),
+          JSON.stringify({ event: "worker_assignment", assignment,
+            ...(work && {
+              workItem: work.item, prerequisites: work.prerequisites, resultSchema: workItemResultJsonSchema,
+            }), scope: this.readScope(taskId) }),
         );
         if (
           await exists(`${task.worktree}/openspec/changes/${task.changeName}`)
@@ -2135,7 +2145,7 @@ export class Runtime {
           summary: `${name} 已提交共享结果`,
           data: { result: result.slice(0, 16_000) },
         });
-        return { workerId: actor.record.id, result: result.slice(0, 16_000) };
+        return { workerId: actor.record.id, result: work ? result : result.slice(0, 16_000) };
       } finally {
         combined.removeEventListener("abort", abort);
       }
