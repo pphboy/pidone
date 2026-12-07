@@ -84,52 +84,63 @@ Web UI SHALL 采用用户确认的 A 紧凑看板/Card、H2 Header 与最终 D1 
 
 ### Requirement: Task details expose authoritative progress and execution
 
-Task 详情 SHALL 展示任务头、默认展开的 Todos、默认折叠的 Worker Team 和默认展开的执行日志。Worker 数量与角色 MUST 来自实际执行记录；卡片最多展示三个头像及其余数量，不限制后台团队规模。进度 MUST 有真实检查项或执行状态依据，日志 MUST 带正确 Task、Worker 和模型归属，且不展示私有推理。
+Task 详情 SHALL 展示任务头；「任务」页按目标、进度、已确认原型的顺序展示当前 Task 的真实内容，「团队」页直接显示成员和执行日志。进度 MUST 依据该任务的真实待办，不把未完成标为正在执行。成员身份和数量 MUST 来源于实际执行记录；首页卡片仍最多显示三个 Worker 头像及其余数量，不限制后台团队规模。日志 MUST 保留正确的 Task、执行者和模型归属，不展示私有推理。
 
 #### Scenario: A new worker or result becomes visible
 - **WHEN** Runtime 创建 Worker、产生工具结果或更新实际检查项
-- **THEN** SSE 使相应 Task 的 Team、日志和进度刷新，不依赖浏览器定时器制造事件
+- **THEN** SSE 使相应 Task 的团队、日志和进度刷新，不依赖浏览器定时器制造事件
+
+#### Scenario: Read a task with a long goal and plan
+- **WHEN** 用户打开包含长目标、多条待办和已确认原型的任务
+- **THEN** 任务页从目标与真实完成数开始，待办摘要优先展示未完成项，完整原文和原顺序的全部待办可原位展开，已确认原型排在其后
+- **AND** 短内容无需展开控件；没有待办时按已有事实显示空态，没有已确认原型时不留空原型区
 
 ### Requirement: Worker surfaces display the adopted thinking level
 
-Task 详情的 Worker Team SHALL 在每个 Worker 的模型信息旁直接显示 `Thinking: <level>`，使用该执行记录中保存的档位；查看档位 MUST NOT 额外打开单个 Worker 的详情。首页已有 Worker 头像提示 SHALL 包含相同的 Thinking 信息，并与详情使用相同执行数据。Worker 创建后，档位 SHALL 随成员信息自动出现，无需刷新页面或等待执行结束。`off` SHALL 如实显示；没有保存档位的历史 Worker SHALL 显示 `Thinking: 未记录`。展示内容 SHALL 仅包含档位元数据，MUST NOT 展示私有推理内容。
+团队成员卡 SHALL 直接显示该执行保存的档位，不附 `Thinking` 前缀、不要求打开单个成员详情；没有记录时不显示档位。首页 Worker 头像提示 SHALL 继续显示原有名称、模型和 `Thinking: <level>` 或 `Thinking: 未记录`，与详情采用同一执行记录。保存的 `off` SHALL 如实呈现；MUST NOT 展示私有推理。
 
 #### Scenario: A newly created worker exposes its level on the home page and in details
-- **WHEN** 用户停留首页，系统创建一个记录档位为 `high` 的 Worker
-- **THEN** 该 Worker 出现时，其头像提示包含名称、模型和 `Thinking: high`
-- **AND** 打开对应 Task 并展开 Worker Team 后，该 Worker 的模型信息旁直接显示 `Thinking: high`，无需刷新或等待 Worker 结束
+- **WHEN** 系统创建一个记录档位为 `high` 的 Worker
+- **THEN** 首页该 Worker 的头像提示包含名称、模型及 `Thinking: high`，详情团队页的成员卡显示 `high`，无需刷新或等待结束
 
 #### Scenario: Multiple workers retain their own levels
-- **WHEN** 同一 Task 中两个 Worker 的记录档位分别为 `low` 和 `high`
-- **THEN** Worker Team 及首页对应头像提示分别显示各自档位，不显示统一的 Task 档位或混入其他 Task 的值
-- **AND** Worker 进入完成、暂停或失败状态后，其档位仍随该成员记录保留
+- **WHEN** 同一 Task 中两个 Worker 分别采用 `low` 和 `high`
+- **THEN** 团队成员卡和首页对应提示分别读取各自档位，完成、暂停、失败后保留，不能用统一 Task 档位覆盖
 
 #### Scenario: The adopted level differs from the requested level
-- **WHEN** TaskLead 请求 `high`，但该 Worker 的模型执行记录采用的档位为 `off`
-- **THEN** Worker Team 和首页对应头像提示均显示 `Thinking: off`，不显示 `high` 或“未记录”
+- **WHEN** TaskLead 请求 `high`，但该 Worker 的执行记录采用 `off`
+- **THEN** 团队成员卡显示 `off`、首页提示显示 `Thinking: off`，不显示请求值或“未记录”
 
 #### Scenario: Existing worker history has no recorded level
-- **WHEN** 用户查看没有保存 ThinkingLevel 的历史 Worker
-- **THEN** Worker Team 和首页对应头像提示显示 `Thinking: 未记录`
-- **AND** 原有名称、模型及状态仍可读取，不将档位猜测为 `low` 或 `off`
+- **WHEN** 用户查看没有保存档位的历史 Worker
+- **THEN** 该成员卡不占用档位位置，首页仍提示 `Thinking: 未记录`；两处都不猜测档位
 
 #### Scenario: The model emits private reasoning alongside public activity
 - **WHEN** Worker 执行同时产生档位元数据、公开活动和私有推理
-- **THEN** Worker 上可显示档位，公开活动继续按既有规则展示，私有推理不进入界面或公开执行事件
+- **THEN** 仅展示真实档位和允许公开的活动，私有推理不进入界面或公开执行事件
 
 ### Requirement: Worker Team keeps member information readable
 
-TaskDetails 的 Worker Team SHALL 保留默认折叠及实际人数提示，展开后以成员行为单位清晰展示头像、名称、模型、ThinkingLevel、状态和复制 Worker ID 的入口。头像 SHALL 位于左侧，名称、模型与 ThinkingLevel 位于中间，状态与复制 ID 位于右侧；名称 SHALL 是主要信息，长名称或模型信息 SHALL 可以换行且不遮挡档位与操作。团队内容 SHALL 独立滚动，保留成员历史，并在当前支持的桌面视口为已展开的执行日志保留可见空间。
+团队页 SHALL 直接显示同一任务的真实 TaskLead、Worker 执行记录及人数，保留历史成员和稳定顺序。成员卡单行排列，常显像素头像、状态标记、简称和已记录档位，不常显模型、时间或逐卡复制按钮。完整名称、状态和有记录的最近活动 SHALL 可通过悬停或聚焦辨认。只有成员条可以横向滚动；查看成员 MUST NOT 新开页面或扩大详情宽度。
 
 #### Scenario: A long model name is displayed with the worker's level
-- **WHEN** 用户在当前支持的桌面视口展开包含长名称或长模型标识的 Worker Team
-- **THEN** 用户能读到成员名称、模型和 ThinkingLevel，并能识别状态和使用复制 ID 入口
-- **AND** 成员信息不横向挤出容器或覆盖相邻内容
+- **WHEN** 历史执行记录包含长模型标识或长成员名，用户查看团队成员卡
+- **THEN** 模型标识不占卡片空间，名称缩略不挡住状态及真实档位，悬停或聚焦可读完整名称；模型信息仍可从已有执行明细读取
+
+#### Scenario: Select a member by execution identity
+- **WHEN** 用户选择某位成员（包括同名成员）
+- **THEN** 选中以执行 ID 为准，只筛选同一条日志，再次选择可恢复全部
+- **AND** 选择成员后可从日志工具复制该成员 ID，不在每张卡常驻复制控件
 
 #### Scenario: A large team is inspected alongside the running log
-- **WHEN** Worker 数量增加，用户展开并滚动团队成员列表
-- **THEN** 滚动限制在团队区域，执行日志仍有可见空间，已完成或暂停的成员仍能查询
-- **AND** 团队人数、成员身份和卡片中的成员记录保持一致
+- **WHEN** 成员超出一行可见宽度，或用户在日志筛选器选择条外的成员
+- **THEN** 可以在成员条横滚、翻页并查看可见范围及总人数；显式选择会定位对应卡片，已完成或暂停的执行仍可查
+- **AND** 成员换组和更新不挤出日志区；不溢出时不显示多余翻页控件，无成员时不影响 Runtime 日志与运行详情访问
+
+#### Scenario: A member receives a live update while the team is displayed
+- **WHEN** 当前团队页收到能确认归属的真实新公开活动或执行状态更新
+- **THEN** 只有对应的可见成员卡提供轻跳反馈，不重排、不移动成员条或日志阅读位置；减少动态模式只更新事实
+- **AND** 首次打开、重开及切回团队不重播历史；未知身份或 Runtime 不使成员卡跳动
 
 ### Requirement: Evolution represents actual related deliveries
 
@@ -172,12 +183,11 @@ TaskDetails 的 Worker Team SHALL 保留默认折叠及实际人数提示，展�
 
 ### Requirement: Execution log entries identify their actual agent
 
-每条 Task 执行日志 MUST 在第一行的头像之后依次展示 **Agent Name、MSG TYPE、时间**，下一行直接展示可读的动作、公开消息或结果的简短内容；已经产生的最新公开输出摘要 SHALL 在对应调用结束前可见。Agent Name 和头像 SHALL 来自实际执行者，与该执行在 Worker Team 及首页卡片中的身份保持一致；TaskLead 动作显示其实际名称和头像，Runtime 自身的动作显示 `Runtime` 及系统图标。无法确认执行者身份的历史记录 MUST 使用中性占位并明确未知归属，不编造成员。用户 MUST NOT 为识别执行者或阅读基本动作而逐条展开日志。TaskDetails 的执行日志列表 SHALL 默认展开，每条日志的“执行详情” SHALL 默认折叠；当前记录可用的完整命令、长输出、模型和执行 ID SHALL 保留在可展开的详情内。新的日志和输出 MUST NOT 自动撑开已折叠的执行详情。
+「团队」中的每条日志 SHALL 常显实际执行者的像素头像和名称、发生时间、可读的公开摘要，并随公开输出更新，不等调用结束。已确认执行者的头像与成员条和首页使用同一执行身份；Runtime 使用系统图标，未知身份使用中性占位。日志列表在团队页直接显示，分类和其余执行细节按需展开；公开完整命令、长输出、模型、执行 ID 保持可读，更新不自行展开记录。
 
 #### Scenario: Multiple agents perform different actions
 - **WHEN** TaskLead 委派工作，命名为 Frontend Developer 的 Worker 读取文件，另一个 Worker 执行测试
-- **THEN** 各条日志分别显示实际执行者的头像与 Name，后接消息类型和发生时间
-- **AND** 每条日志下面直接可见对应动作和可用的简短公开输出，不把所有动作归为同一个 Agent
+- **THEN** 各条日志分别显示实际执行者的头像、名称、时间和相应动作的公开摘要；展开后可辨认消息类型
 
 #### Scenario: Runtime performs a system action
 - **WHEN** Runtime 自身建立工作区或记录 Task 状态变化
@@ -185,17 +195,15 @@ TaskDetails 的 Worker Team SHALL 保留默认折叠及实际人数提示，展�
 
 #### Scenario: Existing history cannot identify its actor
 - **WHEN** 一条历史执行日志缺少可确认的 Agent 身份
-- **THEN** 界面显示中性占位和未知执行者说明，不将其关联到猜测的 Worker 头像或名称
+- **THEN** 界面显示中性占位和未知执行者说明，不关联猜测的成员头像或名称
 
 #### Scenario: Execution details remain collapsed while output arrives
-- **WHEN** 用户打开 TaskDetails，随后运行中的调用持续产生公开输出
-- **THEN** 日志列表默认可见，各条执行详情默认折叠，头像、名称、类型、时间、动作及最新公开输出摘要仍可见并更新
-- **AND** 新内容不自动展开详情，也不把整段长输出默认铺满列表
+- **WHEN** 用户进入团队页，运行中的调用持续产生公开输出
+- **THEN** 单条详情默认折叠，头像、名称、时间、动作和最新公开摘要仍可见并更新，不自动铺满长输出
 
 #### Scenario: The user expands a log entry
-- **WHEN** 用户主动展开某条日志的“执行详情”
-- **THEN** 该条记录可用的完整公开命令、输出及模型和执行 ID 可读取
-- **AND** 更新其他日志不会重置用户已经打开的详情，私有推理和凭据仍不可见
+- **WHEN** 用户主动展开某条日志的执行详情
+- **THEN** 该条可用的完整公开命令、输出、模型及执行 ID 可读取；更新其他日志不重置展开项，私有推理和凭据仍不可见
 
 ### Requirement: Home task cards keep worker information current
 
@@ -255,25 +263,24 @@ TaskDetails 的 Worker Team SHALL 保留默认折叠及实际人数提示，展�
 
 ### Requirement: Latest execution logs remain visible automatically
 
-Task 日志 SHALL 按发生顺序从上到下排列，旧记录在上，新记录追加到底部。打开 Task 日志时 MUST 自动显示最新记录；有新日志或输出到达时 MUST 自动向下跟随最新内容，使用户无需手动翻找。此跟随 SHALL 只移动日志阅读区域，不移动其他会话或整页；日志折叠时不强行展开，重新展开后定位最新记录。
+日志 SHALL 按发生顺序排列，旧记录在上、新记录在下。首次进入团队页、更改筛选或显式跳到最新时 SHALL 定位最新匹配记录。后续匹配更新 SHALL 只在读者已在底部时跟随，只移动日志区；上翻阅读旧记录时 MUST NOT 被拉到底部。
 
 #### Scenario: Logs keep arriving in an open task
-- **WHEN** 用户打开已有大量记录的 Task，随后继续产生多条新动作和输出
-- **THEN** 打开时最新记录已可见，后续每次更新后最新内容仍在日志可视区域内
-- **AND** 记录顺序保持旧在上、新在下，不用循环播放旧记录制造更新效果
+- **WHEN** 用户进入已有大量记录的团队页后继续收到公开活动
+- **THEN** 首次最新记录可见；停在底部时跟随匹配更新，上翻后保持阅读位置，可主动跳到最新继续跟随
+- **AND** 不匹配筛选的事件不移动日志区；不循环播放旧记录制造更新效果
 
 #### Scenario: Switch tasks or reopen the log
-- **WHEN** 用户切换到另一个 Task，或重新展开执行期间折叠的日志
-- **THEN** 展示所选 Task 的最新日志并继续自动跟随，不沿用另一个 Task 的阅读位置或内容
+- **WHEN** 用户切换到另一个 Task 或关闭详情再打开
+- **THEN** 新的一轮查看从任务页开始，首次进入团队页显示所选任务的最新全队日志，与上一轮隔离
 
 ### Requirement: Task details reserve visible space for logs
 
-空间充足时，Task 详情 SHALL 保留默认展开的 Todos、默认折叠的 Worker Team 和默认展开的日志。Todos 或 Worker Team 内容增长时 MUST NOT 将已展开的日志区整体挤出可视区域；各部分内容 SHALL 仍可访问，用户无需先滚过完整 Todo 清单才能观察执行日志。空间不足时 SHALL 使用紧凑页签。
+任务页 SHALL 使用一个竖向阅读区，团队页 SHALL 使用独立的日志阅读区。长目标、长待办、原型、成员数量或视口变化 MUST NOT 阻止在团队页直接查看日志。两个页签及关闭入口 SHALL 保持可操作，不靠缩小正文获得可见空间。
 
 #### Scenario: A task has a long plan and an expanded team
-- **WHEN** 详情空间充足且 Task 包含长 Todo 清单，用户打开详情并展开 Worker Team
-- **THEN** 日志标题和最新记录仍可见，用户同时能够滚动查看 Todos 和 Team 内容
-- **AND** 默认展开层级、关闭详情和键盘操作保持可用
+- **WHEN** 任务有长目标、长待办和多名成员，用户从任务页切到团队页
+- **THEN** 不必滚过任务内容或展开团队就能看成员和日志；成员条可横滚、日志区独立竖滚，不撑宽详情
 
 ### Requirement: Live execution logs preserve public content boundaries
 
@@ -289,56 +296,47 @@ Task 日志 SHALL 按发生顺序从上到下排列，旧记录在上，新记�
 
 ### Requirement: Cached task details open promptly with large logs
 
-用户激活 Card 后，Task 详情 SHALL 及时显示可操作的任务头、关闭入口及默认展开的最新执行日志，不因已有大量日志而先冻结页面。任务数据已取得时，详情 MUST NOT 等待新的查询完成才显示，也 MUST NOT 仅显示空面板、占位内容或要求再次操作才呈现已有最新记录。性能验收 SHALL 使用同机生产构建、1440×1000 视口、正常 CPU、预先取得的 500 条含长输出的公开日志；从激活卡片到任务头、关闭入口和最新日志共同可见的绘制机会，连续五次打开的中位数 SHALL 不超过 100ms。此预算不包含尚未取得数据时的网络等待。
+用户激活任务卡后，详情 SHALL 直接显示缓存的真实任务内容、任务头及可操作关闭入口，不等待后台查询。显式进入团队页 SHALL 一次看到最新匹配日志，不以折叠、占位或隐藏最新内容达标。使用同机生产构建、1440×1000、正常 CPU、预取 500 条含长输出的公开日志；连续五次从进入团队到最新日志、任务头和关闭入口共同可见的绘制机会，中位数 SHALL 不超过 100ms，不计无缓存时的网络等待。
 
 #### Scenario: Open a cached task with a large log
-- **WHEN** 看板已取得含 500 条公开日志及长输出的任务，用户按约定性能基准连续打开五次
-- **THEN** 任务头、可操作的关闭入口和最新日志共同可见的延迟中位数不超过 100ms
-- **AND** Todos 默认展开、Worker Team 默认折叠、执行日志默认展开，不能以折叠日志或隐藏最新内容达成预算
+- **WHEN** 看板已取得约定夹具的 500 条公开日志，用户连续五轮从打开详情进入团队页
+- **THEN** 每轮初始展示真实目标和进度；测得团队页最新记录与任务头、关闭入口共同可见的中位数不超过 100ms
 
 #### Scenario: A background refresh is slower than the cached view
 - **WHEN** 用户打开已有缓存的任务，后台刷新尚未返回
-- **THEN** 详情直接展示缓存中该任务的真实内容，不等待刷新才响应
-- **AND** 刷新后的内容继续通过原有更新路径呈现，不切换到其他任务或清空已知日志
+- **THEN** 详情和团队页直接展示同一任务的缓存真实内容，真实刷新按原路径更新，不切换任务或清空已知日志
 
 #### Scenario: The requested task has no cached data
 - **WHEN** 用户打开尚未取得数据的任务
-- **THEN** 详情展示原有读取反馈，取得数据后显示所选任务的最新记录；读取失败时保留真实错误反馈
-- **AND** 不用其他任务内容填充，也不将网络等待计为缓存打开指标
+- **THEN** 保留原加载和错误反馈，取得数据后显示所选任务；不用其他任务填充，也不将网络等待计入暖缓存指标
 
 ### Requirement: Deferred log rendering preserves available content and interaction
 
-执行日志按需呈现时，用户 SHALL 仍能在同一详情中滚动读取当前数据窗口内的全部可用公开记录、按执行成员筛选并展开单条完整内容。记录的身份、时间、顺序、公开内容边界和数量含义 MUST 保持原有规则。一次详情查看中，记录仅因移出视口而暂不呈现 MUST NOT 清除其展开选择；更新其他记录 MUST NOT 重置已有展开选择或撑开折叠项。打开、重新展开、切换成员筛选或收到新日志时 SHALL 继续定位最新匹配记录，不能通过取消原有实时跟随来换取性能。已有键盘操作、分区可见空间及共用详情的上下文 SHALL 保留。
+即使日志按需呈现，用户 SHALL 能在同一详情中读取当前数据窗口内全部可用公开记录、按执行身份或 Runtime 筛选并展开完整内容。顺序、计数、时间、归属和公开边界 SHALL 保留。视口外或暂时隐藏不清除仍在数据窗口内的展开选择；更新其他记录不影响展开状态。跟随只移动日志区，且遵守底部跟随规则。
 
 #### Scenario: Read earlier records from the current window
-- **WHEN** 用户打开大日志任务后向上滚动到当前窗口中的较早记录，并展开该条执行详情
-- **THEN** 能读取该条可用的完整公开命令、消息、输出及执行归属，无需新的分页操作或另开页面
-- **AND** 日志仍按旧在上、新在下排列，显示的记录总数不因当前可见范围而减少
+- **WHEN** 用户进入有大量记录的团队页、滚到较早记录并展开
+- **THEN** 该条可用的完整公开命令、消息、输出及归属直接可读，不须分页或另开页面；总数不因渲染范围缩减
 
 #### Scenario: An expanded record leaves and returns to the viewport
-- **WHEN** 用户展开一条记录，滚动到该条记录不再可见，再滚回该条记录，且它仍在当前数据窗口内
-- **THEN** 该条记录保持展开，内容与原记录一致，其他折叠记录保持折叠
-- **AND** 记录高度变化后相邻记录不重叠，正文仍能在原有区域内阅读
+- **WHEN** 用户展开一条记录，向外滚动或切到任务页，再返回该记录，且它仍在数据窗口内
+- **THEN** 该条保持展开，其他折叠记录保持折叠，行高变化不造成重叠
 
 #### Scenario: New public output follows the latest record
-- **WHEN** 已打开的任务在调用结束前收到公开日志或输出，或用户重新展开日志、切换执行成员筛选
-- **THEN** 日志区自动显示最新匹配记录，折叠的日志区不会因新内容自行展开
-- **AND** 已有展开选择保留，跟随只移动日志区域，不滚动整页或其他会话
+- **WHEN** 用户首次进团队、改变筛选、主动跳到最新，或读在底部时收到匹配输出
+- **THEN** 最新匹配记录可见，既有展开选择不变；上翻后收到的新输出不会拉回视口底部
 
 #### Scenario: Filter and switch tasks without mixing content
-- **WHEN** 用户按成员筛选日志、关闭详情并打开另一个任务
-- **THEN** 筛选结果与数量依据完整的当前数据窗口；新任务使用自身的成员、记录和默认筛选
-- **AND** 新任务及重开详情不继承上一轮查看的单条展开状态，执行者未知时仍使用原有未知归属提示
+- **WHEN** 用户筛选后关闭详情并打开同一或另一个任务
+- **THEN** 筛选及数量依据当前任务的数据窗口，重新查看使用默认筛选与单条展开状态，未知归属不被补猜
 
 #### Scenario: Read and operate the log with the keyboard
-- **WHEN** 用户聚焦日志区域，通过键盘滚动到较早记录并聚焦、展开或收起其执行详情
-- **THEN** 可访问当前窗口内的记录和相应控件，已聚焦控件不会仅因按需呈现而消失并把焦点丢到页面其他位置
-- **AND** Escape、详情关闭及关闭后的入口焦点恢复遵循原有行为
+- **WHEN** 用户聚焦日志区域并以键盘滚到较早记录、聚焦和操作执行详情
+- **THEN** 已聚焦控件不会仅因按需呈现而把焦点丢到页面其他位置，Escape 和关闭回焦沿用原有行为
 
 #### Scenario: Preserve the shared detail context on constrained viewports
-- **WHEN** 用户在桌面或 360px 窄屏展开 Worker Team、调整视口，或打开再关闭“Token 与运行数据”
-- **THEN** 日志区域保持可访问，记录不重叠、不撑宽页面，监视器关闭后保留原日志阅读位置与展开选择
-- **AND** 从演进图进入同一详情并关闭时，仍返回原画布位置、缩放及任务入口焦点
+- **WHEN** 用户在桌面或 360px 窄屏查看团队、改变可用空间或打开再关闭「运行详情」
+- **THEN** 记录不重叠、不撑宽，保留相应筛选、展开和阅读位置；从演进图关闭详情仍返回原画布位置、缩放及入口焦点
 
 ### Requirement: Messages retain an explicit purpose type
 
@@ -1013,17 +1011,15 @@ Skills 和 Agent 设置 SHALL 具有明确控件名称、可见键盘焦点及�
 
 ### Requirement: Task monitoring opens only from the final task detail entry
 
-工作台 SHALL 在原任务卡片打开的同一 TaskDetails 中，紧接执行日志之后、所有原详情分区的最下面增加“Token 与运行数据”入口。初次进入、重开详情或切换 Task 时 SHALL 默认关闭监视器，只有明确触发入口才显示对应任务数据。入口外 MUST NOT 常驻用量数字、缓存提示或预览。新增入口 SHALL 保持现有看板、卡片、顶栏、聊天，以及 Todos、Worker Team、日志的排列、默认展开与功能；查看监视器 MUST NOT 创建会话或触发工程执行。
+TaskDetails SHALL 仅在团队页的执行日志标题旁提供一个「运行详情」入口。初次进入、重开详情或切换任务时 SHALL 默认关闭，明确触发后才加载和显示当前任务的现有 Dialog。入口外 MUST NOT 常驻用量或资料摘要；查看 MUST NOT 创建会话或触发工程执行。
 
 #### Scenario: Open the unchanged board and existing task detail
-- **WHEN** 用户进入看板，再通过原卡片打开 Task 详情
-- **THEN** 主页没有新增用量展示，原详情各分区保持既有行为
-- **AND** 新入口位于执行日志之后，监视内容尚未打开
+- **WHEN** 用户从原任务入口打开详情并进入团队页
+- **THEN** 主页不新增用量展示，日志标题旁的唯一入口无需滚到末尾；未点入口前不显示或预取其数据
 
 #### Scenario: Inspect another task or reopen the detail
 - **WHEN** 用户关闭监视器和详情，随后打开同一或另一个 Task
-- **THEN** 入口仍默认关闭，明确触发后只查询并展示当前 Task
-- **AND** 不遗留另一个 Task 的合计、成员或阅读状态
+- **THEN** 监视器保持关闭，明确触发后只查询并展示当前 Task，不遗留另一任务的数据或窗口阅读状态
 
 ### Requirement: The selected B dialog prioritizes whole-task and per-agent token attribution
 
@@ -1091,8 +1087,8 @@ Task 没有任何可用用量记录时，监视器 SHALL 显示一次任务级�
 监视查询 SHALL 按打开状态启用，并通过已有实时数据更新刷新对应任务。更新 SHALL 保持弹窗打开状态、次要内容的展开选择及正在阅读的位置，不强制展开信息。弹窗 SHALL 有明确任务身份、键盘可访问的关闭入口、焦点约束和窄屏布局；主要阅读只使用一个纵向滚动区域，不能嵌回原详情底部的小滚动框。关闭或 Escape SHALL 仅关闭监视器，保留原 TaskDetails、其展开状态和日志阅读位置，并将焦点交回入口。原详情仍按既有方式独立关闭。
 
 #### Scenario: Close monitoring while retaining the original task detail
-- **WHEN** 用户已展开 Worker Team 或阅读日志，然后打开并关闭监视器
-- **THEN** 回到仍打开的同一 TaskDetails，原展开状态和阅读上下文保留，焦点回到监视入口
+- **WHEN** 用户在团队页筛选或阅读日志，打开并关闭监视器
+- **THEN** 回到同一团队页，成员条位置、日志筛选、展开和阅读上下文保留，焦点回到入口
 - **AND** 关闭不暂停任务、不停止模型或重建会话
 
 #### Scenario: Usage updates during inspection
@@ -1335,12 +1331,11 @@ Main 和 Task 的可编辑 Chat SHALL 共用输入框候选菜单。`/` 在草�
 
 ### Requirement: Evolution opens the existing board task details directly
 
-演进图上的任务卡片 SHALL 单击直接打开该卡片对应的现有看板任务详情。两个入口 MUST 使用相同 Task 身份、数据和详情界面，保留既有进度、Worker Team、执行日志与可用操作，不增加简化详情、预览弹窗或中间确认步骤。关闭由演进图打开的任务详情 SHALL 回到原演进图，保留画布查看位置及缩放，并将焦点恢复到原任务入口；从看板打开的详情 SHALL 保持原有返回行为。
+演进图上的任务卡片 SHALL 单击直接打开该卡片对应的现有看板任务详情。两个入口 MUST 使用相同 Task 身份、数据和详情界面，保留既有进度、成员、执行日志与可用操作，不增加简化详情、预览弹窗或中间确认步骤。关闭由演进图打开的任务详情 SHALL 回到原演进图，保留画布查看位置及缩放，并将焦点恢复到原任务入口；从看板打开的详情 SHALL 保持原有返回行为。
 
 #### Scenario: Both entries show the same task
 - **WHEN** 用户分别从演进图任务卡片和看板同一 Task 的卡片打开详情
-- **THEN** 两处直接显示同一任务的现有详情，其进度、成员和执行日志来自相同记录
-- **AND** 演进图入口不要求再次点击“查看任务”或经过独立任务摘要
+- **THEN** 两处直接显示同一任务详情，其进度、成员和日志来自相同记录，不经过独立摘要或再次确认
 
 #### Scenario: Return to the graph after inspecting a task
 - **WHEN** 用户移动、缩放演进图，打开任务详情后关闭
@@ -1348,7 +1343,7 @@ Main 和 Task 的可编辑 Chat SHALL 共用输入框候选菜单。`/` 在草�
 
 #### Scenario: Use the same details with the keyboard
 - **WHEN** 用户通过键盘聚焦演进图任务卡片并激活
-- **THEN** 同一任务详情打开，原有的团队展开、日志筛选及关闭操作仍可通过键盘使用
+- **THEN** 可以通过键盘使用同一详情的两个页签、成员定位、日志筛选和关闭操作
 
 ### Requirement: Evolution provides a canvas without update detail surfaces
 
@@ -1998,24 +1993,24 @@ Main 与 Task 的 Chat 顶栏 SHALL 先显示会话名，次行显示收件人�
 
 ### Requirement: Task details reflow to available space
 
-看板和演进 SHALL 使用同一 Task 详情。实际空间不足时 MUST 提供「任务 / 执行日志 / 团队」页签，不依据浏览器缩放百分比切换或依赖缩小字号。桌面大日志性能基准继续适用。
+看板和演进 SHALL 使用同一 Task 详情。桌面、窄屏和并排 Chat 下 SHALL 常驻「任务 / 团队」两个文字页签，不按缩放百分比改变信息结构、不靠缩小字号。页签 SHALL 支持指针、方向键、Home 和 End，并可辨认选中及聚焦状态。
 
 #### Scenario: Open a task or change available space
-- **WHEN** 用户在紧凑布局打开或切换 Task，或通过放大、调整窗口、并排 Chat 改变空间
-- **THEN** 新打开或切换默认显示任务页及真实目标和待办进度；尺寸调整不丢失 Task，标题及关闭入口仍可操作
+- **WHEN** 用户新打开或切换 Task，或通过真实浏览器放大、调整窗口、并排 Chat 改变空间
+- **THEN** 新打开或切换默认进入任务页；仅尺寸变化不切页或丢失 Task，标题及关闭入口仍可操作
 
 #### Scenario: Return to the execution log tab
-- **WHEN** 用户在紧凑布局打开执行日志并切换到其他页签后返回
-- **THEN** 首次进入一键显示最新匹配记录；返回保留筛选、单条展开及阅读位置，已有新记录跟随和修改筛选后定位最新匹配的规则仍适用
+- **WHEN** 用户从团队切到任务再返回，或反向切换后回任务页
+- **THEN** 不重新打开详情；保留任务展开和阅读位置、团队成员条位置、日志筛选、单条展开及阅读位置；首次进入团队仍一键显示最近日志
 
 ### Requirement: Task detail actions belong to the selected task
 
-Task 详情 SHALL 在标题右侧提供进入现有 TaskLead Chat 的操作，且仅在有已确认原型时在任务附件区展示其名称、版本和现有预览入口。详情涉及的操作按钮 SHALL 采用纯图标，保留双语可访问名称、悬停和焦点提示、可见焦点及足够热区。
+Task 详情 SHALL 在标题右侧提供进入现有 TaskLead Chat 的入口；仅在有已确认原型时在任务页提供其名称、版本以及原有预览和导出。两页签及运行详情入口使用纯文字；详情操作采用纯文字或纯图标，不在同一按钮混搭，保留中英双语、可访问名称、图标悬停和焦点提示、可见焦点及足够热区。原运行详情 Dialog 的控件和内容不变。
 
 #### Scenario: Inspect or act on the selected task
 - **WHEN** 用户检查 Task、预览其附件、进入对话、打开运行详情或关闭详情
 - **THEN** 入口始终使用当前 Task，不复制会话消息；没有原型时不显示空原型区
-- **AND** 保留已删除任务限制、任务管理行为、运行详情入口以及关闭回到发起控件的行为
+- **AND** 保留已删除任务限制、任务管理行为以及关闭回到发起控件的行为
 
 ### Requirement: Chat initially shows the latest messages after page refresh
 
