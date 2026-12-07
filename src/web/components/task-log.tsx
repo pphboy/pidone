@@ -196,6 +196,7 @@ export function TaskLog({
   // matching event aligns the tail. Plain scrolling and unrelated renders do
   // not re-trigger it.
   const savedScroll = useRef<number | null>(null);
+  const restoreBottom = useRef(false);
   useLayoutEffect(() => {
     if (!team || !visible) return;
     const node = stream.current;
@@ -206,7 +207,10 @@ export function TaskLog({
       // the element retains its scrollTop. Resynchronize its visible range.
       node.dispatchEvent(new Event("scroll"));
     }
-    return () => { savedScroll.current = node.scrollTop; };
+    return () => {
+      savedScroll.current = node.scrollTop;
+      restoreBottom.current = atBottom.current;
+    };
   }, [team, visible]);
 
   const teamFollow = useRef<{ filter: string; latest: number | null; jump: number } | null>(null);
@@ -217,7 +221,8 @@ export function TaskLog({
     }
     if (team) {
       const previous = teamFollow.current;
-      const shouldFollow = !previous || previous.filter !== filter || previous.jump !== jump || (previous.latest !== latestSeq && atBottom.current);
+      const shouldFollow = restoreBottom.current || !previous || previous.filter !== filter || previous.jump !== jump || (previous.latest !== latestSeq && atBottom.current);
+      restoreBottom.current = false;
       teamFollow.current = { filter, latest: latestSeq, jump };
       if (!shouldFollow || !events.length) return;
       virtualizer.scrollToIndex(events.length - 1, { align: "end" });
@@ -351,7 +356,11 @@ export function TaskLog({
             tabIndex={0}
             aria-label={t(m, "taskLog")}
             aria-live="off"
-            onScroll={(event) => trackBottom(event.currentTarget)}
+            onScroll={(event) => {
+              // Hidden panels report zero layout dimensions; their delayed
+              // scroll events must not overwrite the reader's follow state.
+              if (visible && event.currentTarget.clientHeight) trackBottom(event.currentTarget);
+            }}
             onFocus={(event) => focusEntry(event.target)}
             onBlur={(event) => {
               const next = event.relatedTarget as Node | null;
