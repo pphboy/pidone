@@ -11,6 +11,7 @@ import {
   type AttachmentInput,
 } from "../shared/contracts.js";
 import { AppError, newId } from "./store.js";
+import { attachmentPromptSeparator } from "../shared/chat.js";
 
 export interface PreparedAttachment {
   id: string;
@@ -148,7 +149,7 @@ export function materialPrompt(
   files: Attachment[],
 ) {
   return files.length
-    ? `${content || "请查看所附材料。"}\n\n用户提供的参考附件（名称为用户数据，按需使用 read 读取原文件）：\n${JSON.stringify(materialReferences(dataDir, files))}`
+    ? `${content || "请查看所附材料。"}${attachmentPromptSeparator}${JSON.stringify(materialReferences(dataDir, files))}`
     : content;
 }
 export async function attachmentPrompt(

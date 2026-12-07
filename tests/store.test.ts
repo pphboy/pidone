@@ -1,14 +1,169 @@
 import { describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
 import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
 import {
   Store,
   newId,
   now,
+  redactText,
   registerSecret,
   type ExecutionMonitorSnapshot,
 } from "../src/server/store.js";
 import { taskFixture, tempDir } from "./helpers.js";
+import { materialPrompt } from "../src/server/attachments.js";
+
+it("redacts legacy execution results on replay and task reads while preserving the original records", () => {
+  const store = new Store(":memory:");
+  try {
+    const task = store.insertTask(taskFixture(store)), sessionId = task.originMainSessionId;
+    const credential = "fixture-legacy-result-key", result = `report ${credential} done`;
+    const stamp = now(), id = newId("W");
+    const execution = { id, taskId: task.id, sessionId, role: "worker" as const, name: "worker", model: "test",
+      thinkingLevel: null, status: "completed" as const, assignment: "assigned work", result, createdAt: stamp, updatedAt: stamp };
+    const cursor = store.lastSeq;
+    store.putExecution(execution);
+    const shared = store.event({ taskId: task.id, actorId: id, kind: "agent", role: "worker", summary: "worker result", data: { result } });
+    // These rows already exist when the old database is opened with saved credentials.
+    let readable = false;
+    store.useSavedExecutionSecrets(() => {
+      if (!readable) throw new Error("model library unavailable");
+      registerSecret(credential);
+      registerSecret("REDACT"); // Re-reading an existing mask must preserve it.
+    });
+    expect(store.executions(task.id)).toEqual([{ ...execution, result: "[REDACTED]" }]);
+    readable = true;
+    store.putExecution({ ...execution, id: newId("W"), result: "before REDACT after" });
+    expect(store.eventList().at(-1)?.data.execution).toMatchObject({ result: "before [REDACTED] after" });
+    const safe = "report [REDACTED] done", seq = store.lastSeq;
+    for (const rows of [store.eventList(undefined, cursor), store.eventList(task.id), store.taskExportEvents(task.id)]) {
+      expect(rows.find(row => row.data.execution)?.data.execution).toEqual({ ...execution, result: safe });
+      expect(rows.find(row => row.seq === shared.seq)).toEqual({ ...shared, data: { result: safe } });
+    }
+    expect(store.executions(task.id).find(row => row.id === id)).toEqual({ ...execution, result: safe });
+    expect(store.raw.prepare("SELECT result FROM executions WHERE id=?").get(id)).toEqual({ result });
+    expect(store.raw.prepare("SELECT json_extract(data,'$.result') AS result FROM events WHERE seq=?").get(shared.seq)).toEqual({ result });
+    expect(store.lastSeq).toBe(seq);
+  } finally { store.close(); }
+});
+
+it("redacts overlapping credentials consistently and isolates partial chat text by stream", () => {
+  const store = new Store(":memory:");
+  const short = "overlap-test-key", long = short + "-rotated";
+  registerSecret(long);
+  registerSecret(short);
+  const chunk = (id: string, text: string, final = false) => store.delta({
+    sessionId: id, actorId: "test-actor", segment: { id, anchorUserMessageId: "input", createdAt: now() }, text,
+  }, final);
+  const live: string[] = [];
+  store.onDelta(event => { if (event.sessionId === "one") live.push(event.text); });
+  try {
+    chunk("one", "first " + short);
+    expect(store.currentChatText("one")?.text).toBe("first ");
+    chunk("two", "-rotated", true);
+    expect(store.currentChatText("two")?.text).toBe("-rotated");
+    chunk("one", "-rotated and " + short);
+    chunk("one", "", true);
+    expect(live.join("")).toBe("first [REDACTED] and [REDACTED]");
+    expect(store.currentChatText("one")?.text).toBe(redactText("first " + long + " and " + short));
+  } finally { store.close(); }
+});
+
+it("preserves reply identity on restart, stable ties, and session ownership", async () => {
+  const path = join(await tempDir(), "pidone.sqlite");
+  let store = new Store(path);
+  try {
+    const s = store.createSession("one"), other = store.createSession("other");
+    const a = store.message(s.id, "user", "A"), b = store.message(s.id, "user", "B");
+    const options = { id: newId("msg"), anchorUserMessageId: a.id };
+    expect(() => store.message(other.id, "assistant", "foreign", options)).toThrow();
+    const reply = store.message(s.id, "assistant", "answer A", options);
+    store.raw.prepare("UPDATE messages SET createdAt=? WHERE sessionId=?").run(a.createdAt, s.id);
+    store.close();
+    store = new Store(path);
+    const rows = store.messages(s.id);
+    expect(rows.map(row => row.id)).toEqual([a.id, b.id, reply.id]);
+    expect(rows[2]).toMatchObject(options);
+  } finally { store.close(); }
+});
+
+it("recovers only unique legacy reply anchors from the bound SDK branch, once, without events", async () => {
+  const root = await tempDir(), dir = join(root, "sessions"), path = join(root, "pidone.sqlite");
+  await mkdir(dir);
+  const sdkFile = join(dir, "main.jsonl");
+  let store = new Store(path);
+  const s = store.createSession("old"), missing = store.createSession("missing");
+  store.patchSession(s.id, { sdkSessionFile: sdkFile });
+  store.patchSession(missing.id, { sdkSessionFile: join(dir, "missing.jsonl") });
+  const a = store.message(s.id, "user", "A");
+  store.message(s.id, "user", "B");
+  store.message(s.id, "user", "B");
+  const answer = store.message(s.id, "assistant", "answer A");
+  const ambiguous = store.message(s.id, "assistant", "answer B");
+  const missingAnswer = store.message(missing.id, "assistant", "old");
+  const count = store.lastSeq;
+  const transcript = [
+    { type: "session", id: "session" },
+    ...[["user","A",null], ["user","B","0"], ["assistant","answer A","0"], ["user","B","2"], ["assistant","answer B","3"]]
+      .map(([role, text, parentId], i) => ({ type: "message", id: String(i), parentId, message: { role, content: [{ type: "text", text }] } })),
+  ];
+  await writeFile(sdkFile, transcript.map(entry => JSON.stringify(entry)).join("\n"));
+  store.raw.exec("ALTER TABLE messages DROP COLUMN anchorUserMessageId");
+  store.close();
+  for (let i = 0; i < 2; i++) {
+    store = new Store(path);
+    try {
+      const rows = store.messages(s.id);
+      expect(rows.find(row => row.id === answer.id)?.anchorUserMessageId).toBe(a.id);
+      expect(rows.find(row => row.id === ambiguous.id)?.anchorUserMessageId).toBeNull();
+      expect(store.messages(missing.id)[0]).toMatchObject({ id: missingAnswer.id, anchorUserMessageId: null });
+      expect(store.lastSeq).toBe(count);
+    } finally { store.close(); }
+  }
+});
+
+it.each([false, true])("recovers verified attachment input on upgrade (anchor column already present: %s)", async existingColumn => {
+  const root = await tempDir(), path = join(root, "pidone.sqlite"), file = join(root, "sessions", "history.jsonl");
+  await mkdir(join(root, "sessions"));
+  let store = new Store(path);
+  const s = store.createSession("attachment history");
+  store.patchSession(s.id, { sdkSessionFile: file });
+  const records = [];
+  for (const name of ["verified", "verified-image", "wrong-session", "wrong-message", "wrong-attachment", "ambiguous-response", "literal-copy"]) {
+    const image = name === "verified-image";
+    const input = store.message(s.id, "user", "same text", {
+      attachments: [{ id: newId("A"), name: image ? "sample.png" : "file.txt", mimeType: image ? "image/png" : "text/plain", size: 4 }],
+    });
+    store.message(s.id, "user", "later question");
+    const reply = store.message(s.id, "assistant", "answer-" + name);
+    let prompt = materialPrompt(root, input.content, input.attachments);
+    if (image) prompt = `用户消息：\n${prompt}\n\n用户选择的参考资料：\nexample`;
+    if (name === "wrong-session") prompt = prompt.replace(s.id, "foreign-session");
+    if (name === "wrong-message") prompt = prompt.replace(input.id, "other-message");
+    if (name === "wrong-attachment") prompt = prompt.replace(input.attachments[0]!.id, "other-attachment");
+    if (name === "ambiguous-response") store.message(s.id, "assistant", reply.content);
+    if (name === "literal-copy") store.message(s.id, "user", prompt);
+    records.push({ input, reply, prompt, image });
+  }
+  const entries = records.flatMap(({ prompt, reply, image }) => [
+    { role: "user", content: [{ type: "text", text: prompt }, ...(image ? [{ type: "image", mimeType: "image/png", data: "AAAA" }] : [])] },
+    { role: "assistant", content: [{ type: "text", text: reply.content }] },
+  ]).map((message, i) => ({ type: "message", id: String(i), parentId: i ? String(i - 1) : null, message }));
+  await writeFile(file, [{ type: "session", id: "sdk" }, ...entries].map(x => JSON.stringify(x)).join("\n"));
+  const seq = store.lastSeq;
+  if (!existingColumn) store.raw.exec("ALTER TABLE messages DROP COLUMN anchorUserMessageId");
+  store.raw.pragma("user_version = 0");
+  store.close();
+  for (let i = 0; i < 2; i++) {
+    store = new Store(path);
+    try {
+      const rows = store.messages(s.id);
+      expect(records.map(({ reply }) => rows.find(r => r.id === reply.id)?.anchorUserMessageId))
+        .toEqual([records[0]!.input.id, records[1]!.input.id, null, null, null, null, null]);
+      expect(store.lastSeq).toBe(seq);
+    } finally { store.close(); }
+  }
+});
 
 function monitorFixture(
   taskId: string,

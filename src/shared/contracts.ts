@@ -220,7 +220,13 @@ export interface ChatSession {
 }
 export type ReplyActivityKind = "started" | "tool_start" | "tool_end" | "tool_error" | "text" | "completed" | "paused" | "failed" | "model_waiting" | "model_recovered";
 export type ReplyTool = "read" | "write" | "command" | "search" | "other";
+export interface ReplySegment {
+  id: string;
+  anchorUserMessageId: string;
+  createdAt: string;
+}
 export interface ReplyActivity {
+  segment?: ReplySegment;
   id: string;
   sessionId: string;
   thinkingLevel: ThinkingLevel | null;
@@ -229,6 +235,7 @@ export interface ReplyActivity {
   message?: Message;
 }
 export interface Message {
+  anchorUserMessageId?: string | null;
   replyActivity?: Omit<ReplyActivity, "message"> | null;
   preview?: PreviewSummary | null;
   id: string;
@@ -443,6 +450,8 @@ export interface EvolutionView {
   tasks: EvolutionTask[];
 }
 export interface TextDelta {
+  segment?: ReplySegment;
+  snapshot?: true;
   sessionId: string;
   actorId: string;
   text: string;

@@ -11,7 +11,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
+import type { Api, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import {
   clampThinkingLevel,
   getSupportedThinkingLevels,
@@ -20,6 +20,7 @@ import { z } from "zod";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
 import { AppError, newId, now, redactText, errorText, Store } from "./store.js";
 import { ModelSettingsStore, type ModelConfiguration } from "./model-settings.js";
@@ -28,7 +29,7 @@ import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
 import { ProjectUsageCollector } from "./model-usage.js";
-import type { Execution, Role, MainSettings, TaskLeadSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
+import type { Execution, Role, MainSettings, TaskLeadSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplySegment, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
@@ -47,7 +48,9 @@ export interface Actor {
     text: string,
     behavior?: "steer" | "followUp",
     images?: ImageContent[],
+    handoff?: { started(): void; userMessageId?: string; cancelled?(): boolean; supplement?: boolean },
   ): Promise<string>;
+  readonly hasHeldInputs?: boolean;
   trackSkillPrompt(text: string, skills: { id: string; name: string }[]): void;
   abort(): Promise<void>;
   dispose(): void;
@@ -421,6 +424,60 @@ export class AgentFactory {
         }, options?.fetch, options?.timeoutMs),
       });
     };
+    // AgentSession expands references and constructs new SDK user objects.
+    // Bind the actual object at dispatch; identical prompts remain distinct.
+    const submission = new AsyncLocalStorage<{
+      userId?: string; started?: boolean; cancelled?(): boolean; supplement?: boolean;
+      beforeStart(): Promise<void>;
+    }>();
+    let mainRunFinished: Promise<void> | undefined;
+    const inputIds = new WeakMap<object, string>();
+    const heldInputs: UserMessage[] = [];
+    // SDK peek returns the selected steering batch, or the follow-up batch
+    // when steering is empty. Only tagged ordinary inputs belong to this stop.
+    const holdQueuedInputs = () => {
+      const batch = session.agent.peekQueuedMessages();
+      if (!batch.some(message => inputIds.has(message))) return;
+      session.agent.clearSteeringQueue();
+      for (const message of batch) {
+        if (message.role === "user" && inputIds.has(message)) heldInputs.push(message);
+        else session.agent.steer(message);
+      }
+    };
+    if (input.role === "main") {
+      session.agent.steeringMode = "all";
+      const prompt = session.agent.prompt.bind(session.agent);
+      session.agent.prompt = async (message, images?: ImageContent[]) => {
+        if (typeof message === "string") return prompt(message, images);
+        const dispatch = submission.getStore();
+        const batch = Array.isArray(message) ? message : [message];
+        const index = batch.findIndex(row => row.role === "user");
+        const user = batch[index];
+        if (dispatch?.started && dispatch.userId && user?.role === "user") {
+          await dispatch.beforeStart();
+          inputIds.set(user, dispatch.userId);
+          if (dispatch.cancelled?.()) {
+            if (dispatch.supplement) heldInputs.push(user);
+            throw new DOMException("Main input stopped", "AbortError");
+          }
+          if (heldInputs.length) message = [...batch.slice(0, index), ...heldInputs.splice(0), ...batch.slice(index)];
+        }
+        return submission.exit(() => prompt(message));
+      };
+      const steer = session.agent.steer.bind(session.agent);
+      session.agent.steer = message => {
+        const dispatch = submission.getStore();
+        if (dispatch?.userId && message.role === "user") {
+          inputIds.set(message, dispatch.userId);
+          if (dispatch.cancelled?.()) {
+            if (dispatch.supplement) heldInputs.push(message);
+            return;
+          }
+          for (const held of heldInputs.splice(0)) steer(held);
+        }
+        steer(message);
+      };
+    }
     const record: Execution = {
       id: newId(
         input.role === "worker" ? "W" : input.role === "main" ? "M" : "L",
@@ -480,7 +537,54 @@ export class AgentFactory {
     };
     let reply: ReplyActivity | undefined;
     let replyMessageId: string | undefined;
+    let anchorUserMessageId: string | undefined;
+    let segment: ReplySegment | undefined;
     let textStarted = false;
+    const chatDelta = (text: string, final = false) => {
+      if (input.role !== "worker")
+        this.store.delta({ sessionId: input.sessionId, actorId: record.id, segment, text }, final);
+    };
+    const beginReply = () => {
+      replyMessageId = undefined;
+      textStarted = false;
+      reply = { id: newId("reply"), sessionId: input.sessionId, thinkingLevel: session.thinkingLevel ?? null, status: "running", events: [] };
+      addReplyEvent("started");
+    };
+    const finishReply = (status: "completed" | "failed" | "paused") => {
+      if (!reply) return;
+      chatDelta("", true);
+      // A stopped stream may have produced public text before message_end.
+      const live = segment && this.store.currentChatText(input.sessionId);
+      const unfinished = live && live.segment?.id === segment?.id ? live.text : "";
+      let messageId = replyMessageId;
+      if (!messageId || unfinished) {
+        messageId = this.store.message(input.sessionId, "assistant", unfinished, {
+          taskId: input.taskId, ...(segment && { id: segment.id, anchorUserMessageId: segment.anchorUserMessageId }),
+        }, { actorId: record.id, role: input.role, model: record.model }).id;
+      }
+      const final = { ...reply, status, events: [...reply.events, { kind: status }] };
+      const message = this.store.attachReplyActivity(messageId, input.sessionId, final);
+      this.store.replyActivity({ ...final, message });
+      reply = undefined;
+    };
+    const beginSegment = () => {
+      if (reply && (reply.segment || replyMessageId) && reply.segment?.anchorUserMessageId !== anchorUserMessageId) {
+        if (replyMessageId) {
+          finishReply("completed");
+          beginReply();
+        } else {
+          // A tool-only turn can continue with new input without inventing a
+          // completed assistant text message at the previous placeholder.
+          reply = { ...reply, segment: undefined };
+          if (!anchorUserMessageId) this.store.replyActivity(reply);
+        }
+        segment = undefined;
+      }
+      if (!anchorUserMessageId || segment || !reply) return;
+      segment = { id: newId("msg"), anchorUserMessageId, createdAt: now() };
+      reply = { ...reply, segment };
+      this.store.replyActivity(reply);
+    };
     const addReplyEvent = (kind: ReplyActivityKind, tool?: ReplyTool) => {
       if (!reply) return;
       reply = { ...reply, events: [...reply.events, { kind, ...(tool ? { tool } : {}) }] };
@@ -514,6 +618,9 @@ export class AgentFactory {
     const skillReadCalls = new Map<string, string>();
     const skillPrompts = new Map<string, { id: string; name: string }[]>();
     const onEvent = (event: AgentSessionEvent) => {
+      if (input.role === "main" && event.type === "message_start" && event.message.role === "user") {
+        anchorUserMessageId = inputIds.get(event.message);
+      }
       if (event.type === "agent_settled") {
         skillPrompts.clear();
         skillReadCalls.clear();
@@ -591,18 +698,14 @@ export class AgentFactory {
         event.type === "message_update" &&
         event.assistantMessageEvent.type === "text_delta"
       ) {
+        beginSegment();
         if (!textStarted && event.assistantMessageEvent.delta) {
           textStarted = true;
           addReplyEvent("text");
         }
         if (input.taskId && !messageOutput) startMessage();
         messageOutput?.append(event.assistantMessageEvent.delta);
-        if (input.role !== "worker")
-          this.store.delta({
-            sessionId: input.sessionId,
-            actorId: record.id,
-            text: event.assistantMessageEvent.delta,
-          });
+        chatDelta(event.assistantMessageEvent.delta);
       }
       if (event.type === "tool_execution_start") {
         addReplyEvent("tool_start", toolCategory(event.toolName));
@@ -655,6 +758,7 @@ export class AgentFactory {
         });
       }
       if (event.type === "message_end" && event.message.role === "assistant") {
+        chatDelta("", true);
         const text = redactText(
           event.message.content
             .filter((part) => part.type === "text")
@@ -669,12 +773,14 @@ export class AgentFactory {
         const hideFromLog = messageOutput?.emitted;
         messageOutput = undefined;
         if (text && input.role !== "worker") {
+          beginSegment();
           const message = this.store.message(
             input.sessionId,
             "assistant",
             text,
             {
               taskId: input.taskId,
+              ...(segment && { id: segment.id, anchorUserMessageId: segment.anchorUserMessageId }),
             },
             {
               actorId: record.id,
@@ -685,9 +791,19 @@ export class AgentFactory {
           );
           replyMessageId = message.id;
           if (reply) this.store.replyActivity({ ...reply, message });
+          segment = undefined;
         }
       }
     };
+    if (input.role === "main") {
+      const prepareRequest = session.agent.prepareRequest;
+      session.agent.prepareRequest = (request, signal) => {
+        // All queued user events have now arrived. Allocate one position for
+        // this request, even when the provider takes time to emit a first token.
+        if (!replyMessageId || reply?.segment?.anchorUserMessageId !== anchorUserMessageId) beginSegment();
+        return prepareRequest?.(request, signal);
+      };
+    }
     const unsubscribe = session.subscribe(onEvent);
     let abortRevision = 0;
     // Serialize only startup/preflight, not the lifetime of an SDK run. The
@@ -698,8 +814,9 @@ export class AgentFactory {
       resources: roleResources,
       record,
       sdk: session,
+      get hasHeldInputs() { return heldInputs.length > 0; },
       trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
-      run: async (text, behavior = "followUp", images) => {
+      run: async (text, behavior = "followUp", images, handoff) => {
         const revision = abortRevision;
         while (input.role === "taskLead" && starting) await starting;
         if (revision !== abortRevision)
@@ -714,45 +831,74 @@ export class AgentFactory {
           starting = new Promise<void>((resolve) => { releaseStart = resolve; });
         }
         const release = () => { if (releaseStart) { starting = undefined; releaseStart(); releaseStart = undefined; } };
-        if (transportAbort.signal.aborted) transportAbort = new AbortController();
-        transportActive = true;
         const checkAbort = () => {
           if (revision !== abortRevision)
             throw new DOMException("Agent execution aborted", "AbortError");
         };
-        record.assignment = text.slice(0, 3000);
-        record.status = "running";
-        record.updatedAt = now();
-        monitor?.startRun();
-        try {
-          if (input.role === "main" || (input.role === "taskLead" && releaseStart)) {
-            const level = (await loadSettings(this.config)).roles[input.role]
-              .thinkingLevel;
-            if (session.isIdle)
-              session.setThinkingLevel(level, { persist: false });
-          }
-          checkAbort();
+        const ordinary = !!handoff?.userMessageId;
+        let ownsRun = false;
+        let releaseRun: (() => void) | undefined;
+        const startRun = () => {
+          ownsRun = true;
+          if (transportAbort.signal.aborted) transportAbort = new AbortController();
+          transportActive = true;
+          if (input.role === "main") mainRunFinished = new Promise(resolve => { releaseRun = resolve; });
+          record.assignment = text.slice(0, 3000);
+          record.status = "running";
+          record.updatedAt = now();
+          monitor?.startRun();
           record.thinkingLevel = session.thinkingLevel;
+          segment = undefined;
+          anchorUserMessageId = undefined;
           if (input.role !== "worker") {
-            replyMessageId = undefined;
-            textStarted = false;
-            reply = { id: newId("reply"), sessionId: input.sessionId, thinkingLevel: session.thinkingLevel ?? null, status: "running", events: [] };
-            addReplyEvent("started");
+            beginReply();
           }
           this.store.putExecution(record, input.implementationWorker);
-          await session.prompt(text, { streamingBehavior: behavior, images, ...(releaseStart ? {
-            preflightResult: (result) => {
-              if (result === "started") {
-                record.thinkingLevel = session.thinkingLevel;
-                this.store.putExecution(record, input.implementationWorker);
-                if (reply) {
-                  reply = { ...reply, thinkingLevel: session.thinkingLevel ?? null };
-                  this.store.replyActivity(reply);
+        };
+        try {
+          if (ordinary && session.isCompacting && !session.isStreaming) await session.waitForIdle();
+          if ((input.role === "main" && session.isIdle) || (input.role === "taskLead" && releaseStart)) {
+            const level = (await loadSettings(this.config)).roles[input.role].thinkingLevel;
+            if (session.isIdle) session.setThinkingLevel(level, { persist: false });
+          }
+          // The SDK reports idle while its settled event is still running.
+          // Wait for our previous execution to finish publishing its reply.
+          if (mainRunFinished && (session.isIdle || session.agent.signal?.aborted)) await mainRunFinished;
+          const cancelled = () => revision !== abortRevision || !!handoff?.cancelled?.();
+          const dispatch = { userId: handoff?.userMessageId, started: false, cancelled, supplement: handoff?.supplement,
+            beforeStart: async () => {
+              if (ownsRun) return;
+              if (mainRunFinished) await mainRunFinished;
+              if (!cancelled()) startRun();
+            } };
+          if (ordinary && dispatch.cancelled() && dispatch.supplement) {
+            await submission.run(dispatch, () => session.steer(text, images));
+            return "";
+          }
+          checkAbort();
+          if (ordinary) session.agent.steeringMode = "all";
+          if (!ordinary || session.isIdle) startRun();
+          // The SDK decides whether to enqueue or start *after* processing
+          // input extensions. Only a started request owns execution lifecycle.
+          await submission.run(dispatch, () => session.prompt(text, {
+            streamingBehavior: behavior, images,
+            ...(handoff || releaseStart ? { preflightResult: disposition => {
+              dispatch.started = disposition === "started";
+              handoff?.started();
+              if (releaseStart) {
+                if (dispatch.started) {
+                  record.thinkingLevel = session.thinkingLevel;
+                  this.store.putExecution(record, input.implementationWorker);
+                  if (reply) {
+                    reply = { ...reply, thinkingLevel: session.thinkingLevel ?? null };
+                    this.store.replyActivity(reply);
+                  }
                 }
+                release();
               }
-              release();
-            },
-          } : {}) });
+            } } : {}),
+          }));
+          if (!ownsRun) return "";
           checkAbort();
           const last = session.messages.findLast(
             (message) => message.role === "assistant",
@@ -773,29 +919,27 @@ export class AgentFactory {
           const failure = revision !== abortRevision
             ? new DOMException("Agent execution aborted", "AbortError")
             : error;
-          record.status =
+          if (ownsRun) record.status =
             failure instanceof Error && failure.name === "AbortError"
               ? "paused"
               : "failed";
           throw failure;
         } finally {
           release();
-          transportActive = false;
-          if (reply) {
-            const status = record.status === "running" ? "failed" : record.status;
-            reply = { ...reply, status, events: [...reply.events, { kind: status }] };
-            if (!replyMessageId)
-              replyMessageId = this.store.message(input.sessionId, "assistant", "", { taskId: input.taskId }, { actorId: record.id, role: input.role, model: record.model }).id;
-            const message = this.store.attachReplyActivity(replyMessageId, input.sessionId, reply);
-            this.store.replyActivity({ ...reply, ...(message ? { message } : {}) });
-            reply = undefined;
+          if (ownsRun) {
+            transportActive = false;
+            try {
+              if (reply) finishReply(record.status === "running" ? "failed" : record.status);
+              flushOutputs();
+              monitor?.finishRun();
+              sampleProjectUsage();
+              saveSession();
+              record.updatedAt = now();
+              this.store.putExecution(record);
+            } finally {
+              if (releaseRun) { mainRunFinished = undefined; releaseRun(); }
+            }
           }
-          flushOutputs();
-          monitor?.finishRun();
-          sampleProjectUsage();
-          saveSession();
-          record.updatedAt = now();
-          this.store.putExecution(record);
         }
       },
       abort: async () => {
@@ -804,6 +948,7 @@ export class AgentFactory {
         abortRevision++;
         transportActive = false;
         transportAbort.abort();
+        if (input.role === "main") holdQueuedInputs();
         try {
           await session.abort();
           if (session.isIdle && record.status === "running") {
@@ -820,6 +965,7 @@ export class AgentFactory {
         transportActive = false;
         transportAbort.abort();
         abortRevision++;
+        chatDelta("", true);
         skillPrompts.clear();
         skillReadCalls.clear();
         flushOutputs();

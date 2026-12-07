@@ -39,7 +39,7 @@ interface UIState {
   removeFile(id: string, fileId: string): void;
   sent(id: string, content: string, fileIds: string[], references?: ChatReference[]): void;
   chatError(id: string, message: string | ChatError, code?: string): void;
-  delta(id: string, value: string): void;
+  delta(id: string, value: string, snapshot?: boolean): void;
   clearStream(id: string): void;
 }
 export const useUI = create<UIState>()(
@@ -117,11 +117,11 @@ export const useUI = create<UIState>()(
         })),
       chatError: (id, message, code) =>
         set((state) => ({ chatErrors: { ...state.chatErrors, [id]: { message, code } } })),
-      delta: (id, value) =>
+      delta: (id, value, snapshot) =>
         set((state) => ({
           streams: {
             ...state.streams,
-            [id]: (state.streams[id] ?? "") + value,
+            [id]: snapshot ? value : (state.streams[id] ?? "") + value,
           },
         })),
       clearStream: (id) =>

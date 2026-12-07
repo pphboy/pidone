@@ -3,9 +3,10 @@ import { prepareVisualPreview } from "./visual-preview.js";
 import { FileMoves, type PrototypeFiles } from "./prototype-files.js";
 import type { PrototypeReference } from "../shared/prototype.js";
 import Database from "better-sqlite3";
+import { recoverLegacyChatOrder } from "./legacy-chat-order.js";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
-import { and, asc, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -52,7 +53,7 @@ export interface IntegrationRecord {
 }
 
 type MessageExtra = Partial<Pick<Message,
-  "proposal" | "question" | "replyToQuestionId" | "delivery" | "taskId" | "type"
+  "proposal" | "question" | "replyToQuestionId" | "delivery" | "taskId" | "type" | "anchorUserMessageId" | "id"
 >> & { attachments?: Omit<Attachment, "messageId" | "sessionId">[] };
 
 const tasks = sqliteTable("tasks", {
@@ -109,6 +110,7 @@ const messages = sqliteTable("messages", {
   preview: text({ mode: "json" }).$type<PreviewSummary>(),
   replyActivity: text({ mode: "json" }).$type<Omit<ReplyActivity, "message">>(),
   replyToQuestionId: text(),
+  anchorUserMessageId: text(),
   delivery: text({ mode: "json" }).$type<Delivery>(),
   taskId: text(),
   createdAt: text().notNull(),
@@ -205,9 +207,28 @@ const checks = sqliteTable("checks", {
 export const now = () => new Date().toISOString();
 export const newId = (prefix: string) =>
   `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-// Events written before message types existed keep their stored JSON; readers
-// normalize missing types so old history behaves like ordinary messages.
-function normalizeMessageEvent(event: TaskEvent): TaskEvent {
+type ResultRedactor = (text: string) => string;
+
+function publicResult<T extends object>(row: T, redact: ResultRedactor): T {
+  if (!("result" in row) || typeof row.result !== "string" || !row.result) return row;
+  const result = redact(row.result);
+  return result === row.result ? row : { ...row, result };
+}
+
+function publicAgentData(data: TaskEvent["data"], redact: ResultRedactor): TaskEvent["data"] {
+  const shared = publicResult(data, redact); // Worker completion summaries use data.result.
+  const execution = data.execution;
+  if (!execution || typeof execution !== "object") return shared;
+  const safe = publicResult(execution, redact);
+  return safe === execution ? shared : { ...shared, execution: safe };
+}
+
+// Apply current publication rules to legacy event JSON without changing its cursor.
+function publicStoredEvent(event: TaskEvent, redact: ResultRedactor): TaskEvent {
+  if (event.kind === "agent") {
+    const data = publicAgentData(event.data, redact);
+    if (data !== event.data) event = { ...event, data };
+  }
   const message = event.data.message;
   if (!message || typeof message !== "object") return event;
   const type = (message as { type?: unknown }).type;
@@ -262,12 +283,34 @@ function monitorFacts(value: ExecutionMonitorSnapshot) {
 }
 
 export class Store {
+  private registerExecutionSecrets?: () => void;
+
+  useSavedExecutionSecrets(register: () => void) {
+    this.registerExecutionSecrets = register;
+  }
+
+  private executionRedactor(): ResultRedactor {
+    if (this.registerExecutionSecrets) {
+      try {
+        this.registerExecutionSecrets();
+        this.registerExecutionSecrets = undefined;
+      } catch {
+        // History stays readable if the saved model library is unavailable.
+        // Withhold result text until its registered values can be checked.
+        return () => redactionMarker;
+      }
+    }
+    return redactPublishedText;
+  }
   readonly raw: Database.Database;
   readonly db: ReturnType<typeof drizzle>;
   private listeners = new Set<(event: TaskEvent) => void>();
   private deltaListeners = new Set<(event: TextDelta) => void>();
   private replyActivityListeners = new Set<(event: ReplyActivity) => void>();
   private activeReplyActivities = new Map<string, ReplyActivity>();
+  private activeChatText = new Map<string, TextDelta>();
+  // Only a possible credential prefix stays private between SDK text chunks.
+  private chatRedactionTails = new Map<string, string>();
   // Ephemeral execution identities, never restored from historical records.
   private activeWorkers = new Map<string, { id: string; name: string; taskId: string | null }>();
   // Only outputs verified while their Worker was live; never infer identity from old events.
@@ -349,9 +392,20 @@ export class Store {
     }[];
     if (!executionColumns.some((column) => column.name === "thinkingLevel"))
       this.raw.exec("ALTER TABLE executions ADD COLUMN thinkingLevel TEXT");
+    if (!messageColumns.some(column => column.name === "anchorUserMessageId") || this.raw.pragma("user_version", { simple: true }) === 0) {
+      this.raw.transaction(() => {
+        const hasAnchor = (this.raw.pragma("table_info(messages)") as { name: string }[]).some(column => column.name === "anchorUserMessageId");
+        const version = this.raw.pragma("user_version", { simple: true });
+        if (hasAnchor && version !== 0) return;
+        if (!hasAnchor) this.raw.exec("ALTER TABLE messages ADD COLUMN anchorUserMessageId TEXT");
+        if (path !== ":memory:") recoverLegacyChatOrder(this.raw, path, hasAnchor);
+        if (version === 0) this.raw.pragma("user_version = 1");
+      }).immediate();
+    }
     this.db = drizzle(this.raw);
   }
   close() {
+    this.chatRedactionTails.clear();
     this.raw.close();
   }
   onEvent(fn: (event: TaskEvent) => void) {
@@ -362,8 +416,22 @@ export class Store {
     this.deltaListeners.add(fn);
     return () => this.deltaListeners.delete(fn);
   }
-  delta(event: TextDelta) {
-    for (const fn of this.deltaListeners) fn(event);
+  delta(event: TextDelta, final = false) {
+    const key = JSON.stringify([event.sessionId, event.actorId, event.segment?.id]);
+    const { text, rest } = publicChunk((this.chatRedactionTails.get(key) ?? "") + event.text, final);
+    if (rest) this.chatRedactionTails.set(key, rest);
+    else this.chatRedactionTails.delete(key);
+    if (!text) return;
+    const delta = { ...event, text };
+    if (delta.segment) {
+      const previous = this.activeChatText.get(delta.sessionId);
+      const snapshot = previous?.segment?.id === delta.segment.id ? previous.text + text : text;
+      this.activeChatText.set(delta.sessionId, { ...delta, text: snapshot, snapshot: true });
+    }
+    for (const fn of this.deltaListeners) fn(delta);
+  }
+  currentChatText(sessionId: string) {
+    return this.activeChatText.get(sessionId);
   }
   onReplyActivity(fn: (event: ReplyActivity) => void) {
     this.replyActivityListeners.add(fn);
@@ -373,6 +441,9 @@ export class Store {
     return [...this.activeReplyActivities.values()];
   }
   replyActivity(event: ReplyActivity) {
+    const live = this.activeChatText.get(event.sessionId);
+    if (live && (live.segment?.id !== event.segment?.id || event.message || event.status !== "running"))
+      this.activeChatText.delete(event.sessionId);
     if (event.status === "running") this.activeReplyActivities.set(event.id, event);
     else this.activeReplyActivities.delete(event.id);
     for (const fn of this.replyActivityListeners) fn(event);
@@ -439,11 +510,13 @@ export class Store {
       .get();
   }
   event(input: NewEvent): TaskEvent {
+    if (input.kind === "agent" && input.data)
+      input = { ...input, data: publicAgentData(input.data, this.executionRedactor()) };
     return this.publish(this.insertEvent(input));
   }
   eventList(taskId?: string, after = 0): TaskEvent[] {
-    if (taskId)
-      return this.db
+    const rows = taskId
+      ? this.db
         .select()
         .from(events)
         .where(eq(events.taskId, taskId))
@@ -451,15 +524,15 @@ export class Store {
         .limit(500)
         .all()
         .reverse()
-        .map((event) => normalizeMessageEvent(event));
-    return this.db
-      .select()
-      .from(events)
-      .where(gt(events.seq, after))
-      .orderBy(asc(events.seq))
-      .limit(1000)
-      .all()
-      .map((event) => normalizeMessageEvent(event));
+      : this.db
+        .select()
+        .from(events)
+        .where(gt(events.seq, after))
+        .orderBy(asc(events.seq))
+        .limit(1000)
+        .all();
+    const redact = this.executionRedactor();
+    return rows.map(event => publicStoredEvent(event, redact));
   }
   claimedWorkItems(taskId: string, goalRevision: number) {
     const rows = this.raw.prepare(`
@@ -488,8 +561,9 @@ export class Store {
     `).all(taskId, goalRevision) as { id: string; status: string; workerId: string | null; reason: string | null }[];
   }
   taskExportEvents(taskId: string): TaskEvent[] {
+    const redact = this.executionRedactor();
     return this.db.select().from(events).where(eq(events.taskId, taskId))
-      .orderBy(asc(events.seq)).all().map(normalizeMessageEvent);
+      .orderBy(asc(events.seq)).all().map(event => publicStoredEvent(event, redact));
   }
 
   get lastSeq() {
@@ -839,7 +913,7 @@ export class Store {
       .select()
       .from(messages)
       .where(eq(messages.sessionId, id))
-      .orderBy(asc(messages.createdAt))
+      .orderBy(asc(messages.createdAt), sql`rowid`)
       .all()
       .map((message) => ({
         ...message,
@@ -915,6 +989,10 @@ export class Store {
     } = {},
     sessionPatch: Partial<ChatSession> = {},
   ) {
+    if (message.anchorUserMessageId && (message.role !== "assistant" ||
+        !this.raw.prepare("SELECT 1 FROM messages WHERE id=? AND sessionId=? AND role='user'")
+          .get(message.anchorUserMessageId, message.sessionId)))
+      throw new AppError(400, "INVALID_REPLY_ANCHOR", "回复与用户消息不属于同一会话");
     this.db.insert(messages).values(message).run();
     for (const file of message.attachments)
       this.db.insert(attachments).values(file).run();
@@ -1439,7 +1517,7 @@ export class Store {
     return message;
   }
   executions(taskId?: string): Execution[] {
-    return taskId
+    const rows = taskId
       ? this.db
           .select()
           .from(executions)
@@ -1447,8 +1525,11 @@ export class Store {
           .orderBy(asc(executions.createdAt))
           .all()
       : this.db.select().from(executions).all();
+    const redact = this.executionRedactor();
+    return rows.map(row => publicResult(row, redact));
   }
-  putExecution(value: Execution, startsImplementation = false) {
+  putExecution(record: Execution, startsImplementation = false) {
+    const value = publicResult(record, this.executionRedactor());
     const pending: TaskEvent[] = [];
     this.db.transaction(() => {
       this.db.insert(executions).values(value)
@@ -1648,42 +1729,52 @@ export class AppError extends Error {
     super(message);
   }
 }
-const privateValues = new Set<string>();
+const redactionMarker = "[REDACTED]";
+const secretsByFirstChar = new Map<string, string[]>();
 export function registerSecret(value: string) {
-  if (value) privateValues.add(value);
+  if (!value) return;
+  const first = value[0]!;
+  const candidates = secretsByFirstChar.get(first) ?? [];
+  if (candidates.includes(value)) return;
+  candidates.push(value);
+  candidates.sort((a, b) => b.length - a.length);
+  secretsByFirstChar.set(first, candidates);
 }
 export function hasRegisteredSecret(value: string | Buffer) {
-  for (const secret of privateValues) {
-    if (value.includes(secret)) return true;
-  }
+  for (const candidates of secretsByFirstChar.values())
+    if (candidates.some(secret => value.includes(secret))) return true;
   return false;
 }
 export function redactText(value: string) {
-  for (const secret of privateValues)
-    value = value.replaceAll(secret, "[REDACTED]");
-  return value;
+  return publicChunk(value, true).text;
 }
-// Keep a possible secret prefix across output chunks until it can be redacted.
-export function publicChunk(value: string, final: boolean) {
-  value = redactText(value);
-  let retained = 0;
-  if (!final)
-    for (const secret of privateValues) {
-      for (
-        let size = Math.min(secret.length - 1, value.length);
-        size > retained;
-        size--
-      ) {
-        if (value.endsWith(secret.slice(0, size))) {
-          retained = size;
-          break;
-        }
-      }
+
+// Old and new execution records share a read path. Preserve a mask already
+// written by the publisher, while still checking keys that cross its boundary.
+function redactPublishedText(value: string) {
+  return publicChunk(value, true, true).text;
+}
+// Match left-to-right, longest first. If a longer key could continue in the
+// next chunk, keep the raw suffix private until we know which key matched.
+export function publicChunk(value: string, final: boolean, preserveMasks = false) {
+  let text = "", start = 0, maskEnd = 0;
+  if (!secretsByFirstChar.size) return { text: value, rest: "" };
+  for (let offset = 0; offset < value.length; offset++) {
+    if (preserveMasks && value.startsWith(redactionMarker, offset)) maskEnd = offset + redactionMarker.length;
+    const candidates = secretsByFirstChar.get(value[offset]!);
+    if (!candidates) continue;
+    for (const secret of candidates) {
+      if (!final && offset + secret.length > value.length && secret.startsWith(value.slice(offset)))
+        return { text: text + value.slice(start, offset), rest: value.slice(offset) };
+      if (!value.startsWith(secret, offset)) continue;
+      if (offset + secret.length <= maskEnd) break;
+      text += value.slice(start, offset) + redactionMarker;
+      start = offset + secret.length;
+      offset = start - 1;
+      break;
     }
-  return {
-    text: value.slice(0, value.length - retained),
-    rest: retained ? value.slice(-retained) : "",
-  };
+  }
+  return { text: text + value.slice(start), rest: "" };
 }
 export const errorText = (error: unknown) =>
   redactText(error instanceof Error ? error.message : String(error));

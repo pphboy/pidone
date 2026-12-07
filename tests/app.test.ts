@@ -1,11 +1,59 @@
 import { it, expect } from "vitest";
-import { createServer, request } from "node:http";
+import { createServer, request, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { createInterface } from "node:readline";
+import Database from "better-sqlite3";
 import { buildServer } from "../src/server/app.js";
-import { Store } from "../src/server/store.js";
+import { ModelSettingsStore } from "../src/server/model-settings.js";
+import { Store, now } from "../src/server/store.js";
+import type { TaskEvent } from "../src/shared/contracts.js";
 import { tempDir, testConfig as serverConfig } from "./helpers.js";
 import { previewHttpsProxy } from "../scripts/https-preview-proxy.js";
+
+it("masks legacy and live execution results on the SSE wire before any model request", async () => {
+  const root = await tempDir(), config = serverConfig(root, root, 4310), store = new Store(":memory:");
+  const key = "offline-cold-replay-key";
+  const record = { id: "M-cold", role: "main" as const, status: "completed" as const, sessionId: "S-cold",
+    taskId: null, name: "Main", model: "test", assignment: "work", result: `before ${key} after`,
+    thinkingLevel: null, createdAt: now(), updatedAt: now() };
+  store.putExecution(record);
+  const oldSeq = store.lastSeq;
+  // Seed an existing settings file without registering its key in this process.
+  const settings = new ModelSettingsStore(config.globalModelSettingsFile);
+  settings.read(); settings.close();
+  const saved = new Database(config.globalModelSettingsFile);
+  saved.prepare("UPDATE settings SET value=? WHERE id=1").run(JSON.stringify({
+    models: [{ id: "model", modelId: "test", protocol: "anthropic", baseUrl: "http://localhost", apiKey: key }],
+    defaultModelId: "model", roles: { main: null, taskLead: null, worker: null },
+  }));
+  saved.close();
+  const app = await buildServer(config, store, { logger: false });
+  const address = await app.listen({ port: 0, host: "127.0.0.1" });
+  const req = request(address + "/api/events?after=0", {
+    headers: { host: `127.0.0.1:${config.port}` }, signal: AbortSignal.timeout(5000),
+  });
+  let stream: IncomingMessage | undefined;
+  try {
+    const response = once(req, "response");
+    req.end();
+    const [res] = await response;
+    stream = res;
+    expect(res.statusCode).toBe(200);
+    const seqs: number[] = [];
+    for await (const line of createInterface({ input: res })) {
+      if (!line.startsWith("data: ")) continue;
+      expect(line).not.toContain(key);
+      const event = JSON.parse(line.slice(6)) as TaskEvent;
+      if (event.kind !== "agent") continue;
+      expect(event.data.execution).toEqual({ ...record, result: "before [REDACTED] after" });
+      seqs.push(event.seq);
+      if (seqs.length === 2) break;
+      store.putExecution(record);
+    }
+    expect(seqs).toEqual([oldSeq, oldSeq + 1]);
+  } finally { stream?.destroy(); req.destroy(); await app.close(); store.close(); }
+});
 
 it("serves actual empty state and rejects untrusted browser origins and invalid cursors", async () => {
   const root = await tempDir(),

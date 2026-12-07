@@ -216,6 +216,24 @@ PIDONE_DETAIL_REAL_ZOOM=1 pnpm exec playwright test tests/browser/task-detail-re
 
 ## 历史验收记录
 
+### 2026-12-07 Main Chat 连续补充
+
+`fix-main-chat-follow-up-order` 工作树在 Node 24.2.0、pnpm 10.29.2 下通过 `pnpm typecheck`、`pnpm build` 和 `pnpm test --maxWorkers=3`（50 个文件，447 项通过）。受控 SDK 提供方在 A 的响应期间接收带不同材料的两条同文补充，紧接的模型请求按接受顺序包含两条输入；迟到的补充出现在后续请求。另覆盖停止初始化、半段输出、SQLite 重启及旧记录的确定或歧义匹配。
+
+构建后运行 `PIDONE_E2E_PORT=44688 pnpm exec playwright test tests/browser/reply-activity.spec.ts tests/browser/z-chat.spec.ts`，Chromium 的 89 项用例通过。连续补充用例在独立、并排 Chat 观察真实 SDK 流式事件，核对气泡原位更新、最终顺序、刷新和切换会话。
+
+隔离真实 Main 会话 `S-e55c0b109b66` 中，A 要求调整 Worker 卡片，工具执行期间发送 B“加头像”和 C“保留 Run Details 入口”。SDK 记录依次显示工具结果、B、C、综合答复。答复同时提出在名称左侧加头像和保留 Run Details，消息 `msg-cc576dc53b2d` 的归属指向 C。另在 4313 原会话的隔离副本上验证升级，原成员卡动画回复恢复到对应补充之后、Run Details 追问之前。
+
+同日核验修复分别用受控输入扩展阻塞 B，使 A 在 B 就绪前结束或停止。自然结束时，转换后的 B 恰好进入一次新请求；停止时，下一条普通输入 D 与暂缓的 B、C 按原序进入请求。另验证停止后到达的后台事实独立处理，以及旧库和已迁移库中可核对的附件输入恢复位置，归属冲突的记录保持原序。
+
+隔离真实会话 `S-c9160d7fb976` 在工具运行期间接收 B、C，随后停止，再主动发送 D。SDK 历史中最后三条用户输入依次为 B、C、D。答复“在 Worker 卡片上新增头像，并保留现有的 Run Details 入口。”的消息 ID 为 `msg-aff036c4f10b`，其关联输入为 D（`msg-e1e758f64516`）。
+
+修复后重新执行上述类型检查、构建和测试命令，50 个 Vitest 文件共 452 项通过，两个 Chat 浏览器测试文件共 89 项通过。`openspec validate fix-main-chat-follow-up-order --strict` 通过。
+
+随后用合成凭据复测 Chat 脱敏。在凭据跨越两个增量时，SSE 实时事件和重连快照只包含已可公开的文本，浏览器在生成中刷新和完成后读取历史均看到 `[REDACTED]`。受控 SDK 用例还覆盖 Main、TaskLead、停止时的半段正文以及普通文本以凭据前缀结尾的情况。此次 `pnpm typecheck`、`pnpm build` 和 `pnpm test --maxWorkers=3` 通过（453 项）。构建后执行 `PIDONE_E2E_PORT=44736 pnpm exec playwright test tests/browser/reply-activity.spec.ts tests/browser/z-chat.spec.ts`，90 项通过。
+
+执行结果的后续核验使用本地受控模型。相同的合成凭据在 Chat 历史、实时完成事件以及新写入的 SQLite 执行记录和事件中均显示为 `[REDACTED]`。冷启动测试先读取已有模型库中的凭据，实际 SSE 连接依次收到脱敏后的旧事件与新事件。另验证旧库读取保留事件序号、时间和磁盘原记录。此次 `pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=3`（456 项）与 `PIDONE_E2E_PORT=44756 pnpm exec playwright test tests/browser/reply-activity.spec.ts`（5 项）通过。
+
 内置 Git 在提交 `4b2e000` 完成运行中 helper 完整性和 Linux 私有 CA 优先级的双平台成品复测，结果见 [两项核验修复复测](git-acceptance.md#2026-11-27-两项核验修复复测)。
 
 2026-11-27 的内置 Git 发行包在 Ubuntu 22.04 与 Windows Server 2022 两个原生 x64 runner 通过验收，证据、平台条件及体积见 [双平台发行包实测](git-acceptance.md#2026-11-27-双平台发行包实测)。

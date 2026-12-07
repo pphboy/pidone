@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workspaceMessages } from "../i18n/workspace.messages";
+import { currentChatReply, orderChatHistory } from "../chat-history";
 import { createPortal } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,6 +40,7 @@ import {
   api,
   ApiError,
   cacheSession,
+  cacheAcceptedMessage,
   useMainSettings,
   useMessages,
 } from "../api";
@@ -714,7 +716,7 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
   useLayoutEffect(() => {
     if (!source && following.current && messageList.current)
       messageList.current.scrollTop = messageList.current.scrollHeight;
-  }, [source, messages.length, ui.streams[sessionId], ui.showSessions, sessionId]);
+  }, [source, messages.length, ui.streams[ui.replyActivities[sessionId]?.segment?.id ?? sessionId], ui.showSessions, sessionId]);
   useEffect(() => {
     if (session?.target === "main")
       void query.invalidateQueries({ queryKey: ["main-settings"] });
@@ -742,13 +744,14 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
         })),
       );
       const leading = value.content.length - value.content.trimStart().length;
-      return api(`/api/sessions/${value.sessionId}/messages`, {
+      return api<{ message?: Message }>(`/api/sessions/${value.sessionId}/messages`, {
         content: value.content.trim(),
         attachments,
         references: value.references.map((ref) => ({ ...ref, start: ref.start - leading, end: ref.end - leading })),
       });
     },
-    onSuccess: (_result, value) => {
+    onSuccess: (result, value) => {
+      if (result?.message?.sessionId === value.sessionId) cacheAcceptedMessage(query, result.message);
       ui.sent(
         value.sessionId,
         value.content,
@@ -786,12 +789,22 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
     onError: (error, value) => setError({ kind: "raw", value: error }, value.sessionId),
   });
   if (!session) return null;
-  const stream = ui.streams[session.id] ?? "",
-    activity = ui.replyActivities[session.id],
+  const activity = ui.replyActivities[session.id],
     runningActivity = activity?.status === "running" ? activity : null,
+    segment = runningActivity?.segment,
+    stream = ui.streams[segment?.id ?? session.id] ?? "",
     pendingReply = runningActivity ? ui.pendingReplyMessages[session.id] : undefined,
     targetName = task ? `TaskLead · ${short(task.id)}` : "Main",
     headerTargetName = session.target === "task" ? `TaskLead${session.taskId ? ` · ${short(session.taskId)}` : ""}` : "Main";
+  let displayed = messages;
+  if (runningActivity && segment) {
+    const saved = messages.find(row => row.id === segment.id);
+    const live = currentChatReply(runningActivity, saved ?? pendingReply, stream);
+    displayed = saved ? messages.map(row => row.id === live.id ? live : row) : [...messages, live];
+  } else if (pendingReply) {
+    displayed = messages.filter(row => row.id !== pendingReply.id || row.id === source?.messageId);
+  }
+  if (session.target === "main") displayed = orderChatHistory(displayed);
   const addFiles = (selected: File[]) => {
     const accepted: DraftFile[] = [],
       errors: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> = [];
@@ -1047,7 +1060,7 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
                 </div>
               )
             )}
-            {messages.filter((message) => message.id !== pendingReply?.id || message.id === source?.messageId).map((message) => (
+            {displayed.map((message) => (
               <ChatMessage
                 key={message.id}
                 message={message}
@@ -1069,7 +1082,7 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
               />
             ))}
             {session.target === "main" && <MemoryProposals key={session.id} sessionId={session.id} />}
-            {(runningActivity || stream || (busy && !activity)) && (
+            {!segment && (runningActivity || stream || (busy && !activity)) && (
               <div className="message assistant streaming">
                 <div className="message-by">{targetName}</div>
                 <ReplyActivityLine activity={runningActivity ?? { id: `pending-${session.id}`, sessionId: session.id, thinkingLevel: null, status: "running", events: [] }} />

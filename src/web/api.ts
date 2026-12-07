@@ -21,6 +21,7 @@ import type {
   EvolutionView,
 } from "../shared/contracts";
 import { useUI } from "./state";
+import { mergeChatHistory } from "./chat-history";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
 import { receiveEvolutionWorkerOutput, setEvolutionConnected, type EvolutionWorkerOutput } from "./evolution-activity";
 import type { ModelSettings } from "../shared/model-settings";
@@ -81,9 +82,14 @@ export function refreshEvolution(query: QueryClient, event: TaskEvent) {
 export const useMessages = (id: string | null) =>
   useQuery({
     queryKey: ["messages", id],
-    queryFn: () => api<Message[]>(`/api/sessions/${id}/messages`),
+    queryFn: ({ signal }) => api<Message[]>(`/api/sessions/${id}/messages`, undefined, { signal }),
+    structuralSharing: (before, after) => mergeChatHistory(before as Message[] | undefined, after as Message[]),
     enabled: !!id,
   });
+export function cacheAcceptedMessage(query: QueryClient, message: Message) {
+  query.setQueryData<Message[]>(["messages", message.sessionId], rows =>
+    rows?.some(row => row.id === message.id) ? rows : [...(rows ?? []), message]);
+}
 export const useMainSettings = (enabled: boolean) =>
   useQuery({
     queryKey: ["main-settings"],
@@ -360,7 +366,11 @@ export function useEvents(after: number | undefined) {
     events.onerror = () => {
       setEvolutionConnected(false);
       const state = useUI.getState();
-      state.set({ activeWorkers: null, replyActivities: {}, pendingReplyMessages: {} });
+      const streams = { ...state.streams };
+      for (const activity of Object.values(state.replyActivities)) {
+        if (activity.segment) delete streams[activity.segment.id];
+      }
+      state.set({ activeWorkers: null, replyActivities: {}, pendingReplyMessages: {}, streams });
     };
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
@@ -393,6 +403,7 @@ export function useEvents(after: number | undefined) {
         query.getQueryData<Snapshot>(["snapshot"])?.sessions ?? [],
       );
       if (event.sessionId && chatMessage && !event.data.logOnly) {
+        cacheAcceptedMessage(query, chatMessage);
         void query.invalidateQueries({
           queryKey: ["messages", event.sessionId],
         });
@@ -407,32 +418,40 @@ export function useEvents(after: number | undefined) {
     });
     events.addEventListener("reply_activity", (message) => {
       const activity = JSON.parse(message.data) as ReplyActivity;
-      if (activity.message && activity.status !== "running") {
+      if (activity.message) {
         const finalMessage = activity.message;
         query.setQueryData<Message[]>(["messages", activity.sessionId], (current) =>
           current?.some((item) => item.id === finalMessage.id)
             ? current.map((item) => item.id === finalMessage.id ? finalMessage : item)
             : [...(current ?? []), finalMessage],
         );
-        useUI.getState().clearStream(activity.sessionId);
-        void query.invalidateQueries({ queryKey: ["messages", activity.sessionId] });
+        if (activity.status !== "running") void query.invalidateQueries({ queryKey: ["messages", activity.sessionId] });
       }
-      if (activity.message && activity.status === "running") useUI.getState().clearStream(activity.sessionId);
       const state = useUI.getState();
+      const previous = state.replyActivities[activity.sessionId];
+      if (previous && previous.id !== activity.id && activity.status !== "running") return;
+      if (previous?.segment && previous.segment.id !== activity.segment?.id) state.clearStream(previous.segment.id);
+      if (activity.message || activity.status !== "running") state.clearStream(activity.segment?.id ?? activity.sessionId);
       state.set({
         replyActivities: { ...state.replyActivities, [activity.sessionId]: activity },
         ...(activity.message && activity.status === "running"
           ? { pendingReplyMessages: { ...state.pendingReplyMessages, [activity.sessionId]: activity.message } }
-          : activity.status !== "running" || state.replyActivities[activity.sessionId]?.id !== activity.id
+          : activity.status !== "running" || previous?.id !== activity.id || previous?.segment?.id !== activity.segment?.id
             ? { pendingReplyMessages: { ...state.pendingReplyMessages, [activity.sessionId]: undefined } } : {}),
       });
     });
     events.addEventListener("delta", (message) => {
       const event = JSON.parse(message.data) as TextDelta;
-      useUI.getState().delta(event.sessionId, event.text);
+      const state = useUI.getState();
+      if (event.segment) {
+        const active = state.replyActivities[event.sessionId];
+        if (active?.status !== "running" || active.segment?.id !== event.segment.id || state.pendingReplyMessages[event.sessionId]?.id === event.segment.id) return;
+      }
+      state.delta(event.segment?.id ?? event.sessionId, event.text, event.snapshot);
     });
     events.onopen = () => {
       setEvolutionConnected(true);
+      void query.invalidateQueries({ queryKey: ["messages"], refetchType: "active" });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["message-center"] });

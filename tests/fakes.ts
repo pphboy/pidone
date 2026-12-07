@@ -114,11 +114,17 @@ export function controlledFactory(
           return "queued";
         },
       } as unknown as AgentSession,
-      run: async (text, _behavior, images = []) => {
+      run: async (text, _behavior, images = [], handoff) => {
+        if (busy && handoff?.userMessageId) {
+          await actor.sdk.steer(text, images);
+          handoff.started();
+          return "";
+        }
         if (input.role === "main" && !busy)
           thinkingLevel = (await loadSettings(config)).roles.main.thinkingLevel;
         controller = new AbortController();
         busy = true;
+        handoff?.started();
         actor.record.status = "running";
         actor.record.thinkingLevel = thinkingLevel;
         actor.record.assignment = text.slice(0, 3000);
