@@ -36,6 +36,8 @@ import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
 import { memoryCreateSchema } from "../shared/memory.js";
 
+const queuedInputWake = "pidone-queued-input";
+
 export interface Actor {
   preparedModel?: ModelResolution;
   resources?: RoleResources;
@@ -45,7 +47,9 @@ export interface Actor {
     text: string,
     behavior?: "steer" | "followUp",
     images?: ImageContent[],
+    onPromptReady?: () => void,
   ): Promise<string>;
+  resumeQueuedInput(): Promise<string>;
   trackSkillPrompt(text: string, skills: { id: string; name: string }[]): void;
   abort(): Promise<void>;
   dispose(): void;
@@ -373,6 +377,11 @@ export class AgentFactory {
       customTools: input.tools,
     });
     await session.bindExtensions({});
+    if (input.role === "taskLead") {
+      const convert = session.agent.convertToLlm.bind(session.agent);
+      session.agent.convertToLlm = messages =>
+        convert(messages.filter(message => message.role !== "custom" || message.customType !== queuedInputWake));
+    }
     const record: Execution = {
       id: newId(
         input.role === "worker" ? "W" : input.role === "main" ? "M" : "L",
@@ -642,82 +651,129 @@ export class AgentFactory {
     };
     const unsubscribe = session.subscribe(onEvent);
     let abortRevision = 0;
+    let settleLeadTurn: (() => void) | undefined;
+    const beginExecution = (text: string) => {
+      record.assignment = text.slice(0, 3000);
+      record.status = "running";
+      record.updatedAt = now();
+      monitor?.startRun();
+    };
+    const publishExecutionStart = () => {
+      record.thinkingLevel = session.thinkingLevel;
+      if (input.role !== "worker") {
+        replyMessageId = undefined;
+        textStarted = false;
+        reply = { id: newId("reply"), sessionId: input.sessionId, thinkingLevel: session.thinkingLevel ?? null, status: "running", events: [] };
+        addReplyEvent("started");
+      }
+      this.store.putExecution(record, input.implementationWorker);
+    };
+    const finishExecution = () => {
+      if (reply) {
+        const status = record.status === "running" ? "failed" : record.status;
+        reply = { ...reply, status, events: [...reply.events, { kind: status }] };
+        if (!replyMessageId)
+          replyMessageId = this.store.message(input.sessionId, "assistant", "", { taskId: input.taskId }, { actorId: record.id, role: input.role, model: record.model }).id;
+        const message = this.store.attachReplyActivity(replyMessageId, input.sessionId, reply);
+        this.store.replyActivity({ ...reply, ...(message ? { message } : {}) });
+        reply = undefined;
+      }
+      flushOutputs();
+      monitor?.finishRun();
+      sampleProjectUsage();
+      saveSession();
+      record.updatedAt = now();
+      this.store.putExecution(record);
+    };
+    const run = async (
+      text: string | undefined,
+      behavior: "steer" | "followUp" = "followUp",
+      images?: ImageContent[],
+      onPromptReady?: () => void,
+    ) => {
+      if (text === undefined && (!session.isIdle || !session.pendingMessageCount)) return "";
+      const assignment = text ?? session.getSteeringMessages()[0] ?? session.getFollowUpMessages()[0] ?? "";
+      const revision = abortRevision;
+      const aborted = () => new DOMException("Agent execution aborted", "AbortError");
+      const checkAbort = () => {
+        if (revision !== abortRevision) throw aborted();
+      };
+      let started = input.role !== "taskLead";
+      if (started) beginExecution(assignment);
+      let outcome: { text: string } | { error: unknown } | undefined;
+      const settle = (failure?: { error: unknown }) => {
+        if (!started || outcome) return;
+        try {
+          if (failure) throw failure.error;
+          checkAbort();
+          const last = session.messages.findLast(message => message.role === "assistant");
+          if (last?.role === "assistant" && last.stopReason === "error")
+            throw new AppError(502, "MODEL_FAILED", last.errorMessage ?? "模型调用失败");
+          if (last?.role === "assistant" && last.stopReason === "aborted") throw aborted();
+          const text = session.getLastAssistantText() ?? "";
+          record.status = "completed";
+          record.result = text;
+          outcome = { text };
+        } catch (error) {
+          const failure = revision !== abortRevision ? aborted() : error;
+          record.status = failure instanceof Error && failure.name === "AbortError" ? "paused" : "failed";
+          outcome = { error: failure };
+        } finally {
+          if (settleLeadTurn === settle) settleLeadTurn = undefined;
+          finishExecution();
+        }
+      };
+      const startLeadExecution = () => {
+        // Input handling can outlast the previous model turn. Close its
+        // reply before this prompt takes ownership of the same Actor.
+        settleLeadTurn?.();
+        started = true;
+        beginExecution(assignment);
+        publishExecutionStart();
+        settleLeadTurn = settle;
+      };
+      let failure: { error: unknown } | undefined;
+      try {
+        if (input.role === "main") {
+          const level = (await loadSettings(this.config)).roles.main
+            .thinkingLevel;
+          if (session.isIdle)
+            session.setThinkingLevel(level, { persist: false });
+        }
+        checkAbort();
+        if (started) publishExecutionStart();
+        if (text === undefined) {
+          if (!started) startLeadExecution();
+          // Start a turn on the SDK queue, including its original material.
+          await session.sendCustomMessage({ customType: queuedInputWake, content: [], display: false }, { triggerTurn: true });
+        } else {
+          await session.prompt(text, {
+            streamingBehavior: behavior,
+            images,
+            ...(onPromptReady || input.role !== "main" ? { preflightResult: disposition => {
+              checkAbort();
+              if (input.role === "taskLead" && disposition === "started") startLeadExecution();
+              onPromptReady?.();
+            } } : {}),
+          });
+        }
+        checkAbort();
+      } catch (error) {
+        if (!started) throw revision !== abortRevision ? aborted() : error;
+        failure = { error };
+      }
+      settle(failure);
+      if (outcome && "error" in outcome) throw outcome.error;
+      return outcome?.text ?? "";
+    };
     const actor: Actor = {
       preparedModel: prepared,
       resources: roleResources,
       record,
       sdk: session,
       trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
-      run: async (text, behavior = "followUp", images) => {
-        const revision = abortRevision;
-        const checkAbort = () => {
-          if (revision !== abortRevision)
-            throw new DOMException("Agent execution aborted", "AbortError");
-        };
-        record.assignment = text.slice(0, 3000);
-        record.status = "running";
-        record.updatedAt = now();
-        monitor?.startRun();
-        try {
-          if (input.role === "main") {
-            const level = (await loadSettings(this.config)).roles.main
-              .thinkingLevel;
-            if (session.isIdle)
-              session.setThinkingLevel(level, { persist: false });
-          }
-          checkAbort();
-          record.thinkingLevel = session.thinkingLevel;
-          if (input.role !== "worker") {
-            replyMessageId = undefined;
-            textStarted = false;
-            reply = { id: newId("reply"), sessionId: input.sessionId, thinkingLevel: session.thinkingLevel ?? null, status: "running", events: [] };
-            addReplyEvent("started");
-          }
-          this.store.putExecution(record, input.implementationWorker);
-          await session.prompt(text, { streamingBehavior: behavior, images });
-          checkAbort();
-          const last = session.messages.findLast(
-            (message) => message.role === "assistant",
-          );
-          if (last?.role === "assistant" && last.stopReason === "error")
-            throw new AppError(
-              502,
-              "MODEL_FAILED",
-              last.errorMessage ?? "模型调用失败",
-            );
-          if (last?.role === "assistant" && last.stopReason === "aborted")
-            throw new DOMException("Agent execution aborted", "AbortError");
-          const result = session.getLastAssistantText() ?? "";
-          record.status = "completed";
-          record.result = result;
-          return result;
-        } catch (error) {
-          const failure = revision !== abortRevision
-            ? new DOMException("Agent execution aborted", "AbortError")
-            : error;
-          record.status =
-            failure instanceof Error && failure.name === "AbortError"
-              ? "paused"
-              : "failed";
-          throw failure;
-        } finally {
-          if (reply) {
-            const status = record.status === "running" ? "failed" : record.status;
-            reply = { ...reply, status, events: [...reply.events, { kind: status }] };
-            if (!replyMessageId)
-              replyMessageId = this.store.message(input.sessionId, "assistant", "", { taskId: input.taskId }, { actorId: record.id, role: input.role, model: record.model }).id;
-            const message = this.store.attachReplyActivity(replyMessageId, input.sessionId, reply);
-            this.store.replyActivity({ ...reply, ...(message ? { message } : {}) });
-            reply = undefined;
-          }
-          flushOutputs();
-          monitor?.finishRun();
-          sampleProjectUsage();
-          saveSession();
-          record.updatedAt = now();
-          this.store.putExecution(record);
-        }
-      },
+      run,
+      resumeQueuedInput: () => run(undefined),
       abort: async () => {
         skillPrompts.clear();
         skillReadCalls.clear();

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
-import { controlledFactory, waitFor } from "./fakes.js";
+import { controlledFactory, invoke, toolData, waitFor } from "./fakes.js";
 import { taskFixture, tempDir, testConfig } from "./helpers.js";
 
 async function fixture(behavior: Parameters<typeof controlledFactory>[2], globalSkillsDir?: string) {
@@ -182,8 +182,9 @@ it("releases Worker resource use on completion, abort and failure", async () => 
   };
   const f = await fixture(async (input, text) => {
     if (input.role !== "worker") return "";
-    if (text.includes("hold")) await gate;
-    if (text.includes("fail")) throw new Error("Fixture failure");
+    const { assignment } = JSON.parse(text);
+    if (assignment === "hold") await gate;
+    if (assignment === "fail") throw new Error("Fixture failure");
     return "worker done";
   });
   const task = f.store.insertTask(taskFixture(f.store, {
@@ -197,56 +198,49 @@ it("releases Worker resource use on completion, abort and failure", async () => 
     "worker", workerSkill.id, true, workerSkill.selectionVersion,
   );
   const detail = await f.runtime.factory.resources.detail(workerSkill.id);
-  const invokeWorker = (
-    text: string,
-    signal?: AbortSignal,
-  ) => (f.runtime as unknown as {
-    runWorker(
-      taskId: string,
-      name: string,
-      assignment: string,
-      thinkingLevel: "low",
-      signal?: AbortSignal,
-    ): Promise<{ result: string }>;
-  }).runWorker(task.id, "Held Worker", text, "low", signal);
+  try {
+    const session = f.store.createSession(task.title, task.id);
+    await f.runtime.send(session.id, "Inspect the team");
+    await waitFor(() => f.controlled.runs.some(run => run.input.role === "taskLead"));
+    const lead = f.controlled.inputs.find(input => input.role === "taskLead")!;
+    const delegate = async (assignment: string) => {
+      const receipt = toolData<{ assignmentIds: string[] }>(await invoke(lead, "delegate_worker",
+        { name: "Held Worker", assignment, thinkingLevel: "low" }));
+      return receipt.assignmentIds[0]!;
+    };
+    const outcome = (id: string) => f.store.workItemOutcomes(task.id, task.goalRevision).find(item => item.id === id);
 
-  const running = invokeWorker('{"hold":true}');
-  await waitFor(() => f.controlled.inputs.some((input) => input.name === "Held Worker"));
-  await expect(
-    f.runtime.factory.resources.deleteSkill(workerSkill.id, detail.contentVersion),
-  ).rejects.toMatchObject({ code: "SKILL_IN_USE" });
-  release();
-  await running;
-  await f.runtime.factory.resources.deleteSkill(workerSkill.id, detail.contentVersion);
+    const running = await delegate("hold");
+    await waitFor(() => f.store.currentActiveWorkers().length === 1);
+    await expect(f.runtime.factory.resources.deleteSkill(workerSkill.id, detail.contentVersion))
+      .rejects.toMatchObject({ code: "SKILL_IN_USE" });
+    release();
+    await waitFor(() => outcome(running)?.status === "completed");
+    await f.runtime.factory.resources.deleteSkill(workerSkill.id, detail.contentVersion);
 
-  const second = await f.runtime.factory.resources.createSkill({
-    name: "abort-skill", description: "Abort release.",
-  });
-  await f.runtime.factory.resources.setRoleSkill(
-    "worker", second.id, true, second.selectionVersion,
-  );
-  const secondDetail = await f.runtime.factory.resources.detail(second.id);
-  const controller = new AbortController();
-  freshGate();
-  const aborted = invokeWorker('{"hold":true}', controller.signal);
-  await waitFor(() => f.controlled.inputs.filter((input) => input.name === "Held Worker").length === 2);
-  controller.abort();
-  await expect(aborted).rejects.toThrow();
-  release();
-  await f.runtime.factory.resources.deleteSkill(second.id, secondDetail.contentVersion);
+    const second = await f.runtime.factory.resources.createSkill({ name: "abort-skill", description: "Abort release." });
+    await f.runtime.factory.resources.setRoleSkill("worker", second.id, true, second.selectionVersion);
+    const secondDetail = await f.runtime.factory.resources.detail(second.id);
+    freshGate();
+    const aborted = await delegate("hold");
+    await waitFor(() => f.store.currentActiveWorkers().length === 1);
+    await invoke(lead, "cancel_work_item", { assignmentId: aborted, goalRevision: task.goalRevision });
+    await waitFor(() => outcome(aborted)?.status === "cancelled");
+    release();
+    await f.runtime.factory.resources.deleteSkill(second.id, secondDetail.contentVersion);
 
-  const third = await f.runtime.factory.resources.createSkill({
-    name: "failed-skill", description: "Failure release.",
-  });
-  await f.runtime.factory.resources.setRoleSkill(
-    "worker", third.id, true, third.selectionVersion,
-  );
-  const thirdDetail = await f.runtime.factory.resources.detail(third.id);
-  await expect(invokeWorker('{"fail":true}')).rejects.toThrow(/Fixture failure/);
-  await f.runtime.factory.resources.deleteSkill(third.id, thirdDetail.contentVersion);
-
-  await f.runtime.close();
-  f.store.close();
+    const third = await f.runtime.factory.resources.createSkill({ name: "failed-skill", description: "Failure release." });
+    await f.runtime.factory.resources.setRoleSkill("worker", third.id, true, third.selectionVersion);
+    const thirdDetail = await f.runtime.factory.resources.detail(third.id);
+    const failed = await delegate("fail");
+    await waitFor(() => outcome(failed)?.status === "failed");
+    expect(outcome(failed)?.reason).toMatch(/Fixture failure/);
+    await f.runtime.factory.resources.deleteSkill(third.id, thirdDetail.contentVersion);
+  } finally {
+    release();
+    await f.runtime.close();
+    f.store.close();
+  }
 });
 
 it("releases Worker resource use when actor initialization fails", async () => {
@@ -263,19 +257,18 @@ it("releases Worker resource use when actor initialization fails", async () => {
   const detail = await f.runtime.factory.resources.detail(skill.id);
   vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
   const original = f.controlled.factory.createActor;
-  f.controlled.factory.createActor = async () => {
-    throw new Error("Controlled initialization failure");
+  f.controlled.factory.createActor = async input => {
+    if (input.role === "worker") throw new Error("Controlled initialization failure");
+    return original(input);
   };
   try {
-    await expect((f.runtime as unknown as {
-      runWorker(
-        taskId: string,
-        name: string,
-        assignment: string,
-        thinkingLevel: "low",
-      ): Promise<unknown>;
-    }).runWorker(task.id, "Failing Worker", "initialization", "low"))
-      .rejects.toThrow(/Controlled initialization failure/);
+    const session = f.store.createSession(task.title, task.id);
+    await f.runtime.send(session.id, "Inspect the team");
+    await waitFor(() => f.controlled.runs.some(run => run.input.role === "taskLead"));
+    const lead = f.controlled.inputs.find(input => input.role === "taskLead")!;
+    await invoke(lead, "delegate_worker", { name: "Failing Worker", assignment: "initialization", thinkingLevel: "low" });
+    await waitFor(() => f.store.workItemOutcomes(task.id, task.goalRevision).some(item =>
+      item.status === "failed" && item.reason === "Controlled initialization failure"));
     expect(f.store.task(task.id)).toMatchObject({implementationStarted: false, phase: "Controlled initialization failure"});
     await f.runtime.factory.resources.deleteSkill(skill.id, detail.contentVersion);
   } finally {

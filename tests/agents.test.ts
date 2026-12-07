@@ -1,4 +1,5 @@
 import { it, expect, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -8,7 +9,9 @@ import {
   createAgentSession,
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { AgentFactory, tool } from "../src/server/agents.js";
+import { Runtime } from "../src/server/runtime.js";
 import { z } from "zod";
 import {
   loadSettings,
@@ -17,7 +20,227 @@ import {
 import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
 import { tempDir, taskFixture, testConfig as serverConfig } from "./helpers.js";
-import { anthropicTextResponse } from "./model-http.js";
+import { anthropicTextResponse, anthropicToolResponse } from "./model-http.js";
+
+it.each([
+  "before delegation",
+  "while the Worker runs",
+  "when input outlasts the old turn",
+  "after the final SDK queue check",
+  "when paused after the final SDK queue check",
+  "when a later submission fails after the final SDK queue check",
+] as const)(
+  "delivers TaskLead chat and attachments through the real SDK %s",
+  async timing => {
+    let sendDelegation!: () => void, finishWorker!: () => void, finishPriorReply!: () => void, finishQueueTail!: () => void;
+    const delegation = new Promise<void>(resolve => { sendDelegation = resolve; });
+    const worker = new Promise<void>(resolve => { finishWorker = resolve; });
+    const priorReply = new Promise<void>(resolve => { finishPriorReply = resolve; });
+    const queueTail = new Promise<void>(resolve => { finishQueueTail = resolve; });
+    const slowInput = timing === "when input outlasts the old turn";
+    const afterQueueCheck = timing.endsWith("after the final SDK queue check");
+    const pauseAtQueueTail = timing === "when paused after the final SDK queue check";
+    const failAtQueueTail = timing === "when a later submission fails after the final SDK queue check";
+    let releaseTailInput: (() => void) | undefined, releasedAtFinalCheck = false, rejectedAtFinalCheck = false;
+    let leadRequested = false, workerRequested = false, priorReplyRequested = false;
+    const incoming: string[] = [];
+    const server = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const { messages } = JSON.parse(body);
+      const content = JSON.stringify(messages);
+      let reply: string;
+      if (content.includes("worker_assignment")) {
+        workerRequested = true;
+        await worker;
+        reply = anthropicTextResponse("Worker finished.");
+      } else if (!leadRequested) {
+        leadRequested = true;
+        await delegation;
+        reply = anthropicToolResponse("delegate_worker", {
+          name: "Slow", assignment: "Produce actual evidence", thinkingLevel: "low",
+        });
+      } else {
+        if ((slowInput || afterQueueCheck) && !content.includes("progress-marker")) {
+          priorReplyRequested = true;
+          await priorReply;
+        }
+        if (content.includes("progress-marker")) incoming.push(content);
+        reply = anthropicTextResponse(content.includes("progress-marker") ? "Worker is still in progress." : "Checking.");
+      }
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end(reply);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing port");
+    const root = await tempDir(), store = new Store(":memory:");
+    const config = serverConfig(root, await tempDir(), 4310);
+    await loadSettings(config);
+    const inputEntered = join(config.dataDir, "input-entered");
+    const releaseInput = join(config.dataDir, "release-input");
+    const settleEntered = join(config.dataDir, "settle-entered");
+    const releaseSettle = join(config.dataDir, "release-settle");
+    if (slowInput) {
+      const extensions = join(config.piDir, "extensions");
+      await mkdir(extensions, { recursive: true });
+      await writeFile(join(extensions, "delay-foreground-input.ts"), `
+        import { existsSync, writeFileSync } from "node:fs";
+        const until = async path => {
+          while (!existsSync(path)) await new Promise(resolve => setTimeout(resolve, 5));
+        };
+        export default function (pi) {
+          pi.on("input", async event => {
+            if (!event.text.includes("progress-marker")) return;
+            writeFileSync(${JSON.stringify(inputEntered)}, "");
+            await until(${JSON.stringify(releaseInput)});
+          });
+          pi.on("agent_settled", async () => {
+            if (existsSync(${JSON.stringify(settleEntered)})) return;
+            writeFileSync(${JSON.stringify(settleEntered)}, "");
+            await until(${JSON.stringify(releaseSettle)});
+          });
+        }
+      `);
+    }
+    const models = await ModelRuntime.create({ refreshOnCreate: false });
+    models.registerProvider("task-chat-fixture", {
+      baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "offline", api: "anthropic-messages",
+      models: [{
+        id: "fixture", name: "Fixture", reasoning: false, input: ["text", "image"],
+        contextWindow: 32000, maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      }],
+    });
+    const create: typeof createAgentSession = async options => {
+      const result = await createAgentSession(options);
+      if (!afterQueueCheck || !options?.customTools?.some(tool => tool.name === "delegate_worker")) return result;
+      const sdk = result.session;
+      // Release the input immediately after the real SDK reads its empty
+      // queue, while it still considers the departing turn to be streaming.
+      const timingHooks = sdk as unknown as {
+        _runInputHandlers(text: string, images?: ImageContent[], ...rest: unknown[]): Promise<{ text: string; images?: ImageContent[] } | undefined>;
+        _runBeforeSettleBoundary(): Promise<boolean>;
+        _emitAgentSettled(): Promise<void>;
+      };
+      const processInput = timingHooks._runInputHandlers.bind(sdk);
+      const checkBoundary = timingHooks._runBeforeSettleBoundary.bind(sdk);
+      const hasQueuedMessages = sdk.agent.hasQueuedMessages.bind(sdk.agent);
+      let atFinalCheck = false;
+      vi.spyOn(timingHooks, "_runInputHandlers").mockImplementation((text, images, ...rest) => {
+        if (failAtQueueTail && text === "reject this input") {
+          rejectedAtFinalCheck = true;
+          return Promise.reject(new Error("Input rejected by fixture"));
+        }
+        if (!text.includes("progress-marker")) return processInput(text, images, ...rest);
+        return new Promise(resolve => { releaseTailInput = () => resolve({ text, images }); });
+      });
+      vi.spyOn(timingHooks, "_runBeforeSettleBoundary").mockImplementation(() => {
+        atFinalCheck = true;
+        try { return checkBoundary(); }
+        finally { atFinalCheck = false; }
+      });
+      vi.spyOn(sdk.agent, "hasQueuedMessages").mockImplementation(() => {
+        const pending = hasQueuedMessages();
+        if (atFinalCheck && !pending && releaseTailInput && !releasedAtFinalCheck) {
+          releasedAtFinalCheck = true;
+          releaseTailInput();
+        }
+        return pending;
+      });
+      if (pauseAtQueueTail || failAtQueueTail) {
+        const settle = timingHooks._emitAgentSettled.bind(sdk);
+        vi.spyOn(timingHooks, "_emitAgentSettled").mockImplementation(async () => {
+          if (releasedAtFinalCheck) await queueTail;
+          await settle();
+        });
+      }
+      return result;
+    };
+    const runtime = new Runtime(config, store, new AgentFactory(config, store, create, {
+      models, provider: "task-chat-fixture", model: "fixture",
+    }));
+    vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+    const task = store.insertTask(taskFixture(store, { status: "paused", worktree: root, changeRoot: join(root, "change") }));
+    const session = store.createSession(task.title, task.id);
+    try {
+      await runtime.resume(task.id);
+      await waitFor(() => leadRequested);
+      if (timing !== "before delegation") {
+        sendDelegation();
+        await waitFor(() => workerRequested && (slowInput || afterQueueCheck ? priorReplyRequested
+          : store.messages(session.id).some(message => message.content === "Checking.")));
+      }
+      await runtime.send(session.id, "progress-marker", [{
+        name: "screen.png", mimeType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      }]);
+      if (timing === "before delegation") {
+        await waitFor(() => (runtime.scope(task.id).lead?.sdk.pendingMessageCount ?? 0) === 1);
+        sendDelegation();
+      }
+      if (slowInput) {
+        await waitFor(() => existsSync(inputEntered));
+        finishPriorReply();
+        await waitFor(() => existsSync(settleEntered));
+        expect(runtime.scope(task.id).lead?.sdk.isIdle).toBe(true);
+        await writeFile(releaseInput, "");
+      }
+      if (afterQueueCheck) {
+        await waitFor(() => releaseTailInput !== undefined);
+        finishPriorReply();
+        await waitFor(() => releasedAtFinalCheck);
+      }
+      if (pauseAtQueueTail) {
+        await waitFor(() => runtime.scope(task.id).lead?.sdk.pendingMessageCount === 1);
+        const pause = runtime.pause(task.id);
+        await waitFor(() => store.task(task.id).status === "pausing");
+        finishQueueTail();
+        await pause;
+        expect(store.task(task.id).status).toBe("paused");
+        expect(incoming).toHaveLength(0);
+        return;
+      }
+      if (failAtQueueTail) {
+        await waitFor(() => runtime.scope(task.id).lead?.sdk.pendingMessageCount === 1);
+        await runtime.send(session.id, "reject this input");
+        await waitFor(() => rejectedAtFinalCheck);
+        finishQueueTail();
+      }
+      await waitFor(() => workerRequested && store.messages(session.id).some(message => message.content === "Worker is still in progress."));
+      expect(incoming).toHaveLength(1);
+      expect(incoming[0]).toContain('"type":"image"');
+      expect(incoming[0]?.match(/progress-marker/g)).toHaveLength(1);
+      expect(store.messages(session.id).find(message => message.content === "progress-marker")?.attachments).toHaveLength(1);
+      expect(store.executions(task.id).filter(execution => execution.role === "taskLead")).toHaveLength(1);
+      expect(store.currentActiveWorkers()).toHaveLength(1);
+      if (failAtQueueTail) {
+        await waitFor(() => store.messages(session.id).some(message =>
+          message.role === "system" && message.content.includes("Input rejected by fixture")));
+      }
+      if (slowInput || afterQueueCheck) {
+        await waitFor(() => store.messages(session.id).some(message =>
+          message.content === "Worker is still in progress." && message.replyActivity?.status === "completed"));
+        const before = store.messages(session.id).find(message => message.content === "Checking.")?.replyActivity;
+        const after = store.messages(session.id).find(message => message.content === "Worker is still in progress.")?.replyActivity;
+        expect(before?.status).toBe("completed");
+        expect(after?.id).toBeDefined();
+        expect(after?.id).not.toBe(before?.id);
+      }
+    } finally {
+      sendDelegation();
+      finishWorker();
+      finishPriorReply();
+      releaseTailInput?.();
+      finishQueueTail();
+      if (slowInput) await Promise.all([writeFile(releaseInput, ""), writeFile(releaseSettle, "")]);
+      await runtime.close();
+      store.close();
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  },
+);
 
 it.each([
   { role: "main" },
@@ -252,10 +475,15 @@ it.each([
     });
 
     // Generation is controlled here; capability normalization uses the real SDK above.
-    const prompt = vi.spyOn(actor.sdk, "prompt").mockResolvedValueOnce(undefined);
+    const prompt = vi.spyOn(actor.sdk, "prompt").mockImplementationOnce(async (_text, options) => {
+      options?.preflightResult?.("started");
+    });
     await actor.run("Controlled completion");
     expect(store.executions()[0]).toMatchObject({ status: "completed", thinkingLevel: expected });
-    prompt.mockRejectedValueOnce(new Error("Controlled failure"));
+    prompt.mockImplementationOnce(async (_text, options) => {
+      options?.preflightResult?.("started");
+      throw new Error("Controlled failure");
+    });
     await expect(actor.run("Controlled failure")).rejects.toThrow("Controlled failure");
     expect(store.executions()[0]).toMatchObject({ status: "failed", thinkingLevel: expected });
   } finally {

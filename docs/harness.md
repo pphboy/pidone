@@ -145,6 +145,10 @@ scope 含 task、attachments、results、checks；目标更新时还含 `control
 
 目标更新从准备到收尾完成期间，外部“继续执行”请求返回 `GOAL_UPDATE_IN_PROGRESS`，不会打断正在修订计划的 TaskLead。成功后按新目标自动调度；操作失败或旧版本请求被拒绝后会释放该保护，未完成工件仍按现有规则保持暂停。多个目标变更排队时，前一个完成不会提前解除后一个的保护。
 
+`delegate_worker` 校验并登记分工后返回 `accepted`、`assignmentIds` 和 `goalRevision`，Worker 结算由 Task 后台管理。自定义 TaskLead Harness 通过 `read_scope` 的 `workItems` 读取当前版本的分工状态、关联 Worker ID 和实际结果或失败原因。首个 Worker 实际执行时才记录任务开工。普通 Worker 批次结算及单项撤销确认可以触发同一 TaskLead 续接，在途的聊天回合和有效答案沿用原会话处理。
+
+`cancel_work_item` 使用同一 Task 下的 `assignmentId` 与 `goalRevision`。返回 `cancelling` 表示停止请求已受理。通过 `read_scope` 确认对应分工结算为 `cancelled` 后，再以新分工 ID 委派接手。批量分工的依赖属于同一次委派，写入范围用于调度互斥。
+
 Harness 根据这些事实选择沟通、委派和交付方法；工具参数、返回值、状态前提以及真正的目标版本、停止和证据校验仍由代码保证。
 
 ## 完成判断与退出

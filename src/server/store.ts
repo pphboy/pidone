@@ -442,6 +442,38 @@ export class Store {
       .all()
       .map((event) => normalizeMessageEvent(event));
   }
+  latestWorkItemAdmission(taskId: string, goalRevision: number): number | null {
+    const row = this.raw.prepare(`
+      SELECT MAX(seq) AS seq FROM events
+      WHERE taskId = ? AND kind = 'task'
+        AND json_extract(data, '$.goalRevision') = ?
+        AND json_extract(data, '$.workItemStatus') = 'queued'
+        AND json_type(data, '$.workItemId') = 'text'
+    `).get(taskId, goalRevision) as { seq: number | null };
+    return row.seq;
+  }
+  workItemOutcomes(taskId: string, goalRevision: number) {
+    return this.raw.prepare(`
+      SELECT id, name, status, workerId, reason, result FROM (
+        SELECT json_extract(data, '$.workItemId') AS id,
+          json_extract(data, '$.workItemName') AS name,
+          json_extract(data, '$.workItemStatus') AS status,
+          actorId AS workerId,
+          json_extract(data, '$.reason') AS reason,
+          json_extract(data, '$.result') AS result,
+          row_number() OVER (
+            PARTITION BY json_extract(data, '$.workItemId') ORDER BY seq DESC
+          ) AS newest
+        FROM events
+        WHERE taskId = ? AND kind = 'task' AND json_extract(data, '$.goalRevision') = ?
+          AND json_type(data, '$.workItemId') = 'text' AND json_type(data, '$.workItemStatus') = 'text'
+      )
+      WHERE newest = 1
+      ORDER BY id
+    `).all(taskId, goalRevision) as {
+      id: string; name: string | null; status: string; workerId: string | null; reason: string | null; result: string | null;
+    }[];
+  }
   taskExportEvents(taskId: string): TaskEvent[] {
     return this.db.select().from(events).where(eq(events.taskId, taskId))
       .orderBy(asc(events.seq)).all().map(normalizeMessageEvent);
