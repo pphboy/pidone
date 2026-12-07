@@ -1,9 +1,22 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 
+const taskIds: string[] = [];
+
+test.afterEach(async ({ request }) => {
+  for (const id of taskIds.splice(0)) {
+    expect((await request.post(`/api/tasks/${id}/delete`, { data: {} })).ok()).toBeTruthy();
+  }
+});
+
 async function openChat(page: Page, request: APIRequestContext, target: "main" | "task") {
-  const session = target === "main"
-    ? await (await request.post("/api/sessions", { data: { name: "阅读列验证" } })).json()
-    : (await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json()).session;
+  let session;
+  if (target === "main") {
+    session = await (await request.post("/api/sessions", { data: { name: "阅读列验证" } })).json();
+  } else {
+    const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+    taskIds.push(setup.task.id);
+    session = setup.session;
+  }
   await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
   await page.goto("/");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
