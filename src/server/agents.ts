@@ -28,7 +28,7 @@ import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
 import { ProjectUsageCollector } from "./model-usage.js";
-import type { Execution, Role, MainSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
+import type { Execution, Role, MainSettings, TaskLeadSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
@@ -176,7 +176,7 @@ export class AgentFactory {
       const connection = global.models.find((item) => item.id === (global.roles[modelRole] ?? global.defaultModelId))!;
       const modelRuntime = await this.managedModels(global);
       const model = modelRuntime.getModel(managedProviderId(connection), connection.modelId)!;
-      return { profile, defaults: {}, modelRuntime, model: modelRole === "main" ? mainManagedModel(model) : model, key: modelConnectionKey(connection) };
+      return { profile, defaults: {}, modelRuntime, model: modelRole !== "worker" ? mainManagedModel(model) : model, key: modelConnectionKey(connection) };
     }
     let defaults: { defaultProvider?: string; defaultModel?: string } = {};
     try {
@@ -252,6 +252,24 @@ export class AgentFactory {
             ? error.message
             : "无法读取模型能力，请检查服务端配置",
       };
+    }
+  }
+  async taskLeadSettings(): Promise<TaskLeadSettings> {
+    const thinkingLevel = (await loadSettings(this.config)).roles.taskLead.thinkingLevel;
+    try {
+      const { model } = await this.resolveModel("taskLead", "taskLead");
+      const availableThinkingLevels = getSupportedThinkingLevels(model);
+      const effectiveThinkingLevel = clampThinkingLevel(model, thinkingLevel);
+      return {
+        thinkingLevel, effectiveThinkingLevel, availableThinkingLevels,
+        model: `${model.provider}/${model.id}`,
+        reason: !model.reasoning ? "当前模型不支持调整思考强度"
+          : effectiveThinkingLevel !== thinkingLevel
+            ? `已保存 ${thinkingLevel}，当前模型实际使用 ${effectiveThinkingLevel}` : null,
+      };
+    } catch (error) {
+      return { thinkingLevel, effectiveThinkingLevel: null, availableThinkingLevels: [], model: null,
+        reason: error instanceof AppError ? error.message : "无法读取模型能力，请检查服务端配置" };
     }
   }
   async createActor(input: ActorInput): Promise<Actor> {
@@ -375,8 +393,8 @@ export class AgentFactory {
       modelRuntime,
       model,
       thinkingLevel:
-        input.role === "main"
-          ? (await loadSettings(this.config)).roles.main.thinkingLevel
+        input.role === "main" || input.role === "taskLead"
+          ? (await loadSettings(this.config)).roles[input.role].thinkingLevel
           : (input.thinkingLevel ?? "low"),
       sessionManager,
       settingsManager,
@@ -672,6 +690,9 @@ export class AgentFactory {
     };
     const unsubscribe = session.subscribe(onEvent);
     let abortRevision = 0;
+    // Serialize only startup/preflight, not the lifetime of an SDK run. The
+    // SDK itself queues subsequent prompts once preflight has started it.
+    let starting: Promise<void> | undefined;
     const actor: Actor = {
       preparedModel: prepared,
       resources: roleResources,
@@ -680,6 +701,19 @@ export class AgentFactory {
       trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
       run: async (text, behavior = "followUp", images) => {
         const revision = abortRevision;
+        while (input.role === "taskLead" && starting) await starting;
+        if (revision !== abortRevision)
+          throw new DOMException("Agent execution aborted", "AbortError");
+        if (input.role === "taskLead" && !session.isIdle) {
+          if (behavior === "steer") await session.steer(text, images);
+          else await session.followUp(text, images);
+          return "";
+        }
+        let releaseStart: (() => void) | undefined;
+        if (input.role === "taskLead" && session.isIdle) {
+          starting = new Promise<void>((resolve) => { releaseStart = resolve; });
+        }
+        const release = () => { if (releaseStart) { starting = undefined; releaseStart(); releaseStart = undefined; } };
         if (transportAbort.signal.aborted) transportAbort = new AbortController();
         transportActive = true;
         const checkAbort = () => {
@@ -691,8 +725,8 @@ export class AgentFactory {
         record.updatedAt = now();
         monitor?.startRun();
         try {
-          if (input.role === "main") {
-            const level = (await loadSettings(this.config)).roles.main
+          if (input.role === "main" || (input.role === "taskLead" && releaseStart)) {
+            const level = (await loadSettings(this.config)).roles[input.role]
               .thinkingLevel;
             if (session.isIdle)
               session.setThinkingLevel(level, { persist: false });
@@ -706,7 +740,19 @@ export class AgentFactory {
             addReplyEvent("started");
           }
           this.store.putExecution(record, input.implementationWorker);
-          await session.prompt(text, { streamingBehavior: behavior, images });
+          await session.prompt(text, { streamingBehavior: behavior, images, ...(releaseStart ? {
+            preflightResult: (result) => {
+              if (result === "started") {
+                record.thinkingLevel = session.thinkingLevel;
+                this.store.putExecution(record, input.implementationWorker);
+                if (reply) {
+                  reply = { ...reply, thinkingLevel: session.thinkingLevel ?? null };
+                  this.store.replyActivity(reply);
+                }
+              }
+              release();
+            },
+          } : {}) });
           checkAbort();
           const last = session.messages.findLast(
             (message) => message.role === "assistant",
@@ -733,6 +779,7 @@ export class AgentFactory {
               : "failed";
           throw failure;
         } finally {
+          release();
           transportActive = false;
           if (reply) {
             const status = record.status === "running" ? "failed" : record.status;

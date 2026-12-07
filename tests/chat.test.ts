@@ -633,7 +633,7 @@ it("shares Main settings, preserves the running and queued level, and uses updat
     ).toBe("high");
     const settings = await loadSettings(f.config);
     expect(settings.roles.main.thinkingLevel).toBe("high");
-    expect(settings.roles.taskLead).not.toHaveProperty("thinkingLevel");
+    expect(settings.roles.taskLead.thinkingLevel).toBe("high");
     expect(f.store.eventList().some((event) => event.data.mainSettings)).toBe(
       true,
     );

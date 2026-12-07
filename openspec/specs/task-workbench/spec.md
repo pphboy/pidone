@@ -902,7 +902,7 @@ Chat SHALL 在现有会话入口打开分类列表，提供“Main 讨论”和�
 
 ### Requirement: Project Skills and Agent settings have independent ownership
 
-设置 SHALL 分别提供 Skills 与 Agent 两个分类，不因模型未配置而阻止查看或维护资源。Skills 页 SHALL 管理同一系统用户共享的 PiDone 全局目录库并说明范围；Agent 页 SHALL 采用用户确认的 C 布局，平行呈现 Main、TaskLead、Worker，配置内容仅为所选 Skills 与“角色指令”，AGENTS.md 作为辅助文件名。所有 Worker SHALL 共用 Worker 一列。正式界面 MUST NOT 包含 Package 管理、Worker 预设、方案切换、演示数据或原型调试控件。
+设置 SHALL 分别提供 Skills 与 Agent 两个分类，不因模型未配置而阻止查看或维护资源。Skills 页 SHALL 管理同一系统用户共享的 PiDone 全局目录库并说明范围；Agent 页 SHALL 保留用户确认的 C 布局，平行呈现 Main、TaskLead、Worker，分别配置所选 Skills 与“角色指令”，AGENTS.md 作为辅助文件名。仅 TaskLead 栏 SHALL 在「角色指令」下方提供项目级「思考强度」。所有 Worker SHALL 共用 Worker 一列。正式界面 MUST NOT 包含 Package 管理、Worker 预设、方案切换、演示数据或原型调试控件。
 
 #### Scenario: Manage a Skill without selecting a role
 - **WHEN** 用户直接进入设置的 Skills 分类
@@ -911,6 +911,7 @@ Chat SHALL 在现有会话入口打开分类列表，提供“Main 讨论”和�
 #### Scenario: Inspect the three role configurations
 - **WHEN** 用户进入 Agent 分类
 - **THEN** 能看到三套独立的 Skills 选择与角色指令入口，Worker 选择适用于同项目所有 Worker，项目通用指令可就近查看
+- **AND** TaskLead 栏从上到下依次为 Skills、角色指令、思考强度
 
 ### Requirement: The Skill explorer keeps file actions in their owning directory
 
@@ -1560,6 +1561,11 @@ Main 与 TaskLead Chat SHALL 在回复署名之后、正文之前用一行展示
 - **WHEN** 用户在桌面或窄屏使用独立或并排 Chat
 - **THEN** 状态行及原有输入、正文、历史和停止或暂停操作仍可用，既有无动态数据的历史保持可读
 
+#### Scenario: Task Chat reports the adopted level independently of settings changes
+- **WHEN** 一轮 TaskLead 回复采用的档位与之后保存的偏好不同，或模型能力使该轮采用了不同于已保存偏好的档位
+- **THEN** 该回复中只读的 `Thinking` 信息显示该轮采用的档位，包括 `off`，不随当前设置重写，不把未记录的旧回复猜测成默认档位
+- **AND** 后续从空闲开始的回复各自显示其实际采用的档位
+
 ### Requirement: Gear settings use responsive category navigation
 齿轮设置 SHALL 保留模型、Skills、Agent、通知、回收站、语言和诊断七个分类；切换分类时标题、关闭按钮及导航位置保持稳定，长内容可滚动。导航与正文 SHALL 共用弹窗白底，以留白分隔，不用整块灰底或贯穿竖线；只有当前分类常驻浅灰蓝高亮，悬停和键盘焦点可辨。
 
@@ -2086,3 +2092,21 @@ Task 详情 SHALL 在标题右侧提供进入现有 TaskLead Chat 的操作，�
 #### Scenario: The source cannot be opened
 - **WHEN** 消息条目已显示或 Notify 已发出，而原会话或原消息无法读取、已经不存在或不再匹配
 - **THEN** 用户在消息条目附近或 Notify 对应的工作台位置得到明确反馈，仍能继续原工作，不误跳到同会话最新消息或无关会话
+
+### Requirement: Agent settings expose the shared TaskLead thinking preference
+
+TaskLead 栏的「思考强度」SHALL 提供键盘可操作的选择控件，使用与 Main 对应的双语档位名称。界面 SHALL 说明所有本项目 TaskLead 共用设置，仅从空闲开始的新调用采用修改。控件 SHALL 使用服务端确认的设置和当前 TaskLead 模型的能力；保存失败 MUST 保留此前确认值并说明失败，不显示成功。Task Chat MUST NOT 提供此选择器或设置命令。
+
+#### Scenario: Select a level in the existing settings dialog
+- **WHEN** 用户在桌面或 360px 窄屏打开「设置 → Agent → TaskLead」并操作「角色指令」下方的思考强度控件
+- **THEN** 控件显示当前确认的状态；支持七档时，用户可用键盘或指针在可用视口中选择任一档，保存成功后显示新的确认值
+- **AND** Main 的入口保持不变，界面不包含原型演示控件
+
+#### Scenario: The saved preference cannot be used as-is
+- **WHEN** 当前模型不支持已保存档位、仅支持关闭，或没有可用模型
+- **THEN** 界面说明已保存偏好与当前能够采用的档位或不可用状态，不冒充保存值已生效，也不提供不支持的选择
+- **AND** Skills 与角色指令仍能独立使用
+
+#### Scenario: Saving is rejected
+- **WHEN** 服务端拒绝保存或持久化失败
+- **THEN** 控件保留上次确认的状态并显示失败反馈

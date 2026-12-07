@@ -6,7 +6,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { StoredModel } from "./model-settings.js";
 import { registerSecret } from "./store.js";
 
-// This marker lives on the Main-only model copy, never on the shared registry model.
+// This marker lives on role-specific model copies, never on the shared registry model.
 const mainManaged = Symbol("mainManaged");
 type MainManagedModel = Model<Api> & { [mainManaged]?: true };
 

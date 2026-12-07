@@ -174,6 +174,14 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
       .parse(request.body);
     return runtime.setMainThinkingLevel(thinkingLevel);
   });
+  app.get("/api/tasklead/settings", () => runtime.factory.taskLeadSettings());
+  app.put("/api/tasklead/settings", async (request) => {
+    const { thinkingLevel } = z
+      .object({ thinkingLevel: thinkingLevelSchema })
+      .strict()
+      .parse(request.body);
+    return runtime.setTaskLeadThinkingLevel(thinkingLevel);
+  });
   app.post("/api/sessions/:id/confirm", async (request, reply) => {
     const { id } = idParams.parse(request.params),
       body = confirmInput.parse(request.body);

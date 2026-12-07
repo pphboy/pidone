@@ -37,6 +37,20 @@
 .ar-role-skills > button:hover { color:#285d80; text-decoration:underline; }
 .ar-role-skills > small { display:block; padding:7px 0; color:#98a7b2; font-size:11px; }
 .ar-role-note { margin:10px 0 0; color:#9aa7b0; font-size:10px; line-height:1.7; }
+.ar-thinking { margin-top:14px; min-width:0; }
+.ar-thinking > strong { display:block; margin-bottom:6px; font-size:12px; color:var(--aw-ink); }
+.ar-thinking-trigger { display:flex; align-items:center; gap:6px; width:100%; min-height:32px; padding:0 9px; border:1px solid var(--aw-line-strong); border-radius:6px; color:var(--aw-ink); text-align:left; }
+.ar-thinking-trigger > span { flex:1; min-width:0; }
+.ar-thinking-trigger:disabled { opacity:.65; }
+.ar-thinking-trigger:not(:disabled):hover { background:var(--aw-hover); }
+.ar-thinking p { margin:6px 0 0; font-size:11px; line-height:1.6; color:var(--aw-muted); overflow-wrap:anywhere; }
+.ar-thinking p.ar-thinking-error { color:var(--aw-danger); }
+.ar-thinking p.ar-thinking-saved { color:var(--aw-success); }
+.ar-thinking-menu { z-index:120; width:var(--radix-dropdown-menu-trigger-width); min-width:150px; max-width:calc(100vw - 16px); max-height:var(--radix-dropdown-menu-content-available-height); overflow:auto; padding:5px; background:var(--aw-canvas); border:1px solid var(--aw-line); border-radius:8px; box-shadow:var(--aw-float); }
+.ar-thinking-menu [data-radix-collection-item] { display:flex; justify-content:space-between; align-items:center; min-height:32px; padding:6px 9px; border-radius:5px; font-size:12px; color:var(--aw-secondary); outline:none; cursor:pointer; }
+.ar-thinking-menu [data-highlighted] { background:var(--aw-hover); }
+.ar-thinking-menu [data-state=checked] { background:var(--aw-selected); color:var(--aw-accent); font-weight:600; }
+.ar-thinking-menu [data-radix-dropdown-menu-label] { padding:6px 9px 5px; color:var(--aw-muted); font-size:10px; }
 .ar-agent-instructions { display:flex; align-items:center; width:100%; gap:7px; padding:13px 0; margin-bottom:7px; border-top:1px solid var(--aw-line); border-bottom:1px solid var(--aw-line); color:#6b8498; text-align:left; }
 .ar-agent-instructions > svg:last-child { margin-left:auto; color:#a3afb8; }
 .ar-agent-instructions > span { flex:1; }

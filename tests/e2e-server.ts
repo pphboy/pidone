@@ -483,6 +483,11 @@ const activityCreate: typeof createAgentSession = async (options) => {
   const result = await createAgentSession(options);
   let listener: ((event: AgentSessionEvent) => void) | undefined;
   let activeSessionId: string | undefined;
+  // Simulate an SDK that adopts each requested level; this fixture tests UI history,
+  // not model capability negotiation or real SDK transport.
+  let adoptedLevel = result.session.thinkingLevel;
+  Object.defineProperty(result.session, "thinkingLevel", { get: () => adoptedLevel });
+  result.session.setThinkingLevel = (level) => { adoptedLevel = level; };
   result.session.subscribe = (fn) => { listener = fn; return () => { listener = undefined; }; };
   result.session.prompt = async (text) => {
     const sessionId = text.match(/fixture:activity:([\w-]+)/)?.[1];

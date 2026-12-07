@@ -36,7 +36,9 @@ const schema = z.object({
       main: roleConfigSchema.extend({
         thinkingLevel: thinkingLevelSchema.default("low"),
       }),
-      taskLead: roleConfigSchema,
+      taskLead: roleConfigSchema.extend({
+        thinkingLevel: thinkingLevelSchema.default("high"),
+      }),
       worker: roleConfigSchema,
     })
     .catchall(roleConfigSchema),
@@ -102,16 +104,39 @@ export async function roleConfig(config: ServerConfig, role: string) {
   return profile;
 }
 
-export async function saveMainThinkingLevel(
+const settingsWrites = new Map<string, Promise<void>>();
+
+export function saveMainThinkingLevel(config: ServerConfig, level: ThinkingLevel) {
+  return saveThinkingLevel(config, "main", level);
+}
+
+export function saveTaskLeadThinkingLevel(config: ServerConfig, level: ThinkingLevel) {
+  return saveThinkingLevel(config, "taskLead", level);
+}
+
+async function saveThinkingLevel(
   config: ServerConfig,
+  role: "main" | "taskLead",
   level: ThinkingLevel,
 ) {
+  const key = resolve(config.settingsFile);
+  const previous = settingsWrites.get(key) ?? Promise.resolve();
+  const write = previous.catch(() => {}).then(() => writeThinkingLevel(config, role, level));
+  settingsWrites.set(key, write);
+  try {
+    await write;
+  } finally {
+    if (settingsWrites.get(key) === write) settingsWrites.delete(key);
+  }
+}
+
+async function writeThinkingLevel(config: ServerConfig, role: "main" | "taskLead", level: ThinkingLevel) {
   const current = JSON.parse(await readFile(config.settingsFile, "utf8"));
   const next = {
     ...current,
     roles: {
       ...current.roles,
-      main: { ...current.roles.main, thinkingLevel: level },
+      [role]: { ...current.roles[role], thinkingLevel: level },
     },
   };
   schema.parse(next);
