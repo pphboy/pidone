@@ -29,6 +29,7 @@ import { AppError, errorText, hasRegisteredSecret, newId, now, redactText, Store
 import {
   loadSettings,
   saveMainThinkingLevel,
+  saveTaskLeadThinkingLevel,
   type ServerConfig,
 } from "./config.js";
 import {
@@ -1182,8 +1183,7 @@ export class Runtime {
             return;
           }
           actor.trackSkillPrompt(text, references.filter((ref): ref is Extract<ChatReference, { kind: "skill" }> => ref.kind === "skill").map(ref => ({ id: ref.id, name: ref.name })));
-          if (!actor.sdk.isIdle) await actor.sdk.steer(text, images);
-          else await actor.run(text, undefined, images);
+          await actor.run(text, "steer", images);
         } finally { lease.release(); }
       });
     }
@@ -1513,8 +1513,7 @@ export class Runtime {
               if (stopping) await actor.abort();
               return;
             }
-            if (!actor.sdk.isIdle) await actor.sdk.steer(text);
-            else await actor.run(text);
+            await actor.run(text, "steer");
           } finally {
             lease.release();
           }
@@ -1545,6 +1544,26 @@ export class Runtime {
       data: { mainSettings: true },
     });
     return this.factory.mainSettings();
+  }
+  async setTaskLeadThinkingLevel(level: ThinkingLevel) {
+    const settings = await this.factory.taskLeadSettings();
+    if (!settings.model || !settings.availableThinkingLevels.includes(level))
+      throw new AppError(
+        400,
+        "THINKING_UNSUPPORTED",
+        settings.reason ?? "当前模型不支持所选思考强度",
+      );
+    try {
+      await saveTaskLeadThinkingLevel(this.config, level);
+    } catch {
+      throw new AppError(500, "SETTINGS_NOT_SAVED", "思考强度未保存，请检查服务端配置文件");
+    }
+    this.store.event({
+      kind: "system",
+      summary: "TaskLead 共享思考强度已更新",
+      data: { taskLeadSettings: true },
+    });
+    return this.factory.taskLeadSettings();
   }
   private chatError(
     sessionId: string,

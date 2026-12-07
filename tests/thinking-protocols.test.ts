@@ -12,11 +12,12 @@ import { AgentFactory } from "../src/server/agents.js";
 import {
   loadSettings,
   saveMainThinkingLevel,
+  saveTaskLeadThinkingLevel,
 } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
 import { createManagedModelRuntime, mainManagedModel, managedProviderId } from "../src/server/model-runtime.js";
-import { tempDir, testConfig as serverConfig } from "./helpers.js";
+import { tempDir, taskFixture, testConfig as serverConfig } from "./helpers.js";
 
 it("declares the confirmed demo model as image- and reasoning-capable and exposes usable Main levels", async () => {
   const root = await tempDir(),
@@ -380,7 +381,7 @@ for (const api of [
   "openai-completions",
   "openai-responses",
 ] as const) {
-  it(`passes shared Main thinking levels through real ${api} HTTP requests`, async () => {
+  it.each(["main", "taskLead"] as const)(`passes shared %s thinking levels through real ${api} HTTP requests`, async (role) => {
     const requests: { path: string; payload: Payload }[] = [];
     const server = createServer(async (request, reply) => {
       const chunks: Buffer[] = [];
@@ -426,10 +427,11 @@ for (const api of [
       provider,
       model: "thinking-fixture",
     });
-    const session = store.createSession("Protocol Main");
+    const task = role === "taskLead" ? store.insertTask(taskFixture(store)) : null;
+    const session = store.createSession("Protocol session", task?.id);
     const actor = await factory.createActor({
-      role: "main",
-      taskId: null,
+      role,
+      taskId: task?.id ?? null,
       sessionId: session.id,
       name: "Main",
       cwd: root,
@@ -437,7 +439,7 @@ for (const api of [
     });
     try {
       for (const level of ["low", "high", "off"] as const) {
-        await saveMainThinkingLevel(config, level);
+        await (role === "main" ? saveMainThinkingLevel(config, level) : saveTaskLeadThinkingLevel(config, level));
         expect(await actor.run("Reply only OK.")).toBe("OK");
         expect(actor.sdk.thinkingLevel).toBe(level);
       }
@@ -536,4 +538,48 @@ it.each(["anthropic", "openai"] as const)("sends managed %s images and Thinking 
     if (protocol === "anthropic") expect(request.body.thinking.type).toBe("enabled");
     else expect(request.body.reasoning_effort).toBe("low");
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+
+it.each(["adaptive", "budget"] as const)("TaskLead sends managed Anthropic %s and does not retry a rejected effort", async (mode) => {
+  const requests: { path: string; body: Record<string, any> }[] = [];
+  let reject = false;
+  const server = createServer(async (request, reply) => {
+    const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    requests.push({ path: request.url!, body: JSON.parse(Buffer.concat(chunks).toString()) });
+    if (reject) { reply.writeHead(400, { "Content-Type": "application/json" }); reply.end(JSON.stringify({ error: { type: "invalid_request_error", message: "unsupported effort fixture" } })); return; }
+    reply.writeHead(200, { "Content-Type": "text/event-stream" }); reply.end(response("anthropic-messages"));
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No listener");
+  const root = await tempDir(), config = serverConfig(root, root, 4310), store = new Store(":memory:");
+  await loadSettings(config);
+  const factory = new AgentFactory(config, store);
+  factory.modelSettingsStore.save({ protocol: "anthropic", baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "fixture", modelId: "lead-fixture", expectedRevision: 0 });
+  const prepared = await factory.resolveModel("taskLead", "taskLead");
+  prepared.model = { ...prepared.model, maxTokens: 20000, contextWindow: 200000, ...(mode === "adaptive" ? { compat: { ...prepared.model.compat, forceAdaptiveThinking: true } } : {}) };
+  const task = store.insertTask(taskFixture(store)), session = store.createSession("Lead", task.id);
+  const actor = await factory.createActor({ preparedModel: prepared, role: "taskLead", taskId: task.id, sessionId: session.id, name: "Lead", cwd: root, tools: [] });
+  try {
+    await saveTaskLeadThinkingLevel(config, "max");
+    expect(await actor.run("Reply OK")).toBe("OK");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body.model).toBe("lead-fixture");
+    if (mode === "adaptive") {
+      expect(requests[0]!.body.thinking.type).toBe("adaptive");
+      expect(requests[0]!.body.output_config.effort).toBe("max");
+    } else {
+      expect(requests[0]!.body.thinking).toMatchObject({ type: "enabled", budget_tokens: 18976 });
+    }
+    reject = true;
+    await expect(actor.run("Rejected request")).rejects.toThrow("unsupported effort fixture");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.path).toBe(requests[0]!.path);
+    expect(requests[1]!.body.model).toBe("lead-fixture");
+    expect(requests[1]!.body.thinking).toEqual(requests[0]!.body.thinking);
+    if (mode === "adaptive") expect(requests[1]!.body.output_config.effort).toBe("max");
+  } finally {
+    actor.dispose(); factory.modelSettingsStore.close(); store.close();
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });

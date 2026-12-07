@@ -39,13 +39,13 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export async function api<T>(path: string, body?: unknown, options: { signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T>(path: string, body?: unknown, options: { signal?: AbortSignal; method?: "POST" | "PUT" } = {}): Promise<T> {
   const response = await fetch(
     path,
     body === undefined
       ? { signal: options.signal }
       : {
-          method: "POST",
+          method: options.method ?? "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
           signal: options.signal,
@@ -371,8 +371,12 @@ export function useEvents(after: number | undefined) {
       refreshEvolution(query, event);
       if (event.data.mainSettings)
         void query.invalidateQueries({ queryKey: ["main-settings"] });
-      if (event.data.modelSettings)
+      if (event.data.modelSettings) {
         void query.invalidateQueries({ queryKey: ["model-settings"] });
+        void query.invalidateQueries({ queryKey: ["tasklead-settings"] });
+      }
+      if (event.data.taskLeadSettings)
+        void query.invalidateQueries({ queryKey: ["tasklead-settings"] });
       if (event.data.agentResources)
         void query.invalidateQueries({ queryKey: ["agent-resources"] });
       const chatMessage = event.data.message as Message | undefined;
@@ -433,6 +437,7 @@ export function useEvents(after: number | undefined) {
       void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["message-center"] });
       void query.invalidateQueries({ queryKey: ["main-settings"] });
+      void query.invalidateQueries({ queryKey: ["tasklead-settings"] });
       void query.invalidateQueries({
         queryKey: ["task"],
         refetchType: "active",

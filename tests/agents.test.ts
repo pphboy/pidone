@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   loadSettings,
   saveMainThinkingLevel,
+  saveTaskLeadThinkingLevel,
 } from "../src/server/config.js";
 import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
@@ -213,7 +214,7 @@ it.each([
   { role: "worker", reasoning: true, requested: "max", expected: "high" },
   { role: "worker", reasoning: false, requested: "high", expected: "off" },
   { role: "main", reasoning: true, requested: undefined, expected: "low" },
-  { role: "taskLead", reasoning: true, requested: undefined, expected: "low" },
+  { role: "taskLead", reasoning: true, requested: undefined, expected: "high" },
 ] as const)("records $expected for $role requesting $requested (reasoning $reasoning)", async ({ role, reasoning, requested, expected }) => {
   const root = await tempDir(),
     store = new Store(":memory:"),
@@ -243,7 +244,7 @@ it.each([
     });
   try {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      thinkingLevel: requested ?? "low",
+      thinkingLevel: requested ?? (role === "taskLead" ? "high" : "low"),
     }));
     expect(actor.sdk.thinkingLevel).toBe(expected);
     expect(store.executions().find((row) => row.id === actor.record.id)?.thinkingLevel).toBe(expected);
@@ -262,6 +263,83 @@ it.each([
     actor.dispose();
     store.close();
   }
+});
+
+it("uses confirmed TaskLead settings for idle runs and keeps busy SDK runs unchanged", async () => {
+  const root = await tempDir(), store = new Store(":memory:"), config = serverConfig(root, await tempDir(), 4310);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("lead-thinking", {
+    baseUrl: "http://127.0.0.1:9", apiKey: "offline", api: "anthropic-messages",
+    models: [{ id: "lead", name: "lead", reasoning: true, input: ["text"], contextWindow: 32000, maxTokens: 1000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "lead-thinking", model: "lead" });
+  const task = store.insertTask(taskFixture(store)), session = store.createSession("Task", task.id);
+  const actor = await factory.createActor({ role: "taskLead", taskId: task.id, sessionId: session.id, name: "Lead", cwd: root, tools: [] });
+  try {
+    expect((await factory.taskLeadSettings()).thinkingLevel).toBe("high");
+    const prompt = vi.spyOn(actor.sdk, "prompt").mockImplementation(async (_text, options) => {
+      options?.preflightResult?.("started");
+    });
+    await saveTaskLeadThinkingLevel(config, "medium");
+    await actor.run("idle");
+    expect(actor.sdk.thinkingLevel).toBe("medium");
+    expect(store.executions().find(row => row.id === actor.record.id)?.thinkingLevel).toBe("medium");
+    await saveTaskLeadThinkingLevel(config, "low");
+    const idle = vi.spyOn(actor.sdk, "isIdle", "get").mockReturnValue(false);
+    const steer = vi.spyOn(actor.sdk, "steer").mockResolvedValue("queued");
+    await actor.run("busy", "steer");
+    expect(steer).toHaveBeenCalledWith("busy", undefined);
+    expect(actor.sdk.thinkingLevel).toBe("medium");
+    idle.mockRestore();
+    await actor.run("next");
+    expect(actor.sdk.thinkingLevel).toBe("low");
+    expect(prompt).toHaveBeenCalledTimes(2);
+  } finally { actor.dispose(); store.close(); }
+});
+
+it("serializes TaskLead preflight and leaves the active reply and execution owned by the first call", async () => {
+  const root = await tempDir(), store = new Store(":memory:"), config = serverConfig(root, await tempDir(), 4310);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("lead-race", {
+    baseUrl: "http://127.0.0.1:9", apiKey: "offline", api: "anthropic-messages",
+    models: [{ id: "lead", name: "lead", reasoning: true, input: ["text"], contextWindow: 32000, maxTokens: 1000,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "lead-race", model: "lead" });
+  const task = store.insertTask(taskFixture(store)), session = store.createSession("Task", task.id);
+  const actor = await factory.createActor({ role: "taskLead", taskId: task.id, sessionId: session.id, name: "Lead", cwd: root, tools: [] });
+  let start!: () => void, finish!: () => void;
+  const preflight = new Promise<void>(resolve => { start = resolve; });
+  const completion = new Promise<void>(resolve => { finish = resolve; });
+  let busy = false;
+  vi.spyOn(actor.sdk, "isIdle", "get").mockImplementation(() => !busy);
+  const prompt = vi.spyOn(actor.sdk, "prompt").mockImplementation(async (_text, options) => {
+    await preflight;
+    options?.preflightResult?.("started");
+    busy = true;
+    await completion;
+    busy = false;
+  });
+  const steer = vi.spyOn(actor.sdk, "steer").mockResolvedValue("queued");
+  try {
+    await saveTaskLeadThinkingLevel(config, "medium");
+    const first = actor.run("first", "steer");
+    await waitFor(() => prompt.mock.calls.length === 1);
+    await saveTaskLeadThinkingLevel(config, "low");
+    const second = actor.run("second", "steer");
+    start();
+    await second;
+    expect(steer).toHaveBeenCalledWith("second", undefined);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(actor.record).toMatchObject({ assignment: "first", status: "running", thinkingLevel: "medium" });
+    expect(store.executions().find(row => row.id === actor.record.id)).toMatchObject({ assignment: "first", status: "running", thinkingLevel: "medium" });
+    finish();
+    await first;
+    expect(actor.record.status).toBe("completed");
+    await actor.run("third", "steer");
+    expect(actor.sdk.thinkingLevel).toBe("low");
+  } finally { finish(); actor.dispose(); store.close(); }
 });
 
 it("uses real SDK instances with independent context and selected role packages", async () => {

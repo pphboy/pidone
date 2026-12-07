@@ -3,19 +3,20 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import ReactMarkdown from "react-markdown";
 import {
-  ArrowLeft, ChevronDown, ChevronRight, FileText, Folder, FolderInput,
+  ArrowLeft, BarChart3, Check, ChevronDown, ChevronRight, FileText, Folder, FolderInput,
   Info, MoreHorizontal, Plus, Search, Trash2, X,
 } from "lucide-react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, useAgentResources, useProjectSkill, useSkillFile } from "../api";
 import { Avatar, Button, DialogCloseButton, DialogHeader, cn } from "./ui";
-import type { Role } from "../../shared/contracts";
+import type { MainSettings, Role, ThinkingLevel } from "../../shared/contracts";
 import type {
   AgentResourcesView, ProjectSkillDetail, ProjectSkillSummary,
   ResourceFileNode, RoleResourcesView, SkillFileView,
 } from "../../shared/agent-resources";
 import { useI18n } from "../i18n";
 import { agentResourcesMessages as m } from "../i18n/agent-resources.messages";
+import { chatUiMessages as uiMessages } from "../i18n/chat-ui.messages";
 import { getLocale } from "../i18n";
 import { presentError } from "../presentation";
 import "./agent-resources.css";
@@ -585,6 +586,67 @@ function DeleteConfirmation({ target, onClose, onConfirm, restoreFocus }: {
   </Dialog.Root>;
 }
 
+type TaskLeadSettings = Omit<MainSettings, "effectiveThinkingLevel"> & { effectiveThinkingLevel: ThinkingLevel | null };
+
+function TaskLeadThinking({ enabled }: { enabled: boolean }) {
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const settings = useQuery({
+    queryKey: ["tasklead-settings"],
+    queryFn: ({ signal }) => api<TaskLeadSettings>("/api/tasklead/settings", undefined, { signal }),
+    enabled, retry: false, refetchOnWindowFocus: true,
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [saved, setSaved] = useState<ThinkingLevel | null>(null);
+  const labels: Record<ThinkingLevel, string> = {
+    off: t(uiMessages, "uiOff"), minimal: t(uiMessages, "uiMinimal"), low: t(uiMessages, "uiLow"),
+    medium: t(uiMessages, "uiMedium"), high: t(uiMessages, "uiHigh"),
+    xhigh: t(uiMessages, "uiExtraHigh"), max: t(uiMessages, "uiMaximum"),
+  };
+  const data = settings.data;
+  const choose = async (level: ThinkingLevel) => {
+    if (!data || saving || level === data.thinkingLevel) return;
+    setSaving(true); setError(null); setSaved(null);
+    await client.cancelQueries({ queryKey: ["tasklead-settings"] });
+    try {
+      const result = await api<TaskLeadSettings>("/api/tasklead/settings", { thinkingLevel: level }, { method: "PUT" });
+      client.setQueryData(["tasklead-settings"], result);
+      setSaved(result.thinkingLevel);
+    } catch (failure) { setError(failure); }
+    finally { setSaving(false); }
+  };
+  const effective = data?.effectiveThinkingLevel;
+  return <div className="ar-thinking" data-role="tasklead-thinking-setting">
+    <strong id="tasklead-thinking-label">{t(m, "thinkingLevel")}</strong>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" className="ar-thinking-trigger" data-action="open-thinking"
+          aria-labelledby="tasklead-thinking-label tasklead-thinking-value" aria-describedby="tasklead-thinking-scope"
+          disabled={!data || saving || data.availableThinkingLevels.length < 2}>
+          <BarChart3 size={14} aria-hidden="true" /><span id="tasklead-thinking-value">{data ? effective == null ? t(m, "thinkingUnavailable") : labels[effective] : t(m, "loading")}</span><ChevronDown size={13} aria-hidden="true" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="ar-thinking-menu" data-role="thinking-menu" align="start" sideOffset={5} collisionPadding={8}>
+          <DropdownMenu.Label>{t(m, "thinkingLevel")}</DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={effective ?? ""} onValueChange={(value) => void choose(value as ThinkingLevel)}>
+            {data?.availableThinkingLevels.map((level) => <DropdownMenu.RadioItem key={level} value={level} data-level={level}>
+              {labels[level]}<DropdownMenu.ItemIndicator><Check size={13} /></DropdownMenu.ItemIndicator>
+            </DropdownMenu.RadioItem>)}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+    <p id="tasklead-thinking-scope">{t(m, "thinkingScope")}</p>
+    {settings.error && <p role="alert" className="ar-thinking-error">{t(m, "thinkingReadError", { error: presentError(getLocale(), settings.error) })} <button type="button" onClick={() => void settings.refetch()}>{t(m, "retry")}</button></p>}
+    {error != null && <p role="alert" className="ar-thinking-error">{t(m, "thinkingSaveError", { error: presentError(getLocale(), error) })}</p>}
+    {!error && data && effective == null && <p role="status">{t(m, "thinkingNoModel", { saved: labels[data.thinkingLevel] })}</p>}
+    {!error && data && effective != null && effective !== data.thinkingLevel && <p role="status">{t(m, "thinkingLimited", { saved: labels[data.thinkingLevel], effective: labels[effective] })}</p>}
+    {!error && data && effective === data.thinkingLevel && saved && <p role="status" className="ar-thinking-saved">{t(m, "thinkingSaved", { level: labels[saved] })}</p>}
+  </div>;
+}
+
 function AgentSettings({ enabled }: { enabled: boolean }) {
   const { t } = useI18n();
   const library = useAgentResources(enabled), client = useQueryClient();
@@ -650,6 +712,7 @@ function AgentSettings({ enabled }: { enabled: boolean }) {
           <span>{t(m, "roleInstructions")}<small>AGENTS.md</small></span>
           <ChevronRight size={13} />
         </button>
+        {entry.id === "taskLead" && <TaskLeadThinking enabled={enabled} />}
         {entry.id === "worker" && <p className="ar-role-note">{t(m, "allWorkersShareThisColumn")}</p>}
       </section>)}
     </div>

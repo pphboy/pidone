@@ -61,6 +61,10 @@ export interface MainSettings {
   reason: string | null;
 }
 
+export interface TaskLeadSettings extends Omit<MainSettings, "effectiveThinkingLevel"> {
+  effectiveThinkingLevel: ThinkingLevel | null;
+}
+
 export const roleSchema = z.enum(["main", "taskLead", "worker"]);
 export type Role = z.infer<typeof roleSchema>;
 export const taskStatusSchema = z.enum([
