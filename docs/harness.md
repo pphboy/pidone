@@ -38,9 +38,9 @@ Runtime 为三个角色提供 `search_memory` 和 `read_memory`；搜索默认�
 
 应用不设置模型轮数、连续执行时间或命令执行总额度；旧配置中的 limits 字段仍能读取，但不再触发自动暂停或中断。用户可主动停止当前执行或暂停后台 Task。
 
-组委派的 Worker 按 `worker_assignment.resultSchema` 返回 `{ status, summary }`。Runtime 校验实际分工状态，只有 `completed` 解锁下游。失败、受阻或格式不符合契约的回复会留下原因，供 TaskLead 复核。单项委派沿用文本结果。
+组委派的 Worker 按 `worker_assignment.resultSchema` 返回 `{ status, summary }`。Runtime 校验实际分工状态，只有 `completed` 解锁下游。失败、受阻或格式不符合契约的回复会留下原因，供 TaskLead 复核。单项分工的结算保留文本结果，通过 `read_scope.workItems` 查询。
 
-Runtime 在开工前有限检查声明的目录。目录存在写入别名或范围无法核对时，分工独占工作区。TaskLead 续接时可从 `read_scope.workItems` 读取当前目标版本已保存的逐项状态、执行 ID 和原因。仅有认领记录时，应先核对现场。
+Runtime 在开工前有限检查声明的目录。目录存在写入别名或范围无法核对时，分工独占工作区。TaskLead 续接时可从 `read_scope.workItems` 读取当前目标版本已保存的逐项状态、执行 ID 和原因。未结算且已失去活跃调度的分工显示为 `interrupted`，应先核对现场。
 
 Main、TaskLead 和 Worker 的命令工具、SDK 的 Git 包加载以及扩展的子进程继承 PiDone 服务进程的 Git 环境。内置 Git 的目录优先于 Pi 工具目录和原有 PATH。服务启动时清除继承的 `BASH_ENV` 及导出的 `git()` 函数，避免非交互 Bash 在启动时改写 Git 的解析。Windows 的 SDK Bash 工具默认使用发行包中的 `usr/bin/sh.exe`，这是以 `sh` 名称启动的 GNU Bash。显式的 Pi `shellPath` 和命令前缀仍可自定义 Shell，命令本身也可选择其他程序。相关平台依赖见 [内置 Git](usage.md#内置-git)。
 
@@ -148,6 +148,10 @@ Runtime 按 Task ID 调度，每个 Scope 同时最多运行一个后台 job。�
 scope 含 task、attachments、results、checks；目标更新时还含 `control: { kind: "goal_update", goal, attachments }`。该控制工作使用同一个 Task 的工作区和停止信号，由 TaskLead 亲自修订规划工件，复核后提交 `complete_plan_update`。旧后台执行保持停止。Runtime 按当前 schema 的 `artifacts[].generates` 和 `apply.tracks` 比较文件路径和内容，确认计划已有变化且校验通过后才更新目标版本并恢复执行。指向同一文件的符号链接只计一次。已有 Task 在确认请求的模型预检期间被暂停时，该请求取消，用户可以重新确认原提案。暂停也覆盖工件准备、模型解析、TaskLead 编写、等待回答和最终校验。提交新版本前停止，任务保留旧版本及已写工件；提交后、重新启动前停止，任务保留新版本并保持暂停。同一 Task 在停止时已排队的目标更新也一并取消。
 
 目标更新从准备到收尾完成期间，外部“继续执行”请求返回 `GOAL_UPDATE_IN_PROGRESS`，不会打断正在修订计划的 TaskLead。成功后按新目标自动调度；操作失败或旧版本请求被拒绝后会释放该保护，未完成工件仍按现有规则保持暂停。多个目标变更排队时，前一个完成不会提前解除后一个的保护。
+
+`delegate_worker` 校验并登记分工后返回 `accepted`、`assignmentIds` 和 `goalRevision`，Worker 结算由 Task 后台管理。自定义 TaskLead Harness 通过 `read_scope` 的 `workItems` 读取当前版本的分工状态、关联 Worker ID 和实际结果或失败原因。首个 Worker 实际执行时才记录任务开工。普通 Worker 批次结算及单项撤销确认可以触发同一 TaskLead 续接，在途的聊天回合和有效答案沿用原会话处理。
+
+`cancel_work_item` 使用同一 Task 下的 `assignmentId` 与 `goalRevision`。返回 `cancelling` 表示停止请求已受理。通过 `read_scope` 确认对应分工结算为 `cancelled` 后，再以新分工 ID 委派接手。批量分工的依赖属于同一次委派，写入范围用于调度互斥。
 
 Harness 根据这些事实选择沟通、委派和交付方法；工具参数、返回值、状态前提以及真正的目标版本、停止和证据校验仍由代码保证。
 

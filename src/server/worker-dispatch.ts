@@ -1,9 +1,10 @@
+import { addAbortListener } from "node:events";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import { join, relative, sep, win32 } from "node:path";
 import { z } from "zod";
 import { thinkingLevelSchema, type Task } from "../shared/contracts.js";
 import { within } from "./engineering.js";
-import { AppError, errorText, redactText, type Store } from "./store.js";
+import { AppError, errorText, newId, redactText, type Store } from "./store.js";
 
 const MAX_WORKERS_PER_TASK = 3;
 const MAX_OWNED_DIRECTORY_ENTRIES = 1_000;
@@ -26,7 +27,9 @@ const group = z.strictObject({ workItems: z.array(workItem).min(1) });
 // forms before admission, including required fields on the legacy form.
 export const delegationInput = singleWorker.partial().extend({ workItems: group.shape.workItems.optional() });
 export const delegation = z.union([singleWorker, group]);
+export type Delegation = z.infer<typeof delegation>;
 export type WorkItem = z.infer<typeof workItem>;
+type WorkerAssignment = z.infer<typeof singleWorker>;
 
 const workItemResultSchema = z.strictObject({
   status: z.enum(["completed", "failed", "blocked"]),
@@ -42,6 +45,32 @@ type Outcome = {
   result?: string;
   reason?: string;
 };
+
+interface Job {
+  id: string;
+  name: string;
+  goalRevision: number;
+  workerId?: string;
+  status: "queued" | "starting" | "running";
+  controller: AbortController;
+  done: Promise<Outcome>;
+}
+
+interface Dispatch {
+  task: Task & { worktree: string };
+  args: Delegation;
+  store: Store;
+  taskSignal: AbortSignal;
+  prepare(signal: AbortSignal): Promise<void>;
+  checkCurrent(): void;
+  execute(
+    assignment: WorkerAssignment,
+    signal: AbortSignal,
+    started: (id: string) => void,
+    work?: { item: WorkItem; prerequisites: Outcome[] },
+  ): Promise<WorkerResult>;
+  onChange(continues?: boolean, outcome?: Outcome): void;
+}
 
 function parseWorkItemResult(reply: string) {
   let value: unknown;
@@ -149,12 +178,49 @@ function overlap(left: string[], right: string[]) {
     a === b || a.startsWith(b + sep) || b.startsWith(a + sep)));
 }
 
+async function waitForDependencies(jobs: Promise<Outcome>[], signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!jobs.length) return [];
+  let listener: ReturnType<typeof addAbortListener> | undefined;
+  try {
+    return await Promise.race([
+      Promise.all(jobs),
+      new Promise<never>((_, reject) => {
+        listener = addAbortListener(signal, () => reject(signal.reason));
+      }),
+    ]);
+  } finally {
+    listener?.[Symbol.dispose]();
+  }
+}
+
 export class WorkerPool {
   private active = new Set<string[]>();
   private waiting = new Set<() => void>();
-  private reserved = new Set<string>();
+  private admissions = new Set<Promise<unknown>>();
+  private jobs = new Map<string, Job>();
+  private worktreeOperation = false;
 
-  async run<T>(paths: string[], signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+  get size() { return this.admissions.size + this.jobs.size; }
+
+  async drain() {
+    await Promise.allSettled([...this.admissions, ...Array.from(this.jobs.values(), job => job.done)]);
+  }
+
+  requireAvailableWorktree() {
+    if (this.worktreeOperation)
+      throw new AppError(409, "WORKTREE_BUSY", "此 Task 的工作区正在执行正式检查或交付操作");
+  }
+
+  async exclusive<T>(action: () => Promise<T>) {
+    this.requireAvailableWorktree();
+    if (this.size) throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 分工未结束");
+    this.worktreeOperation = true;
+    try { return await action(); }
+    finally { this.worktreeOperation = false; }
+  }
+
+  private async run<T>(paths: string[], signal: AbortSignal, run: () => Promise<T>): Promise<T> {
     signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const cancel = () => {
@@ -197,66 +263,131 @@ export class WorkerPool {
     });
   }
 
-  async dispatch(
-    task: Task, items: WorkItem[], store: Store, signal: AbortSignal,
-    prepare: () => Promise<void>, checkCurrent: () => void,
-    execute: (item: WorkItem, prerequisites: Outcome[], created: (id: string) => void) => Promise<WorkerResult>) {
-    const order = dependencyOrder(items);
-    const root = await realpath(task.worktree!);
-    const paths = new Map(await Promise.all(items.map(async item =>
-      [item.id, await ownedPaths(root, item.ownedPaths)] as const)));
-    checkCurrent();
-    await prepare();
-    checkCurrent();
-    const claimed = store.claimedWorkItems(task.id, task.goalRevision);
-    for (const { id } of items) {
-      if (claimed.has(id) || this.reserved.has(id))
-        throw new AppError(409, "WORK_ITEM_CLAIMED", `WorkItem 已认领：${id}`);
-    }
-    for (const { id } of items) this.reserved.add(id);
-    const jobs = new Map<string, Promise<Outcome>>();
-    const record = (id: string, status: Outcome["status"] | "claimed", workerId?: string, reason?: string) =>
-      store.event({ taskId: task.id, actorId: workerId, kind: "task", summary: `WorkItem ${id} · ${status}`,
-        data: { workItemId: id, goalRevision: task.goalRevision, workItemStatus: status, reason } });
-    const processItem = async (item: WorkItem): Promise<Outcome> => {
-      let workerId: string | undefined;
-      let outcome: Outcome;
-      const dependencies = await Promise.all(item.dependencies.map(id => jobs.get(id)!));
-      try {
-        checkCurrent();
-        const failed = dependencies.filter(dep => dep.status !== "completed");
-        if (failed.length) {
-          outcome = { id: item.id, status: "blocked", reason: `前置项未成功：${failed.map(d => d.id).join(", ")}` };
-        } else {
-          const result = await this.runOwned(root, item, paths.get(item.id)!, signal, () => {
-            checkCurrent();
-            record(item.id, "claimed");
-            return execute(item, dependencies, id => { workerId = id; });
-          });
-          checkCurrent();
-          const { status, summary } = parseWorkItemResult(result.result);
-          const publicSummary = redactText(summary).slice(0, 16_000);
-          outcome = {
-            id: item.id, workerId: result.workerId, status,
-            ...(status === "completed" ? { result: publicSummary } : { reason: publicSummary }),
-          };
-        }
-      } catch (error) {
-        outcome = { id: item.id, workerId, status: signal.aborted ? "cancelled" : "failed", reason: errorText(error) };
-      }
-      record(item.id, outcome.status, outcome.workerId, outcome.reason);
-      return outcome;
+  dispatch(options: Dispatch, inputSignal?: AbortSignal) {
+    this.requireAvailableWorktree();
+    const signal = inputSignal ? AbortSignal.any([options.taskSignal, inputSignal]) : options.taskSignal;
+    const admission = this.admit(options, signal);
+    this.admissions.add(admission);
+    const release = () => {
+      this.admissions.delete(admission);
+      options.onChange();
     };
-    try {
-      for (const item of order) jobs.set(item.id, processItem(item));
-      const settled = await Promise.allSettled(items.map(item => jobs.get(item.id)!));
-      checkCurrent();
-      return { results: settled.map(entry => {
-        if (entry.status === "rejected") throw entry.reason;
-        return entry.value;
-      }) };
-    } finally {
-      for (const { id } of items) this.reserved.delete(id);
+    void admission.then(release, release);
+    return admission;
+  }
+
+  private async admit(options: Dispatch, signal: AbortSignal) {
+    const { task, args, store } = options;
+    signal.throwIfAborted();
+    const assignments: { id: string; input: WorkerAssignment; item?: WorkItem }[] = "workItems" in args
+      ? dependencyOrder(args.workItems).map(item => ({ id: item.id, input: item, item }))
+      : [{ id: newId("WI"), input: args }];
+    const root = "workItems" in args ? await realpath(task.worktree) : task.worktree;
+    const paths = new Map(await Promise.all(assignments.map(async ({ id, item }) =>
+      [id, item ? await ownedPaths(root, item.ownedPaths) : []] as const)));
+    signal.throwIfAborted();
+    await options.prepare(signal);
+    signal.throwIfAborted();
+    options.checkCurrent();
+
+    const known = new Set(store.workItemOutcomes(task.id, task.goalRevision).map(item => item.id));
+    for (const { id } of assignments) {
+      if (known.has(id) || this.jobs.has(id)) throw new AppError(409, "WORK_ITEM_CLAIMED", `分工 ID 已受理：${id}`);
     }
+
+    let remaining = assignments.length;
+    const batch = new Map<string, Job>();
+    for (const { id, input, item } of assignments) {
+      const controller = new AbortController();
+      const done = Promise.resolve().then(async () => {
+        const outcome = await this.runJob(options, job, input, root, paths.get(id)!, batch, item);
+        this.jobs.delete(id);
+        --remaining;
+        try {
+          this.record(store, task, job, outcome.status, outcome);
+        } finally {
+          options.onChange(remaining === 0 || controller.signal.aborted, outcome);
+        }
+        return outcome;
+      });
+      const job: Job = { id, name: input.name, goalRevision: task.goalRevision, status: "queued", controller, done };
+      batch.set(id, job);
+      this.jobs.set(id, job);
+      void done.catch(error => console.error("Worker settlement failed:", errorText(error)));
+    }
+    for (const job of batch.values()) this.record(store, task, job, "queued");
+    return { accepted: true as const, assignmentIds: assignments.map(item => item.id), goalRevision: task.goalRevision };
+  }
+
+  private record(store: Store, task: Task, job: Job, status: string, outcome?: Outcome) {
+    store.event({
+      taskId: task.id, actorId: job.workerId, kind: "task",
+      summary: redactText(`WorkItem ${job.id} · ${status}`),
+      data: {
+        workItemId: job.id, workItemName: redactText(job.name), goalRevision: job.goalRevision,
+        workItemStatus: status, reason: outcome?.reason, result: outcome?.result,
+      },
+    });
+  }
+
+  private async runJob(options: Dispatch, job: Job, assignment: WorkerAssignment, root: string,
+    footprint: string[], batch: Map<string, Job>, item?: WorkItem): Promise<Outcome> {
+    const signal = AbortSignal.any([options.taskSignal, job.controller.signal]);
+    const { id } = job;
+    try {
+      const dependencies = await waitForDependencies(item?.dependencies.map(key => batch.get(key)!.done) ?? [], signal);
+      options.checkCurrent();
+      const failed = dependencies.filter(dep => dep.status !== "completed");
+      if (failed.length) return { id, status: "blocked", reason: `前置项未成功：${failed.map(dep => dep.id).join(", ")}` };
+      const execute = () => {
+        signal.throwIfAborted();
+        options.checkCurrent();
+        job.status = "starting";
+        this.record(options.store, options.task, job, "claimed");
+        return options.execute(assignment, signal, workerId => {
+          job.workerId = workerId;
+          job.status = "running";
+        }, item && { item, prerequisites: dependencies });
+      };
+      const result = item ? await this.runOwned(root, item, footprint, signal, execute)
+        : await this.run([], signal, execute);
+      signal.throwIfAborted();
+      options.checkCurrent();
+      const outcome = item ? parseWorkItemResult(result.result) : { status: "completed" as const, summary: result.result };
+      const summary = redactText(outcome.summary).slice(0, 16_000);
+      return { id, status: outcome.status, workerId: result.workerId,
+        ...(outcome.status === "completed" ? { result: summary } : { reason: summary }) };
+    } catch (error) {
+      return { id, workerId: job.workerId, status: signal.aborted ? "cancelled" : "failed", reason: errorText(error) };
+    }
+  }
+
+  outcomes(task: Task, store: Store) {
+    return store.workItemOutcomes(task.id, task.goalRevision).map(item => {
+      const job = this.jobs.get(item.id);
+      if (job?.goalRevision === task.goalRevision) {
+        return { ...item, workerId: job.workerId ?? item.workerId,
+          status: job.controller.signal.aborted ? "cancelling" : job.status };
+      }
+      const status = ["claimed", "queued", "cancelling"].includes(item.status) ? "interrupted" : item.status;
+      return { ...item, status };
+    });
+  }
+
+  cancel(task: Task, store: Store, id: string, goalRevision: number) {
+    if (task.goalRevision !== goalRevision)
+      throw new AppError(409, "STALE_GOAL", "撤销请求的目标版本已变化");
+    const job = this.jobs.get(id);
+    if (!job || job.goalRevision !== goalRevision) {
+      const settled = this.outcomes(task, store).find(item => item.id === id);
+      if (!settled)
+        throw new AppError(404, "WORK_ITEM_NOT_FOUND", "当前 Task 和目标版本找不到这个分工");
+      return settled;
+    }
+    if (!job.controller.signal.aborted) {
+      job.controller.abort(new DOMException("TaskLead 已请求撤销分工", "AbortError"));
+      this.record(store, task, job, "cancelling");
+    }
+    return { id, status: "cancelling", goalRevision };
   }
 }

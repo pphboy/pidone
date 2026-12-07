@@ -98,6 +98,12 @@ export function controlledFactory(
         get isIdle() {
           return !busy;
         },
+        get pendingMessageCount() {
+          return queued.length;
+        },
+        async waitForIdle() {
+          await pending?.catch(() => {});
+        },
         model,
         get thinkingLevel() {
           return thinkingLevel;
@@ -114,10 +120,10 @@ export function controlledFactory(
           return "queued";
         },
       } as unknown as AgentSession,
-      run: async (text, _behavior, images = [], handoff) => {
-        if (busy && handoff?.userMessageId) {
+      run: async (text, streamingBehavior, images = [], handoff) => {
+        if (busy && (handoff?.userMessageId || (input.role === "taskLead" && streamingBehavior === "steer"))) {
           await actor.sdk.steer(text, images);
-          handoff.started();
+          handoff?.started();
           return "";
         }
         if (input.role === "main" && !busy)
@@ -175,6 +181,10 @@ export function controlledFactory(
         })();
         return pending;
       },
+      resumeQueuedInput: async () => {
+        const next = queued.shift();
+        return next ? actor.run(next.text, undefined, next.images) : "";
+      },
       abort: async () => {
         controller.abort();
         await pending?.catch(() => {});
@@ -202,6 +212,13 @@ export async function invoke(
     {} as never,
   );
 }
+
+export function toolData<T = unknown>(result: Awaited<ReturnType<typeof invoke>>): T {
+  const content = result.content[0];
+  if (content?.type !== "text") throw new Error("Expected a JSON tool result");
+  return JSON.parse(content.text) as T;
+}
+
 export async function waitFor(condition: () => boolean, timeout = 5000) {
   const start = Date.now();
   while (!condition()) {

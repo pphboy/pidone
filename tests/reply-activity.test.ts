@@ -19,7 +19,10 @@ describe("public reply activity", () => {
     const create: typeof createAgentSession = async (options) => {
       const result = await createAgentSession(options);
       vi.spyOn(result.session, "subscribe").mockImplementation((fn) => { listener = fn; return () => {}; });
-      vi.spyOn(result.session, "prompt").mockImplementation(() => gate);
+      vi.spyOn(result.session, "prompt").mockImplementation((_text, options) => {
+        options?.preflightResult?.("started");
+        return gate;
+      });
       return result;
     };
     const factory = new AgentFactory(config, store, create, { models, provider: "reply-test", model: "fixture" });
@@ -54,11 +57,17 @@ describe("public reply activity", () => {
     expect(store.messages(session.id)[0]?.replyActivity).toEqual(expect.objectContaining({ id: last.id, status: "completed" }));
     expect(JSON.stringify(snapshots)).not.toMatch(/PRIVATE_THOUGHT|SECRET_ARGUMENT|SECRET_OUTPUT/);
     expect(store.currentReplyActivities()).toEqual([]);
-    vi.mocked(actor.sdk.prompt).mockRejectedValueOnce(new Error("SECRET_FAILURE"));
+    vi.mocked(actor.sdk.prompt).mockImplementationOnce(async (_text, options) => {
+      options?.preflightResult?.("started");
+      throw new Error("SECRET_FAILURE");
+    });
     await expect(actor.run("fails")).rejects.toThrow("SECRET_FAILURE");
     expect(snapshots.at(-1)).toMatchObject({ status: "failed", events: [{ kind: "started" }, { kind: "failed" }], message: { content: "" } });
     expect(JSON.stringify(snapshots)).not.toContain("SECRET_FAILURE");
-    vi.mocked(actor.sdk.prompt).mockRejectedValueOnce(new DOMException("stopped", "AbortError"));
+    vi.mocked(actor.sdk.prompt).mockImplementationOnce(async (_text, options) => {
+      options?.preflightResult?.("started");
+      throw new DOMException("stopped", "AbortError");
+    });
     await expect(actor.run("stops")).rejects.toThrow();
     expect(snapshots.at(-1)).toMatchObject({ status: "paused", events: [{ kind: "started" }, { kind: "paused" }], message: { content: "" } });
     expect(store.currentReplyActivities()).toEqual([]);

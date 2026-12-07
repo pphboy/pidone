@@ -39,6 +39,8 @@ import type { MemoryService } from "./memory.js";
 import { memoryCreateSchema } from "../shared/memory.js";
 import { modelRetryFetch, type ModelAvailability } from "./model-retry.js";
 
+const queuedInputWake = "pidone-queued-input";
+
 export interface Actor {
   preparedModel?: ModelResolution;
   resources?: RoleResources;
@@ -50,6 +52,7 @@ export interface Actor {
     images?: ImageContent[],
     handoff?: { started(): void; userMessageId?: string; cancelled?(): boolean; supplement?: boolean },
   ): Promise<string>;
+  resumeQueuedInput(): Promise<string>;
   readonly hasHeldInputs?: boolean;
   trackSkillPrompt(text: string, skills: { id: string; name: string }[]): void;
   abort(): Promise<void>;
@@ -478,6 +481,11 @@ export class AgentFactory {
         steer(message);
       };
     }
+    if (input.role === "taskLead") {
+      const convert = session.agent.convertToLlm.bind(session.agent);
+      session.agent.convertToLlm = messages =>
+        convert(messages.filter(message => message.role !== "custom" || message.customType !== queuedInputWake));
+    }
     const record: Execution = {
       id: newId(
         input.role === "worker" ? "W" : input.role === "main" ? "M" : "L",
@@ -809,6 +817,124 @@ export class AgentFactory {
     // Serialize only startup/preflight, not the lifetime of an SDK run. The
     // SDK itself queues subsequent prompts once preflight has started it.
     let starting: Promise<void> | undefined;
+    let settleLeadTurn: (() => void) | undefined;
+    const beginRun = (text: string) => {
+      if (transportAbort.signal.aborted) transportAbort = new AbortController();
+      transportActive = true;
+      record.assignment = text.slice(0, 3000);
+      record.status = "running";
+      record.updatedAt = now();
+      record.thinkingLevel = session.thinkingLevel;
+      monitor?.startRun();
+      segment = undefined;
+      anchorUserMessageId = undefined;
+      if (input.role !== "worker") beginReply();
+      this.store.putExecution(record, input.implementationWorker);
+    };
+    const finishRun = () => {
+      transportActive = false;
+      if (reply) finishReply(record.status === "running" ? "failed" : record.status);
+      flushOutputs();
+      monitor?.finishRun();
+      sampleProjectUsage();
+      saveSession();
+      record.updatedAt = now();
+      this.store.putExecution(record);
+    };
+    const resultOfRun = () => {
+      const last = session.messages.findLast(message => message.role === "assistant");
+      if (last?.role === "assistant" && last.stopReason === "error")
+        throw new AppError(502, "MODEL_FAILED", last.errorMessage ?? "模型调用失败");
+      if (last?.role === "assistant" && last.stopReason === "aborted")
+        throw new DOMException("Agent execution aborted", "AbortError");
+      const result = session.getLastAssistantText() ?? "";
+      record.status = "completed";
+      record.result = result;
+      return result;
+    };
+    const failedRun = (error: unknown) => {
+      record.status = error instanceof Error && error.name === "AbortError" ? "paused" : "failed";
+    };
+    const runLead = async (
+      text: string | undefined,
+      behavior: "steer" | "followUp" = "followUp",
+      images?: ImageContent[],
+      handoff?: () => void,
+    ) => {
+      const revision = abortRevision;
+      const checkAbort = () => {
+        if (revision !== abortRevision) throw new DOMException("Agent execution aborted", "AbortError");
+      };
+      while (starting) await starting;
+      checkAbort();
+      if (text === undefined && (!session.isIdle || !session.pendingMessageCount)) return "";
+      if (text !== undefined && !handoff && !session.isIdle) {
+        if (behavior === "steer") await session.steer(text, images);
+        else await session.followUp(text, images);
+        return "";
+      }
+      let releaseStart: (() => void) | undefined;
+      if (session.isIdle) starting = new Promise<void>(resolve => { releaseStart = resolve; });
+      const release = () => {
+        if (!releaseStart) return;
+        starting = undefined;
+        releaseStart();
+        releaseStart = undefined;
+      };
+      const assignment = text ?? session.getSteeringMessages()[0] ?? session.getFollowUpMessages()[0] ?? "";
+      let started = false;
+      let outcome: { result: string } | { error: unknown } | undefined;
+      const settle = (failure?: { error: unknown }) => {
+        if (!started || outcome) return;
+        try {
+          checkAbort();
+          if (failure) throw failure.error;
+          outcome = { result: resultOfRun() };
+        } catch (error) {
+          failedRun(error);
+          outcome = { error };
+        } finally {
+          if (settleLeadTurn === settle) settleLeadTurn = undefined;
+          finishRun();
+        }
+      };
+      let failure: { error: unknown } | undefined;
+      try {
+        const { thinkingLevel } = (await loadSettings(this.config)).roles.taskLead;
+        checkAbort();
+        const appliedWhileIdle = session.isIdle;
+        if (appliedWhileIdle) session.setThinkingLevel(thinkingLevel, { persist: false });
+        const start = () => {
+          checkAbort();
+          // An input hook can finish after the previous turn goes idle.
+          settleLeadTurn?.();
+          if (!appliedWhileIdle) session.setThinkingLevel(thinkingLevel, { persist: false });
+          started = true;
+          settleLeadTurn = settle;
+          beginRun(assignment);
+        };
+        if (text === undefined) {
+          start();
+          release();
+          await session.sendCustomMessage({ customType: queuedInputWake, content: [], display: false }, { triggerTurn: true });
+        } else {
+          await session.prompt(text, { streamingBehavior: behavior, images, preflightResult: disposition => {
+            checkAbort();
+            if (disposition === "started") start();
+            release();
+            handoff?.();
+          } });
+        }
+      } catch (error) {
+        if (!started) { checkAbort(); throw error; }
+        failure = { error };
+      } finally {
+        release();
+      }
+      settle(failure);
+      if (outcome && "error" in outcome) throw outcome.error;
+      return outcome?.result ?? "";
+    };
     const actor: Actor = {
       preparedModel: prepared,
       resources: roleResources,
@@ -817,20 +943,8 @@ export class AgentFactory {
       get hasHeldInputs() { return heldInputs.length > 0; },
       trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
       run: async (text, behavior = "followUp", images, handoff) => {
+        if (input.role === "taskLead") return runLead(text, behavior, images, handoff?.started);
         const revision = abortRevision;
-        while (input.role === "taskLead" && starting) await starting;
-        if (revision !== abortRevision)
-          throw new DOMException("Agent execution aborted", "AbortError");
-        if (input.role === "taskLead" && !session.isIdle) {
-          if (behavior === "steer") await session.steer(text, images);
-          else await session.followUp(text, images);
-          return "";
-        }
-        let releaseStart: (() => void) | undefined;
-        if (input.role === "taskLead" && session.isIdle) {
-          starting = new Promise<void>((resolve) => { releaseStart = resolve; });
-        }
-        const release = () => { if (releaseStart) { starting = undefined; releaseStart(); releaseStart = undefined; } };
         const checkAbort = () => {
           if (revision !== abortRevision)
             throw new DOMException("Agent execution aborted", "AbortError");
@@ -840,25 +954,13 @@ export class AgentFactory {
         let releaseRun: (() => void) | undefined;
         const startRun = () => {
           ownsRun = true;
-          if (transportAbort.signal.aborted) transportAbort = new AbortController();
-          transportActive = true;
           if (input.role === "main") mainRunFinished = new Promise(resolve => { releaseRun = resolve; });
-          record.assignment = text.slice(0, 3000);
-          record.status = "running";
-          record.updatedAt = now();
-          monitor?.startRun();
-          record.thinkingLevel = session.thinkingLevel;
-          segment = undefined;
-          anchorUserMessageId = undefined;
-          if (input.role !== "worker") {
-            beginReply();
-          }
-          this.store.putExecution(record, input.implementationWorker);
+          beginRun(text);
         };
         try {
           if (ordinary && session.isCompacting && !session.isStreaming) await session.waitForIdle();
-          if ((input.role === "main" && session.isIdle) || (input.role === "taskLead" && releaseStart)) {
-            const level = (await loadSettings(this.config)).roles[input.role].thinkingLevel;
+          if (input.role === "main" && session.isIdle) {
+            const level = (await loadSettings(this.config)).roles.main.thinkingLevel;
             if (session.isIdle) session.setThinkingLevel(level, { persist: false });
           }
           // The SDK reports idle while its settled event is still running.
@@ -882,66 +984,31 @@ export class AgentFactory {
           // input extensions. Only a started request owns execution lifecycle.
           await submission.run(dispatch, () => session.prompt(text, {
             streamingBehavior: behavior, images,
-            ...(handoff || releaseStart ? { preflightResult: disposition => {
+            ...(handoff ? { preflightResult: disposition => {
               dispatch.started = disposition === "started";
               handoff?.started();
-              if (releaseStart) {
-                if (dispatch.started) {
-                  record.thinkingLevel = session.thinkingLevel;
-                  this.store.putExecution(record, input.implementationWorker);
-                  if (reply) {
-                    reply = { ...reply, thinkingLevel: session.thinkingLevel ?? null };
-                    this.store.replyActivity(reply);
-                  }
-                }
-                release();
-              }
             } } : {}),
           }));
           if (!ownsRun) return "";
           checkAbort();
-          const last = session.messages.findLast(
-            (message) => message.role === "assistant",
-          );
-          if (last?.role === "assistant" && last.stopReason === "error")
-            throw new AppError(
-              502,
-              "MODEL_FAILED",
-              last.errorMessage ?? "模型调用失败",
-            );
-          if (last?.role === "assistant" && last.stopReason === "aborted")
-            throw new DOMException("Agent execution aborted", "AbortError");
-          const result = session.getLastAssistantText() ?? "";
-          record.status = "completed";
-          record.result = result;
-          return result;
+          return resultOfRun();
         } catch (error) {
           const failure = revision !== abortRevision
             ? new DOMException("Agent execution aborted", "AbortError")
             : error;
-          if (ownsRun) record.status =
-            failure instanceof Error && failure.name === "AbortError"
-              ? "paused"
-              : "failed";
+          if (ownsRun) failedRun(failure);
           throw failure;
         } finally {
-          release();
           if (ownsRun) {
-            transportActive = false;
             try {
-              if (reply) finishReply(record.status === "running" ? "failed" : record.status);
-              flushOutputs();
-              monitor?.finishRun();
-              sampleProjectUsage();
-              saveSession();
-              record.updatedAt = now();
-              this.store.putExecution(record);
+              finishRun();
             } finally {
               if (releaseRun) { mainRunFinished = undefined; releaseRun(); }
             }
           }
         }
       },
+      resumeQueuedInput: () => runLead(undefined),
       abort: async () => {
         skillPrompts.clear();
         skillReadCalls.clear();

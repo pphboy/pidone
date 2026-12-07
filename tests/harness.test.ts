@@ -183,14 +183,16 @@ it.each([
     await waitFor(() => f.store.executions(task.id).some(e => e.role === "taskLead" && e.status === "completed"));
     const resultText = typeof toolResult?.content === "string" ? toolResult.content : toolResult?.content?.[0]?.text;
     expect(resultText).toBeDefined();
-    const { results } = JSON.parse(resultText!);
+    expect(JSON.parse(resultText!)).toEqual({ accepted: true, assignmentIds: ["A", "B", "C"], goalRevision: task.goalRevision });
+    await waitFor(() => runtime.scope(task.id).workerJobs.size === 0);
+    const results = f.store.workItemOutcomes(task.id, task.goalRevision);
     expect(results).toMatchObject([
       { id: "A", status, ...(reason ? { reason } : {}) },
       { id: "B", status: "completed" },
       { id: "C", status: status === "completed" ? "completed" : "blocked" },
     ]);
     expect(workerIds.sort()).toEqual(status === "completed" ? ["A", "B", "C"] : ["A", "B"]);
-    if (status === "completed") expect(results[0].result).toHaveLength(16_000);
+    if (status === "completed") expect(results[0]?.result).toHaveLength(16_000);
     else expect(f.store.eventList(task.id).find(e =>
       e.data.workItemId === "A" && e.data.workItemStatus === status)?.data.reason).toBe(reason);
   } finally {

@@ -61,7 +61,14 @@ async function fixture(worker?: Behavior, taskLead?: Behavior) {
     if (!closed) { closed = true; await runtime.close(); }
   };
   onTestFinished(async () => { await close(); store.close(); });
-  const call = async (args: unknown) => payload(await invoke(lead, "delegate_worker", args));
+  const call = async (args: unknown) => payload(await invoke(lead, "delegate_worker", args)) as {
+    accepted: true; assignmentIds: string[]; goalRevision: number;
+  };
+  const outcomes = async ({ assignmentIds, goalRevision }: Awaited<ReturnType<typeof call>>) => {
+    await waitFor(() => runtime.scope(task.id).workerJobs.size === 0);
+    const rows = store.workItemOutcomes(task.id, goalRevision);
+    return assignmentIds.map(id => rows.find(row => row.id === id)!);
+  };
   const group = (workItems: ReturnType<typeof item>[]) => call({ workItems });
   const running = (...names: string[]) => waitFor(() => names.every(name => active.has(name)));
   function finish(...names: string[]) {
@@ -71,7 +78,7 @@ async function fixture(worker?: Behavior, taskLead?: Behavior) {
       hold.open();
     }
   }
-  return { task, root, dataDir, store, runtime, controlled, lead, call, group, trace, active, running, finish, peak: () => peak, close };
+  return { task, root, dataDir, store, runtime, controlled, lead, call, group, outcomes, trace, active, running, finish, peak: () => peak, close };
 }
 
 it("A: runs all three independent Workers before any of them returns", async () => {
@@ -81,7 +88,7 @@ it("A: runs all three independent Workers before any of them returns", async () 
   expect(f.trace.slice().sort()).toEqual(["+A", "+B", "+C"]);
   expect(f.store.currentActiveWorkers().map(w => w.name).sort()).toEqual(["A", "B", "C"]);
   f.finish("A", "B", "C");
-  expect((await job).results).toHaveLength(3);
+  expect(await f.outcomes(await job)).toHaveLength(3);
   expect(f.trace).toHaveLength(6);
   expect(f.peak()).toBe(3);
 });
@@ -96,7 +103,7 @@ it("C: refills each freed slot until five items finish once", async () => {
   f.finish("D");
   await f.running("A","C","E");
   f.finish("A","C","E");
-  const { results } = await job;
+  const results = await f.outcomes(await job);
   expect(results.map((r: { status: string }) => r.status)).toEqual(Array(5).fill("completed"));
   expect(f.trace.slice(3, 7)).toEqual(["-B","+D","-D","+E"]);
   expect(f.trace).toHaveLength(10);
@@ -145,7 +152,7 @@ it("B: one TaskLead delegation carries shared materials and unblocks C while B i
   f.finish("A");
   await f.running("B","C");
   f.finish("C","B");
-  const { results } = payload(await dispatch!);
+  const results = await f.outcomes(payload(await dispatch!));
   expect(results.every((r: {status: string}) => r.status === "completed")).toBe(true);
   expect(f.trace.slice(2,4)).toEqual(["-A","+C"]);
 });
@@ -162,7 +169,7 @@ it.each(["src/form", "src/form/view.ts"])("D: serializes %s against the same fil
   f.finish("A");
   await f.running("B","C");
   f.finish("B","C");
-  await job;
+  await f.outcomes(await job);
   expect(f.peak()).toBe(2);
 });
 
@@ -180,7 +187,7 @@ it("shares slots across calls and grants a legacy assignment exclusive access", 
   await f.running("legacy");
   expect([...f.active]).toEqual(["legacy"]);
   f.finish("legacy");
-  expect(await old).toEqual({workerId: expect.any(String), result: "legacy result"});
+  expect(await f.outcomes(await old)).toMatchObject([{workerId: expect.any(String), result: "legacy result"}]);
   await Promise.all([first,second]);
   expect(f.peak()).toBe(3);
 });
@@ -198,7 +205,7 @@ it("resolves path aliases conservatively, refuses workspace escapes and serializ
   f.finish("B");
   await f.running("C");
   f.finish("C");
-  await job;
+  await f.outcomes(await job);
   expect(f.peak()).toBe(1);
 });
 
@@ -215,7 +222,7 @@ it("checks a queued path again when the preceding Worker creates a directory ali
   f.finish("C");
   await f.running("B");
   f.finish("B");
-  await job;
+  await f.outcomes(await job);
   expect(f.trace.indexOf("+B")).toBeGreaterThan(f.trace.indexOf("-C"));
 });
 
@@ -236,7 +243,7 @@ it.each(["hard link", "symbolic link"])("serializes declared directories joined 
   f.finish(first!);
   await f.running(second);
   f.finish(second);
-  expect((await job).results.map((result: { status: string }) => result.status)).toEqual(["completed", "completed"]);
+  expect((await f.outcomes(await job)).map(result => result.status)).toEqual(["completed", "completed"]);
   expect(f.trace).toEqual([`+${first}`, `-${first}`, `+${second}`, `-${second}`]);
 });
 
@@ -250,7 +257,7 @@ it("E: records failure and transitive blockers while independent work continues"
   f.finish("A");
   await f.running("B","E","F");
   f.finish("B","E","F");
-  const { results } = await job;
+  const results = await f.outcomes(await job);
   expect(results).toMatchObject([{ status:"failed", reason:"A failed", workerId:expect.any(String) }, {status:"completed"},
     {status:"blocked",reason:expect.stringContaining("A")}, {status:"blocked",reason:expect.stringContaining("C")},
     {status:"completed"},{status:"completed"}]);
@@ -259,7 +266,7 @@ it("E: records failure and transitive blockers while independent work continues"
   expect(f.trace).not.toContain("+C");
   expect(f.trace).not.toContain("+D");
   expect(f.store.eventList(f.task.id).filter(e => e.data.workItemStatus === "failed")).toMatchObject([
-    { actorId: results[0].workerId, data: { workItemId: "A", reason: "A failed" } },
+    { actorId: results[0]?.workerId, data: { workItemId: "A", reason: "A failed" } },
   ]);
   expect(f.store.currentActiveWorkers()).toEqual([]);
 });
@@ -276,13 +283,13 @@ it("rejects malformed input and bad graphs before consuming IDs, and rejects dup
   expect(f.trace).toEqual([]);
   const job = f.group([A]);
   await f.running("A");
-  await expect(f.group([A])).rejects.toThrow(/已认领.*A/);
+  await expect(f.group([A])).rejects.toThrow(/已受理.*A/);
   f.finish("A");
-  await job;
+  await f.outcomes(await job);
   for (let i = 0; i < 501; ++i) f.store.event({taskId:f.task.id, kind:"task", summary:"later event"});
-  await expect(f.group([A])).rejects.toThrow(/已认领.*A/);
+  await expect(f.group([A])).rejects.toThrow(/已受理.*A/);
   const reopened = new Store(join(f.dataDir, "test.sqlite"));
-  try { expect(reopened.claimedWorkItems(f.task.id, 1)).toEqual(new Set(["A"])); }
+  try { expect(reopened.workItemOutcomes(f.task.id, 1)).toMatchObject([{ id: "A", status: "completed" }]); }
   finally { reopened.close(); }
   expect(f.trace).toEqual(["+A","-A"]);
 });
@@ -297,7 +304,7 @@ it("returns initialization errors without leaving a Worker or a reserved slot", 
   const job = f.group([item("A",[],[]),item("B",["A"]),item("C")]);
   await f.running("C");
   f.finish("C");
-  expect((await job).results).toMatchObject([{status:"failed",reason:"initialization failed"}, {status:"blocked"}, {status:"completed"}]);
+  expect(await f.outcomes(await job)).toMatchObject([{status:"failed",reason:"initialization failed"}, {status:"blocked"}, {status:"completed"}]);
   expect(f.trace).toEqual(["+C","-C"]);
 });
 
@@ -321,7 +328,7 @@ it("reads current goal outcomes from durable events when TaskLead returns after 
     taskId: f.task.id, kind: "task", summary: "Interrupted before a terminal outcome",
     data: { workItemId: "Interrupted", goalRevision, workItemStatus: "claimed" },
   });
-  const job = f.group([item("A"), item("B", ["A"]), item("C"), item("D")]).catch(error => error);
+  const job = f.group([item("A"), item("B", ["A"]), item("C"), item("D")]);
   await f.running("A", "C", "D");
   f.finish("A", "D");
   await waitFor(() => {
@@ -330,7 +337,7 @@ it("reads current goal outcomes from durable events when TaskLead returns after 
       events.some(e => e.data.workItemId === "D" && e.data.workItemStatus === "completed");
   });
   await f.runtime.pause(f.task.id);
-  expect(await job).toMatchObject({ name: "AbortError" });
+  expect(await job).toMatchObject({ accepted: true, goalRevision });
   expect(f.trace).not.toContain("+B");
   await f.runtime.send(f.lead.sessionId, "Read saved WorkItems");
   await waitFor(() => savedOutcomes !== undefined);
@@ -339,10 +346,13 @@ it("reads current goal outcomes from durable events when TaskLead returns after 
     { id: "B", status: "blocked", workerId: null, reason: expect.stringContaining("A") },
     { id: "C", status: "cancelled", workerId: expect.any(String) },
     { id: "D", status: "completed", workerId: expect.any(String) },
-    { id: "Interrupted", status: "claimed", workerId: null, reason: null },
+    { id: "Interrupted", status: "interrupted", workerId: null, reason: null },
   ]);
   const reopened = new Store(join(f.dataDir, "test.sqlite"));
-  try { expect(reopened.workItemOutcomes(f.task.id, goalRevision)).toEqual(savedOutcomes); }
+  try { expect(reopened.workItemOutcomes(f.task.id, goalRevision)).toMatchObject([
+    { id: "A", status: "failed" }, { id: "B", status: "blocked" }, { id: "C", status: "cancelled" },
+    { id: "D", status: "completed" }, { id: "Interrupted", status: "claimed" },
+  ]); }
   finally { reopened.close(); }
 });
 
@@ -354,7 +364,7 @@ it.each(["pause", "goal update", "close"])("drains initializing and running Work
     if (input.name === "A") { entered.open(); await init.wait; }
     return create(input);
   });
-  const job = f.group(["A","B","C","D"].map(name => item(name))).catch(error => error);
+  const job = f.group(["A","B","C","D"].map(name => item(name)));
   await entered.wait;
   await f.running("B","C");
   await expect(f.runtime.finish(f.task.id, "early")).rejects.toMatchObject({code:"WORKERS_ACTIVE"});
@@ -362,7 +372,7 @@ it.each(["pause", "goal update", "close"])("drains initializing and running Work
     f.runtime.changeGoal(f.task.originMainSessionId, f.task.id, 1, {title:"New", goal:"New scope", criteria:["New evidence"]}).catch(() => {});
   await waitFor(() => f.runtime.scope(f.task.id).controller.signal.aborted);
   init.open();
-  expect(await job).toBeInstanceOf(Error);
+  expect(await job).toMatchObject({ accepted: true });
   await stopping;
   expect(f.trace.filter(entry => entry.startsWith("+")).sort()).toEqual(["+B","+C"]);
   expect(f.runtime.scope(f.task.id).workerJobs.size).toBe(0);

@@ -172,6 +172,12 @@ OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服
 
 也可设置 `PIDONE_TEST_MODEL_ID` 为已保存连接的 ID（可从本机 `GET /api/model-settings` 查看），三个角色会在本次验收中共用该连接。脚本以只读方式读取选定连接，并在进程内使用凭据。默认沿用 ccProfile。两种方式均需 Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
 
+### 执行中对话与单项改派
+
+受控回归运行 `pnpm exec vitest run tests/runtime.test.ts tests/agents.test.ts tests/harness-runtime.test.ts`。用例保留真实 SDK 的工具与消息调度并控制上游输出，验证 Worker 结算前的原会话回复和附件交付，并检查回答、撤销、文件范围及 Task 停止的时序。
+
+真实验收使用包含 WorkItem 调度和构建后 TaskLead Harness 的候选、独立 Git 项目、项目数据目录、全局资源目录及本机端口。按[本机接入与隔离](#本机接入与隔离)只读选择凭据并在进程内使用。在同一 Task 内通过自然语言安排两个写入范围独立的前台分工 A、B，保持 B 运行，在原会话要求 A 换做法。公开记录应能核对原会话回复、A 的实际停止、替代 Worker 开工和 B 仍在执行。核对替代 Worker 保留并读回 A 的改动，再用修改已确认验收条件的请求验证 Main 接手确认。使用公开消息和分工事件取证，与受控回归分别记录。
+
 ### Main 运行边界
 
 `pnpm exec tsx scripts/verify-main-runtime.ts` 聚焦默认 Main 的运行边界：真实模型接收自然的启动、重启、停止指令，自主选择工具，在隔离既有应用上执行并检查 HTTP/PID，不通过强制工具调用冒充行为验证。它同时检查无额外 Task/目标确认/worktree、正常回复后服务仍运行、旧 Task 与源码不变、重建 Main 后规则仍有效，以及新的代码变更仍等待确认。公开对话、命令归属与 HTTP/PID 证据保存在 `.pidone/main-runtime-acceptance/<本次目录>/evidence.json`，只记录公开且脱敏的信息，验收结束清理该目录所属夹具进程；日常项目和用户级模型库不参与写入。夹具应用和历史任务由验收预先准备，不作为 Agent 自动交付的证据。

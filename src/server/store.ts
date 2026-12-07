@@ -534,21 +534,25 @@ export class Store {
     const redact = this.executionRedactor();
     return rows.map(event => publicStoredEvent(event, redact));
   }
-  claimedWorkItems(taskId: string, goalRevision: number) {
-    const rows = this.raw.prepare(`
-      SELECT json_extract(data, '$.workItemId') AS id FROM events
-      WHERE taskId = ? AND kind = 'task' AND json_extract(data, '$.goalRevision') = ?
-        AND json_extract(data, '$.workItemStatus') = 'claimed'
-    `).all(taskId, goalRevision) as { id: string }[];
-    return new Set(rows.map(row => row.id));
+  latestWorkItemAdmission(taskId: string, goalRevision: number): number | null {
+    const row = this.raw.prepare(`
+      SELECT MAX(seq) AS seq FROM events
+      WHERE taskId = ? AND kind = 'task'
+        AND json_extract(data, '$.goalRevision') = ?
+        AND json_extract(data, '$.workItemStatus') = 'queued'
+        AND json_type(data, '$.workItemId') = 'text'
+    `).get(taskId, goalRevision) as { seq: number | null };
+    return row.seq;
   }
   workItemOutcomes(taskId: string, goalRevision: number) {
     return this.raw.prepare(`
-      SELECT id, status, workerId, reason FROM (
+      SELECT id, name, status, workerId, reason, result FROM (
         SELECT json_extract(data, '$.workItemId') AS id,
+          json_extract(data, '$.workItemName') AS name,
           json_extract(data, '$.workItemStatus') AS status,
           actorId AS workerId,
           json_extract(data, '$.reason') AS reason,
+          json_extract(data, '$.result') AS result,
           row_number() OVER (
             PARTITION BY json_extract(data, '$.workItemId') ORDER BY seq DESC
           ) AS newest
@@ -558,7 +562,9 @@ export class Store {
       )
       WHERE newest = 1
       ORDER BY id
-    `).all(taskId, goalRevision) as { id: string; status: string; workerId: string | null; reason: string | null }[];
+    `).all(taskId, goalRevision) as {
+      id: string; name: string | null; status: string; workerId: string | null; reason: string | null; result: string | null;
+    }[];
   }
   taskExportEvents(taskId: string): TaskEvent[] {
     const redact = this.executionRedactor();
