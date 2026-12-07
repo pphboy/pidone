@@ -113,6 +113,7 @@ const fixture = controlledFactory(
         if (block?.type !== "text") throw new Error("Missing draft plan");
         const { changeName, writeDirectory } = JSON.parse(block.text);
         await writeFixturePlan(writeDirectory, "核对已审计划的真实清单");
+        await writeFile(join(writeDirectory, "tasks.md"), `# Tasks\n\n## 阅读层次\n\n实际评审正文。\n\n- [ ] 核对已审计划的真实清单\n- [x] 已完成的准备\n\n| ${Array.from({ length: 16 }, (_, i) => `列${i + 1}`).join(" | ")} |\n| ${Array(16).fill("---").join(" | ")} |\n| ${Array(16).fill("内容").join(" | ")} |\n\n\`\`\`text\n${"wide-code-".repeat(60)}\n\`\`\`\n\n[参考链接](https://example.com/)\n`);
         await invoke(input, "propose_task", {
           scopeId: question.id, changeName, title: "已评审的计划", goal: "审阅工件", criteria: ["可核对 TODO"],
         }, signal);
@@ -526,6 +527,14 @@ const app = await buildServer(config, store, {
   },
 });
 registerRuntimeRoutes(app, runtime);
+// Simulate an existing unowned checkout; production workspace ownership validation rejects it.
+app.post<{ Body: { proposalId: string; blocked: boolean } }>("/__test/proposal/workspace-conflict", async ({ body }) => {
+  if (!/^P-[a-zA-Z0-9]+$/.test(body.proposalId)) throw new Error("Invalid proposal id");
+  const path = join(root, ".pidone", "worktrees", `T-${body.proposalId.slice(2)}`);
+  if (body.blocked) await mkdir(path, { recursive: true });
+  else await rm(path, { recursive: true, force: true });
+  return { ok: true };
+});
 // Seed durable memory facts through the same service used by production routes.
 app.post<{ Body: { sessionId: string } }>("/__test/memory/setup", async ({ body }) => {
   const session = store.session(body.sessionId);

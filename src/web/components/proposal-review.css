@@ -47,11 +47,25 @@
 .proposal-entry small { margin-inline-start: auto; color: var(--aw-muted); }
 .proposal-preview { padding: 14px 20px; overflow-wrap: anywhere; }
 .proposal-path { display: block; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--aw-line); color: var(--aw-muted); }
-.proposal-preview pre { max-width: 100%; overflow: auto; }
+.proposal-history { color: var(--aw-secondary); font-size: 13px; margin-bottom: 10px; }
+.proposal-markdown { max-width: 72ch; line-height: 1.65; }
+.proposal-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--aw-ink); line-height: 1.35; margin: 20px 0 8px; font-weight: 600; }
+.proposal-markdown :is(h1, h2) { font-size: 19px; }
+.proposal-markdown h3 { font-size: 17px; }
+.proposal-markdown :is(h4, h5, h6) { font-size: 14px; }
+.proposal-markdown > :first-child { margin-top: 0; }
+.proposal-markdown p { margin: 0 0 10px; }
+.proposal-markdown li { margin-block: 6px; }
+.proposal-markdown li.task-list-item { list-style: none; }
+.proposal-markdown input[type="checkbox"] { margin: 0 8px 0 -20px; accent-color: var(--aw-accent); vertical-align: middle; }
+.proposal-markdown :is(pre, .markdown-table-scroll) { max-width: 100%; overflow: auto; }
+.proposal-markdown pre { overflow-wrap: normal; }
+.proposal-markdown table { width: max-content; max-width: none; }
 .proposal-footer { flex: none; padding: 8px 16px; }
 .proposal-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .proposal-actions p { color: var(--aw-muted); font-size: 12px; }
 .proposal-actions > div { display: flex; flex: none; gap: 6px; }
+.proposal-actions .btn { min-height: 34px; padding: 5px 11px; font-weight: 600; }
 .proposal-error { color: var(--aw-danger); white-space: pre-wrap; overflow-wrap: anywhere; }
 .proposal-footer > .proposal-error { margin-block: 1px 7px; }
 @media (max-width: 640px) {
@@ -59,4 +73,7 @@
   .proposal-directory { border-inline-end: 0; border-bottom: 1px solid var(--aw-line); }
   .proposal-preview { padding: 12px; overflow: visible; }
   .proposal-footer { padding-inline: 10px; }
+  .proposal-actions { flex-wrap: wrap; }
+  .proposal-actions p { margin: 0; }
+  .proposal-actions > div { margin-inline-start: auto; }
 }

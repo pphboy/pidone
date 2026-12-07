@@ -62,12 +62,8 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   }, main.id);
 
   let confirmations = 0;
-  await page.route(`**/api/sessions/${main.id}/confirm`, async (route) => {
-    confirmations++;
-    await route.fulfill({ status: 400, json: {
-      code: "MODEL_CONFIGURATION_REQUIRED",
-      message: "TaskLead：请先配置默认模型",
-    } });
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith(`/api/sessions/${main.id}/confirm`)) confirmations++;
   });
   await page.setViewportSize({ width: 360, height: 720 });
   await page.goto("/");
@@ -76,15 +72,19 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   await input.fill("准备一个目标供我确认");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await page.getByRole("button", { name: "查看提案", exact: true }).click();
-  const confirm = page.getByRole("button", { name: "创建任务", exact: true });
+  const confirm = page.getByRole("button", { name: "创建并执行", exact: true });
   await expect(confirm).toBeEnabled();
   await page.getByRole("button", { name: "返回聊天", exact: true }).click();
   await input.fill("配置过程中保留的草稿");
   await page.getByRole("button", { name: "查看提案", exact: true }).click();
   const messages = await (await request.get(`/api/sessions/${main.id}/messages`)).json();
+  // Make model resolution fail in the real confirmation path after the proposal exists.
+  await request.post("/__test/models/reset", { data: { unconfigured: true } });
+  const response = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${main.id}/confirm`) && r.request().method() === "POST");
   await confirm.click();
+  expect((await response).status()).toBe(400);
 
-  const error = page.getByRole("alert").filter({ hasText: "TaskLead：请先配置默认模型" });
+  const error = page.getByRole("alert").filter({ hasText: "请先配置默认模型" });
   const configure = error.getByRole("button", { name: "配置模型", exact: true });
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   await expect(configure).toBeVisible();
@@ -105,6 +105,10 @@ test("opens model settings from a rejected confirmation and preserves the pendin
   expect(confirmations).toBe(1);
   expect(await (await request.get(`/api/sessions/${main.id}/messages`)).json()).toEqual(messages);
   expect((await (await request.get("/api/snapshot")).json()).tasks).toEqual(snapshot.tasks);
+  await page.getByRole("button", { name: "查看提案", exact: true }).click();
+  await confirm.click();
+  await expect.poll(async () => (await (await request.get("/api/snapshot")).json()).tasks.some((task: { originMainSessionId: string }) => task.originMainSessionId === main.id)).toBe(true);
+  expect(confirmations).toBe(2);
 });
 
 test("assigns only Worker, preserves pinning, and never reads a saved key into the form", async ({ page, request }) => {

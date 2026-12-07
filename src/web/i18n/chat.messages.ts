@@ -10,8 +10,8 @@ export const chatMessages = defineMessages({
   completion: "已完成", attention: "需关注", message: "消息",
   scopeReview: "Explore · 范围评审", approveScope: "按此范围拟提案", scopeHint: "确认后由 Main 拟定提案。",
   planReview: "OpenSpec 提案", viewProposal: "查看提案", proposalHistory: "仅供回看", proposalDirectory: "Change 目录",
-  proposalCreate: "创建任务", proposalBack: "返回聊天", proposalCreating: "正在创建任务…", proposalExecute: "创建后自动开始执行。",
-  proposalFileLoading: "正在读取工件…", proposalRetry: "重新读取", proposalPrototype: "原型",
+  proposalCreate: "创建并执行", proposalBack: "返回聊天", proposalCreating: "正在准备任务…", proposalExecute: "按此提案创建任务，并自动安排执行。", proposalPastReadOnly: "历史提案 · 仅供回看",
+  proposalFileLoading: "正在读取工件…", proposalRetry: "重新读取", proposalPrototype: "原型", proposalTaskDone: "已完成", proposalTaskTodo: "未完成",
   legacyProposal: "此目标需要先在原会话完成范围与提案评审。",
 }, {
   searchUnavailable: "Candidate search unavailable", input: "Enter message", taskPlaceholder: "Ask TaskLead or add materials… Enter /, @, or $", mainPlaceholder: "Describe your request… Enter /, @, or $", candidates: "Input suggestions", commands: "Commands", files: "Workspace files", skills: "Available Skills", searching: "Searching…", noCandidates: "No matching suggestions",
@@ -23,7 +23,7 @@ export const chatMessages = defineMessages({
   completion: "Completed", attention: "Needs attention", message: "Message",
   scopeReview: "Explore · Scope review", approveScope: "Draft proposal for this scope", scopeHint: "Main will draft the proposal after confirmation.",
   planReview: "OpenSpec proposal", viewProposal: "View proposal", proposalHistory: "Read-only history", proposalDirectory: "Change directory",
-  proposalCreate: "Create task", proposalBack: "Back to chat", proposalCreating: "Creating task…", proposalExecute: "Execution starts automatically after creation.",
-  proposalFileLoading: "Reading artifact…", proposalRetry: "Retry reading", proposalPrototype: "Prototype",
+  proposalCreate: "Create and run", proposalBack: "Back to chat", proposalCreating: "Preparing task…", proposalExecute: "Create a task from this proposal and schedule it automatically.", proposalPastReadOnly: "Past proposal · Read only",
+  proposalFileLoading: "Reading artifact…", proposalRetry: "Retry reading", proposalPrototype: "Prototype", proposalTaskDone: "Completed", proposalTaskTodo: "Not completed",
   legacyProposal: "Review the scope and proposal in the original conversation before creating a task.",
 });
