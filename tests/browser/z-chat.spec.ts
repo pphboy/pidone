@@ -644,7 +644,7 @@ test("a new goal preserves the narrow view and split when space returns", async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
-for (const action of ["创建任务", "返回聊天"] as const) {
+for (const action of ["创建并执行", "返回聊天"] as const) {
   test(`goal ${action} preserves the visible split`, async ({ page, request }) => {
     await openMain(page, request);
     await page.getByRole("button", { name: "与任务看板并排" }).click();
@@ -688,9 +688,12 @@ test("a rejected goal confirmation stays dialogue and invalidates the old card",
   );
   await expect(card.locator(".selection-hint")).toContainText("仅供回看");
   await card.getByRole("button", { name: "查看提案", exact: true }).click();
-  await expect(
-    page.getByRole("dialog").getByRole("button", { name: "创建任务", exact: true }),
-  ).toHaveCount(0);
+  const history = page.getByRole("dialog", { name: "工作台验收任务" });
+  await expect(history.getByText("历史提案 · 仅供回看")).toBeVisible();
+  await expect(history.locator(".proposal-footer")).toHaveCount(0);
+  await history.getByRole("navigation").getByRole("button", { name: "proposal.md" }).click();
+  await expect(history.getByText("历史提案 · 仅供回看")).toBeVisible();
+  await expect(history.getByRole("button", { name: "创建并执行", exact: true })).toHaveCount(0);
   expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
     before,
   );
@@ -781,14 +784,126 @@ test("reviews scope and the actual change artifacts before starting a new task",
   await expect(open).toBeFocused();
   await expect(composer).toHaveText("继续讨论的草稿");
   await open.click();
-  await dialog.getByRole("button", { name: "创建任务", exact: true }).click();
+  await dialog.getByRole("button", { name: "创建并执行", exact: true }).click();
   await expect.poll(async () => {
     const data = (await (await request.get("/api/snapshot")).json()) as Snapshot;
     const task = data.tasks.find(row => row.originMainSessionId === session.id);
     if (!task) return [];
     return (await (await request.get("/api/tasks/" + task.id)).json()).todos
       .map((todo: { text: string }) => todo.text);
-  }).toEqual(["核对已审计划的真实清单"]);
+  }).toEqual(["核对已审计划的真实清单", "已完成的准备"]);
+});
+
+for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
+  test(`proposal reading and return ${language} ${width}px`, async ({ page, request }, testInfo) => {
+    await page.setViewportSize({ width, height: 760 });
+    const session = await openMain(page, request);
+    await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:scoped-proposal");
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    await page.getByRole("button", { name: "按此范围拟提案" }).click();
+    await expect(page.getByRole("button", { name: "查看提案" })).toBeVisible();
+    if (language === "en") {
+      await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
+      await page.reload();
+      await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
+    }
+    const composer = page.getByRole("textbox", { name: language === "en" ? "Enter message" : "输入消息" });
+    const open = page.getByRole("button", { name: language === "en" ? "View proposal" : "查看提案", exact: true });
+    await composer.fill("draft remains");
+    const confirmations: string[] = [];
+    page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "已评审的计划" });
+    const directory = dialog.getByRole("navigation", { name: language === "en" ? "Change directory" : "Change 目录" });
+    await expect(directory.getByRole("button", { name: "tasks.md" })).toHaveAttribute("aria-current", "true");
+    await expect(dialog.getByRole("heading", { name: "Tasks" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "阅读层次" })).toBeVisible();
+    const boxes = dialog.getByRole("checkbox");
+    await expect(boxes).toHaveCount(2);
+    await expect(boxes.nth(0)).not.toBeChecked();
+    await expect(boxes.nth(1)).toBeChecked();
+    await expect(boxes.nth(0)).toBeDisabled();
+    await expect(boxes.nth(1)).toBeDisabled();
+    await expect(dialog.getByRole("table")).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "参考链接" })).toHaveAttribute("href", "https://example.com/");
+    await expect(dialog.locator("pre code")).toContainText("wide-code-");
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    const create = dialog.getByRole("button", { name: language === "en" ? "Create and run" : "创建并执行", exact: true });
+    const back = dialog.getByRole("button", { name: language === "en" ? "Back to chat" : "返回聊天", exact: true });
+    await expect(create).toBeInViewport();
+    await expect(back).toBeInViewport();
+    await directory.getByRole("button", { name: "proposal.md" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByText("Exercise the confirmed workflow.")).toBeVisible();
+    await back.click();
+    await expect(open).toBeFocused();
+    await expect(composer).toHaveText("draft remains");
+    expect(confirmations).toEqual([]);
+    await open.click();
+    await page.keyboard.press("Escape");
+    await expect(open).toBeFocused();
+    await expect(composer).toHaveText("draft remains");
+    expect(confirmations).toEqual([]);
+    const send = page.getByRole("button", { name: language === "en" ? "Send message" : "发送消息", exact: true });
+    await composer.fill("暂不创建");
+    await send.click();
+    await open.click();
+    await expect(dialog.getByText(language === "en" ? "Past proposal · Read only" : "历史提案 · 仅供回看")).toBeVisible();
+    await expect(dialog.locator(".proposal-footer")).toHaveCount(0);
+    await directory.getByRole("button", { name: "proposal.md" }).click();
+    await expect(dialog.getByText(language === "en" ? "Past proposal · Read only" : "历史提案 · 仅供回看")).toBeVisible();
+    await testInfo.attach("proposal-return", { body: Buffer.from(JSON.stringify({ width, language, confirmations: confirmations.length })), contentType: "application/json" });
+  });
+}
+
+test("proposal creation reports real workspace conflict and recovers after repair", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  await request.post(`/api/sessions/${session.id}/messages`, { data: { content: "修正日志排序" } });
+  const open = page.getByRole("button", { name: "查看提案", exact: true }).last();
+  const card = page.locator(".question-card.goal-question").last();
+  const proposalId = await card.getAttribute("data-proposal-id");
+  expect(proposalId).toBeTruthy();
+  expect((await request.post("/__test/proposal/workspace-conflict", { data: { proposalId, blocked: true } })).ok()).toBe(true);
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "工作台验收任务" });
+  const response = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${session.id}/confirm`) && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "创建并执行" }).click();
+  const result = await response;
+  expect(result.status()).toBe(409);
+  expect((await result.json()).code).toBe("WORKTREE_PATH");
+  await expect(dialog.getByRole("alert")).toContainText("无法确认任务工作区");
+  await expect(dialog.getByRole("button", { name: "创建并执行" })).toBeEnabled();
+  expect((await request.post("/__test/proposal/workspace-conflict", { data: { proposalId, blocked: false } })).ok()).toBe(true);
+  await dialog.getByRole("button", { name: "创建并执行" }).click();
+  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.some(t => t.originMainSessionId === session.id)).toBe(true);
+});
+
+test("proposal creation locks in flight and displays the actual error before retry", async ({ page, request }) => {
+  const session = await openMain(page, request);
+  await request.post(`/api/sessions/${session.id}/messages`, { data: { content: "修正日志排序" } });
+  const open = page.getByRole("button", { name: "查看提案", exact: true }).last();
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "工作台验收任务" });
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  let attempts = 0;
+  await page.route(`**/api/sessions/${session.id}/confirm`, async route => {
+    attempts++; entered(); await gate;
+    await route.fulfill({ status: 500, json: { message: "受控的具体创建失败原因" } });
+  }, { times: 1 });
+  await dialog.getByRole("button", { name: "创建并执行", exact: true }).click();
+  await started;
+  await expect(dialog.getByRole("button", { name: "正在准备任务…" })).toBeDisabled();
+  expect(attempts).toBe(1);
+  release();
+  await expect(dialog.getByRole("alert")).toContainText("受控的具体创建失败原因");
+  await dialog.getByRole("button", { name: "返回聊天" }).click();
+  await expect(open).toBeEnabled();
+  await open.click();
+  await dialog.getByRole("button", { name: "创建并执行" }).click();
+  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.some(t => t.originMainSessionId === session.id)).toBe(true);
 });
 
 for (const status of ["paused", "completed"] as const) {
@@ -3026,7 +3141,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     .getByRole("button", { name: "app.js" })
     .click();
   await expect(file.locator("pre")).toContainText("function show");
-  await review.getByRole("button", { name: "创建任务" }).click();
+  await review.getByRole("button", { name: "创建并执行" }).click();
   await expect
     .poll(
       async () =>
@@ -3119,7 +3234,7 @@ test("ordinary task details and confirmation make no prototype requests",async({
   await expect(card).toBeVisible();
   await expect(card.locator(".prototype-list")).toHaveCount(0);
   await card.getByRole("button",{name:"查看提案"}).click();
-  await page.getByRole("dialog").getByRole("button",{name:"创建任务"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"创建并执行"}).click();
   const task=async()=>((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(t=>t.originMainSessionId===session.id);
   await expect.poll(async()=>(await task())?.id).toBeTruthy();
   await page.goto("/?task="+(await task())!.id);
@@ -3145,13 +3260,20 @@ test("opening an unrelated task with expanded history leaves offscreen prototype
   await expect(selected.getByRole("button",{name:"查看提案"})).toBeVisible();
   await send("暂不创建");
   await expect(selected.locator(".selection-hint")).toHaveText("仅供回看");
+  await selected.getByRole("button", { name: "查看提案" }).click();
+  const past = page.getByRole("dialog", { name: "按第二版实施" });
+  await expect(past.getByText("历史提案 · 仅供回看")).toBeVisible();
+  await past.locator(".proposal-prototypes button").first().click();
+  await expect(past.getByText("历史提案 · 仅供回看")).toBeVisible();
+  await expect(past.locator(".proposal-footer")).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // Long ordinary history puts both the old preview and its old goal card
   // above the scrollport when the same conversation is opened again.
   await send(Array.from({length: 45}, (_,i) => "日志排序讨论 " + i).join("\n\n"));
   const ordinary = page.locator(".goal-question").filter({hasText:"工作台验收任务"}).last();
   await ordinary.getByRole("button",{name:"查看提案"}).click();
-  await page.getByRole("dialog").getByRole("button",{name:"创建任务"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"创建并执行"}).click();
   const findTask = async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot)
     .tasks.find(t => t.originMainSessionId === session.id);
   await expect.poll(async () => (await findTask())?.id).toBeTruthy();

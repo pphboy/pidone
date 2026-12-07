@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 import { chatMessages as m } from "../i18n/chat.messages";
 import { chatUiMessages } from "../i18n/chat-ui.messages";
 import { presentError } from "../presentation";
-import { ChatMarkdown } from "./chat-markdown";
+import { ProposalMarkdown } from "./chat-markdown";
 import { PrototypeAttachment } from "./prototype-attachment";
 import { PreviewFrame } from "./preview-frame";
 import { isModelConfigurationError, useModelConfiguration } from "./model-settings";
@@ -82,6 +82,13 @@ export function ProposalReviewCard({ sessionId, proposal, pending, children }: {
     onError: refresh,
   });
   const prototypes = proposal.prototypes ?? [];
+  const createError = create.isError && <div role="alert" className="proposal-error">
+    <p>{presentError(locale, create.error)}</p>
+    {create.error instanceof ApiError && isModelConfigurationError(create.error.code) &&
+      <Button type="button" size="small" variant="outline" onClick={event => models.openSettings(event.currentTarget)}>
+        {t(chatUiMessages, "uiConfigureModel")}
+      </Button>}
+  </div>;
 
   return <div className="question-card goal-question" data-proposal-id={proposal.id}>
     <div className="question-body">
@@ -118,6 +125,7 @@ export function ProposalReviewCard({ sessionId, proposal, pending, children }: {
           </div>}
         </nav>
         <section className="proposal-preview" key={path ?? (selection && "prototype" in selection ? selection.prototype.path : "")}>
+          {!pending && <><div className="proposal-history">{t(m, "proposalPastReadOnly")}</div>{createError}</>}
           {path && <>
             <code className="proposal-path">{path}</code>
             {file.isPending ? <p role="status">{t(m, "proposalFileLoading")}</p>
@@ -125,7 +133,7 @@ export function ProposalReviewCard({ sessionId, proposal, pending, children }: {
                 <p>{presentError(locale, file.error)}</p>
                 <Button type="button" size="default" variant="outline" onClick={() => void file.refetch()}>{t(m, "proposalRetry")}</Button>
               </div>
-              : <ChatMarkdown>{file.data.content}</ChatMarkdown>}
+              : <ProposalMarkdown>{file.data.content}</ProposalMarkdown>}
           </>}
           {selection && "prototype" in selection &&
             <PrototypeAttachment item={selection.prototype} inline
@@ -135,24 +143,18 @@ export function ProposalReviewCard({ sessionId, proposal, pending, children }: {
                 onRetry={onRetry} onEscape={() => setOpen(false)} />} />}
         </section>
       </div>
-      <footer className="proposal-footer">
-        {create.isError && <div role="alert" className="proposal-error">
-          <p>{presentError(locale, create.error)}</p>
-          {create.error instanceof ApiError && isModelConfigurationError(create.error.code) &&
-            <Button type="button" size="small" variant="outline" onClick={event => models.openSettings(event.currentTarget)}>
-              {t(chatUiMessages, "uiConfigureModel")}
-            </Button>}
-        </div>}
+      {pending && <footer className="proposal-footer">
+        {createError}
         <div className="proposal-actions">
-          <p>{t(m, pending ? "proposalExecute" : "proposalHistory")}</p>
+          <p>{t(m, "proposalExecute")}</p>
           <div>
             <Button type="button" size="default" onClick={() => setOpen(false)}>{t(m, "proposalBack")}</Button>
-            {pending && <Button type="button" size="default" variant="primary"
+            <Button type="button" size="default" variant="primary"
               disabled={create.isPending || !!path && (file.isPending || file.isError)}
-              onClick={() => create.mutate()}>{t(m, create.isPending ? "proposalCreating" : "proposalCreate")}</Button>}
+              onClick={() => create.mutate()}>{t(m, create.isPending ? "proposalCreating" : "proposalCreate")}</Button>
           </div>
         </div>
-      </footer>
+      </footer>}
     </Sheet>
   </div>;
 }
