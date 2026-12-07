@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { serverConfig, loadSettings } from "../src/server/config.js";
-import { Store } from "../src/server/store.js";
+import { Store, registerSecret } from "../src/server/store.js";
 import { tempDir, taskFixture } from "./helpers.js";
 import type { ReplyActivity } from "../src/shared/contracts.js";
 
@@ -32,19 +32,25 @@ describe("public reply activity", () => {
     const running = actor.run("hello");
     await vi.waitFor(() => expect(snapshots).toHaveLength(1));
     const emit = (event: unknown) => listener(event as AgentSessionEvent);
-    const message = { role: "assistant", content: [{ type: "text", text: "visible" }] };
+    const secret = "unit-only-chat-credential";
+    registerSecret(secret);
+    const message = { role: "assistant", content: [{ type: "text", text: `visible ${secret} unit` }] };
     emit({ type: "message_update", message, assistantMessageEvent: { type: "thinking_delta", delta: "PRIVATE_THOUGHT" } });
     expect(snapshots).toHaveLength(1);
     emit({ type: "tool_execution_start", toolName: "bash", toolCallId: "call", args: { command: "SECRET_ARGUMENT" } });
     emit({ type: "tool_execution_end", toolName: "bash", toolCallId: "call", result: { content: [{ type: "text", text: "SECRET_OUTPUT" }] }, isError: false });
-    emit({ type: "message_update", message, assistantMessageEvent: { type: "text_delta", delta: "visible" } });
+    const delta = (text: string) => emit({ type: "message_update", message, assistantMessageEvent: { type: "text_delta", delta: text } });
+    delta("visible unit-only-");
+    expect(deltas.join("")).toBe("visible ");
+    delta("chat-credential unit");
+    expect(deltas.join("")).toBe("visible [REDACTED] ");
     emit({ type: "message_end", message });
-    expect(deltas).toEqual(["visible"]);
-    expect(snapshots.at(-1)).toMatchObject({ status: "running", message: { role: "assistant", content: "visible" } });
+    expect(deltas.join("")).toBe("visible [REDACTED] unit");
+    expect(snapshots.at(-1)).toMatchObject({ status: "running", message: { role: "assistant", content: "visible [REDACTED] unit" } });
     expect(snapshots.at(-1)?.id).toBe(snapshots[0]?.id);
     release(); await running;
     const last = snapshots.at(-1)!;
-    expect(last).toMatchObject({ sessionId: session.id, status: "completed", events: [{ kind: "started" }, { kind: "tool_start", tool: "command" }, { kind: "tool_end", tool: "command" }, { kind: "text" }, { kind: "completed" }], message: { content: "visible" } });
+    expect(last).toMatchObject({ sessionId: session.id, status: "completed", events: [{ kind: "started" }, { kind: "tool_start", tool: "command" }, { kind: "tool_end", tool: "command" }, { kind: "text" }, { kind: "completed" }], message: { content: "visible [REDACTED] unit" } });
     expect(store.messages(session.id)[0]?.replyActivity).toEqual(expect.objectContaining({ id: last.id, status: "completed" }));
     expect(JSON.stringify(snapshots)).not.toMatch(/PRIVATE_THOUGHT|SECRET_ARGUMENT|SECRET_OUTPUT/);
     expect(store.currentReplyActivities()).toEqual([]);
@@ -56,6 +62,45 @@ describe("public reply activity", () => {
     await expect(actor.run("stops")).rejects.toThrow();
     expect(snapshots.at(-1)).toMatchObject({ status: "paused", events: [{ kind: "started" }, { kind: "paused" }], message: { content: "" } });
     expect(store.currentReplyActivities()).toEqual([]);
+    if (role === "main") {
+      const user = store.message(session.id, "user", "same");
+      store.message(session.id, "user", "same");
+      let stop!: () => void;
+      const blocked = new Promise<void>((_, reject) => { stop = () => reject(new DOMException("Stopped", "AbortError")); });
+      vi.mocked(actor.sdk.prompt).mockImplementationOnce(() => blocked);
+      const turn = actor.run("initial");
+      await vi.waitFor(() => expect(snapshots.at(-1)?.status).toBe("running"));
+      vi.mocked(actor.sdk.prompt).mockImplementationOnce(async (text, options) => {
+        await actor.sdk.steer(text, options?.images);
+        options?.preflightResult?.("queued");
+      });
+      const busy = vi.spyOn(actor.sdk, "isIdle", "get").mockReturnValue(false);
+      await actor.run("same", "steer", [], { userMessageId: user.id, started() {} });
+      busy.mockRestore();
+      const queued = actor.sdk.agent.peekQueuedMessages()[0]!;
+      emit({ type: "message_start", message: queued });
+      const ids: string[] = [];
+      for (const text of ["first part", "second part"]) {
+        const part = { role: "assistant", content: [{ type: "text", text }] };
+        emit({ type: "message_update", message: part, assistantMessageEvent: { type: "text_delta", delta: text } });
+        const segment = snapshots.at(-1)?.segment!;
+        expect(segment.anchorUserMessageId).toBe(user.id);
+        expect(store.currentChatText(session.id)).toMatchObject({ segment, text, snapshot: true });
+        emit({ type: "message_end", message: part });
+        expect(store.currentChatText(session.id)).toBeUndefined();
+        ids.push(segment.id);
+      }
+      delta("unfinished unit-only-");
+      expect(store.currentChatText(session.id)?.text).toBe("unfinished ");
+      delta("chat-credential unit");
+      expect(store.currentChatText(session.id)?.text).toBe("unfinished [REDACTED] ");
+      const partialId = snapshots.at(-1)!.segment!.id;
+      ids.push(partialId);
+      stop(); await expect(turn).rejects.toThrow();
+      expect(snapshots.at(-1)).toMatchObject({ status: "paused", message: { id: partialId, content: "unfinished [REDACTED] unit", anchorUserMessageId: user.id } });
+      expect(new Set(ids).size).toBe(3);
+      expect(store.messages(session.id).filter(row => row.anchorUserMessageId === user.id).map(row => row.id)).toEqual(ids);
+    }
     actor.dispose(); store.close();
   });
 });

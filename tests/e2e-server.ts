@@ -4,7 +4,7 @@ import { mkdir, writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { controlledFactory, invoke } from "./fakes.js";
-import { Store, now } from "../src/server/store.js";
+import { Store, now, registerSecret } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
@@ -404,10 +404,30 @@ const monitorUsageResponse = (usage: Record<string, number>, tool: boolean) => [
     usage: { output_tokens: tool ? 20 : 5 } }),
   streamEvent("message_stop", { type: "message_stop" }),
 ].join("");
+const orderSessions = new Set<string>();
+const finishChatText = new Map<string, () => void>();
 const monitorProvider = createServer(async (request, reply) => {
   let body = "";
   for await (const chunk of request) body += chunk;
   const messages = (JSON.parse(body) as { messages: { content: unknown }[] }).messages;
+  const orderSession = JSON.stringify(messages).match(/order-case:(S-[a-f0-9]+)/)?.[1];
+  if (orderSession && orderSessions.has(orderSession)) {
+    const text = JSON.stringify(messages.at(-1)?.content);
+    const answer = text.includes("change-C") ? "answer through C" : text.includes("change-B") ? "answer through B" : "answer A";
+    const redact = text.includes("redaction-case");
+    if (redact) registerSecret("fixture-only-chat-marker");
+    const stream = anthropicTextResponse(redact ? ["before fixture-only-", "chat-marker after"] : answer);
+    const stop = stream.indexOf("event: content_block_stop");
+    reply.writeHead(200, { "Content-Type": "text/event-stream" });
+    reply.write(stream.slice(0, stop));
+    await new Promise<void>(resolve => {
+      finishChatText.set(orderSession, resolve);
+      reply.once("close", resolve);
+    });
+    finishChatText.delete(orderSession);
+    reply.end(stream.slice(stop));
+    return;
+  }
   const last = messages.at(-1)?.content;
   const toolResult = Array.isArray(last) &&
     last.some((part: { type?: string }) => part.type === "tool_result");
@@ -456,9 +476,10 @@ const activityCreate: typeof createAgentSession = async (options) => {
   let listener: ((event: AgentSessionEvent) => void) | undefined;
   let activeSessionId: string | undefined;
   result.session.subscribe = (fn) => { listener = fn; return () => { listener = undefined; }; };
-  result.session.prompt = async (text) => {
+  result.session.prompt = async (text, options) => {
     const sessionId = text.match(/fixture:activity:([\w-]+)/)?.[1];
     if (!sessionId) throw new Error("Expected fixture:activity:<sessionId>");
+    options?.preflightResult?.("started");
     activeSessionId = sessionId;
     await new Promise<void>((resolve, reject) => {
       activityControls.set(sessionId, {
@@ -472,7 +493,10 @@ const activityCreate: typeof createAgentSession = async (options) => {
 };
 const activityFactory = new AgentFactory(config, store, activityCreate, { models: monitorModels, provider: "e2e-monitor", model: "fixture" });
 const originalCreateActor = fixture.factory.createActor.bind(fixture.factory);
-fixture.factory.createActor = (input) => activityFixtureSessions.has(input.sessionId) && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
+fixture.factory.createActor = (input) => {
+  if (orderSessions.has(input.sessionId)) return monitorFactory.createActor({ ...input, preparedModel: undefined });
+  return activityFixtureSessions.has(input.sessionId) && input.role !== "worker" ? activityFactory.createActor(input) : originalCreateActor(input);
+};
 runtime = new Runtime(config, store, fixture.factory);
 const logs = new ServiceLogs(data);
 await logs.init();
@@ -1037,6 +1061,16 @@ app.post("/__test/monitor/skill-evidence", async () => {
   return { task, other, skill };
 });
 // Test-only controls for the real AgentFactory SDK subscription path.
+app.post("/__test/chat/order", () => {
+  const session = store.createSession("连续补充");
+  orderSessions.add(session.id);
+  return session;
+});
+app.post<{ Params: { id: string } }>("/__test/chat/order/:id/finish", request => {
+  const finish = finishChatText.get(request.params.id);
+  finish?.();
+  return { finished: !!finish };
+});
 app.post<{ Body: { sessionId: string } }>("/__test/activity/enable", async (request) => { activityFixtureSessions.add(request.body.sessionId); return { enabled: true }; });
 app.post<{ Body: { sessionId: string } }>("/__test/activity/disable", async (request) => { activityFixtureSessions.delete(request.body.sessionId); return { enabled: false }; });
 app.get<{ Params: { id: string } }>("/__test/activity/:id", (request) => ({ ready: activityControls.has(request.params.id) }));

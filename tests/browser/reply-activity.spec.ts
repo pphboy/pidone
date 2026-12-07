@@ -1,5 +1,68 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 
+for (const late of [false, true]) {
+  test(`Main follow-ups retain their input position during streaming and reload (late C: ${late})`, async ({ page, request }) => {
+    const { id } = await (await request.post("/__test/chat/order")).json();
+    const other = await (await request.post("/api/sessions", { data: { name: "另一讨论" } })).json();
+    await open(page, id);
+    if (late) await page.getByRole("button", { name: "与任务看板并排" }).click();
+    const a = `order-case:${id}`, b = "change-B", c = "change-C";
+    const rows = page.locator(".messages .message .markdown");
+    const send = async (text: string) => {
+      await page.getByRole("textbox", { name: "输入消息" }).fill(text);
+      await page.getByRole("button", { name: "发送消息", exact: true }).click();
+      await expect(rows.filter({ hasText: text })).toHaveCount(1);
+    };
+    const finish = async () => expect(await (await request.post(`/__test/chat/order/${id}/finish`)).json()).toEqual({ finished: true });
+    await send(a);
+    await expect(rows).toHaveText([a, "answer A"]);
+    const firstBubble = await rows.nth(1).elementHandle();
+    await send(b);
+    if (late) {
+      await finish();
+      await expect(rows).toHaveText([a, "answer A", b, "answer through B"]);
+    }
+    await send(c);
+    const before = late ? [a, "answer A", b, "answer through B", c] : [a, "answer A", b, c];
+    await expect(rows).toHaveText(before);
+    expect(await firstBubble!.evaluate(node => node.isConnected)).toBe(true);
+    await finish();
+    const after = [...before, "answer through C"];
+    await expect(rows).toHaveText(after);
+    await finish();
+    await expect(page.locator(".reply-activity[data-status=running]")).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+    await expect(rows).toHaveText(after);
+    for (const target of [other.id, id]) {
+      await page.getByRole("button", { name: "会话列表", exact: true }).click();
+      await page.locator(`button[data-session-id="${target}"]`).click();
+      await expect(rows).toHaveText(target === id ? after : []);
+    }
+  });
+}
+
+test("a split credential is redacted during streaming, on reconnect and in saved history", async ({ page, request }) => {
+  const { id } = await (await request.post("/__test/chat/order")).json();
+  await open(page, id);
+  await page.getByRole("textbox", { name: "输入消息" }).fill(`order-case:${id} redaction-case`);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const answer = page.locator(".messages .message.assistant .markdown");
+  const expected = "before [REDACTED] after";
+  try {
+    await expect(answer).toHaveText(expected, { timeout: 5000 });
+    await page.reload();
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+    await expect(answer).toHaveText(expected);
+  } finally {
+    await request.post(`/__test/chat/order/${id}/finish`);
+  }
+  await expect.poll(async () => {
+    const rows = await (await request.get(`/api/sessions/${id}/messages`)).json();
+    return rows.filter((row: { role: string }) => row.role === "assistant").map((row: { content: string }) => row.content);
+  }).toEqual([expected]);
+});
+
 async function open(page: Page, sessionId: string) {
   await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), sessionId);
   await page.goto("/");

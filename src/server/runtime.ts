@@ -899,7 +899,7 @@ export class Runtime {
   }
   private pinned(slot: ActorSlot) {
     return slot.users > 0 || (!!slot.promise && !slot.actor && !slot.failed) ||
-      (!!slot.actor && (!slot.actor.sdk.isIdle || slot.actor.sdk.pendingMessageCount > 0));
+      (!!slot.actor && (!slot.actor.sdk.isIdle || slot.actor.sdk.pendingMessageCount > 0 || !!slot.actor.hasHeldInputs));
   }
   async chatCandidates(sessionId: string, kind: "file" | "skill", query: string) {
     const session = this.store.session(sessionId);
@@ -1053,7 +1053,7 @@ export class Runtime {
           28,
         ),
       });
-    if (session.target === "main") this.tellMain(sessionId, text, images, lease);
+    if (session.target === "main") this.tellMain(sessionId, text, images, lease, message.id);
     else {
       const task = this.store.task(session.taskId!);
       if (this.closed) { lease.release(); return { accepted: true, message }; }
@@ -1083,17 +1083,34 @@ export class Runtime {
     content: string,
     images: ImageContent[] = [],
     preparedLease?: ActorLease,
+    userMessageId?: string,
   ) {
     if (this.closed) { preparedLease?.release(); return; }
+    const supplement = !!userMessageId && !!this.conversations.get(sessionId)?.size;
     this.startConversation(sessionId, null, async (call) => {
       const lease = preparedLease ?? await this.acquireMain(sessionId);
       try {
-        const actor = await this.startMain(lease.slot, sessionId);
-        call.actor = actor;
-        if (this.closed) return;
-        if (call.cancelled) { await actor.abort(); return; }
-        if (!actor.sdk.isIdle) await actor.sdk.followUp(content, images);
-        else await actor.run(content, undefined, images);
+        let running: Promise<string> | undefined;
+        await this.prepareActor(`delivery:${sessionId}`, async () => {
+          if (call.cancelled && !supplement) return;
+          const actor = await this.startMain(lease.slot, sessionId);
+          call.actor = actor;
+          if (call.cancelled && !supplement) { await actor.abort(); return; }
+          if (this.closed) return;
+          if (!actor.sdk.isIdle && !userMessageId) {
+            await actor.sdk.followUp(content, images);
+            return;
+          }
+          // Release the handoff as soon as the SDK starts, so additions can
+          // enter the running turn even when the first request takes minutes.
+          let started!: () => void;
+          const handoff = new Promise<void>(resolve => { started = resolve; });
+          running = actor.run(content, userMessageId ? "steer" : "followUp", images, {
+            started, userMessageId, supplement, cancelled: () => call.cancelled,
+          });
+          await Promise.race([handoff, running]);
+        });
+        await running;
       } finally { lease.release(); }
     });
   }
@@ -2008,6 +2025,7 @@ export class Runtime {
           await exists(`${task.worktree}/openspec/changes/${task.changeName}`)
         )
           await this.engineering.refresh(taskId, combined);
+        const sharedResult = redactText(result).slice(0, 16_000);
         this.store.event({
           taskId,
           actorId: actor.record.id,
@@ -2015,9 +2033,9 @@ export class Runtime {
           model: actor.record.model,
           kind: "agent",
           summary: `${name} 已提交共享结果`,
-          data: { result: result.slice(0, 16_000) },
+          data: { result: sharedResult },
         });
-        return { workerId: actor.record.id, result: result.slice(0, 16_000) };
+        return { workerId: actor.record.id, result: sharedResult };
       } finally {
         combined.removeEventListener("abort", abort);
       }

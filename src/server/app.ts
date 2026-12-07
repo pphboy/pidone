@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exists } from "./engineering.js";
 import { AppError, Store } from "./store.js";
+import { ModelSettingsStore } from "./model-settings.js";
 import type { ServerConfig } from "./config.js";
 import type { Snapshot } from "../shared/contracts.js";
 import type { ServiceLogs } from "./logs.js";
@@ -20,6 +21,9 @@ export async function buildServer(
     logs?: ServiceLogs;
   } = {},
 ) {
+  // Replay may be the first request after restart, before any model is resolved.
+  const models = new ModelSettingsStore(config.globalModelSettingsFile);
+  store.useSavedExecutionSecrets(() => models.registerSavedSecrets());
   const app = Fastify({
     logger:
       options.logger === false
@@ -169,7 +173,11 @@ export async function buildServer(
     const sendReplyActivity = (event: import("../shared/contracts.js").ReplyActivity) =>
       res.write(`event: reply_activity\ndata: ${JSON.stringify(event)}\n\n`);
     const offReplyActivity = store.onReplyActivity(sendReplyActivity);
-    for (const event of store.currentReplyActivities()) sendReplyActivity(event);
+    for (const event of store.currentReplyActivities()) {
+      sendReplyActivity(event);
+      const live = store.currentChatText(event.sessionId);
+      if (live) res.write(`event: delta\ndata: ${JSON.stringify(live)}\n\n`);
+    }
     for (const event of store.eventList(undefined, after)) {
       last = event.seq;
       res.write(
