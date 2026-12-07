@@ -1,6 +1,6 @@
 import { PrototypeAttachments } from "./components/prototype-attachment";
 import { trashMessages } from "./i18n/trash-settings.messages";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -29,7 +29,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Avatar, Button, DisclosureIcon, Sheet, cn } from "./components/ui";
+import { Avatar, Button, Sheet, cn } from "./components/ui";
 import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
 import { useUI } from "./state";
 import { registerMessageNavigation } from "./message-navigation";
@@ -58,7 +58,8 @@ import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import { TaskMonitor } from "./components/task-monitor";
-import { LogIdentityAvatar, TaskLog } from "./components/task-log";
+import { LogIdentityAvatar } from "./components/task-log";
+import { TaskTeam } from "./components/task-team";
 import { LanguageProvider, useI18n, translate, type Locale } from "./i18n";
 import { boardMessages } from "./i18n/board.messages";
 import { presentError, presentRuntimeFact } from "./presentation";
@@ -438,33 +439,16 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
   const ui = useUI(),
     { data: task, error } = useTask(ui.selectedTask),
     query = useQueryClient(),
-    [filter, setFilter] = useState("all"),
     [pending, setPending] = useState<"delete" | "restore" | "purge" | null>(null),
     [confirmPurge, setConfirmPurge] = useState(false),
     [actionError, setActionError] = useState<unknown>(null);
-  const [tab, setTab] = useState<"task" | "logs" | "team">("task");
-  const [compact, setCompact] = useState(false);
-  const [teamOpen, setTeamOpen] = useState(false);
-  const [layoutNode, setLayoutNode] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    const node = layoutNode?.closest(".task-details-sheet");
-    if (!node) return;
-    const workArea = document.querySelector<HTMLElement>(".workbench-split .task-area:not([hidden]), .workbench-split .evolution-content");
-    const update = () => {
-      const rect = node.getBoundingClientRect();
-      const availableWidth = workArea ? Math.min(rect.width, workArea.getBoundingClientRect().width) : rect.width;
-      setCompact(availableWidth < 480 || rect.height < 720);
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    if (workArea) observer.observe(workArea);
-    return () => observer.disconnect();
-  }, [layoutNode, ui.split, ui.view]);
+  const [tab, setTab] = useState<"task" | "team">("task");
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [todosOpen, setTodosOpen] = useState(false);
   useEffect(() => {
     setTab("task");
-    setTeamOpen(false);
-    setFilter("all");
+    setGoalOpen(false);
+    setTodosOpen(false);
     setPending(null);
     setConfirmPurge(false);
     setActionError("");
@@ -594,7 +578,7 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
         <div className="drawer-loading">{t(boardMessages, "readingTask")}</div>
       ) : (
         <>
-          <div ref={setLayoutNode} className="task-detail-layout" data-compact={compact}>
+          <div className="task-detail-layout">
           <div className="drawer-context">
             <div className="drawer-meta">
               <span className="detail-task-id">{short(task.id)}</span><button className="detail-copy" aria-label={t(boardMessages, "copyTaskId")} onClick={() => copy(task.id)} title={t(boardMessages, "copyTaskId")}><Copy size={14} /></button>
@@ -691,30 +675,28 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                 </div>
               ))}
           </div>
-          {compact && <div className="task-detail-tabs" role="tablist" aria-label={t(boardMessages, "detailSections")} onKeyDown={(event) => {
-            const tabs = ["task", "logs", "team"] as const;
-            const index = tabs.indexOf(tab);
-            const next = event.key === "ArrowRight" ? tabs[(index + 1) % 3] : event.key === "ArrowLeft" ? tabs[(index + 2) % 3] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[2] : undefined;
+          <div className="task-detail-tabs" role="tablist" aria-label={t(boardMessages, "detailSections")} onKeyDown={(event) => {
+            const next = event.key === "ArrowRight" || event.key === "ArrowLeft" ? (tab === "task" ? "team" : "task") : event.key === "Home" ? "task" : event.key === "End" ? "team" : undefined;
             if (next) { event.preventDefault(); setTab(next); document.getElementById(`task-detail-tab-${next}`)?.focus(); }
           }}>
-            {(["task", "logs", "team"] as const).map((name) => <button type="button" role="tab" id={`task-detail-tab-${name}`} aria-controls={`task-detail-panel-${name}`} aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} key={name} onClick={() => setTab(name)}>{t(boardMessages, name === "task" ? "taskTab" : name === "logs" ? "logsTab" : "teamTab")}</button>)}
-          </div>}
+            {(["task", "team"] as const).map((name) => <button type="button" role="tab" id={`task-detail-tab-${name}`} aria-controls={`task-detail-panel-${name}`} aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} key={name} onClick={() => setTab(name)}>{t(boardMessages, name === "task" ? "taskTab" : "teamTab")}</button>)}
+          </div>
           <div className="task-details-panels">
-            <div className="task-content-panel" id="task-detail-panel-task" role={compact ? "tabpanel" : undefined} aria-labelledby={compact ? "task-detail-tab-task" : undefined} hidden={compact && tab !== "task"}>
-            <section className="task-goal"><h3>{t(boardMessages, "taskGoal")}</h3><p>{task.confirmedGoal}</p></section>
-            <PrototypeAttachments items={task.prototypes} detail />
-            <details className="detail-section todos-section" open>
-              <summary>
-                <DisclosureIcon />
-                {t(boardMessages, "progress")}{" "}
+            <div className="task-content-panel" id="task-detail-panel-task" role="tabpanel" aria-labelledby="task-detail-tab-task" tabIndex={0} hidden={tab !== "task"}>
+            <section className="task-goal"><div className="task-section-heading"><h3>{t(boardMessages, "taskGoal")}</h3>{(task.confirmedGoal.length > 240 || task.confirmedGoal.split("\n").length > 4) && <button type="button" aria-label={t(boardMessages, goalOpen ? "collapseGoal" : "expandGoal")} aria-expanded={goalOpen} aria-controls="task-goal-text" onClick={() => setGoalOpen(!goalOpen)}><ChevronDown size={16} /></button>}</div><p id="task-goal-text" className={cn(!goalOpen && (task.confirmedGoal.length > 240 || task.confirmedGoal.split("\n").length > 4) && "task-goal-clamped")}>{task.confirmedGoal}</p></section>
+            <section className="detail-section todos-section">
+              <div className="task-section-heading">
+                <h3>{t(boardMessages, "progress")}</h3>{" "}
                 <span>
                   {task.todos.filter((t) => t.done).length.toLocaleString(locale)} /{" "}
                   {task.todos.length.toLocaleString(locale)}
                 </span>
-              </summary>
-              <div className="todo-list">
+                {task.todos.length > 2 && <button type="button" aria-label={t(boardMessages, todosOpen ? "collapseTodos" : "expandTodos")} aria-expanded={todosOpen} aria-controls="task-todo-list" onClick={() => setTodosOpen(!todosOpen)}><ChevronDown size={16} /></button>}
+              </div>
+              {task.todos.length > 0 && <progress className="task-progress" aria-label={t(boardMessages, "progress")} value={task.todos.filter(todo => todo.done).length} max={task.todos.length} />}
+              <div className="todo-list" id="task-todo-list">
                 {task.todos.length ? (
-                  task.todos.map((todo) => (
+                  (todosOpen ? task.todos : task.todos.slice(0, 2)).map((todo) => (
                     <div
                       className={cn("todo", todo.done && "done")}
                       key={todo.id}
@@ -731,63 +713,12 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                   </div>
                 )}
               </div>
-            </details>
+            </section>
+            {!!task.prototypes?.length && <section className="task-prototypes"><h3>{t(boardMessages, "confirmedPrototypes")}</h3><PrototypeAttachments items={task.prototypes} detail /></section>}
             </div>
-            <details className="detail-section team-section" id="task-detail-panel-team" role={compact ? "tabpanel" : undefined} aria-labelledby={compact ? "task-detail-tab-team" : undefined} hidden={compact && tab !== "team"} open={compact || teamOpen}>
-              <summary onClick={event => { event.preventDefault(); setTeamOpen(value => !value); }}>
-                <DisclosureIcon />
-                Worker Team{" "}
-                <span>
-                  {task.executions.filter((e) => e.role === "worker").length.toLocaleString(locale)}
-                </span>
-              </summary>
-              <div className="worker-list">
-                {task.executions
-                  .filter((e) => e.role === "worker")
-                  .map((worker) => (
-                    <div className="worker-row" key={worker.id}>
-                      <Avatar seed={worker.id} />
-                      <div className="worker-info">
-                        <b className="worker-name">{worker.name}</b>
-                        <small className="worker-facts">
-                          <span className="worker-model">{worker.model}</span>
-                          <span className="worker-thinking">
-                            {thinkingLabel(worker.thinkingLevel, locale)}
-                          </span>
-                        </small>
-                      </div>
-                      <div className="worker-actions">
-                        <span className="worker-status">
-                          {worker.status === "running"
-                            ? t(boardMessages, "running")
-                            : worker.status === "completed"
-                              ? t(boardMessages, "submitted")
-                              : worker.status === "paused"
-                                ? t(boardMessages, "paused")
-                                : t(boardMessages, "workerFailed")}
-                        </span>
-                        <span className="worker-id">{short(worker.id)}</span><button
-                          className="detail-copy"
-                          aria-label={t(boardMessages, "copyWorker")}
-                          title={t(boardMessages, "copyWorker")}
-                          onClick={() => copy(worker.id)}
-                        >
-                          <Copy size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            </details>
-            <TaskLog
-              key={task.id}
-              task={task}
-              filter={filter}
-              setFilter={setFilter}
-              visible={!compact || tab === "logs"}
-              tabbed={compact}
-            />
-            <TaskMonitor key={`monitor-${task.id}`} task={task} onOpenMemory={onOpenMemory} />
+            <div className="task-team-panel" id="task-detail-panel-team" role="tabpanel" aria-labelledby="task-detail-tab-team" hidden={tab !== "team"}>
+              <TaskTeam key={task.id} task={task} active={tab === "team"} monitor={<TaskMonitor task={task} onOpenMemory={onOpenMemory} />} />
+            </div>
           </div>
           </div>
         </>

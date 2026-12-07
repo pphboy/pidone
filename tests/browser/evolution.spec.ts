@@ -368,10 +368,10 @@ test("shared tree reads a real repository, hides engineering metadata and reuses
   await expect(details).toBeVisible();
   expect(await details.innerText()).toBe(boardText);
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await details.locator(".team-section > summary").click();
+  await details.getByRole("tab", { name: "团队" }).click();
   await expect(details.getByText("演进界面实现", { exact: true }).first()).toBeVisible();
-  await details.getByRole("combobox", { name: "筛选执行成员" }).selectOption({ index: 1 });
-  expect(await details.locator(".log-entry").count()).toBeGreaterThan(0);
+  await details.getByRole("combobox", { name: "筛选执行成员" }).selectOption(`${fixture.active}-worker`);
+  await expect(details.locator(".log-entry").first()).toBeVisible();
   await expect(details.locator(`.log-entry:not([data-actor-id="${fixture.active}-worker"])`)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(sheet).toBeVisible();

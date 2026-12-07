@@ -1,0 +1,35 @@
+.task-team { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
+.task-team-toolbar { flex: none; min-width: 0; padding: 10px 20px 0; }
+.task-team-heading, .task-team-log-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.task-team-heading { justify-content: space-between; min-height: 34px; }
+.task-team-heading h2, .task-team-log-heading h2 { margin: 0; font-size: 16px; line-height: 1.3; white-space: nowrap; }
+.task-team-heading h2 span { color: var(--aw-muted); font-size: 13px; font-weight: 400; }
+.task-team-arrows { display: flex; }
+.task-team-arrows button, .task-team-icon { border: 0; background: transparent; color: var(--aw-secondary); border-radius: 6px; width: 32px; height: 32px; display: grid; place-items: center; flex: none; cursor: pointer; }
+.task-team-arrows button:hover, .task-team-icon:hover { background: var(--aw-hover); }
+.task-team-arrows button:disabled { opacity: .4; cursor: default; }
+.task-team button:focus-visible, .task-team select:focus-visible, .task-team .log-stream:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
+.task-team-roster { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 6px 2px 4px; }
+.task-team-member { flex: 1 0 110px; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 48px; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; background: var(--aw-sidebar); color: var(--aw-ink); cursor: pointer; text-align: left; }
+.task-team-member:hover { background: var(--aw-hover); }
+.task-team-member[aria-pressed="true"] { border-color: var(--aw-focus); background: var(--aw-selected); }
+.task-team-avatar { position: relative; flex: none; }
+.task-team-status { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border: 2px solid var(--aw-canvas); border-radius: 50%; background: var(--aw-muted); }
+.task-team-status.running { background: var(--aw-active); }
+.task-team-status.completed { background: var(--aw-success); }
+.task-team-status.paused { background: var(--aw-attention); }
+.task-team-status.failed { background: var(--aw-danger); }
+.task-team-member-text { display: flex; flex-direction: column; min-width: 0; font-size: 13px; }
+.task-team-member-text strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-team-member-text small { color: var(--aw-muted); }
+.task-team-empty { color: var(--aw-muted); font-size: 13px; margin: 8px 0; }
+.task-team-log-heading { border-top: 1px solid var(--aw-line); margin-top: 9px; min-height: 49px; }
+.task-team-log-heading h2 { flex: 1 0 auto; }
+.task-team-log-heading select { min-width: 0; width: 132px; flex: 0 1 132px; font-size: 13px; }
+.task-team-log-heading > button:last-child { flex: none; white-space: nowrap; }
+.task-team .team-log { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 0 20px; border-top: 1px solid var(--aw-line); }
+.task-team .log-stream { min-height: 0; }
+.task-team .log-meta { grid-template-columns: auto minmax(0, 1fr) auto; font-size: 13px; }
+.task-team .log-actor, .task-team .log-text, .task-team .log-output, .task-team .log-entry time { font-size: 13px; }
+.task-team .log-details { font-size: 12px; }
+@media (max-width: 480px) { .task-team-toolbar { padding-inline: 16px; } .task-team .team-log { padding-inline: 16px; } .task-team-log-heading { gap: 3px; } .task-team-log-heading select { width: 90px; flex-basis: 90px; } }

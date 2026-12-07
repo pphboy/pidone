@@ -17,6 +17,7 @@ test("Worker availability appears in the existing task log in both languages", a
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   await page.locator(`.tree-task[data-task-id="${f.active}"]`).click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
+  await detail.getByRole("tab", { name: "团队" }).click();
   const log = detail.getByRole("log", { name: "Task 执行日志" });
   await request.post(`/__test/evolution/${f.active}/availability`, { data: { state: "waiting" } });
   await expect(log).toContainText("模型接口暂不可用（503），等待自动重试");
@@ -26,6 +27,7 @@ test("Worker availability appears in the existing task log in both languages", a
   await page.reload();
   await page.getByRole("button", { name: "Task evolution", exact: true }).click();
   await page.locator(`.tree-task[data-task-id="${f.active}"]`).click();
+  await page.getByRole("tab", { name: "Team", exact: true }).click();
   await expect(page.locator('[role="log"]')).toContainText("Model API unavailable (503), waiting to retry automatically");
   await expect(page.locator('[role="log"]')).toContainText("Model API recovered, continuing execution");
 });

@@ -2,6 +2,65 @@ import { expect } from "@playwright/test";
 import { test, expectBrowserZoom } from "./task-detail-zoom.fixture";
 import type { TaskView } from "../../src/shared/contracts";
 
+test("split Chat retains detail tabs, keyboard navigation and close focus", async ({ page, request }) => {
+  const setup = await (await request.post("/__test/live/large")).json();
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
+  const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await expect(separator).toBeVisible();
+  const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
+  await card.click();
+  const detail = page.getByRole("dialog", { name: "Task 详情" });
+  const task = detail.getByRole("tab", { name: "任务", exact: true });
+  const team = detail.getByRole("tab", { name: "团队", exact: true });
+  await expect(task).toBeVisible();
+  await expect(team).toBeVisible();
+  await expect(task).toHaveAttribute("aria-selected", "true");
+  await task.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(team).toBeFocused();
+  await expect(team).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowLeft");
+  await expect(task).toBeFocused();
+  await expect(task).toHaveAttribute("aria-selected", "true");
+  await detail.getByRole("button", { name: "关闭详情" }).click();
+  await expect(card).toBeFocused();
+  await expect(separator).toBeVisible();
+});
+
+for (const long of [false, true]) test(`${long ? "long" : "short"} goal and multiple todos expand in place`, async ({ page, request }) => {
+  const setup = await (await request.post("/__test/live/large")).json();
+  const goal = long ? "长目标内容".repeat(70) : "简短目标";
+  const todos = Array.from({ length: 5 }, (_, i) => ({ id: `todo-${i}`, text: `受控待办 ${i + 1}`, done: i < 2 }));
+  await page.route(`**/api/tasks/${setup.task.id}`, async route => {
+    const response = await route.fetch();
+    const view = await response.json();
+    await route.fulfill({ response, json: { ...view, confirmedGoal: goal, todos } });
+  });
+  await page.goto("/");
+  await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+  const detail = page.getByRole("dialog", { name: "Task 详情" });
+  const text = detail.locator("#task-goal-text");
+  await expect(text).toHaveText(goal);
+  const expandGoal = detail.getByRole("button", { name: "展开全文" });
+  if (long) {
+    await expect(text).toHaveClass(/task-goal-clamped/);
+    await expandGoal.click();
+    await expect(text).not.toHaveClass(/task-goal-clamped/);
+    await detail.getByRole("button", { name: "收起全文" }).click();
+    await expect(text).toHaveClass(/task-goal-clamped/);
+  } else await expect(expandGoal).toHaveCount(0);
+  const list = detail.locator("#task-todo-list");
+  await expect(list).toContainText("受控待办 1");
+  await expect(list).not.toContainText("受控待办 5");
+  await expect(detail.locator(".todos-section")).toContainText("2 / 5");
+  await detail.getByRole("button", { name: "查看全部待办" }).click();
+  await expect(list).toContainText("受控待办 5");
+  await detail.getByRole("button", { name: "收起待办" }).click();
+  await expect(list).not.toContainText("受控待办 5");
+});
+
 test("compact detail keeps its filtered log and reading state across tabs and resize", async ({ page, request }, info) => {
   const setup = await (await request.post("/__test/live/large")).json();
   const view = await (await request.get(`/api/tasks/${setup.task.id}`)).json() as TaskView;
@@ -13,7 +72,7 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await card.click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   const taskTab = detail.getByRole("tab", { name: "任务", exact: true });
-  const logTab = detail.getByRole("tab", { name: "执行日志" });
+  const logTab = detail.getByRole("tab", { name: "团队", exact: true });
   await expect(taskTab).toHaveAttribute("aria-selected", "true");
   await expect(detail.getByText(view.confirmedGoal, { exact: true })).toBeVisible();
   await expect(detail.getByText("进度 / Todos", { exact: false }).first()).toBeVisible();
@@ -48,7 +107,7 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await page.screenshot({ path: info.outputPath("compact-log.png") });
   if (!realZoom) {
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await expect(taskTab).toBeHidden();
+    await expect(taskTab).toBeVisible();
     await expect(detail.getByRole("button", { name: "关闭详情" })).toBeVisible();
     await page.setViewportSize({ width: 360, height: 720 });
     await expect(taskTab).toBeVisible();
