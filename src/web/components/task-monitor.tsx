@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Clock3, FileCode2, Maximize2 } from "lucide-react";
+import { Check, Clock3, FileCode2 } from "lucide-react";
 import type {
   MonitorExecution,
   TaskMonitorView,
@@ -513,20 +513,14 @@ export function TaskMonitor({ task, onOpenMemory }: { task: TaskView; onOpenMemo
     return () => window.removeEventListener("keydown", dismissOnEscape, true);
   }, [open]);
   return (
-    <section className="detail-section task-monitor-entry">
+    <span className="task-monitor-entry">
       <Dialog.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) setTab("usage"); }}>
         <Dialog.Trigger asChild>
           <button
             type="button"
-            className="section-toggle"
-            aria-label={t(m, "title")}
-            title={t(m, "title")}
+            className="task-monitor-trigger"
           >
-            <DisclosureIcon />
             {t(m, "title")}
-            <span>
-              <Maximize2 size={16} aria-hidden="true" />
-            </span>
           </button>
         </Dialog.Trigger>
         <Dialog.Portal>
@@ -568,6 +562,6 @@ export function TaskMonitor({ task, onOpenMemory }: { task: TaskView; onOpenMemo
           </div>
         </Dialog.Portal>
       </Dialog.Root>
-    </section>
+    </span>
   );
 }

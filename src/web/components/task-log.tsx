@@ -74,12 +74,18 @@ export function TaskLog({
   setFilter,
   visible = true,
   tabbed = false,
+  team = false,
+  jump = 0,
+  onBottomChange,
 }: {
   task: TaskView;
   filter: string;
   setFilter(value: string): void;
   visible?: boolean;
   tabbed?: boolean;
+  team?: boolean;
+  jump?: number;
+  onBottomChange?(atBottom: boolean): void;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(true);
@@ -99,11 +105,12 @@ export function TaskLog({
   const trackBottom = (element: HTMLDivElement) => {
     atBottom.current =
       element.scrollHeight - element.scrollTop - element.clientHeight <= 2;
+    if (team) onBottomChange?.(atBottom.current);
   };
 
   const events = task.events.filter(
     (event) =>
-      !event.data.hideFromLog && (filter === "all" || event.actorId === filter),
+      !event.data.hideFromLog && (filter === "all" || (team && filter === "runtime" ? resolveLogIdentity(task, event).kind === "runtime" : event.actorId === filter)),
   );
   const latestSeq = events.at(-1)?.seq ?? null;
   // Identity changes whenever the bounded window changes, without running on
@@ -141,7 +148,7 @@ export function TaskLog({
   useEffect(() => {
     setExpanded((current) => {
       if (!current.size) return current;
-      const seqs = new Set(events.map((event) => event.seq));
+      const seqs = new Set((team ? task.events.filter((event) => !event.data.hideFromLog) : events).map((event) => event.seq));
       let changed = false;
       const next = new Set<number>();
       for (const seq of current) {
@@ -188,8 +195,45 @@ export function TaskLog({
   // Opening, re-expanding the section, switching members or receiving a newer
   // matching event aligns the tail. Plain scrolling and unrelated renders do
   // not re-trigger it.
+  const savedScroll = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!team || !visible) return;
+    const node = stream.current;
+    if (!node) return;
+    if (savedScroll.current !== null) {
+      node.scrollTop = savedScroll.current;
+      // Hidden layout can reset the virtualizer's observed offset even when
+      // the element retains its scrollTop. Resynchronize its visible range.
+      node.dispatchEvent(new Event("scroll"));
+    }
+    return () => { savedScroll.current = node.scrollTop; };
+  }, [team, visible]);
+
+  const teamFollow = useRef<{ filter: string; latest: number | null; jump: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!visible) {
+      if (team && teamFollow.current) teamFollow.current = { ...teamFollow.current, latest: latestSeq };
+      return;
+    }
+    if (team) {
+      const previous = teamFollow.current;
+      const shouldFollow = !previous || previous.filter !== filter || previous.jump !== jump || (previous.latest !== latestSeq && atBottom.current);
+      teamFollow.current = { filter, latest: latestSeq, jump };
+      if (!shouldFollow || !events.length) return;
+      virtualizer.scrollToIndex(events.length - 1, { align: "end" });
+      atBottom.current = true;
+      onBottomChange?.(true);
+      let frames = 0;
+      let frame = 0;
+      const align = () => {
+        const node = stream.current;
+        if (!node || !atBottom.current) return;
+        node.scrollTop = node.scrollHeight;
+        if (++frames < MAX_TAIL_CORRECTIONS) frame = requestAnimationFrame(align);
+      };
+      frame = requestAnimationFrame(align);
+      return () => cancelAnimationFrame(frame);
+    }
     if (!open) {
       followedKey.current = null;
       return;
@@ -214,7 +258,7 @@ export function TaskLog({
     };
     frame = requestAnimationFrame(alignTail);
     return () => cancelAnimationFrame(frame);
-  }, [open, visible, task.id, filter, latestSeq, events.length, virtualizer]);
+  }, [open, visible, task.id, filter, latestSeq, events.length, virtualizer, team, jump]);
 
   // Container size changes (viewport, Team expansion, narrow layout) keep a
   // reader who was at the newest record there; otherwise the scroll anchor is
@@ -275,8 +319,8 @@ export function TaskLog({
   };
 
   return (
-    <section className="detail-section logs-section" data-open={open} data-visible={visible} id={tabbed ? "task-detail-panel-logs" : undefined} role={tabbed ? "tabpanel" : undefined} aria-labelledby={tabbed ? "task-detail-tab-logs" : undefined} aria-hidden={!visible} inert={!visible}>
-      <button
+    <section className={cn("detail-section logs-section", team && "team-log")} data-open={open} data-visible={visible} id={tabbed ? "task-detail-panel-logs" : undefined} role={tabbed ? "tabpanel" : undefined} aria-labelledby={tabbed ? "task-detail-tab-logs" : undefined} aria-hidden={!visible} inert={!visible}>
+      {!team && <button
         className="section-toggle"
         aria-expanded={open}
         aria-controls={`logs-${task.id}`}
@@ -284,10 +328,10 @@ export function TaskLog({
       >
         <DisclosureIcon />
         {t(m, "executionLog")} <span>{events.length}</span>
-      </button>
+      </button>}
       {open && (
         <>
-          <Select
+          {!team && <Select
             aria-label={t(m, "filterActors")}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
@@ -298,7 +342,7 @@ export function TaskLog({
                 {execution.name} · {short(execution.id)}
               </option>
             ))}
-          </Select>
+          </Select>}
           <div
             ref={stream}
             id={`logs-${task.id}`}
@@ -352,7 +396,7 @@ export function TaskLog({
                     <div className="log-meta">
                       <LogIdentityAvatar identity={identity} />
                       <strong className="log-actor">{logIdentityName(identity, locale)}</strong>
-                      <span className="log-tag">{tags[event.kind]}</span>
+                      {!team && <span className="log-tag">{tags[event.kind]}</span>}
                       <time dateTime={event.createdAt}>
                         {new Date(event.createdAt).toLocaleTimeString(locale, {
                           hour12: false,
@@ -380,6 +424,7 @@ export function TaskLog({
                           nodes. */}
                       {isExpanded && (
                         <>
+                          {team && <span className="log-tag">{tags[event.kind]}</span>}
                           <small>
                             {event.role ?? "Runtime"} ·{" "}
                             {event.model ?? actor?.model ?? ""}{" "}

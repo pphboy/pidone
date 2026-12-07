@@ -48,6 +48,7 @@ async function openTask(page: Page, taskId: string) {
   return detail;
 }
 async function openMonitor(page: Page) {
+  await page.getByRole("dialog", { name: "Task 详情" }).getByRole("tab", { name: "团队" }).click();
   const entry = page.locator(".task-monitor-entry");
   await expect(entry).toBeVisible();
   await entry.getByRole("button", { name: "运行详情" }).click();
@@ -98,12 +99,11 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   expect(resourceRequests).toEqual([]);
   await expect(detail.getByText("已用记忆", { exact: true })).toHaveCount(0);
   await expect(detail.getByText("已用 Skills", { exact: true })).toHaveCount(0);
+  await detail.getByRole("tab", { name: "团队" }).click();
+  expect(monitorPageRequests).toBe(0);
+  expect(resourceRequests).toEqual([]);
   const entry = page.locator(".task-monitor-entry");
-  expect(
-    await entry.evaluate((el) => el.parentElement?.lastElementChild === el),
-  ).toBe(true);
-  await page.locator("summary").filter({ hasText: "Worker Team" }).click();
-  await expect(detail.locator(".worker-list")).toContainText("Fixture Coder");
+  await expect(detail.locator(".task-team-roster")).toContainText("Fixture Coder");
 
   // Reading position and the expanded record must survive the monitor round
   // trip. Move away from the tail before opening the monitor.
@@ -186,7 +186,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   await page.keyboard.press("Escape");
   await expect(monitor).toHaveCount(0);
   await expect(detail).toBeVisible();
-  await expect(detail.locator(".worker-list")).toContainText("Fixture Coder");
+  await expect(detail.locator(".task-team-roster")).toContainText("Fixture Coder");
   await expect(
     entry.getByRole("button", { name: "运行详情" }),
   ).toBeFocused();
@@ -455,6 +455,7 @@ for (const width of [1280, 360]) {
     await page.goto("/");
     const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
     const detail = await openTask(page, task.id);
+    await detail.getByRole("tab", { name: "团队" }).click();
     const entry = detail.getByRole("button", { name: "运行详情" });
     const monitor = page.getByRole("dialog", { name: "运行详情" });
 
@@ -497,6 +498,7 @@ test("monitor is usable in English", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
   await page.goto("/");
   await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
+  await page.getByRole("tab", { name: "Team" }).click();
   await page.getByRole("button", { name: "Run details" }).click();
   const monitor = page.getByRole("dialog", { name: "Run details" });
   await expect(monitor).toBeVisible();

@@ -64,6 +64,7 @@ for (const narrow of [false, true]) for (const en of [false, true]) test(`propos
 
   await rail.getByRole("button", { name: en ? "Task board" : "任务看板" }).click();
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+  await page.getByRole("tab", { name: en ? "Team" : "团队" }).click();
   await page.getByRole("button", { name: en ? "Run details" : "运行详情" }).click();
   const detail = page.getByRole("dialog", { name: en ? "Run details" : "运行详情" });
   await detail.getByRole("tab", { name: en ? "Resources used" : "使用的资料" }).click();

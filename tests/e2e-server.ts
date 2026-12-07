@@ -1158,14 +1158,14 @@ app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", asyn
 });
 app.post<{
   Params: { id: string };
-  Body: { id: string; name: string; role: Execution["role"]; status: Execution["status"]; createdAt: string; sessionId?: string };
+  Body: { id: string; name: string; role: Execution["role"]; status: Execution["status"]; createdAt: string; sessionId?: string; thinkingLevel?: Execution["thinkingLevel"] };
 }>("/__test/live/:id/identity", async (request) => {
   const task = store.task(request.params.id);
   const execution: Execution = {
     ...request.body,
     taskId: task.id,
     sessionId: request.body.sessionId ?? store.createSession(task.title, task.id).id,
-    model: "fixture/identity", thinkingLevel: "low", assignment: "Chat identity verification",
+    model: "fixture/identity", thinkingLevel: request.body.thinkingLevel ?? null, assignment: "Chat identity verification",
     result: null, updatedAt: now(),
   };
   store.putExecution(execution);
@@ -1458,6 +1458,10 @@ app.post<{ Params: { id: string }; Body: { count: number; update?: boolean } }>(
     return { accepted: true };
   },
 );
+app.post<{ Params: { id: string }; Body: { actorId?: string; role?: Execution["role"]; label: string; hidden?: boolean } }>("/__test/live/:id/event", async ({ params, body }) => {
+  const event = store.event({ taskId: params.id, actorId: body.actorId, role: body.role, kind: "message", summary: body.label, data: { logOnly: true, hideFromLog: body.hidden ?? false, output: body.label } });
+  return event;
+});
 app.post<{
   Params: { id: string };
   Body: { count: number; label: string; actorIndex?: number };
