@@ -98,12 +98,27 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   const row = logs.locator(`[data-seq="${seq}"]`);
   await row.locator("summary").click();
   await expect(row.locator("details")).toHaveAttribute("open", "");
-  const reading = await logs.evaluate(node => node.scrollTop);
+  // Expansion can make this row taller than the entire viewport. Anchor the
+  // reader at its summary, not at an overscan-only row that happens to remain
+  // mounted after focus moves to the tab.
+  await row.locator("summary").scrollIntoViewIfNeeded();
+  const reading = await logs.evaluate((node, seq) => {
+    const summary = node.querySelector(`[data-seq="${seq}"] summary`)!;
+    return { scrollTop: node.scrollTop, offset: summary.getBoundingClientRect().top - node.getBoundingClientRect().top };
+  }, seq);
+  expect(reading.offset).toBeGreaterThanOrEqual(0);
+  expect(reading.offset).toBeLessThan(await logs.evaluate(node => node.clientHeight));
   await taskTab.click();
   await logTab.click();
   await expect(filter).toHaveValue(setup.workers[0].id);
-  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading)).toBeLessThan(20);
+  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading.scrollTop)).toBeLessThan(20);
   await expect(logs.locator(`[data-seq="${seq}"] details`)).toHaveAttribute("open", "");
+  await expect.poll(() => logs.evaluate((node, seq) => {
+    const summary = node.querySelector(`[data-seq="${seq}"] summary`);
+    return summary ? summary.getBoundingClientRect().top - node.getBoundingClientRect().top : null;
+  }, seq)).toBeGreaterThanOrEqual(0);
+  const restoredOffset = await row.locator("summary").evaluate((summary, node) => summary.getBoundingClientRect().top - (node as HTMLElement).getBoundingClientRect().top, await logs.elementHandle());
+  expect(Math.abs(restoredOffset - reading.offset)).toBeLessThan(20);
   await page.screenshot({ path: info.outputPath("compact-log.png") });
   if (!realZoom) {
     await page.setViewportSize({ width: 1440, height: 1000 });

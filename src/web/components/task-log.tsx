@@ -200,7 +200,12 @@ export function TaskLog({
     if (!team || !visible) return;
     const node = stream.current;
     if (!node) return;
-    if (savedScroll.current !== null) node.scrollTop = savedScroll.current;
+    if (savedScroll.current !== null) {
+      node.scrollTop = savedScroll.current;
+      // Hidden layout can reset the virtualizer's observed offset even when
+      // the element retains its scrollTop. Resynchronize its visible range.
+      node.dispatchEvent(new Event("scroll"));
+    }
     return () => { savedScroll.current = node.scrollTop; };
   }, [team, visible]);
 
