@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -6,25 +6,39 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AgentFactory, type Actor } from "../src/server/agents.js";
 import { loadSettings } from "../src/server/config.js";
+import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { ModelRuntime, createAgentSession } from "@earendil-works/pi-coding-agent";
-import { tempDir, testConfig } from "./helpers.js";
+import { taskFixture, tempDir, testConfig } from "./helpers.js";
+import { waitFor } from "./fakes.js";
 import type { Role } from "../src/shared/contracts.js";
 
-async function fixture() {
-  const requests: { system: unknown; tools: { name: string }[] }[] = [];
+type ModelBlock = { type: string; text?: string; tool_use_id?: string; content?: string | { text: string }[] };
+type ModelRequest = { system: unknown; tools: { name: string }[]; messages: { content: ModelBlock[] }[] };
+type ModelReply = string | { id: string; name: string; input: object };
+
+async function fixture(respond: (request: ModelRequest) => ModelReply = () => "Observed.") {
+  const requests: ModelRequest[] = [];
   const event = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
   const server = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
-    requests.push(JSON.parse(text));
+    const request: ModelRequest = JSON.parse(text);
+    requests.push(request);
+    const reply = respond(request);
+    const content = typeof reply === "string"
+      ? { type: "text", text: "" }
+      : { type: "tool_use", id: reply.id, name: reply.name, input: {} };
+    const delta = typeof reply === "string"
+      ? { type: "text_delta", text: reply }
+      : { type: "input_json_delta", partial_json: JSON.stringify(reply.input) };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end([
       event("message_start", { type: "message_start", message: { id: `m-${requests.length}`, type: "message", role: "assistant", model: "fixture", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } }),
-      event("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
-      event("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Observed." } }),
+      event("content_block_start", { type: "content_block_start", index: 0, content_block: content }),
+      event("content_block_delta", { type: "content_block_delta", index: 0, delta }),
       event("content_block_stop", { type: "content_block_stop", index: 0 }),
-      event("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }),
+      event("message_delta", { type: "message_delta", delta: { stop_reason: typeof reply === "string" ? "end_turn" : "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }),
       event("message_stop", { type: "message_stop" }),
     ].join(""));
   });
@@ -114,9 +128,15 @@ it("loads each default Harness before its first real SDK model request without r
         expect(system).not.toContain("set_task_tags");
         expect(system).not.toContain("Main 的 OpenSpec 阶段资源");
       }
-      if (role === "worker") expect(system).not.toContain("ask_user");
+      if (role === "worker") {
+        expect(system).toContain("先向 TaskLead 交回所需路径");
+        expect(system).toContain("resultSchema");
+        expect(system).not.toContain("ask_user");
+      }
       else expect(system).toContain("ask_user");
       if (role === "taskLead") {
+        expect(system).toContain("你在委派前亲自判断依赖和文件归属");
+        expect(system).toContain("ownedPaths");
         const path = process.env.PIDONE_TEST_HARNESS_ROOT
           ? join(process.env.PIDONE_TEST_HARNESS_ROOT, "task-lead/instructions.md")
           : new URL("../src/harness/task-lead/instructions.md", import.meta.url);
@@ -124,6 +144,82 @@ it("loads each default Harness before its first real SDK model request without r
         expect(system).toContain(JSON.stringify(instructions).slice(1, -1));
       }
       expect(f.requests.at(-1)!.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["read", "write", "edit", "bash"]));
+    }
+  } finally { await f.close(); }
+});
+
+it.each([
+  { label: "blocked", reply: '{"status":"blocked","summary":"Need a shared path"}', status: "blocked", reason: "Need a shared path" },
+  { label: "failed", reply: '{"status":"failed","summary":"Example check failed"}', status: "failed", reason: "Example check failed" },
+  { label: "plain text", reply: "I could not finish the assignment.", status: "failed", reason: "Worker 未返回有效的 WorkItem 状态和摘要" },
+  { label: "empty summary", reply: '{"status":"completed","summary":" "}', status: "failed", reason: "Worker 未返回有效的 WorkItem 状态和摘要" },
+  { label: "completed", reply: JSON.stringify({ status: "completed", summary: "A result ".repeat(2000) }), status: "completed" },
+])("uses the WorkItem status from a $label SDK reply to schedule its dependent", async ({ reply, status, reason }) => {
+  const toolId = "toolu_worker_dispatch";
+  const workItems = ["A", "B", "C"].map(id => ({
+    id, name: id, assignment: `Implement ${id}`, thinkingLevel: "off",
+    dependencies: id === "C" ? ["A"] : [], ownedPaths: [`${id}.ts`],
+    acceptanceCriteria: ["Record a check"], expectedArtifacts: [`${id}.ts`],
+  }));
+  let toolResult: ModelBlock | undefined;
+  const workerIds: string[] = [];
+  const f = await fixture(request => {
+    const blocks = request.messages.flatMap(message => message.content);
+    if (JSON.stringify(request.system).includes("# PiDone Worker Harness")) {
+      const assignment = blocks.find(block => block.text?.startsWith('{"event":"worker_assignment"'));
+      const id = assignment?.text ? JSON.parse(assignment.text).workItem?.id : undefined;
+      workerIds.push(id);
+      return id === "A" ? reply : JSON.stringify({ status: "completed", summary: `${id} result` });
+    }
+    toolResult = blocks.find(block => block.type === "tool_result" && block.tool_use_id === toolId);
+    return toolResult ? "Reviewed the WorkItems." : { id: toolId, name: "delegate_worker", input: { workItems } };
+  });
+  const runtime = new Runtime(f.config, f.store, f.factory);
+  const task = f.store.insertTask(taskFixture(f.store, { status: "running", worktree: f.config.project }));
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  try {
+    const session = f.store.createSession(task.title, task.id);
+    await runtime.send(session.id, "Delegate the fixture WorkItems");
+    await waitFor(() => f.store.executions(task.id).some(e => e.role === "taskLead" && e.status === "completed"));
+    const resultText = typeof toolResult?.content === "string" ? toolResult.content : toolResult?.content?.[0]?.text;
+    expect(resultText).toBeDefined();
+    const { results } = JSON.parse(resultText!);
+    expect(results).toMatchObject([
+      { id: "A", status, ...(reason ? { reason } : {}) },
+      { id: "B", status: "completed" },
+      { id: "C", status: status === "completed" ? "completed" : "blocked" },
+    ]);
+    expect(workerIds.sort()).toEqual(status === "completed" ? ["A", "B", "C"] : ["A", "B"]);
+    if (status === "completed") expect(results[0].result).toHaveLength(16_000);
+    else expect(f.store.eventList(task.id).find(e =>
+      e.data.workItemId === "A" && e.data.workItemStatus === status)?.data.reason).toBe(reason);
+  } finally {
+    await runtime.close();
+    await f.close();
+  }
+});
+
+it("creates independent Worker SDK histories for the same public conversation and workspace", async () => {
+  const f = await fixture();
+  const conversation = f.store.createSession("Shared conversation");
+  try {
+    const workers = await Promise.all(["A","B","C"].map(async name => {
+      const actor = await f.factory.createActor({
+        role: "worker", taskId: null, sessionId: conversation.id, name, cwd: f.config.project, tools: [],
+      });
+      return { actor, assignment: `private-assignment-${name}` };
+    }));
+    try {
+      expect(new Set(workers.map(w => w.actor.sdk.sessionManager.getSessionId())).size).toBe(3);
+      await Promise.all(workers.map(w => w.actor.run(w.assignment)));
+      for (const { actor, assignment } of workers) {
+        const inputs = actor.sdk.messages.filter(message => message.role === "user");
+        expect(inputs).toHaveLength(1);
+        expect(JSON.stringify(inputs)).toContain(assignment);
+      }
+      expect(f.store.session(conversation.id).sdkSessionFile).toBeNull();
+    } finally {
+      for (const { actor } of workers) actor.dispose();
     }
   } finally { await f.close(); }
 });

@@ -9,9 +9,12 @@
 ## 组织 AgentTeam
 
 - 先 read_scope，确认实际目标、状态、工作区、工件位置、已有结果和当前共享 Worker 配置。
+- 续接时读取 read_scope 的 workItems 状态及原因。仅有 claimed 的分工需要核对工作区和证据，再决定后续委派。
 - 新 Task 已带来 Main 编写、用户评审过的 OpenSpec change。先用 read_scope 读回清单并核对实际工件、目标覆盖与验证方式，计划就绪后直接 delegate_worker 安排具体实现、测试和修复。已有 Task 如果在初次评审流程启用前就已创建且缺计划，应在自己的工作区补齐。续接修订和经确认的目标更新仍由你在同一 change 内处理。
 - 团队人数和分工由实际任务决定，不固定组建无分工的成员。为每次委派给出清楚的目标、范围、输入和完成证据，协调同一工作区以避免覆盖已有工作。
-- 每次 delegate_worker 指定 thinkingLevel，根据复杂度选 off/minimal/low/medium/high/xhigh/max；局部机械操作通常 low，常规实现 medium，复杂诊断/评审 high。所有 Worker 共用 Worker 的模型、Harness、项目 Skills 和补充指令，委派只提供名称、assignment 和档位，不选择 profile。无需用户逐次批准分工或档位。
+- 每次 delegate_worker 指定 thinkingLevel，根据复杂度选 off/minimal/low/medium/high/xhigh/max；局部机械操作通常 low，常规实现 medium，复杂诊断/评审 high。所有 Worker 共用 Worker 的模型、Harness、项目 Skills 和补充指令，每个分工提供名称、assignment 和档位，不选择 profile。无需用户逐次批准分工或档位。
+- 你在委派前亲自判断依赖和文件归属。结合已有 PDD、SDD、原型与 OpenSpec TODO，列出每项验收需要的前置产物。把同组分工一次交给 delegate_worker 的 workItems。每项填写稳定 id、name、assignment（目标）、thinkingLevel、dependencies（本组前置 ID，独立项填空数组）、acceptanceCriteria、ownedPaths（工作区相对文件或目录）和 expectedArtifacts。
+- 多项共用一个 Task 工作区。指定共享配置、锁文件、统一导出、测试生成物和任务清单的修改者，或如实声明重叠路径。写入范围无法确定时传空 ownedPaths，Runtime 会独占调度。结合逐项结果复核成功、失败和受阻分支，核实现场后以新 ID 委派修复。
 - Worker 结果需要复核。发现遗漏或验证失败，继续委派 Worker 修复和复测。不能仅凭 Worker 自述宣布完成。
 
 ## 正常交付

@@ -285,3 +285,11 @@ Vitest 和工作台 Playwright 另有受控 SDK 边界测试，用于验证路�
 - **浏览器复验。** `PIDONE_E2E_PORT=4461 PIDONE_E2E_HTTPS_PORT=4462 pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'reviews scope and the actual change artifacts|chosen prototype' --workers=1` 在 Chromium 和 Firefox 各通过两项，包括窄屏评审、试用原型、Esc 返回提案卡及附件交接。
 - **真实模型。** 在独立验证项目用已保存的 `gpt-6.2-sol` 连接运行 `PIDONE_TEST_MODEL_ID=<保存连接ID> pnpm exec tsx scripts/verify-harness.ts`。Main 在范围批准后写入实际 OpenSpec 工件，用户从提案确认创建，TaskLead 首次收到的四条 TODO 与所审清单逐项一致，随后 Worker 实际开工。同一 Task 通过目标修订、整合及运行验证。已在同一验收目录复核完成卡、运行成果与会话恢复，证据见本机 `.pidone/harness-acceptance/2026-12-06T01-23-58-381Z/evidence.json`。初次使用默认 ccProfile 的尝试收到上游 403，另存于 `.pidone/harness-acceptance/2026-12-06T01-22-43-539Z/evidence.json`。
 - **复核修复。** `pnpm exec vitest run tests/prototype.test.ts tests/harness-runtime.test.ts tests/engineering.test.ts tests/i18n.test.ts --maxWorkers=3` 通过 116 项，覆盖原型内容改动后提案读取得到明确版本冲突、交接后历史版本仍按原摘要判定，以及注入部分写入失败后用同一提案重试。重新构建后用上面的 HTTPS 两浏览器命令复验，共通过 4 项，包括提案内的原型版本冲突提示。
+
+### 2026-12-07 · 同一 Task 的 Worker 并发
+
+`enable-concurrent-worker-dispatch` 使用 Mock Worker 和独立临时项目，从 TaskLead 的一次 `delegate_worker` 调用提交整组分工。相对首个 Worker 开工，实测 A 的执行区间为 0–28 ms，B 为 2–256 ms，E 为 3–256 ms，依赖 A 的 C 为 231–256 ms。峰值为 3，四项各执行一次。时间包含本次环境的初始化与收尾影响，仅用于核对重叠和先后关系。
+
+运行 `pnpm exec vitest run tests/worker-dispatch.test.ts tests/harness.test.ts` 可复核滚动补位、依赖、路径互斥、失败阻塞、去重和中止，以及真实 SDK 中各 Worker 独立的消息历史。共享材料用例由受控 TaskLead 读取 PDD、SDD、原型和 OpenSpec 后提交预设分工，验证输入与调度接线。默认角色在上游模型上的自主拆分质量需要真实模型证据。
+
+核验修复使用真实 Pi SDK 配合本地 Mock 响应，覆盖会话正常结束但分工失败、受阻或缺少有效结果时的下游阻塞，并核对合法完成结果仍可解锁。受控 Runtime 回归覆盖声明目录中嵌套的符号链接和硬链接、普通目录的执行重叠，以及暂停后 TaskLead 从持久事件读回当前目标版本的分工状态。

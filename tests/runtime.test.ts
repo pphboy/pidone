@@ -883,9 +883,14 @@ it("counts only executing implementation Workers through initialization and comp
   const initGate = new Promise<void>(resolve => { releaseInit = resolve; });
   const workGate = new Promise<void>(resolve => { releaseWork = resolve; });
   const f = await completionFixture(async (input, _text, signal) => {
-    if (input.role === "worker") { await workGate; return "done"; }
-    void invoke(input, "delegate_worker", { name: "First", assignment: "work", thinkingLevel: "low" }, signal).catch(() => {});
-    void invoke(input, "delegate_worker", { name: "Second", assignment: "work", thinkingLevel: "low" }, signal).catch(() => {});
+    if (input.role === "worker") {
+      await workGate;
+      return JSON.stringify({ status: "completed", summary: "done" });
+    }
+    void invoke(input, "delegate_worker", { workItems: ["First", "Second"].map(name => ({
+      id: name, name, assignment: "work", thinkingLevel: "low", dependencies: [],
+      ownedPaths: [name], acceptanceCriteria: ["done"], expectedArtifacts: [name],
+    })) }, signal).catch(() => {});
     await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
     return "";
   });
@@ -2503,12 +2508,12 @@ it("allows complete workers to collaborate and share results without write modes
       profile: "worker",
     }),
   ).rejects.toThrow();
-  await invoke(lead, "delegate_worker", {
+  const queued = invoke(lead, "delegate_worker", {
     name: "Concurrent",
     assignment: "Also write",
     thinkingLevel: "medium",
   });
-  expect(controlled.inputs.find((input) => input.name === "Concurrent")).toBeDefined();
+  expect(controlled.inputs.find((input) => input.name === "Concurrent")).toBeUndefined();
   const workerCount = controlled.inputs.filter((input) => input.role === "worker").length;
   for (const thinkingLevel of [undefined, "ultra"]) {
     await expect(
@@ -2521,7 +2526,8 @@ it("allows complete workers to collaborate and share results without write modes
   }
   expect(controlled.inputs.filter((input) => input.role === "worker")).toHaveLength(workerCount);
   release();
-  await waitFor(() => consumed);
+  await queued;
+  await waitFor(() => consumed && store.executions(task.id).filter(e => e.role === "worker" && e.status === "completed").length === 3);
   expect(
     store.executions(task.id).filter((e) => e.role === "worker"),
   ).toHaveLength(3);
