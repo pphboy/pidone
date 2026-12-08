@@ -160,6 +160,29 @@ pnpm exec tsx scripts/verify-model-settings.ts
 
 OpenCode 接口复用 SDK 的原生 Provider，从实际 SDK 会话 ID 传递服务要求的会话路由头；不会把凭据或路由设置写入浏览器。
 
+### 模型测试反馈与建连复测
+
+受控反馈回归在[浏览器检查](#浏览器检查)的夹具中完成，先 `pnpm build`，再运行：
+
+```sh
+pnpm exec playwright test tests/browser/model-settings.spec.ts --grep 'confirmed connection failure'
+```
+
+该用例由浏览器向 `/api/models/test` 返回受控错误码，只核实现有表单在中英文下区分建连失败与 30 秒期限、失败后保留输入、以及再次测试只由用户触发。它不验证服务端如何判定失败阶段，也不代表真实上游行为；阶段判定由 `tests/model-api.test.ts` 覆盖。`tests/model-transport.test.ts` 用受控连接器模拟第一地址缓慢、备用地址拒连，比较 250 毫秒与 2 秒的尝试窗口，并验证建连上限和取消；这不是原生 TCP 慢建连复现。`tests/opencode-go-sdk.test.ts` 用真实 SDK、回环代理和回环上游验证 CONNECT、`NO_PROXY`、代理失败不直连，以及 Agent 的认证、会话路由与 HTTP 503 重放。
+
+真实 OpenCode Go 复测使用隔离实例：独立临时项目、独立数据目录和专用端口，并按 [verify-model-settings.ts](../scripts/verify-model-settings.ts) 的方式为该进程指定独立的全局模型库文件。日常 `~/.pidone/model-settings.sqlite` 只读，不写入、不重启在线服务；不在隔离验证中修改系统代理或其他连接的传输行为。复用既有接入时，凭据只在隔离进程内使用，报告、截图和命令记录不包含 Key、代理地址、认证头或会话路由值。
+
+在基线和修正版各执行少量「测试连接」及一次使用该连接的 Agent 请求。记录 Node 版本、实际建连路径（直连或显式代理）、上游 HTTP 状态或流错误、阶段和耗时。可用 Undici 诊断事件确认 CONNECT 和模型请求实际用到的 socket；仅记录路由类别、计数与状态，不记录事件原文。受控证据与真实结果分列，不凭少量成功断言公网故障消失。
+
+2026-12-08 隔离复测（Node v24.2.0 / Linux x64）。通过 Undici 请求 socket 和响应诊断确认两处调用的实际路由及上游状态；耗时为客户端请求到测试/Agent 完成，并非 TCP 建连耗时。
+
+| 版本 | 「测试连接」| Main Agent |
+| --- | --- | --- |
+| 基线 `69149c0` | 直连，上游 HTTP 200，6.51 s | 直连，上游 HTTP 200，4.56 s 完成 |
+| 共享 Go 传输策略 | 显式代理 CONNECT，上游 HTTP 200，2.91 s | 复用同一代理隧道，上游 HTTP 200，3.56 s 完成 |
+
+基线未重现约 0.5 秒的建连超时。两次实测的路由不同，不作性能对比；原短窗口与新窗口的差异由受控用例验证，不据此断言公网故障消失。日常模型库未写入，在线实例未重启。
+
 ### Harness 协作与恢复
 
 首次实施前核对 Main 发布 Explore 范围卡、用户显式确认、Main 编写并提交实际 OpenSpec 提案、用户创建 Task、TaskLead 读回相同 TODO 及首个 Worker 实际开工的顺序。目标变更通过同一 TaskLead 的更新控制调用验证，正式交付仍需整合后的测试与浏览器证据。

@@ -33,6 +33,17 @@ export const managedProviderId = (record: StoredModel) => `pidone-${record.id}`;
 export const modelConnectionKey = (record: StoredModel) => createHash("sha256")
   .update(JSON.stringify(record)).digest("hex");
 
+/** Native provider the SDK would use for a stored connection, if any. */
+export function managedNativeProviderId(record: StoredModel): "opencode-go" | "opencode" | undefined {
+  const url = new URL(record.baseUrl);
+  if (url.hostname !== "opencode.ai") return undefined;
+  return /(?:^|\/)go(?:\/|$)/.test(url.pathname) ? "opencode-go" : "opencode";
+}
+
+/** The managed OpenCode Go route that needs the server-side connection policy. */
+export const isManagedGoConnection = (record: StoredModel) =>
+  managedNativeProviderId(record) === "opencode-go";
+
 export async function createManagedModelRuntime(records: StoredModel[]) {
   const runtime = await ModelRuntime.create({
     modelsPath: null, credentials: new InMemoryCredentialStore(), modelsStore: new InMemoryModelsStore(),
@@ -42,9 +53,7 @@ export async function createManagedModelRuntime(records: StoredModel[]) {
     registerSecret(record.apiKey);
     const id = managedProviderId(record);
     const api = record.protocol === "anthropic" ? "anthropic-messages" : "openai-completions";
-    const url = new URL(record.baseUrl);
-    const nativeId = url.hostname === "opencode.ai"
-      ? /(?:^|\/)go(?:\/|$)/.test(url.pathname) ? "opencode-go" : "opencode" : undefined;
+    const nativeId = managedNativeProviderId(record);
     const native = nativeId ? runtime.getProvider(nativeId) : undefined;
     const known = runtime.getModel(nativeId ?? record.protocol, record.modelId);
     const sameApi = known?.api === api ? known : undefined;

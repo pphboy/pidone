@@ -23,8 +23,9 @@ import { fileURLToPath } from "node:url";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
 import { AppError, newId, now, redactText, errorText, Store } from "./store.js";
-import { ModelSettingsStore, type ModelConfiguration } from "./model-settings.js";
+import { ModelSettingsStore, type ModelConfiguration, type StoredModel } from "./model-settings.js";
 import { createManagedModelRuntime, mainManagedModel, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
+import { createModelTransport, type ModelTransport } from "./model-transport.js";
 import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
@@ -80,6 +81,8 @@ export interface ModelResolution {
   modelRuntime: ModelRuntime;
   model: Model<Api>;
   key?: string;
+  /** Stored connection backing a managed model, used for its transport policy. */
+  connection?: StoredModel;
 }
 
 export function tool<T extends z.ZodType>(
@@ -137,6 +140,7 @@ class RoleResourceLoader extends DefaultResourceLoader {
 export class AgentFactory {
   private modelRuntime?: Promise<ModelRuntime>;
   private managedRuntime?: { revision: number; value: Promise<ModelRuntime> };
+  public readonly modelTransport: ModelTransport = createModelTransport();
   readonly modelSettingsStore: ModelSettingsStore;
   readonly resources: AgentResources;
   memory?: MemoryService;
@@ -182,7 +186,7 @@ export class AgentFactory {
       const connection = global.models.find((item) => item.id === (global.roles[modelRole] ?? global.defaultModelId))!;
       const modelRuntime = await this.managedModels(global);
       const model = modelRuntime.getModel(managedProviderId(connection), connection.modelId)!;
-      return { profile, defaults: {}, modelRuntime, model: modelRole !== "worker" ? mainManagedModel(model) : model, key: modelConnectionKey(connection) };
+      return { profile, defaults: {}, modelRuntime, model: modelRole !== "worker" ? mainManagedModel(model) : model, key: modelConnectionKey(connection), connection };
     }
     let defaults: { defaultProvider?: string; defaultModel?: string } = {};
     try {
@@ -383,6 +387,9 @@ export class AgentFactory {
           .join("\n")),
       );
     const { modelRuntime, model } = prepared;
+    const modelFetch = prepared.connection
+      ? this.modelTransport.fetchFor(prepared.connection)
+      : undefined;
     const uiSession = this.store.session(input.sessionId);
     const sessionDir = join(this.config.dataDir, "sessions");
     await mkdir(sessionDir, { recursive: true });
@@ -424,7 +431,7 @@ export class AgentFactory {
         timeoutMs: 2_147_483_647,
         fetch: modelRetryFetch((state) => {
           if (transportActive && !signal.aborted) input.onModelAvailability?.(state);
-        }, options?.fetch, options?.timeoutMs),
+        }, modelFetch ?? options?.fetch, options?.timeoutMs),
       });
     };
     // AgentSession expands references and constructs new SDK user objects.
