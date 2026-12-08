@@ -3187,6 +3187,7 @@ export class Runtime {
     await this.runner.close();
     await this.previews.close();
     await this.factory.resources.close();
+    await this.factory.modelTransport.close();
     this.factory.modelSettingsStore.close();
     this.memory.close();
   }

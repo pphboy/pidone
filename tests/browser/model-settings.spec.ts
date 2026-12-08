@@ -22,6 +22,7 @@ test("sets up one default from an unsent draft without losing files or sending a
   const model = await fixture(request);
   await page.goto("/");
   await expect(page.getByRole("button", { name: "配置模型", exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   const snapshot = await (await request.get("/api/snapshot")).json();
   const main = snapshot.sessions.find((session: { target: string }) => session.target === "main");
   const before = await (await request.get(`/api/sessions/${main.id}/messages`)).json();
@@ -209,4 +210,74 @@ test("reads an update from another instance and keeps T2 with B1 model content a
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.locator(".model-settings-library-list")).toContainText("added-by-other-instance");
   expect(errors).toEqual([]);
+});
+
+test("distinguishes a confirmed connection failure from the 30-second deadline and retests only on request", async ({ page, request }) => {
+  const model = await fixture(request); await seed(request, model);
+  // Controlled API errors: the feedback under test is presentation, not live upstream staging.
+  const responses = [
+    { status: 502, code: "MODEL_TEST_CONNECT", message: "" },
+    { status: 504, code: "MODEL_TEST_TIMEOUT", message: "" },
+    { status: 502, code: "MODEL_TEST_FAILED", message: "上游返回 HTTP 503：Request timed out." },
+    { status: 502, code: "MODEL_TEST_CONNECT", message: "" },
+    { status: 504, code: "MODEL_TEST_TIMEOUT", message: "" },
+  ];
+  let attempts = 0;
+  await page.route("**/api/models/test", async (route) => {
+    const next = responses[attempts++];
+    if (!next) throw new Error("Unexpected model test request");
+    await route.fulfill({ status: next.status, json: { code: next.code, message: next.message } });
+  });
+  const result = page.locator(".model-settings-test-result");
+  await page.goto("/"); await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "添加模型", exact: true }).click();
+  await fill(page, model, "deadline-draft");
+  const retest = page.getByRole("button", { name: "测试连接", exact: true });
+
+  await retest.click();
+  await expect(result).toHaveText("连接测试失败：未能建立到 API 地址的网络连接。");
+  await expect(result).not.toContainText("30 秒");
+  // A short fixed wait is the only way to observe the absence of an automatic retry.
+  await page.waitForTimeout(400);
+  expect(attempts).toBe(1);
+  await expect(page.getByRole("textbox", { name: "API 地址", exact: true })).toHaveValue(model.baseUrl);
+  await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
+  await expect(page.getByRole("textbox", { name: "模型 ID", exact: true })).toHaveValue("deadline-draft");
+
+  await retest.click();
+  await expect(result).toHaveText("连接测试超过 30 秒期限，未得到结果。");
+  expect(attempts).toBe(2);
+
+  // An upstream error that mentions a timeout is not reclassified as a connection failure.
+  await retest.click();
+  await expect(result).toContainText("Request timed out.");
+  await expect(result).not.toContainText("未能建立到 API 地址");
+  await expect(result).not.toContainText("30 秒");
+  expect(attempts).toBe(3);
+  await expect(page.getByRole("textbox", { name: "模型 ID", exact: true })).toHaveValue("deadline-draft");
+  expect((await readSettings(request)).models.map((row) => row.modelId)).toEqual([model.modelId]);
+
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Add model", exact: true }).click();
+  const enResult = page.locator(".model-settings-test-result");
+  await page.getByRole("combobox", { name: "API type", exact: true }).selectOption("anthropic");
+  await page.getByRole("textbox", { name: "API address", exact: true }).fill(model.baseUrl);
+  await page.getByLabel("API Key", { exact: true }).fill(model.apiKey);
+  await page.getByRole("textbox", { name: "Model ID", exact: true }).fill("deadline-draft");
+  const retestEn = page.getByRole("button", { name: "Test connection", exact: true });
+  await retestEn.click();
+  await expect(enResult).toHaveText("Connection test failed: could not establish a network connection to the API address.");
+  await expect(enResult).not.toContainText("30-second");
+  // A short fixed wait is the only way to observe the absence of an automatic retry.
+  await page.waitForTimeout(400);
+  expect(attempts).toBe(4);
+  await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
+  await retestEn.click();
+  await expect(enResult).toHaveText("Connection test exceeded its 30-second limit without a result.");
+  expect(attempts).toBe(5);
+  await expect(page.getByRole("textbox", { name: "Model ID", exact: true })).toHaveValue("deadline-draft");
+  expect((await readSettings(request)).models.map((row) => row.modelId)).toEqual([model.modelId]);
 });

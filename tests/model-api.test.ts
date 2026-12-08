@@ -91,6 +91,125 @@ it("tests a draft through real HTTP without changing settings or creating work, 
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await app.close();
   }
 });
+it("classifies only structured pre-response transport failures as connection failures, without retrying", async () => {
+  const connection = { ...input, id: "connect-classification" };
+  const failureOf = async (pending: Promise<unknown>) => {
+    try { await pending; }
+    catch (error) { return error as { code: string; message: string }; }
+    throw new Error("expected the connection test to fail");
+  };
+  const rejectWith = (error: unknown) => {
+    const calls = vi.fn(async () => { throw error; });
+    return { calls, fetch: calls as unknown as typeof fetch };
+  };
+  const structured = Object.assign(new Error(`fetch failed while using ${input.apiKey}`), { code: "UND_ERR_CONNECT_TIMEOUT" });
+  const direct = rejectWith(structured);
+  await expect(testModelConnection(connection, { fetch: direct.fetch })).rejects.toMatchObject({ code: "MODEL_TEST_CONNECT", status: 502 });
+  expect(direct.calls).toHaveBeenCalledTimes(1);
+
+  // Address-family auto-selection rejects with an AggregateError holding the
+  // per-address failures; its nested code still proves no response arrived.
+  const aggregate = new AggregateError([
+    Object.assign(new Error("first address"), { code: "ECONNREFUSED" }),
+    Object.assign(new Error("second address"), { code: "EHOSTUNREACH" }),
+  ], `fetch failed ${input.apiKey}`);
+  const nested = rejectWith(aggregate);
+  await expect(testModelConnection(connection, { fetch: nested.fetch })).rejects.toMatchObject({ code: "MODEL_TEST_CONNECT", status: 502 });
+  expect(nested.calls).toHaveBeenCalledTimes(1);
+
+  // An HTTP response whose body repeats the same words is an upstream error,
+  // not a connection failure, and it must not be retried.
+  const http = vi.fn(async () => new Response(
+    JSON.stringify({ error: { type: "overloaded_error", message: `HTTP 503 UND_ERR_CONNECT_TIMEOUT ETIMEDOUT ${input.apiKey}` } }),
+    { status: 503, headers: { "content-type": "application/json" } },
+  ));
+  const httpFailure = await failureOf(testModelConnection(connection, { fetch: http as unknown as typeof fetch }));
+  expect(httpFailure).toMatchObject({ code: "MODEL_TEST_FAILED" });
+  expect(httpFailure.message).toContain("UND_ERR_CONNECT_TIMEOUT");
+  expect(httpFailure.message).not.toContain(input.apiKey);
+  expect(http).toHaveBeenCalledTimes(1);
+
+  // The same text arriving inside an accepted SSE stream stays a stream error.
+  const sse = vi.fn(async () => new Response(
+    `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "overloaded_error", message: `stream UND_ERR_CONNECT_TIMEOUT ${input.apiKey}` } })}\n\n`,
+    { status: 200, headers: { "content-type": "text/event-stream" } },
+  ));
+  const streamFailure = await failureOf(testModelConnection(connection, { fetch: sse as unknown as typeof fetch }));
+  expect(streamFailure).toMatchObject({ code: "MODEL_TEST_FAILED" });
+  expect(streamFailure.code).not.toBe("MODEL_TEST_CONNECT");
+  expect(streamFailure.message).toContain("UND_ERR_CONNECT_TIMEOUT");
+  expect(streamFailure.message).not.toContain(input.apiKey);
+  expect(sse).toHaveBeenCalledTimes(1);
+
+  // A structured pre-response failure never leaks the credential either.
+  const connectFailure = await failureOf(testModelConnection(connection, { fetch: rejectWith(structured).fetch }));
+  expect(connectFailure.code).toBe("MODEL_TEST_CONNECT");
+  expect(connectFailure.message).not.toContain(input.apiKey);
+
+  // The deadline and an explicit cancellation stay distinct from a connect
+  // failure even when the aborted fetch carries a connection error code.
+  const hangingFetch = ((_request: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { code: "UND_ERR_CONNECT_TIMEOUT" })), { once: true });
+  })) as typeof fetch;
+  await expect(testModelConnection(connection, { fetch: hangingFetch, timeoutMs: 50 })).rejects.toMatchObject({ code: "MODEL_TEST_TIMEOUT", status: 504 });
+  const controller = new AbortController();
+  const cancelled = testModelConnection(connection, { fetch: hangingFetch, signal: controller.signal });
+  controller.abort();
+  await expect(cancelled).rejects.toMatchObject({ code: "MODEL_TEST_CANCELLED", status: 499 });
+});
+it("passes the server-selected transport fetch to the Test route once and maps its failure", async () => {
+  const { app, runtime, store } = await appFixture();
+  let upstream = 0;
+  const server = createServer((request, reply) => {
+    upstream++;
+    request.resume();
+    reply.writeHead(200, { "Content-Type": "text/event-stream" });
+    reply.end(success());
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const draft = { ...input, baseUrl: `http://127.0.0.1:${address.port}` };
+  try {
+    const previous = runtime.factory.modelSettingsStore.public();
+    const before = { events: store.eventList().length, sessions: store.sessions().length, executions: store.executions().length };
+    const transportCalls: { input: RequestInfo | URL; init?: RequestInit }[] = [];
+    const transport = vi.spyOn(runtime.factory.modelTransport, "fetchFor").mockReturnValue((async (request: RequestInfo | URL, init?: RequestInit) => {
+      transportCalls.push({ input: request, init });
+      return new Response(success(), { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch);
+    let result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    expect(result.statusCode).toBe(200); expect(result.json().success).toBe(true);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(transport).toHaveBeenCalledWith(expect.objectContaining({ protocol: draft.protocol, baseUrl: draft.baseUrl, modelId: draft.modelId, apiKey: draft.apiKey }));
+    expect(transportCalls).toHaveLength(1);
+    // The transport fetch is authoritative: the direct address is never dialed.
+    expect(upstream).toBe(0);
+    expect(runtime.factory.modelSettingsStore.public()).toEqual(previous);
+    expect({ events: store.eventList().length, sessions: store.sessions().length, executions: store.executions().length }).toEqual(before);
+
+    transport.mockReturnValue((async () => new Response(
+      JSON.stringify({ error: { type: "overloaded_error", message: `undici UND_ERR_CONNECT_TIMEOUT ${input.apiKey}` } }),
+      { status: 503, headers: { "content-type": "application/json" } },
+    )) as typeof fetch);
+    result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    expect(result.statusCode).toBe(502); expect(result.json().code).toBe("MODEL_TEST_FAILED");
+    expect(result.body).toContain("UND_ERR_CONNECT_TIMEOUT");
+    expect(result.body).not.toContain(input.apiKey);
+
+    transport.mockReturnValue((async () => { throw Object.assign(new Error(`fetch failed ${input.apiKey}`), { code: "UND_ERR_CONNECT_TIMEOUT" }); }) as typeof fetch);
+    result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    expect(result.statusCode).toBe(502); expect(result.json().code).toBe("MODEL_TEST_CONNECT");
+    expect(result.body).not.toContain(input.apiKey);
+    expect(upstream).toBe(0);
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(runtime.factory.modelSettingsStore.public()).toEqual(previous);
+    expect({ events: store.eventList().length, sessions: store.sessions().length, executions: store.executions().length }).toEqual(before);
+    transport.mockRestore();
+  } finally {
+    vi.restoreAllMocks();
+    server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await app.close();
+  }
+});
 it("bounds Test timeout, cancellation, and refused connections without retrying", async () => {
   let calls = 0;
   const server = createServer(async (request) => { calls++; for await (const _chunk of request) { /* keep response pending */ } });

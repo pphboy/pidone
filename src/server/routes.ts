@@ -89,7 +89,12 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
     const abort = () => controller.abort();
     const close = () => { if (!reply.raw.writableFinished) abort(); };
     request.raw.once("aborted", abort); reply.raw.once("close", close);
-    try { return await testModelConnection(draft, { signal: controller.signal }); }
+    try {
+      return await testModelConnection(draft, {
+        signal: controller.signal,
+        fetch: runtime.factory.modelTransport.fetchFor(draft),
+      });
+    }
     finally { request.raw.off("aborted", abort); reply.raw.off("close", close); }
   });
   app.get("/api/evolution", (request) => {
