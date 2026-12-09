@@ -10,7 +10,7 @@ import {
   exists,
 } from "../src/server/engineering.js";
 import { Store, newId, now } from "../src/server/store.js";
-import { exec, gitProject, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
+import { exec, gitProject, integrationInput, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
 import { Runtime } from "../src/server/runtime.js";
 import { applyToBranch } from "../src/server/git-fast-forward.js";
@@ -384,19 +384,19 @@ it("serializes compatible deliveries on the latest target and cancels a waiting 
     const turns = vi.spyOn(engineering as unknown as {
       acquireIntegrationTurn(branch: string, signal: AbortSignal): Promise<() => void>;
     }, "acquireIntegrationTurn");
-    const first = engineering.integrate(a.id, signal);
+    const first = engineering.integrate(a.id, signal, integrationInput.message);
     pending.push(first);
     await waitFor(() => writes.mock.calls.some(([id, cwd]) => id === a.id && cwd === project), 25_000);
 
     const stop = new AbortController();
-    const cancelled = engineering.integrate(b.id, stop.signal);
+    const cancelled = engineering.integrate(b.id, stop.signal, integrationInput.message);
     pending.push(cancelled);
     await waitFor(() => turns.mock.calls.some(([, s]) => s === stop.signal), 25_000);
     stop.abort();
     await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
     expect(store.latestIntegration(b.id, b.goalRevision)).toBeUndefined();
 
-    const second = engineering.integrate(b.id, signal);
+    const second = engineering.integrate(b.id, signal, integrationInput.message);
     pending.push(second);
     await waitFor(() => turns.mock.calls.length === 3, 25_000);
     releaseA();
@@ -438,7 +438,7 @@ it("refuses a foreign Task checkout before a check or first delivery can stage i
     await writeFile(join(wt, "untracked.txt"), "personal draft\n");
     const staged = await git("diff", "--cached"), status = await git("status", "--porcelain");
     for (const attempt of [
-      () => engineering.integrate(task.id, signal),
+      () => engineering.integrate(task.id, signal, integrationInput.message),
       () => runtime.runCheck(task.id, "Verify task", "echo verified", signal),
     ]) {
       await expect(attempt()).rejects.toMatchObject({ code: "TASK_SOURCE_CHANGED" });
@@ -502,7 +502,7 @@ it.each(["switch", "advance"])("rejects a Task source %s after candidate prepara
     return result;
   });
   try {
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "TASK_SOURCE_CHANGED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "TASK_SOURCE_CHANGED" });
     expect(changed).toBe(true);
     expect(await git("rev-parse", "main")).toBe(before);
     expect(await exists(join(project, "page.txt"))).toBe(false);
@@ -515,11 +515,12 @@ it("archives specs and integrates with unrelated staged, unstaged, and untracked
     const checklist = join(root, "tasks.md");
     const verified = await readFile(checklist, "utf8");
     await writeFile(checklist, verified + "* [ ] Still pending\n");
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "TODOS_UNFINISHED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "TODOS_UNFINISHED" });
     expect(store.task(task.id).mergeSha).toBeNull();
     expect(await exists(root)).toBe(true);
     await writeFile(checklist, verified);
     await exec("git", ["config", "core.splitIndex", "true"], { cwd: project });
+    await exec("git", ["config", "merge.log", "true"], { cwd: project });
     await writeFile(join(project, "README.md"), "user staged\n");
     await exec("git", ["add", "README.md"], { cwd: project });
     await writeFile(join(project, "README.md"), "user unstaged\n");
@@ -532,9 +533,14 @@ it("archives specs and integrates with unrelated staged, unstaged, and untracked
     ]).then(parts => parts.map(part => part.stdout));
     const before = await state();
     const target = (await exec("git", ["rev-parse", "HEAD"], { cwd: project })).stdout.trim();
-    const result = await engineering.integrate(task.id, signal);
+    const message = [
+      integrationInput.message, "", "Exercise delivery with a page instead of a stub.", "",
+      "BREAKING CHANGE: the validation entry now opens the page", "Refs: #42",
+    ].join("\n");
+    const result = await engineering.integrate(task.id, signal, message);
     const parents = (await exec("git", ["show", "-s", "--format=%P", "HEAD"], { cwd: project })).stdout.trim().split(" ");
     expect(parents).toEqual([target, store.latestIntegration(task.id, 1)?.sourceSha]);
+    expect((await exec("git", ["show", "-s", "--format=%B", "HEAD"], { cwd: project })).stdout.trimEnd()).toBe(message);
     expect((await exec("git", ["rev-parse", "HEAD"], { cwd: task.worktree! })).stdout.trim()).toBe(result.mergeSha);
     expect(basename(dirname(result.changeRoot!))).toBe("archive");
     expect((await engineering.todos(result)).every(todo => todo.done)).toBe(true);
@@ -543,6 +549,48 @@ it("archives specs and integrates with unrelated staged, unstaged, and untracked
     expect(await readFile(join(project, "ignored-local.txt"), "utf8")).toBe("keep ignored file");
     expect(await state()).toEqual(before);
     expect((await readdir(data)).filter(name => name.startsWith("integration-"))).toEqual([]);
+  } finally { await runner.close(); store.close(); }
+});
+
+it.each([
+  ["commit.cleanup", "strip"],
+  ["i18n.commitEncoding", "ISO-8859-1"],
+])("preserves the published merge message with %s=%s", async (key, value) => {
+  const { project, store, runner, engineering, task, signal } = await checkedIntegration();
+  const configFile = join(project, ".git/config");
+  const message = "fix(delivery): preserve café labels\n\n# Background\nKeep labels readable.\n\nRefs: #42";
+  try {
+    await exec("git", ["config", "--local", key, value], { cwd: project });
+    const config = await readFile(configFile);
+    const result = await engineering.integrate(task.id, signal, message);
+    const head = await exec("git", ["rev-parse", "HEAD"], { cwd: project });
+    const actual = await exec("git", ["show", "-s", "--format=%B", "--encoding=UTF-8", "HEAD"], { cwd: project });
+    expect(head.stdout.trim()).toBe(result.mergeSha);
+    expect(actual.stdout.trimEnd()).toBe(message);
+    expect(await readFile(configFile)).toEqual(config);
+  } finally { await runner.close(); store.close(); }
+});
+
+it("does not publish a merge when a Git hook rewrites its message to an invalid format", async () => {
+  const { project, store, runner, engineering, task, data, signal } = await checkedIntegration();
+  const git = async (...args: string[]) => (await exec("git", args, { cwd: project })).stdout.trim();
+  try {
+    const before = await git("rev-parse", "HEAD");
+    const hook = join(data, "prepare-commit-msg");
+    await writeFile(hook, [
+      "#!/bin/sh",
+      'if test "$2" = merge; then',
+      '  echo "Rewritten merge message" > "$1"',
+      "fi",
+    ].join("\n") + "\n");
+    await chmod(hook, 0o755);
+    await git("config", "core.hooksPath", data);
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({
+      code: "INTEGRATION_MESSAGE_INVALID", diagnostic: expect.stringContaining("首行须为"),
+    });
+    expect(await git("rev-parse", "HEAD")).toBe(before);
+    expect(store.latestIntegration(task.id, 1)).toBeUndefined();
+    expect(store.task(task.id).mergeSha).toBeNull();
   } finally { await runner.close(); store.close(); }
 });
 
@@ -563,7 +611,7 @@ it("integrates in the bound checkout with an obsolete Git path and unrelated loc
     const unstaged = await git("diff");
     const status = await git("status", "--porcelain");
 
-    const result = await engineering.integrate(task.id, signal);
+    const result = await engineering.integrate(task.id, signal, integrationInput.message);
     expect(result.mergeSha).toBeTruthy();
     expect(result.mergeSha).toBe((await git("rev-parse", "HEAD")).trim());
     expect(await engineering.git(task.id, task.worktree!, ["rev-parse", "HEAD"])).toBe(result.mergeSha);
@@ -589,7 +637,7 @@ it("protects local files at the point of application and resumes an interrupted 
     await writeFile(collision, localCopy);
     for (const ignored of [false, true]) {
       if (ignored) await writeFile(exclude, "page.txt\n");
-      await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({
+      await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({
         code: "INTEGRATION_APPLY_BLOCKED", repair: "task-source", diagnostic: expect.stringContaining("page.txt"),
       });
       expect(await head()).toBe(before);
@@ -606,7 +654,7 @@ it("protects local files at the point of application and resumes an interrupted 
     await rm(collision);
     const check = store.checks(task.id)[0]!;
     store.check({ ...check, id: newId("check"), exitCode: 1, createdAt: new Date(Date.now() + 1000).toISOString() });
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "CHECK_REQUIRED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "CHECK_REQUIRED" });
     expect(await head()).toBe(before);
     store.check({ ...check, id: newId("check"), exitCode: 0, createdAt: new Date(Date.now() + 2000).toISOString() });
     const original = runner.applyBranch.bind(runner);
@@ -618,7 +666,7 @@ it("protects local files at the point of application and resumes an interrupted 
       }
       return original(...args);
     });
-    await expect(engineering.integrate(task.id, interrupted.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(engineering.integrate(task.id, interrupted.signal, integrationInput.message)).rejects.toMatchObject({ name: "AbortError" });
     git.mockRestore();
     const applied = await head();
     expect(applied).not.toBe(before);
@@ -627,12 +675,13 @@ it("protects local files at the point of application and resumes an interrupted 
     await taskGit("-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false",
       "commit", "--allow-empty", "-m", "Task work advanced");
     const advanced = await taskGit("rev-parse", "HEAD");
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "INTEGRATION_SYNC_BLOCKED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "INTEGRATION_SYNC_BLOCKED" });
     expect(await taskGit("rev-parse", "HEAD")).toBe(advanced);
     expect(await head()).toBe(applied);
     await taskGit("reset", "--soft", sha);
-    expect((await engineering.integrate(task.id, signal)).mergeSha).toBe(applied);
+    expect((await engineering.integrate(task.id, signal, "feat: describe the same task on retry")).mergeSha).toBe(applied);
     expect(await head()).toBe(applied);
+    expect(await taskGit("show", "-s", "--format=%B", applied)).toBe(integrationInput.message);
     expect((await exec("git", ["rev-parse", "HEAD"], { cwd: task.worktree! })).stdout.trim()).toBe(applied);
     expect(store.eventList(task.id).filter(e => e.summary === "已在临时工作区归档 OpenSpec")).toHaveLength(1);
     expect((await readdir(data)).filter(name => name.startsWith("integration-"))).toEqual([]);
@@ -647,7 +696,7 @@ it("refuses to apply a prepared integration when the target advances", async () 
     await apply(...args);
   });
   try {
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "TARGET_CHANGED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "TARGET_CHANGED" });
     expect(store.task(task.id).mergeSha).toBeNull();
     expect(await exists(join(project, "page.txt"))).toBe(false);
   } finally { attempts.mockRestore(); await runner.close(); store.close(); }
@@ -668,7 +717,7 @@ it("rejects a branch switch at the final write boundary even when both refs have
     await apply(...args);
   });
   try {
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "TARGET_CHANGED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "TARGET_CHANGED" });
     expect(boundary).toHaveBeenCalledTimes(1);
     expect(await git("rev-parse", "main")).toBe(before);
     expect(await git("rev-parse", "other")).toBe(before);
@@ -677,7 +726,7 @@ it("rejects a branch switch at the final write boundary even when both refs have
     expect(await exists(join(project, "page.txt"))).toBe(false);
     expect(store.task(task.id).mergeSha).toBeNull();
     await git("switch", "main");
-    expect((await engineering.integrate(task.id, signal)).mergeSha).toBeTruthy();
+    expect((await engineering.integrate(task.id, signal, integrationInput.message)).mergeSha).toBeTruthy();
   } finally { await runner.close(); store.close(); }
 });
 
@@ -714,7 +763,7 @@ it.each([false, true])("preserves the user's next commit after a failed ref upda
     await chmod(referenceHook, 0o755);
     await chmod(mergeHook, 0o755);
     await git("config", "core.hooksPath", data);
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({
       code: "INTEGRATION_APPLY_BLOCKED", repair: undefined,
       ...(editPage ? { diagnostic: expect.stringContaining("page.txt") } : {}),
     });
@@ -755,7 +804,7 @@ it("restores original line endings when branch publication fails after checkout"
     ].join("\n") + "\n", { mode: 0o755 });
     await git("config", "core.hooksPath", data);
 
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "INTEGRATION_APPLY_BLOCKED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "INTEGRATION_APPLY_BLOCKED" });
     expect(await readFile(join(data, "checked-out"), "utf8")).toBe("task version\r\n");
     expect(await readFile(readme, "utf8")).toBe(before);
     expect(await readFile(index)).toEqual(staged);
@@ -1080,7 +1129,7 @@ it("protects checkout and index while the named update is prepared, including on
   await chmod(hook, 0o755);
   await exec("git", ["config", "core.hooksPath", data], { cwd: project });
   const stop = new AbortController();
-  const result = engineering.integrate(task.id, stop.signal).then(() => null, error => error);
+  const result = engineering.integrate(task.id, stop.signal, integrationInput.message).then(() => null, error => error);
   try {
     await vi.waitFor(async () => expect(await exists(marker)).toBe(true), { timeout: 10000 });
     await expect(exec("git", ["switch", "other"], { cwd: project })).rejects.toThrow();
@@ -1123,7 +1172,7 @@ it.each(["verified", "candidate", "write boundary"])("keeps the Task and scratch
     await apply(...args);
   });
   try {
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({ code: "INTEGRATION_SYNC_BLOCKED" });
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({ code: "INTEGRATION_SYNC_BLOCKED" });
     expect(await taskGit("symbolic-ref", "--short", "HEAD")).toBe("scratch");
     expect(await taskGit("rev-parse", "scratch")).toBe(timing === "candidate" ? candidate : sha);
     expect(await taskGit("rev-parse", branch)).toBe(sha);
@@ -1131,7 +1180,7 @@ it.each(["verified", "candidate", "write boundary"])("keeps the Task and scratch
     expect(store.task(task.id).mergeSha).toBeNull();
     writes.mockRestore();
     await taskGit("switch", "-q", branch);
-    expect((await engineering.integrate(task.id, signal)).mergeSha).toBe(candidate);
+    expect((await engineering.integrate(task.id, signal, integrationInput.message)).mergeSha).toBe(candidate);
     expect(await taskGit("rev-parse", branch)).toBe(candidate);
   } finally { writes.mockRestore(); await runner.close(); store.close(); }
 });
@@ -1143,7 +1192,7 @@ it.each(["checkout collision", "local deletion", "index lock"])("stops on a task
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
     if (input.role !== "taskLead") return "已报告下一步";
     const call = async () => {
-      const response = await invoke(input, "integrate", {}, signal);
+      const response = await invoke(input, "integrate", integrationInput, signal);
       const first = response.content[0];
       if (first?.type !== "text") throw new Error("Missing integration result");
       return JSON.parse(first.text);
@@ -1229,7 +1278,7 @@ it.each(["modified", "deleted", "staged"])("protects a locally %s tracked file f
     if (state === "staged") await engineering.git(task.id, project, ["add", "README.md"]);
     const staged = await engineering.git(task.id, project, ["diff", "--cached"]);
     const head = await engineering.git(task.id, project, ["rev-parse", "HEAD"]);
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({
       code: "INTEGRATION_APPLY_BLOCKED", repair: "task-source", diagnostic: expect.stringContaining("README.md"),
     });
     expect(await engineering.git(task.id, project, ["rev-parse", "HEAD"])).toBe(head);
@@ -1239,7 +1288,7 @@ it.each(["modified", "deleted", "staged"])("protects a locally %s tracked file f
     expect(store.task(task.id).mergeSha).toBeNull();
     await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-am", "Keep the project README"], { cwd: project });
     const committed = await engineering.git(task.id, project, ["rev-parse", "HEAD"]);
-    await expect(engineering.integrate(task.id, signal)).rejects.toMatchObject({
+    await expect(engineering.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({
       code: "INTEGRATION_CONFLICT", diagnostic: expect.stringContaining("README.md"),
     });
     expect(await engineering.git(task.id, project, ["rev-parse", "HEAD"])).toBe(committed);
@@ -1369,7 +1418,7 @@ it("uses the forked schema's conditional design and full tracking glob for Card 
     const cli = JSON.parse((await exec("openspec", ["instructions","apply","--change",task.changeName,"--json"], {cwd})).stdout);
     expect(todos.map(t => t.done)).toEqual([true,false]);
     expect(cli.progress).toEqual({complete:1,remaining:1,total:todos.length});
-    await expect(eng.integrate(task.id, signal)).rejects.toMatchObject({code:"TODOS_UNFINISHED"});
+    await expect(eng.integrate(task.id, signal, integrationInput.message)).rejects.toMatchObject({code:"TODOS_UNFINISHED"});
   } finally { await runner.close(); store.close(); }
 });
 
@@ -1420,13 +1469,13 @@ it("retains confirmed project publication when only the Task sync tool is cancel
   const observed: Record<string, unknown>[] = [];
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
     if (input.role !== "taskLead") return "已记录";
-    const response = await invoke(input, "integrate", {}, observed.length ? signal : toolController.signal);
+    const response = await invoke(input, "integrate", integrationInput, observed.length ? signal : toolController.signal);
     const result = response.content[0];
     if (result?.type !== "text") throw new Error("Missing integration result");
     const outcome = JSON.parse(result.text);
     observed.push(outcome);
     if (outcome.blocked) {
-      expect(await invoke(input, "integrate", {}, signal)).toEqual(response);
+      expect(await invoke(input, "integrate", integrationInput, signal)).toEqual(response);
       return "已说明同步进度";
     }
     await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -1486,7 +1535,7 @@ it.each([
   let resuming = false;
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
     if (input.role === "taskLead") {
-      await invoke(input, "integrate", {}, resuming || reason === "task pause" ? signal : controller.signal);
+      await invoke(input, "integrate", integrationInput, resuming || reason === "task pause" ? signal : controller.signal);
       if (resuming && !signal.aborted)
         await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
     }
@@ -1563,7 +1612,7 @@ it.each(["task pause", "tool cancellation"] as const)("reports files retained by
   let outcome: unknown;
   const controlled = controlledFactory(config, store, async (input, _text, signal) => {
     if (input.role === "taskLead") {
-      const response = await invoke(input, "integrate", {}, pausing ? signal : controller.signal);
+      const response = await invoke(input, "integrate", integrationInput, pausing ? signal : controller.signal);
       const result = response.content[0];
       if (result?.type !== "text") throw new Error("Missing integration result");
       outcome = JSON.parse(result.text);

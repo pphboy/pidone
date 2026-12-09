@@ -7,7 +7,7 @@ import { AppError, Store, newId, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, toolData, waitFor, type Behavior } from "./fakes.js";
-import { exec, fixtureProposalSchema, gitProject, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
+import { exec, fixtureProposalSchema, gitProject, integrationInput, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import {
   prepareAttachments,
   saveAttachmentFiles,
@@ -96,6 +96,38 @@ function localFileBlock() {
   );
 }
 
+it("rejects malformed merge messages before stopping the preview and lets the lead correct them", async () => {
+  const accepted = { message: `feat!: add ${"𠮷".repeat(46)}` };
+  const f = await completionFixture(async (input, _text, signal) => {
+    for (const [params, error] of [
+      [{}, "请提供合并提交消息"],
+      [{ message: "Merge task branch" }, "首行须为"],
+      [{ message: "fix(storage): " }, "首行须为"],
+      [{ message: accepted.message + "𠮷" }, "最多 50 个字符"],
+      [{ message: "fix(storage): prevent deadlock。" }, "末尾不得加句号"],
+      [{ message: "fix(storage): prevent deadlock\nMissing blank line" }, "需要一个空行"],
+    ] as const) {
+      await expect(invoke(input, "integrate", params, signal)).rejects.toThrow(error);
+    }
+    expect(stop).not.toHaveBeenCalled();
+    expect(integrate).not.toHaveBeenCalled();
+    await invoke(input, "integrate", accepted, signal);
+    return "已整合";
+  });
+  f.store.patchTask(f.task.id, { mergeSha: null });
+  const stop = vi.spyOn(f.runtime.previews, "stop");
+  const integrate = vi.spyOn(f.runtime.engineering, "integrate")
+    .mockImplementation(async id => f.store.patchTask(id, { mergeSha: "current" }));
+  try {
+    await f.runtime.resume(f.task.id);
+    await f.runtime.scope(f.task.id).job;
+    expect(integrate).toHaveBeenCalledExactlyOnceWith(
+      f.task.id, expect.any(AbortSignal), accepted.message, expect.any(AbortSignal),
+    );
+    expect(f.store.task(f.task.id).status).toBe("completed");
+  } finally { await f.close(); }
+});
+
 it("settles a rejected Task source check even when the lead never calls integrate", async () => {
   const f = await completionFixture(async (input, text, signal) => {
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected continuation on the foreign branch");
@@ -178,7 +210,7 @@ it("settles a resumed sync blocker after a read-only recheck while another lead 
       return "";
     }
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic retry of the same blocker");
-    if (++starts === 1) await invoke(input, "integrate", {}, signal);
+    if (++starts === 1) await invoke(input, "integrate", integrationInput, signal);
     else {
       const scope = await invoke(input, "read_scope", {}, signal);
       resumedFacts = text + JSON.stringify(scope.content);
@@ -293,7 +325,7 @@ it("continues authorized work after an informational Main request", async () => 
     if (JSON.parse(text).event === "task_start") {
       await invoke(input, "ask_main", { message: "建议后续另开 Task 支持导出", waitForDecision: false }, signal);
     } else {
-      await invoke(input, "integrate", {}, signal);
+      await invoke(input, "integrate", integrationInput, signal);
     }
     return "已完成当前可推进的工作";
   });
@@ -329,7 +361,7 @@ it.each(["decision", "worker"])("continues the waiting Task after a %s handoff",
     } else {
       if (starts < 2) throw new Error("Unexpected continuation before resume");
       expect(event.mainDecision).toBeUndefined();
-      await invoke(input, "integrate", {}, signal);
+      await invoke(input, "integrate", integrationInput, signal);
     }
     return "已记录实际进度";
   });
@@ -391,8 +423,8 @@ it("drains a Worker already doing authorized work before settling a Main decisio
 
 it.each([false, true])("reports a block once and settles without another attempt (lead forwarded: %s)", async forwarded => {
   const f = await completionFixture(async (input, _text, signal) => {
-    const first = await invoke(input, "integrate", {}, signal);
-    const repeated = await invoke(input, "integrate", {}, signal);
+    const first = await invoke(input, "integrate", integrationInput, signal);
+    const repeated = await invoke(input, "integrate", integrationInput, signal);
     expect(first).toEqual(repeated);
     expect(first.content[0]).toMatchObject({ text: expect.stringContaining("INTEGRATION_APPLY_BLOCKED") });
     await invoke(input, "report_progress", { summary: "我会在任务工作区验证兼容版本" }, signal);
@@ -423,9 +455,9 @@ it.each([false, true])("reports a block once and settles without another attempt
 
 it("reports a project binding blocker in the origin Main once and ends the TaskLead turn", async () => {
   const f = await completionFixture(async (input, _text, signal) => {
-    const result = await invoke(input, "integrate", {}, signal);
+    const result = await invoke(input, "integrate", integrationInput, signal);
     expect(result.content[0]).toMatchObject({ text: expect.stringContaining("PROJECT_ROOT") });
-    expect(await invoke(input, "integrate", {}, signal)).toEqual(result);
+    expect(await invoke(input, "integrate", integrationInput, signal)).toEqual(result);
     return "等待核对项目路径";
   });
   f.store.patchTask(f.task.id, { mergeSha: null });
@@ -454,7 +486,7 @@ it.each(["preview", "integrate"])("settles an unexpected %s failure once while a
     }
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
     // The SDK also lets the lead finish its turn after a tool throws.
-    const attempt = () => invoke(input, "integrate", {}, signal).then(
+    const attempt = () => invoke(input, "integrate", integrationInput, signal).then(
       reply => reply.content[0], (error: Error) => ({ error: error.message }));
     replies.push(await attempt(), await attempt());
     return "交付结果待核对";
@@ -489,9 +521,9 @@ it.each(["preview", "integrate"])("settles an unexpected %s failure once while a
 it.each(["sync", "unknown"])("keeps the %s block after unrelated code passes a check", async cause => {
   const f = await completionFixture(async (input, text, signal) => {
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
-    const block = await invoke(input, "integrate", {}, signal);
+    const block = await invoke(input, "integrate", integrationInput, signal);
     await invoke(input, "run_check", { name: "Unrelated change", command: "exit 0" }, signal);
-    expect(await invoke(input, "integrate", {}, signal)).toEqual(block);
+    expect(await invoke(input, "integrate", integrationInput, signal)).toEqual(block);
     return "已报告交付阻塞";
   });
   f.store.patchTask(f.task.id, { mergeSha: null });
@@ -511,12 +543,12 @@ it.each(["sync", "unknown"])("keeps the %s block after unrelated code passes a c
 it("accepts missing test evidence for the same SHA only after a successful check", async () => {
   const f = await completionFixture(async (input, text, signal) => {
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
-    const blocked = await invoke(input, "integrate", {}, signal);
+    const blocked = await invoke(input, "integrate", integrationInput, signal);
     expect(blocked.content[0]).toMatchObject({ text: expect.stringContaining("CHECK_REQUIRED") });
     await invoke(input, "run_check", { name: "Failing check", command: "exit 1" }, signal);
-    expect(await invoke(input, "integrate", {}, signal)).toEqual(blocked);
+    expect(await invoke(input, "integrate", integrationInput, signal)).toEqual(blocked);
     await invoke(input, "run_check", { name: "Passing check", command: "exit 0" }, signal);
-    await invoke(input, "integrate", {}, signal);
+    await invoke(input, "integrate", integrationInput, signal);
     return "已补齐验证";
   });
   f.store.patchTask(f.task.id, { commitSha: "needs-test", mergeSha: null });
@@ -539,11 +571,11 @@ it("accepts missing test evidence for the same SHA only after a successful check
 it("keeps a TODO block until the full integration plan passes after a successful check", async () => {
   const f = await completionFixture(async (input, text, signal) => {
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
-    const blocked = await invoke(input, "integrate", {}, signal);
+    const blocked = await invoke(input, "integrate", integrationInput, signal);
     await invoke(input, "run_check", { name: "Tests pass while tracking is incomplete", command: "exit 0" }, signal);
-    expect(await invoke(input, "integrate", {}, signal)).toEqual(blocked);
+    expect(await invoke(input, "integrate", integrationInput, signal)).toEqual(blocked);
     await invoke(input, "run_check", { name: "Verify corrected plan", command: "exit 0" }, signal);
-    await invoke(input, "integrate", {}, signal);
+    await invoke(input, "integrate", integrationInput, signal);
     return "已补齐计划";
   });
   f.store.patchTask(f.task.id, { mergeSha: null });
@@ -570,7 +602,7 @@ it.each(["tool", "task"])("distinguishes %s cancellation during active integrati
   const toolController = new AbortController();
   const f = await completionFixture(async (input, text) => {
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
-    await invoke(input, "integrate", {}, toolController.signal);
+    await invoke(input, "integrate", integrationInput, toolController.signal);
     return "工具调用已结束";
   });
   const integrate = vi.spyOn(f.runtime.engineering, "integrate").mockImplementation(async (_id, signal) =>
@@ -598,11 +630,11 @@ it("keeps a paused integration's late cancellation out of a resumed Task", async
   const f = await completionFixture(async (input, text, signal) => {
     if (JSON.parse(text).event !== "task_start") throw new Error("Unexpected automatic delivery retry");
     if (++starts === 1) {
-      resolveCancelled(await invoke(input, "integrate", {}, signal).then(() => undefined, error => error));
+      resolveCancelled(await invoke(input, "integrate", integrationInput, signal).then(() => undefined, error => error));
     } else {
       release();
       await cancelledResult;
-      await invoke(input, "integrate", {}, signal);
+      await invoke(input, "integrate", integrationInput, signal);
     }
     return "已核对本轮交付";
   });
@@ -631,7 +663,7 @@ it("keeps a paused integration's late cancellation out of a resumed Task", async
 it.each(["conflict", "workspace-conflict", "lock"])("hands a product decision to the same Task once during a %s block", async cause => {
   const f = await completionFixture(async (input, text, signal) => {
     if (JSON.parse(text).event === "task_start") {
-      await invoke(input, "integrate", {}, signal);
+      await invoke(input, "integrate", integrationInput, signal);
       await invoke(input, "ask_user", {
         question: "输入框为空时，要灰显还是隐藏发送按钮？",
         kind: "single",
@@ -639,7 +671,7 @@ it.each(["conflict", "workspace-conflict", "lock"])("hands a product decision to
       }, signal);
     } else {
       expect(JSON.parse(text)).toMatchObject({ event: "question_answer", answer: { content: "灰显" } });
-      await invoke(input, "integrate", {}, signal);
+      await invoke(input, "integrate", integrationInput, signal);
     }
     return "已说明方案";
   });
@@ -672,11 +704,11 @@ it.each(["conflict", "workspace-conflict", "lock"])("hands a product decision to
 it("allows integration after a new compatible task revision passes verification", async () => {
   let head = "current";
   const f = await completionFixture(async (input, _text, signal) => {
-    const block = await invoke(input, "integrate", {}, signal);
+    const block = await invoke(input, "integrate", integrationInput, signal);
     expect(block.content[0]).toMatchObject({ text: expect.stringContaining("INTEGRATION_APPLY_BLOCKED") });
     head = "repaired";
     await invoke(input, "run_check", { name: "兼容行为回归", command: "exit 0" }, signal);
-    await invoke(input, "integrate", {}, signal);
+    await invoke(input, "integrate", integrationInput, signal);
     return "已验证兼容方案";
   });
   f.store.patchTask(f.task.id, { mergeSha: null });
@@ -1192,7 +1224,7 @@ it("keeps formal worktree operations exclusive with Worker admission in either o
     await invoke(lead, "delegate_worker", args);
     await waitFor(() => f.store.currentActiveWorkers().length === 1);
     await expect(f.runtime.runCheck(f.task.id, "Formal", "exit 0")).rejects.toMatchObject({ code: "WORKERS_ACTIVE" });
-    await expect(invoke(lead, "integrate", {})).rejects.toMatchObject({ code: "WORKERS_ACTIVE" });
+    await expect(invoke(lead, "integrate", integrationInput)).rejects.toMatchObject({ code: "WORKERS_ACTIVE" });
     expect(checkpoint.mock.calls).toHaveLength(1);
   } finally { formal.resolve(); worker.resolve(); await f.close(); }
 });
