@@ -14,7 +14,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
-import { fileCandidates, referencePrompt, skillCandidates } from "./chat-candidates.js";
+import { fileCandidates, readSkillMaterial, referencePrompt, roleSkillCatalog, skillCandidates } from "./chat-candidates.js";
 import {
   CommandRunner,
   Engineering,
@@ -1557,7 +1557,10 @@ export class Runtime {
         "read_scope",
         "读取此 Task 的目标、工件位置、共享结果及证据",
         z.object({}),
-        (_args, signal) => this.scopeWithTodos(taskId, signal),
+        async (_args, signal) => ({
+          ...await this.scopeWithTodos(taskId, signal),
+          workerSkills: roleSkillCatalog(await this.factory.resources.snapshot("worker")),
+        }),
       ),
       tool(
         "ask_main",
@@ -1616,6 +1619,9 @@ export class Runtime {
         z.object({
           name: z.string().min(1).max(80),
           assignment: z.string().min(1).max(30_000),
+          skillIds: z.array(z.string().min(1)).optional().describe(
+            "本次分工首轮需要的 Worker Skill ID，来自 read_scope.workerSkills；按需指定",
+          ),
           thinkingLevel: thinkingLevelSchema.describe(
             "根据本次分工的复杂度和判断需求选择思考档位，模型能力适配后采用可用值",
           ),
@@ -1627,6 +1633,7 @@ export class Runtime {
             args.assignment,
             args.thinkingLevel,
             signal,
+            args.skillIds,
           )),
       ),
       tool(
@@ -1933,9 +1940,10 @@ export class Runtime {
     assignment: string,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
+    skillIds: string[] = [],
   ) {
     const scope = this.scope(taskId);
-    const job = this.runWorker(taskId, name, assignment, thinkingLevel, signal);
+    const job = this.runWorker(taskId, name, assignment, thinkingLevel, signal, skillIds);
     scope.workerJobs.add(job);
     void job.then(
       () => scope.workerJobs.delete(job),
@@ -1949,6 +1957,7 @@ export class Runtime {
     assignment: string,
     thinkingLevel: ThinkingLevel,
     signal?: AbortSignal,
+    skillIds: string[] = [],
   ) {
     const { task, scope } = this.requireRunning(taskId);
     if (!task.worktree) throw new Error("Missing workspace");
@@ -1971,12 +1980,19 @@ export class Runtime {
         this.store.patchTask(taskId, { phase: "计划就绪，等待实施" });
       resources = await this.factory.resources.acquire("worker");
       combined.throwIfAborted();
+      const materials = [];
+      for (const id of new Set(skillIds)) {
+        materials.push(await readSkillMaterial(resources, id));
+        ensureCurrent();
+      }
+      const selected = materials.map(({ id, name }) => ({ id, name }));
       const preparedModel = await this.factory.resolveModel("worker", "worker");
       ensureCurrent();
       actor = await this.factory.createActor({
         preparedModel,
         resources,
         implementationWorker: true,
+        publicAssignment: selected.length ? JSON.stringify({ assignment, skills: selected }) : undefined,
         role: "worker",
         thinkingLevel,
         taskId,
@@ -2001,9 +2017,17 @@ export class Runtime {
       combined.addEventListener("abort", abort, { once: true });
       try {
         ensureCurrent();
-        const result = await actor.run(
-          JSON.stringify({ event: "worker_assignment", scope: this.readScope(taskId), assignment }),
-        );
+        const text = JSON.stringify({
+          event: "worker_assignment", scope: this.readScope(taskId), assignment,
+          ...(materials.length ? { skills: materials } : {}),
+        });
+        if (selected.length) actor.trackSkillPrompt(text, selected, "delegation");
+        const result = await actor.run(text).catch((error: unknown) => {
+          // An upstream error can echo the Worker input, including Skill text.
+          if (selected.length && error instanceof AppError && error.code === "MODEL_FAILED")
+            throw new AppError(error.status, error.code, `Worker ${activeActor.record.id} 模型调用失败`);
+          throw error;
+        });
         if (
           await exists(`${task.worktree}/openspec/changes/${task.changeName}`)
         )

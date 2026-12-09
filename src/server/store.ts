@@ -11,6 +11,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
   ChatSession,
+  SkillUsageRecord,
   Attachment,
   Check,
   Delivery,
@@ -507,7 +508,7 @@ export class Store {
     const records = this.raw.prepare("SELECT id,skillId,skillName,source,memberId,memberName,role,usedAt FROM skill_usage WHERE taskId=? ORDER BY usedAt DESC, rowid DESC").all(taskId) as import("../shared/contracts.js").SkillUsageRecord[];
     return { collected, records };
   }
-  recordSkillUsage(taskId: string, eventKey: string, skill: { id: string; name: string }, source: "prompt" | "read", actor: Execution) {
+  recordSkillUsage(taskId: string, eventKey: string, skill: { id: string; name: string }, source: SkillUsageRecord["source"], actor: Execution) {
     if (actor.taskId !== taskId || actor.role === "main") return;
     this.raw.transaction(() => {
       // Async read resolution may finish after permanent deletion.

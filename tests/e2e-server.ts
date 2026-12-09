@@ -1028,11 +1028,14 @@ app.post("/__test/monitor/skill-evidence", async () => {
   read("failed", main, true);
   read("unrelated", join(root, "other.md"), false);
   read("success", main, false);
-  actor.trackSkillPrompt("accepted fixture", [{ id: skill.id, name: skill.name }]);
-  const message = { role: "user" as const, content: "accepted fixture", timestamp: Date.now() };
-  emit({ type: "message_end", message });
-  actor.sdk.sessionManager.appendMessage(message);
-  for (let i = 0; i < 100 && store.skillUsage(task.id).records.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  for (const source of ["prompt", "delegation"] as const) {
+    const content = `accepted ${source} fixture`;
+    actor.trackSkillPrompt(content, [{ id: skill.id, name: skill.name }], source);
+    const message = { role: "user" as const, content, timestamp: Date.now() };
+    emit({ type: "message_end", message });
+    actor.sdk.sessionManager.appendMessage(message);
+  }
+  for (let i = 0; i < 100 && store.skillUsage(task.id).records.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 10));
   actor.dispose();
   return { task, other, skill };
 });

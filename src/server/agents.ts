@@ -36,6 +36,12 @@ import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
 import { memoryCreateSchema } from "../shared/memory.js";
 
+type PromptSource = "prompt" | "delegation";
+interface SkillPrompt {
+  skills: { id: string; name: string }[];
+  source: PromptSource;
+}
+
 export interface Actor {
   preparedModel?: ModelResolution;
   resources?: RoleResources;
@@ -46,13 +52,15 @@ export interface Actor {
     behavior?: "steer" | "followUp",
     images?: ImageContent[],
   ): Promise<string>;
-  trackSkillPrompt(text: string, skills: { id: string; name: string }[]): void;
+  trackSkillPrompt(text: string, skills: SkillPrompt["skills"], source?: PromptSource): void;
   abort(): Promise<void>;
   dispose(): void;
 }
 export interface ActorInput {
   /** This Worker will run an admitted implementation assignment. */
   implementationWorker?: boolean;
+  /** Public summary for a Worker assignment carrying private Skill materials. */
+  publicAssignment?: string;
   preparedModel?: ModelResolution;
   role: Role;
   taskId: string | null;
@@ -464,7 +472,7 @@ export class AgentFactory {
       outputs.clear();
     };
     const skillReadCalls = new Map<string, string>();
-    const skillPrompts = new Map<string, { id: string; name: string }[]>();
+    const skillPrompts = new Map<string, SkillPrompt>();
     const onEvent = (event: AgentSessionEvent) => {
       if (event.type === "agent_settled") {
         skillPrompts.clear();
@@ -478,12 +486,13 @@ export class AgentFactory {
         if (event.type === "message_end" && event.message.role === "user") {
           const message = event.message;
           const text = typeof message.content === "string" ? message.content : message.content.filter(part => part.type === "text").map(part => part.text).join("");
-          const skills = skillPrompts.get(text);
-          if (skills) queueMicrotask(() => {
+          const prompt = skillPrompts.get(text);
+          if (prompt) queueMicrotask(() => {
             const entry = session.sessionManager.getEntries().find(entry => entry.type === "message" && entry.message === message);
-            if (skillPrompts.get(text) === skills) skillPrompts.delete(text);
+            if (skillPrompts.get(text) === prompt) skillPrompts.delete(text);
             if (!entry) return;
-            for (const skill of skills) this.store.recordSkillUsage(input.taskId!, `prompt:${input.sessionId}:${entry.id}`, skill, "prompt", record);
+            const eventKey = `${prompt.source}:${prompt.source === "delegation" ? record.id : input.sessionId}:${entry.id}`;
+            for (const skill of prompt.skills) this.store.recordSkillUsage(input.taskId!, eventKey, skill, prompt.source, record);
           });
         }
         if (event.type === "message_end" && event.message.role === "toolResult" && event.message.toolName === "read") {
@@ -647,14 +656,17 @@ export class AgentFactory {
       resources: roleResources,
       record,
       sdk: session,
-      trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
+      trackSkillPrompt: (text, skills, source = "prompt") => {
+        if (skills.length) skillPrompts.set(text, { skills, source });
+        else skillPrompts.delete(text);
+      },
       run: async (text, behavior = "followUp", images) => {
         const revision = abortRevision;
         const checkAbort = () => {
           if (revision !== abortRevision)
             throw new DOMException("Agent execution aborted", "AbortError");
         };
-        record.assignment = text.slice(0, 3000);
+        record.assignment = (input.publicAssignment ?? text).slice(0, 3000);
         record.status = "running";
         record.updatedAt = now();
         monitor?.startRun();

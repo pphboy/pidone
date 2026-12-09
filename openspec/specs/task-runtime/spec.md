@@ -173,7 +173,7 @@ Main SHALL 根据用户要求区分启动与重启：普通启动可以复用已
 
 新建、恢复及空闲后新调用 SHALL 使用当前适用的角色资源；进行中调用、初始化和已排队续接 SHALL 保留其已接受的配置，结束或停止后再采用更新，MUST NOT 虚报热切换。更新 MUST NOT 改变 Task、Scope、会话身份或清空上下文。系统 SHALL 保留完整 SDK 基础能力、项目指令、正常 extensions 和提示模板；不提供不可信代码隔离或每 Task 的安装／配置快照。
 
-Worker 的 ThinkingLevel SHALL 继续由 TaskLead 按当次委派选择并按模型能力采用。委派 SHALL 使用名称、assignment 和 ThinkingLevel 表达工作，MUST NOT 提供 Worker profile 选择或返回可选预设清单。
+Worker 的 ThinkingLevel SHALL 继续由 TaskLead 按当次委派选择并按模型能力采用。委派 SHALL 使用名称、assignment 和 ThinkingLevel 表达工作，并允许 TaskLead 用可选的 `skillIds` 指定这次分工要显式载入的 Worker Skills，MUST NOT 提供 Worker profile 选择或返回可选预设清单。
 
 #### Scenario: A paused task resumes with updated configuration
 - **WHEN** 用户保存角色 Skills 或补充 AGENTS.md，再恢复已暂停的 Task
@@ -197,6 +197,26 @@ Worker 的 ThinkingLevel SHALL 继续由 TaskLead 按当次委派选择并按模
 #### Scenario: Resource changes wait for an idle call boundary
 - **WHEN** Main 正在回复且有续接，用户修改其 Skills 选择或补充指令
 - **THEN** 原调用及续接采用此前已接受的配置，下一次空闲新调用采用更新，不要求新建会话或重启 Server
+
+### Requirement: TaskLead can select Worker Skills for one delegation
+
+TaskLead 的 `read_scope` SHALL 返回当前项目 Worker 已启用且有效的 Skill 清单，每项仅含稳定 ID、原生名称和描述。`delegate_worker` SHALL 接受可选的 `skillIds` 字符串数组，省略或空数组表示本次没有指定。系统 SHALL 在创建 Worker 前，按接受本次调用时的 Worker 资源清单校验所有指定 ID，并确认其主说明可读取。任何一项无效、已取消、已删除或不可读时，工具 SHALL 向 TaskLead 返回标识该项和原因的错误，并拒绝整次委派。
+
+#### Scenario: Discover Skills independently of TaskLead's own selection
+- **WHEN** 项目为 Worker 启用 A，为 TaskLead 单独启用 B，TaskLead 调用 `read_scope`
+- **THEN** Worker 候选包含 A 的 ID、名称和描述，列表中没有 B，也没有 Skill 正文
+
+#### Scenario: Delegate with the original arguments
+- **WHEN** TaskLead 只提交名称、assignment 和 ThinkingLevel，或另传 `skillIds: []`
+- **THEN** Runtime 按已有流程接受合法委派，Worker 从角色索引按需读取 Skill
+
+#### Scenario: Reject the entire selection before starting work
+- **WHEN** TaskLead 先查到 A 和 B，随后提交两者的 ID，而 B 已取消勾选、已删除，或其主说明在准备委派时无法读取
+- **THEN** TaskLead 收到指明 B 的错误，本次没有创建 Worker 或发起 Worker 模型请求，也没有任何一项的委派传入记录
+
+#### Scenario: Role membership is checked by installation ID
+- **WHEN** 所传 ID 只属于 TaskLead 的选择，或旧安装删除后同名 Skill 被重新导入并为 Worker 启用
+- **THEN** 只提供另一角色的 ID 或已删除安装的旧 ID 都会被拒绝，错误返回给 TaskLead
 
 ### Requirement: Task history survives execution and delivery boundaries
 

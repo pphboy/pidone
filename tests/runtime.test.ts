@@ -70,6 +70,48 @@ async function completionFixture(behavior: Behavior = async () => "没有后续�
   };
 }
 
+it("lists Worker candidates for TaskLead and rejects incomplete Skill delegations before creating a Worker", async () => {
+  const root = await tempDir(), config = testConfig(root, await tempDir(), 4310), store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "done");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const resources = controlled.factory.resources;
+  try {
+    const task = store.insertTask(taskFixture(store, { status: "running", worktree: root }));
+    vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+    const lead = { role: "taskLead" as const, taskId: task.id, name: "Lead", cwd: root,
+      sessionId: store.createSession(task.title, task.id).id };
+    const input = { ...lead, tools: runtime["leadTools"](lead.sessionId, task.id) };
+    const scope = async () => {
+      const [result] = (await invoke(input, "read_scope", {})).content;
+      if (result?.type !== "text") throw new Error("Missing scope result");
+      return JSON.parse(result.text);
+    };
+    expect((await scope()).workerSkills).toEqual([]);
+    const workerSkill = await resources.createSkill({ name: "worker-only", description: "Worker instructions" });
+    const leadSkill = await resources.createSkill({ name: "lead-only", description: "Lead instructions" });
+    await resources.setRoleSkill("worker", workerSkill.id, true, workerSkill.selectionVersion);
+    await resources.setRoleSkill("taskLead", leadSkill.id, true, leadSkill.selectionVersion);
+    expect((await scope()).workerSkills).toEqual([{ id: workerSkill.id, name: workerSkill.name, description: workerSkill.description }]);
+    const delegate = (skillIds?: string[]) => invoke(input, "delegate_worker", {
+      name: "Worker", assignment: "Read the summary", thinkingLevel: "low", skillIds,
+    });
+    await expect(delegate([workerSkill.id, leadSkill.id])).rejects.toThrow(leadSkill.id);
+    const broken = await resources.createSkill({ name: "broken", description: "To be removed" });
+    await resources.setRoleSkill("worker", broken.id, true, broken.selectionVersion);
+    const snapshot = await resources.snapshot("worker");
+    await writeFile(join(snapshot.skillDirs[snapshot.skillIds.indexOf(broken.id)]!, "SKILL.md"), "# Invalid Skill");
+    await expect(delegate([workerSkill.id, broken.id])).rejects.toThrow(broken.id);
+    const good = await resources.detail(workerSkill.id);
+    await resources.deleteSkill(workerSkill.id, good.contentVersion);
+    await expect(delegate([workerSkill.id])).rejects.toThrow(workerSkill.id);
+    expect(store.executions(task.id)).toHaveLength(0);
+    expect(store.skillUsage(task.id).records).toEqual([]);
+    await delegate();
+    await delegate([]);
+    expect(controlled.runs.filter(r => r.input.role === "worker").map(r => JSON.parse(r.text).skills)).toEqual([undefined, undefined]);
+  } finally { await runtime.close(); store.close(); }
+});
+
 function localFileBlock() {
   return new IntegrationBlocked(
     "INTEGRATION_APPLY_BLOCKED", "交付会触及用户正在编辑的文件",

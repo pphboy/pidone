@@ -205,6 +205,17 @@ pnpm exec playwright test tests/browser/workbench.spec.ts -g "large cached task 
 
 ## 历史验收记录
 
+### 2026-12-09 · TaskLead 为 Worker 首轮指定 Skill
+
+在独立项目和数据目录预置一项收据分工，单独为 Worker 安装并勾选 `receipt-format`。真实 TaskLead 从 `read_scope` 选择 ID 并调用 `delegate_worker`。两个 Worker 的首条分工消息均包含所选 ID 与完整主说明，均按其中的校验头和金额格式返回 `RECEIPT-ZQ-9427 21`。
+
+| 模型 | Task | 接收的 Worker |
+| --- | --- | --- |
+| gpt-6.2-sol | T-30ea832f8492 | W-02b18618f28e |
+| deepseek-v4.1-flash | T-f791fc6579e3 | W-0fdd8400a22d |
+
+两次任务的 Skill 记录均归属表中 Worker。除首轮的 `delegation` 外，两个 Worker 后续均主动读取了同一主说明，另有 `read` 记录。DeepSeek 首次连接超时，表中结果来自启用本机服务所用代理设置后的独立任务。受控 SDK 用例在 [chat.test.ts](../tests/chat.test.ts) 检查首个模型请求与并行委派的材料归属。
+
 内置 Git 在提交 `4b2e000` 完成运行中 helper 完整性和 Linux 私有 CA 优先级的双平台成品复测，结果见 [两项核验修复复测](git-acceptance.md#2026-11-27-两项核验修复复测)。
 
 2026-11-27 的内置 Git 发行包在 Ubuntu 22.04 与 Windows Server 2022 两个原生 x64 runner 通过验收，证据、平台条件及体积见 [双平台发行包实测](git-acceptance.md#2026-11-27-双平台发行包实测)。

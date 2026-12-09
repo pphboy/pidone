@@ -1,7 +1,7 @@
 import { it, expect, vi } from "vitest";
 import { readFile, readdir, chmod, writeFile, symlink, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
@@ -101,14 +101,21 @@ it("honors a Task pause while a workbench goal confirmation checks its models", 
   } finally { release(); await f.close(); }
 });
 
-it("delivers selected references through real SDK sessions to a controlled model", async () => {
-  const requests: Array<{ messages: unknown }> = [];
+type ReferenceModelRequest = {
+  messages: { role: string; content: { type: string; text?: string; tool_use_id?: string; is_error?: boolean }[] }[];
+};
+
+async function referenceModelFixture(respond = (response: ServerResponse, _request: ReferenceModelRequest) => {
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  response.end(anthropicTextResponse("Received"));
+}) {
+  const requests: ReferenceModelRequest[] = [];
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    requests.push(JSON.parse(body));
-    response.writeHead(200, { "Content-Type": "text/event-stream" });
-    response.end(anthropicTextResponse("Received"));
+    const payload = JSON.parse(body) as ReferenceModelRequest;
+    requests.push(payload);
+    respond(response, payload);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -125,6 +132,15 @@ it("delivers selected references through real SDK sessions to a controlled model
   });
   const factory = new AgentFactory(config, store, createAgentSession, { models, provider: "reference-fixture", model: "fixture" });
   const runtime = new Runtime(config, store, factory);
+  const close = async () => {
+    await runtime.close(); store.close(); server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  };
+  return { requests, root, store, runtime, factory, close };
+}
+
+it("delivers selected references through real SDK sessions to a controlled model", async () => {
+  const { requests, root, store, runtime, factory, close } = await referenceModelFixture();
   try {
     await writeFile(join(root, "reference.txt"), "workspace source");
     const skill = await factory.resources.createSkill({ name: "sdk-reference", description: "SDK_REFERENCE_BODY" });
@@ -148,10 +164,120 @@ it("delivers selected references through real SDK sessions to a controlled model
       expect(messages).toContain(`inspect @reference.txt $sdk-reference ${role}`);
       await waitFor(() => store.messages(session.id).some((message) => message.role === "assistant"));
     }
-  } finally {
-    await runtime.close(); store.close(); server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
+  } finally { await close(); }
+});
+
+it("preloads only the delegated main files in parallel Workers' first SDK requests", async () => {
+  const { requests, root, store, runtime, factory, close } = await referenceModelFixture();
+  try {
+    const install = async (name: string) => {
+      const skill = await factory.resources.importSkill({ files: [
+        { path: `${name}/SKILL.md`, data: Buffer.from(`---\nname: ${name}\ndescription: Short description\n---\n\nBODY_${name}\n`).toString("base64") },
+        { path: `${name}/references/guide.md`, data: Buffer.from("SUPPORT_FILE_SENTINEL").toString("base64") },
+      ] });
+      await factory.resources.setRoleSkill("worker", skill.id, true, skill.selectionVersion);
+      return skill;
+    };
+    const first = await install("first"), second = await install("second");
+    await install("lazy");
+    const task = store.insertTask(taskFixture(store, { status: "running", worktree: root }));
+    const session = store.createSession(task.title, task.id);
+    const lead = { name: "Lead", role: "taskLead" as const, taskId: task.id, cwd: root,
+      sessionId: session.id, tools: runtime["leadTools"](session.id, task.id) };
+    vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+    const delegate = (assignment: string, skillIds: string[]) => invoke(lead, "delegate_worker", {
+      name: assignment, assignment, thinkingLevel: "low", skillIds,
+    });
+    await Promise.all([delegate("Review both", [second.id, first.id, second.id]), delegate("Review one", [first.id])]);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      const messages = JSON.stringify(request.messages);
+      expect(messages).toContain("worker_assignment");
+      expect(messages.match(/BODY_first/g)).toHaveLength(1);
+      expect(messages).toContain(join(first.id, "content", "first"));
+      const input = request.messages.flatMap(m => m.content).find(part => part.text?.startsWith('{"event":"worker_assignment"'));
+      expect(input).toBeDefined();
+      const both = JSON.parse(input!.text!).assignment === "Review both";
+      expect(messages.match(/BODY_second/g) ?? []).toHaveLength(both ? 1 : 0);
+      expect(messages).not.toContain("BODY_lazy");
+      expect(messages).not.toContain("SUPPORT_FILE_SENTINEL");
+    }
+    const workers = store.executions(task.id).filter(e => e.role === "worker");
+    expect(workers).toHaveLength(2);
+    for (const worker of workers) {
+      const expected = worker.name === "Review both" ? [first.id, second.id] : [first.id];
+      expect(worker.assignment).toContain(worker.name);
+      expect(JSON.parse(worker.assignment).skills.map((s: { id: string }) => s.id).sort()).toEqual(expected.sort());
+      const usage = store.skillUsage(task.id).records.filter(r => r.memberId === worker.id);
+      expect(usage.every(r => r.source === "delegation")).toBe(true);
+      expect(usage.map(r => r.skillId).sort()).toEqual(expected);
+    }
+    expect(JSON.stringify([workers, store.eventList(task.id)])).not.toContain("BODY_");
+  } finally { await close(); }
+});
+
+it("keeps echoed Skill text out of the TaskLead tool result and public delegation log", async () => {
+  const skillBody = "PRIVATE_DELEGATED_BODY";
+  const toolUseId = "toolu_delegate";
+  let skillId: string;
+  const { requests, root, store, runtime, factory, close } = await referenceModelFixture((response, request) => {
+    const parts = request.messages.flatMap(message => message.content);
+    if (parts.some(part => part.text?.startsWith('{"event":"worker_assignment"'))) {
+      response.writeHead(400, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({
+        type: "error",
+        error: { type: "invalid_request_error", message: `Rejected input includes ${skillBody}` },
+      }));
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (parts.some(part => part.tool_use_id === toolUseId)) {
+      response.end(anthropicTextResponse("Observed the delegation failure"));
+      return;
+    }
+    const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+    response.end([
+      event("message_start", { message: { id: "lead-message", type: "message", role: "assistant", model: "fixture", content: [], usage: { input_tokens: 1, output_tokens: 0 } } }),
+      event("content_block_start", { index: 0, content_block: { type: "tool_use", id: toolUseId, name: "delegate_worker", input: {} } }),
+      event("content_block_delta", { index: 0, delta: {
+        type: "input_json_delta",
+        partial_json: JSON.stringify({ name: "Worker", assignment: "Review", thinkingLevel: "low", skillIds: [skillId] }),
+      } }),
+      event("content_block_stop", { index: 0 }),
+      event("message_delta", { delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }),
+      event("message_stop", {}),
+    ].join(""));
+  });
+  try {
+    const skill = await factory.resources.importSkill({ files: [{
+      path: "private-skill/SKILL.md",
+      data: text("SKILL.md", `---\nname: private-skill\ndescription: Instructions for review\n---\n\n${skillBody}\n`).data,
+    }] });
+    skillId = skill.id;
+    await factory.resources.setRoleSkill("worker", skillId, true, skill.selectionVersion);
+    const task = store.insertTask(taskFixture(store, { status: "running", worktree: root }));
+    const session = store.createSession(task.title, task.id);
+    vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+    await runtime.send(session.id, "Delegate the review");
+    await waitFor(() => store.messages(session.id).some(message => message.role === "assistant"));
+
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[1]!.messages)).toContain(skillBody);
+    const worker = store.executions(task.id).find(execution => execution.role === "worker")!;
+    expect(worker.status).toBe("failed");
+    expect(store.skillUsage(task.id).records).toEqual([
+      expect.objectContaining({ skillId, source: "delegation", memberId: worker.id }),
+    ]);
+    const toolResult = requests[2]!.messages.flatMap(message => message.content)
+      .find(part => part.type === "tool_result" && part.tool_use_id === toolUseId);
+    expect(toolResult?.is_error).toBe(true);
+    expect(JSON.stringify(toolResult)).not.toContain(skillBody);
+    const publicLog = store.eventList(task.id).find(event => event.kind === "error" && event.data.toolName === "delegate_worker");
+    expect(publicLog?.data.output).not.toContain(skillBody);
+    expect(publicLog?.data.output).toContain(worker.id);
+    expect(JSON.stringify(toolResult)).toContain(worker.id);
+    expect(worker.assignment).not.toContain(skillBody);
+  } finally { await close(); }
 });
 
 it("validates references before recording and delivers multiple skills with attachments", async () => {
