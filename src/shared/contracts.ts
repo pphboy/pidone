@@ -4,7 +4,7 @@ export interface SkillUsageRecord {
   id: string;
   skillId: string;
   skillName: string;
-  source: "prompt" | "read";
+  source: "prompt" | "read" | "delegation";
   memberId: string;
   memberName: string;
   role: "taskLead" | "worker";

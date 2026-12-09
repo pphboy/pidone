@@ -105,6 +105,19 @@ Main、TaskLead、Worker SHALL 各自维护一份在当前项目所选的 PiDone
 - **THEN** 两个主说明都随同一消息进入 Agent 上下文，各自的支持文件仍从各自目录按需读取
 - **AND** 新一轮普通消息不因此新增常驻指令或改变角色可用清单
 
+### Requirement: Delegated Worker Skills enter the first assignment request
+
+默认 TaskLead Harness SHALL 指导 TaskLead 按本次分工从 Worker 候选中显式选择需要提前使用的 Skill。指定成功时，每个不同 ID 的原生名称、目录和完整 `SKILL.md` SHALL 随该 Worker 的 `worker_assignment` 进入首个模型请求。其他已启用 Skill 继续按需读取，后续委派独立选择。
+
+#### Scenario: Preload only the named main instructions in the first Worker request
+- **WHEN** Worker 可用 A、B、C，TaskLead 为一次分工指定 A、B、A，而 A 还包含一个参考文件
+- **THEN** 在 Worker 调用任何工具前，其首个请求的分工消息已经包含 A 和 B 的名称、目录及完整主说明，每项正文出现一次
+- **AND** 常驻系统提示继续提供角色索引，C 的正文和 A 的参考文件按需读取
+
+#### Scenario: Parallel assignments receive their own materials
+- **WHEN** TaskLead 在同一 Task 中为第一个 Worker 指定 A，为第二个 Worker 指定 B
+- **THEN** 两者继续发现相同的 Worker 角色清单，各自首轮分工消息只携带该次指定的正文，角色配置与 TaskLead 会话不因委派而新增这些正文
+
 ### Requirement: Role instruction files supplement the common agent foundation
 
 系统 SHALL 分别保存 Main、TaskLead、Worker 的补充 AGENTS.md。对应角色的文件 SHALL 在模型调用前作为常驻补充指令生效，所有 Worker 共用 Worker 文件；空内容 SHALL 表示无额外角色补充。加载 SHALL 保留基础系统提示、完整工具、正常项目通用指令及所选 Harness，不读取其他角色的补充文件，也不随调用轮数重复累加。默认职责仍由 Harness 维护，新角色文件 MUST NOT 恢复旧内联 prompt 字段作为另一份应用内建认知。

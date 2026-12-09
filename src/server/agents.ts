@@ -42,6 +42,12 @@ import { modelRetryFetch, type ModelAvailability } from "./model-retry.js";
 
 const queuedInputWake = "pidone-queued-input";
 
+type PromptSource = "prompt" | "delegation";
+interface SkillPrompt {
+  skills: { id: string; name: string }[];
+  source: PromptSource;
+}
+
 export interface Actor {
   preparedModel?: ModelResolution;
   resources?: RoleResources;
@@ -55,7 +61,7 @@ export interface Actor {
   ): Promise<string>;
   resumeQueuedInput(): Promise<string>;
   readonly hasHeldInputs?: boolean;
-  trackSkillPrompt(text: string, skills: { id: string; name: string }[]): void;
+  trackSkillPrompt(text: string, skills: SkillPrompt["skills"], source?: PromptSource): void;
   abort(): Promise<void>;
   dispose(): void;
 }
@@ -63,6 +69,8 @@ export interface ActorInput {
   /** This Worker will run an admitted implementation assignment. */
   implementationWorker?: boolean;
   onModelAvailability?: (state: ModelAvailability) => void;
+  /** Public summary for a Worker assignment carrying private Skill materials. */
+  publicAssignment?: string;
   preparedModel?: ModelResolution;
   role: Role;
   taskId: string | null;
@@ -631,7 +639,7 @@ export class AgentFactory {
       outputs.clear();
     };
     const skillReadCalls = new Map<string, string>();
-    const skillPrompts = new Map<string, { id: string; name: string }[]>();
+    const skillPrompts = new Map<string, SkillPrompt>();
     const onEvent = (event: AgentSessionEvent) => {
       if (input.role === "main" && event.type === "message_start" && event.message.role === "user") {
         anchorUserMessageId = inputIds.get(event.message);
@@ -648,12 +656,13 @@ export class AgentFactory {
         if (event.type === "message_end" && event.message.role === "user") {
           const message = event.message;
           const text = typeof message.content === "string" ? message.content : message.content.filter(part => part.type === "text").map(part => part.text).join("");
-          const skills = skillPrompts.get(text);
-          if (skills) queueMicrotask(() => {
+          const prompt = skillPrompts.get(text);
+          if (prompt) queueMicrotask(() => {
             const entry = session.sessionManager.getEntries().find(entry => entry.type === "message" && entry.message === message);
-            if (skillPrompts.get(text) === skills) skillPrompts.delete(text);
+            if (skillPrompts.get(text) === prompt) skillPrompts.delete(text);
             if (!entry) return;
-            for (const skill of skills) this.store.recordSkillUsage(input.taskId!, `prompt:${input.sessionId}:${entry.id}`, skill, "prompt", record);
+            const eventKey = `${prompt.source}:${prompt.source === "delegation" ? record.id : input.sessionId}:${entry.id}`;
+            for (const skill of prompt.skills) this.store.recordSkillUsage(input.taskId!, eventKey, skill, prompt.source, record);
           });
         }
         if (event.type === "message_end" && event.message.role === "toolResult" && event.message.toolName === "read") {
@@ -828,7 +837,7 @@ export class AgentFactory {
     const beginRun = (text: string) => {
       if (transportAbort.signal.aborted) transportAbort = new AbortController();
       transportActive = true;
-      record.assignment = text.slice(0, 3000);
+      record.assignment = (input.publicAssignment ?? text).slice(0, 3000);
       record.status = "running";
       record.updatedAt = now();
       record.thinkingLevel = session.thinkingLevel;
@@ -948,7 +957,10 @@ export class AgentFactory {
       record,
       sdk: session,
       get hasHeldInputs() { return heldInputs.length > 0; },
-      trackSkillPrompt: (text, skills) => { if (skills.length) skillPrompts.set(text, skills); else skillPrompts.delete(text); },
+      trackSkillPrompt: (text, skills, source = "prompt") => {
+        if (skills.length) skillPrompts.set(text, { skills, source });
+        else skillPrompts.delete(text);
+      },
       run: async (text, behavior = "followUp", images, handoff) => {
         if (input.role === "taskLead") return runLead(text, behavior, images, handoff?.started);
         const revision = abortRevision;

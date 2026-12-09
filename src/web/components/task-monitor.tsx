@@ -476,7 +476,8 @@ function Resources({ task, onOpenMemory }: { task: TaskView; onOpenMemory: (id: 
   const skills = useQuery({ queryKey: ["task-skill-usage", task.id], queryFn: ({ signal }) => api<TaskSkillUsage>(`/api/tasks/${task.id}/skill-usage`, undefined, { signal }), retry: false });
   const groups = new Map<string, TaskSkillUsage["records"]>();
   for (const record of [...(skills.data?.records ?? [])].sort((a, b) => b.usedAt.localeCompare(a.usedAt))) groups.set(record.skillId, [...(groups.get(record.skillId) ?? []), record]);
-  const source = (value: "prompt" | "read") => t(m, value === "prompt" ? "skillPrompt" : "skillRead");
+  const sourceLabels = { prompt: "skillPrompt", read: "skillRead", delegation: "skillDelegation" } as const;
+  const source = (value: TaskSkillUsage["records"][number]["source"]) => t(m, sourceLabels[value]);
   return <div className="task-monitor-resources">
     <p>{t(m, "resourceIntro")}</p>
     <section><h3>{t(memoryMessages, "used")}</h3>

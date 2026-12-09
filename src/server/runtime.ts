@@ -15,7 +15,7 @@ import type { Actor, ModelResolution } from "./agents.js";
 import { delegation, delegationInput, WorkerPool, workItemResultJsonSchema, type Delegation, type WorkItem } from "./worker-dispatch.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
-import { fileCandidates, referencePrompt, skillCandidates } from "./chat-candidates.js";
+import { fileCandidates, readSkillMaterial, referencePrompt, roleSkillCatalog, skillCandidates } from "./chat-candidates.js";
 import {
   CommandRunner,
   Engineering,
@@ -1770,11 +1770,15 @@ export class Runtime {
     const contextTools = [
       tool(
         "read_scope",
-        "读取此 Task 的目标、工件位置、WorkItem 状态、共享结果及证据",
+        "读取此 Task 的目标、工件位置、WorkItem 状态、Worker Skill 候选、共享结果及证据",
         z.object({}),
         async (_args, signal) => {
           const context = await this.scopeWithTodos(taskId, signal);
-          return { ...context, workItems: this.scope(taskId).workerJobs.outcomes(context.task, this.store) };
+          return {
+            ...context,
+            workItems: this.scope(taskId).workerJobs.outcomes(context.task, this.store),
+            workerSkills: roleSkillCatalog(await this.factory.resources.snapshot("worker")),
+          };
         },
       ),
       tool(
@@ -1830,7 +1834,7 @@ export class Runtime {
       ...planningTools,
       tool(
         "delegate_worker",
-        "受理 Worker 委派并返回分工 ID 和目标版本。用 read_scope 查询结算。多个分工通过 workItems 一次提交，各自声明依赖、写入范围和 thinkingLevel",
+        "受理 Worker 委派并返回分工 ID 和目标版本。用 read_scope 查询结算。多个分工通过 workItems 一次提交，各自声明依赖、写入范围、thinkingLevel 和可选的 skillIds",
         delegationInput,
         (params, signal) => this.delegate(taskId, delegation.parse(params), signal),
       ),
@@ -2229,12 +2233,33 @@ export class Runtime {
       if (scope.controller.signal !== taskSignal || this.requireRunning(taskId).task.goalRevision !== task.goalRevision)
         throw new AppError(409, "STALE_GOAL", "实施委派的目标版本已变化");
     };
-    return scope.workerJobs.dispatch({
+    const assignments = "workItems" in args ? args.workItems : [args];
+    const skillIds = new Set(assignments.flatMap(assignment => assignment.skillIds ?? []));
+    const materialsById = new Map<string, Awaited<ReturnType<typeof readSkillMaterial>>>();
+    let pendingPreloads = assignments.filter(assignment => assignment.skillIds?.length).length;
+    let skillResources: RoleResourcesLease | undefined;
+    const releaseSkills = () => skillResources?.release();
+    const admission = scope.workerJobs.dispatch({
       task: { ...task, worktree: task.worktree }, args, store: this.store, taskSignal,
-      prepare: admissionSignal => this.engineering.requirePlan(task, admissionSignal),
+      prepare: async admissionSignal => {
+        await this.engineering.requirePlan(task, admissionSignal);
+        if (!skillIds.size) return;
+        admissionSignal.throwIfAborted();
+        skillResources = await this.factory.resources.acquire("worker");
+        for (const id of skillIds) {
+          admissionSignal.throwIfAborted();
+          materialsById.set(id, await readSkillMaterial(skillResources, id));
+        }
+      },
       checkCurrent,
-      execute: (assignment, workerSignal, started, work) => this.runWorker(taskId,
-        assignment.name, assignment.assignment, assignment.thinkingLevel, workerSignal, started, work),
+      execute: (assignment, workerSignal, started, work) => {
+        const materials = [...new Set(assignment.skillIds)].map(id => materialsById.get(id)!);
+        return this.runWorker(taskId, assignment.name, assignment.assignment, assignment.thinkingLevel,
+          workerSignal, started, work, materials.length ? { resources: skillResources!, materials } : undefined);
+      },
+      onSettled: assignment => {
+        if (assignment.skillIds?.length && --pendingPreloads === 0) releaseSkills();
+      },
       onChange: (continues, outcome) => {
         if (this.closed || taskSignal.aborted || scope.controller.signal !== taskSignal ||
           this.store.task(taskId).goalRevision !== task.goalRevision) return;
@@ -2243,6 +2268,8 @@ export class Runtime {
         scope.wake?.();
       },
     }, signal);
+    void admission.catch(releaseSkills);
+    return admission;
   }
   private async runWorker(
     taskId: string,
@@ -2252,6 +2279,7 @@ export class Runtime {
     signal: AbortSignal,
     started: (id: string) => void,
     work?: { item: WorkItem; prerequisites: { id: string; result?: string; workerId?: string }[] },
+    preload?: { resources: RoleResources; materials: Awaited<ReturnType<typeof readSkillMaterial>>[] },
   ) {
     const { task, scope } = this.requireRunning(taskId);
     if (!task.worktree) throw new Error("Missing workspace");
@@ -2266,15 +2294,18 @@ export class Runtime {
       ensureCurrent();
       if (this.store.task(taskId).implementationStarted === false)
         this.store.patchTask(taskId, { phase: "计划就绪，等待实施" });
-      resources = await this.factory.resources.acquire("worker");
+      if (!preload) resources = await this.factory.resources.acquire("worker");
       signal.throwIfAborted();
+      const materials = preload?.materials ?? [];
+      const selected = materials.map(({ id, name }) => ({ id, name }));
       const preparedModel = await this.factory.resolveModel("worker", "worker");
       ensureCurrent();
       const workerSession = this.store.createSession(task.title, taskId);
       actor = await this.factory.createActor({
         preparedModel,
-        resources,
+        resources: preload?.resources ?? resources,
         implementationWorker: true,
+        publicAssignment: selected.length ? JSON.stringify({ assignment, skills: selected }) : undefined,
         role: "worker",
         thinkingLevel,
         taskId,
@@ -2307,12 +2338,18 @@ export class Runtime {
       try {
         ensureCurrent();
         started(actor.record.id);
-        const result = await actor.run(
-          JSON.stringify({ event: "worker_assignment", assignment,
-            ...(work && {
-              workItem: work.item, prerequisites: work.prerequisites, resultSchema: workItemResultJsonSchema,
-            }), scope: this.readScope(taskId) }),
-        );
+        const text = JSON.stringify({
+          event: "worker_assignment", scope: this.readScope(taskId), assignment,
+          ...(work && { workItem: work.item, prerequisites: work.prerequisites, resultSchema: workItemResultJsonSchema }),
+          ...(materials.length ? { skills: materials } : {}),
+        });
+        if (selected.length) actor.trackSkillPrompt(text, selected, "delegation");
+        const result = await actor.run(text).catch((error: unknown) => {
+          // An upstream error can echo the Worker input, including Skill text.
+          if (selected.length && error instanceof AppError && error.code === "MODEL_FAILED")
+            throw new AppError(error.status, error.code, `Worker ${activeActor.record.id} 模型调用失败`);
+          throw error;
+        });
         ensureCurrent();
         if (
           await exists(`${task.worktree}/openspec/changes/${task.changeName}`)

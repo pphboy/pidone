@@ -565,7 +565,7 @@ test("shows persisted SDK skill evidence after refresh, scoped to its task", asy
   expect(response.ok()).toBe(true);
   const { task, other, skill } = await response.json();
   const recorded = await (await request.get(`/api/tasks/${task.id}/skill-usage`)).json();
-  expect(recorded.records.map((r: { source: string }) => r.source).sort()).toEqual(["prompt", "read"]);
+  expect(recorded.records.map((r: { source: string }) => r.source).sort()).toEqual(["delegation", "prompt", "read"]);
   expect((await (await request.get(`/api/tasks/${other.id}/skill-usage`)).json()).records).toEqual([]);
   await page.goto("/");
   await openTask(page, task.id);
@@ -579,10 +579,12 @@ test("shows persisted SDK skill evidence after refresh, scoped to its task", asy
   await expect(group).toContainText("Evidence Worker");
   await expect(group).toContainText("用户引用并传入");
   await expect(group).toContainText("读取主说明");
+  await expect(group).toContainText("TaskLead 委派传入");
   await page.reload();
   await openTask(page, task.id);
   monitor = await openMonitor(page);
   await monitor.getByRole("tab", { name: "使用的资料" }).click();
   group = monitor.locator("details.monitor-record").filter({ hasText: skill.name });
-  await expect(group).toBeVisible();
+  await group.locator("summary").click();
+  await expect(group.getByText(/Evidence Worker · TaskLead 委派传入/)).toBeVisible();
 });

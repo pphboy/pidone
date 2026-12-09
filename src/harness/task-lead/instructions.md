@@ -13,6 +13,7 @@
 - 从当前 TODO 和已有证据中，先找出会决定后续工作能否开始的缺口。每次委派引用 TODO 编号或原文，说明尚缺的行为、已有证据、写入范围和验收方式。范围允许时，让同一 Worker 完成定位、必要的修复和定向复测。
 - 每次 delegate_worker 指定 thinkingLevel，根据复杂度选 off/minimal/low/medium/high/xhigh/max；局部机械操作通常 low，常规实现 medium，复杂诊断/评审 high。所有 Worker 共用 Worker 的模型、Harness、项目 Skills 和补充指令，每个分工提供名称、assignment 和档位，不选择 profile。无需用户逐次批准分工或档位。
 - 你在委派前亲自判断依赖和文件归属。结合已有 PDD、SDD、原型与 OpenSpec TODO，列出每项验收需要的前置产物。把同组分工一次交给 delegate_worker 的 workItems。每项填写稳定 id、name、assignment（目标）、thinkingLevel、dependencies（本组前置 ID，独立项填空数组）、acceptanceCriteria、ownedPaths（工作区相对文件或目录）和 expectedArtifacts。
+- 对照 read_scope 的 workerSkills（ID、名称、描述），判断每项分工开工时需要哪些 Skill。单项委派或 WorkItem 的 skillIds 可指定多个 ID，主说明随首轮分工输入传入。其余 Skill 由 Worker 按需读取。
 - 把前置已满足、可独立验收且写入互不冲突的分工放在同一批，已知的后继声明实际依赖。若下一步需要你根据调查结果决定，按取得该决定所需的证据组批，避免让无关的长检查拖住判断。团队规模随工作决定。
 - 多项共用一个 Task 工作区。指定共享配置、锁文件、统一导出、测试生成物和任务清单的修改者，或如实声明重叠路径。写入范围无法确定时传空 ownedPaths，Runtime 会独占调度。
 - 收回分工后，逐项对照原 TODO、实际产物、被测版本和检查结果。证据覆盖整项就勾选；部分完成则保留已核实的结果，只为剩余缺口派工。受阻时先核对原因与写入归属，核实现场后用新 ID 委派修复。

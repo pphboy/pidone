@@ -34,7 +34,7 @@ Runtime 为三个角色提供 `search_memory` 和 `read_memory`；搜索默认�
 }
 ```
 
-`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。所有 Worker 共用 Worker 角色的模型、Harness、项目 Skills 和补充指令。TaskLead 委派每个 Worker 时提供名称、assignment 和 ThinkingLevel。多项工作由 TaskLead 自主判断产物依赖与文件归属，通过 delegate_worker 的 workItems 一次提交，每项附 id、dependencies、acceptanceCriteria、ownedPaths 和 expectedArtifacts。Worker 按自己的范围实施，遇到额外写入需求先交回 TaskLead。旧单项委派仍可用，携带 profile 会被拒绝。安装资源在 Server 端共享，不复制到每个 Task。
+`./harnesses/main` 相对于该配置文件所在目录解析，不是目标项目目录。显式选择主包会替换默认主包；正常用户及项目配置发现的 extensions、提示模板和项目指令继续加载。所有 Worker 共用 Worker 角色的模型、Harness、项目 Skills 和补充指令。TaskLead 委派每个 Worker 时提供名称、assignment 和 ThinkingLevel。单项委派和每个 WorkItem 都可通过 `skillIds` 指定首轮需要的主说明，ID 来自 `read_scope.workerSkills`。多项工作由 TaskLead 自主判断产物依赖与文件归属，通过 delegate_worker 的 workItems 一次提交，每项附 id、dependencies、acceptanceCriteria、ownedPaths 和 expectedArtifacts。Worker 按自己的范围实施，遇到额外写入需求先交回 TaskLead。旧单项委派仍可用，携带 profile 会被拒绝。安装资源在 Server 端共享，不复制到每个 Task。
 
 应用不设置模型轮数、连续执行时间或命令执行总额度；旧配置中的 limits 字段仍能读取，但不再触发自动暂停或中断。用户可主动停止当前执行或暂停后台 Task。
 
@@ -76,7 +76,7 @@ Skill 是同一系统用户的 PiDone 项目共享的原生目录资源；选择
 
 三个角色各自在当前项目选择全局 Skill 并保存补充 `AGENTS.md`。选择只引用整个目录，创建或导入不会自动分配。角色选择或指令保存后，下一次空闲调用读取当前值并比较资源 key（所选目录、主说明内容、角色指令）；正在初始化、执行、处理工具或已排队续接的调用保留已接受配置。若某 Skill 正被任一项目的活动调用引用，修改或删除其目录内容返回明确的忙碌错误；仅修改选择或指令不触发该保护。该保护属于资源管理 API，不是对完整文件工具的安全沙箱。
 
-只有角色所选目录会进入原生 Skill 索引；用户、项目或包内未选择的 Skills 不自动加入。系统提示只含名称、描述和路径，正文与 references 由 Agent 按需读取同一全局副本。角色 `AGENTS.md` 在正常项目/用户共同上下文之后追加，仅当前角色生效，不逐轮累加；空内容表示无额外补充，旧内联 `prompt` 不会恢复为另一份默认认知。
+只有角色所选目录会进入原生 Skill 索引；用户、项目或包内未选择的 Skills 不自动加入。系统提示只含名称、描述和路径。委派显式指定的不同 ID 按首次出现顺序各传入一次主说明和目录。Runtime 在创建 Worker 前以本次资源租约校验全部 ID，选择失效或主说明不可读时返回标识该项的错误。带 Skill 正文的委派发生模型调用失败时，TaskLead 和公开日志收到带 Worker ID 的失败摘要。省略字段或传空数组时照常按需读取，支持文件始终按需从同一全局副本读取。角色 `AGENTS.md` 在正常项目/用户共同上下文之后追加，仅当前角色生效，不逐轮累加；空内容表示无额外补充，旧内联 `prompt` 不会恢复为另一份默认认知。
 
 任务标签的自动分类方法属于所选 Main Harness，应用只提供标签数据、`set_task_tags` 工具和校验。默认 Main 包会查询已有名称并优先复用，通常为新目标给出 2–3 个简短标签；自定义 Main 包可以替换分类习惯，不会被追加默认分类。用户可以在 Main 对话中直接要求增删标签，Main 通过 `set_task_tags` 提交完整列表并保存，不需要创建工程 Task。
 
@@ -135,7 +135,7 @@ export default function (pi: ExtensionAPI) {
 | --- | --- |
 | `task_created` | 已确认目标创建了 Task，含当前 scope |
 | `task_start` / `task_continue` | 当前后台任务及真实目标、工件、结果和检查记录 |
-| `worker_assignment` | TaskLead 给出的 assignment 与所属 scope |
+| `worker_assignment` | TaskLead 给出的 assignment 与所属 scope，有指定时另含本次 skills 的 ID、名称、目录及主说明 |
 | `task_paused` / `task_failed` | 实际状态及 reason / error |
 | `task_delivered` | 已验证成果及 result |
 | `lead_request` | TaskLead 提交的 message，供 Main 对齐 |

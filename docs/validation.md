@@ -245,6 +245,17 @@ PIDONE_DETAIL_REAL_ZOOM=1 pnpm exec playwright test tests/browser/task-detail-re
 
 ## 历史验收记录
 
+### 2026-12-09 · TaskLead 为 Worker 首轮指定 Skill
+
+在独立项目和数据目录预置一项收据分工，单独为 Worker 安装并勾选 `receipt-format`。真实 TaskLead 从 `read_scope` 选择 ID 并调用 `delegate_worker`。两个 Worker 的首条分工消息均包含所选 ID 与完整主说明，均按其中的校验头和金额格式返回 `RECEIPT-ZQ-9427 21`。
+
+| 模型 | Task | 接收的 Worker |
+| --- | --- | --- |
+| gpt-6.2-sol | T-30ea832f8492 | W-02b18618f28e |
+| deepseek-v4.1-flash | T-f791fc6579e3 | W-0fdd8400a22d |
+
+两次任务的 Skill 记录均归属表中 Worker。除首轮的 `delegation` 外，两个 Worker 后续均主动读取了同一主说明，另有 `read` 记录。DeepSeek 首次连接超时，表中结果来自启用本机服务所用代理设置后的独立任务。受控 SDK 用例在 [chat.test.ts](../tests/chat.test.ts) 检查首个模型请求与并行委派的材料归属。
+
 ### 2026-12-07 Main Chat 连续补充
 
 `fix-main-chat-follow-up-order` 工作树在 Node 24.2.0、pnpm 10.29.2 下通过 `pnpm typecheck`、`pnpm build` 和 `pnpm test --maxWorkers=3`（50 个文件，447 项通过）。受控 SDK 提供方在 A 的响应期间接收带不同材料的两条同文补充，紧接的模型请求按接受顺序包含两条输入；迟到的补充出现在后续请求。另覆盖停止初始化、半段输出、SQLite 重启及旧记录的确定或歧义匹配。

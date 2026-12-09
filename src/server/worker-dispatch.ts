@@ -13,6 +13,9 @@ const singleWorker = z.strictObject({
   name: z.string().min(1).max(80),
   assignment: z.string().min(1).max(30_000),
   thinkingLevel: thinkingLevelSchema.describe("根据本项分工选择思考档位"),
+  skillIds: z.array(z.string().min(1)).optional().describe(
+    "本项分工首轮需要的 Worker Skill ID，来自 read_scope.workerSkills",
+  ),
 });
 const textList = z.array(z.string().trim().min(1));
 const workItem = singleWorker.extend({
@@ -70,6 +73,7 @@ interface Dispatch {
     work?: { item: WorkItem; prerequisites: Outcome[] },
   ): Promise<WorkerResult>;
   onChange(continues?: boolean, outcome?: Outcome): void;
+  onSettled?(assignment: WorkerAssignment): void;
 }
 
 function parseWorkItemResult(reply: string) {
@@ -306,6 +310,7 @@ export class WorkerPool {
         try {
           this.record(store, task, job, outcome.status, outcome);
         } finally {
+          options.onSettled?.(input);
           options.onChange(remaining === 0 || controller.signal.aborted, outcome);
         }
         return outcome;

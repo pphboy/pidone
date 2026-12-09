@@ -38,18 +38,39 @@ export async function fileCandidates(root: string, query: string) {
   }
 }
 
+function rootSkill(dir: string) {
+  return loadSkillsFromDir({ dir, source: "project" }).skills.find(skill => skill.filePath === join(dir, "SKILL.md"));
+}
+
+export function roleSkillCatalog(resources: RoleResources) {
+  return resources.skillDirs.flatMap((dir, index) => {
+    const skill = rootSkill(dir);
+    return skill ? [{ id: resources.skillIds[index]!, name: skill.name, description: skill.description }] : [];
+  });
+}
+
 export function skillCandidates(resources: RoleResources, query: string) {
   const needle = query.toLowerCase();
-  return resources.skillDirs.flatMap((dir, index) => {
-    const skill = loadSkillsFromDir({ dir, source: "project" }).skills.find((item) => item.filePath === join(dir, "SKILL.md"));
-    if (!skill || !`${skill.name} ${skill.description}`.toLowerCase().includes(needle)) return [];
-    return [{ id: resources.skillIds[index]!, name: skill.name, description: skill.description }];
-  }).slice(0, 100);
+  return roleSkillCatalog(resources).filter(skill =>
+    `${skill.name} ${skill.description}`.toLowerCase().includes(needle)).slice(0, 100);
+}
+
+export async function readSkillMaterial(resources: RoleResources, id: string, expectedName?: string) {
+  const directory = resources.skillDirs[resources.skillIds.indexOf(id)];
+  const skill = directory && rootSkill(directory);
+  const label = expectedName ? `$${expectedName}` : id;
+  if (!directory || !skill || (expectedName !== undefined && skill.name !== expectedName))
+    throw new AppError(400, "INVALID_REFERENCE", `${label}：Skill 已不可用`);
+  try {
+    return { id, name: skill.name, directory, content: await readFile(skill.filePath, "utf8") };
+  } catch {
+    throw new AppError(400, "INVALID_REFERENCE", `${label}：Skill 主说明不可读取`);
+  }
 }
 
 export async function referencePrompt(root: string, resources: RoleResources, content: string, references: ChatReference[]) {
   const materials: string[] = [];
-  const seenSkills = new Set<string>();
+  const seenSkills = new Map<string, string>();
   let previousEnd = 0;
   for (const ref of [...references].sort((a, b) => a.start - b.start)) {
     const label = ref.kind === "file" ? `@${ref.path}` : `$${ref.name}`;
@@ -63,16 +84,14 @@ export async function referencePrompt(root: string, resources: RoleResources, co
         materials.push(`文件：${JSON.stringify(path)}`);
       } catch { throw new AppError(400, "INVALID_REFERENCE", `${label}：文件不存在或不属于当前工作区`); }
     } else {
-      const index = resources.skillIds.indexOf(ref.id);
-      const dir = resources.skillDirs[index];
-      const skill = dir && loadSkillsFromDir({ dir, source: "project" }).skills.find((item) => item.filePath === join(dir, "SKILL.md"));
-      if (!skill || skill.name !== ref.name) throw new AppError(400, "INVALID_REFERENCE", `${label}：Skill 已不可用`);
-      if (seenSkills.has(ref.id)) continue;
-      let text: string;
-      try { text = await readFile(skill.filePath, "utf8"); }
-      catch { throw new AppError(400, "INVALID_REFERENCE", `${label}：Skill 主说明不可读取`); }
-      materials.push(`Skill ${skill.name}（目录 ${JSON.stringify(dir)}）：\n${text}`);
-      seenSkills.add(ref.id);
+      const previousName = seenSkills.get(ref.id);
+      if (previousName !== undefined) {
+        if (previousName !== ref.name) throw new AppError(400, "INVALID_REFERENCE", `${label}：Skill 已不可用`);
+        continue;
+      }
+      const skill = await readSkillMaterial(resources, ref.id, ref.name);
+      materials.push(`Skill ${skill.name}（目录 ${JSON.stringify(skill.directory)}）：\n${skill.content}`);
+      seenSkills.set(ref.id, skill.name);
     }
   }
   return materials.join("\n\n");

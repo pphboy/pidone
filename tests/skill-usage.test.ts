@@ -59,6 +59,24 @@ it("records only accepted task SDK prompt and successful managed main-file reads
     expect.objectContaining({ skillId: skill.id, skillName: skill.name, source: "prompt", memberId: actor.record.id, role: "worker" }),
     expect.objectContaining({ skillId: skill.id, source: "read", memberName: "Worker A" }),
   ]));
+  const delegated = { role: "user" as const, content: "delegated input", timestamp: Date.now() };
+  actor.trackSkillPrompt(delegated.content, [skill], "delegation");
+  await actor.abort();
+  emit({ type: "message_end", message: delegated });
+  await Promise.resolve();
+  expect(store.skillUsage(task.id).records.filter(r => r.source === "delegation")).toEqual([]);
+
+  const second = await factory.createActor({ role: "worker", taskId: task.id, sessionId: session.id, name: "Worker B", cwd: root, tools: [] });
+  second.trackSkillPrompt(delegated.content, [skill, skill], "delegation");
+  emit({ type: "message_end", message: delegated });
+  second.sdk.sessionManager.appendMessage(delegated);
+  emit({ type: "message_end", message: delegated });
+  emit({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "Upstream failed" } });
+  await waitFor(() => store.skillUsage(task.id).records.length === 3);
+  expect(store.skillUsage(task.id).records.filter(r => r.source === "delegation")).toEqual([
+    expect.objectContaining({ skillId: skill.id, memberId: second.record.id, memberName: "Worker B" }),
+  ]);
+  second.dispose();
   expect(store.skillUsage(task.id).collected).toBe(true);
   expect(store.skillUsage(other.id)).toEqual({ collected: true, records: [] });
   store.raw.prepare("DELETE FROM skill_usage_collection WHERE taskId=?").run(other.id);
