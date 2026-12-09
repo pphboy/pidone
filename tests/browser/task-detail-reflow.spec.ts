@@ -82,6 +82,22 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await filter.selectOption(setup.workers[0].id);
   await logs.evaluate(node => { node.scrollTop -= 300; });
   await expect.poll(() => logs.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeGreaterThan(150);
+  // Rows above the fold are measured asynchronously after the native scroll.
+  // Their estimate-to-actual correction moves scrollTop while keeping the
+  // visible record in place, so wait for the metrics to settle before
+  // recording the anchor under test.
+  await expect.poll(() => logs.evaluate(async node => {
+    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    let previous = "";
+    let stable = 0;
+    for (let index = 0; index < 30 && stable < 3; index++) {
+      await frame();
+      const next = `${node.scrollTop}:${node.scrollHeight}`;
+      stable = next === previous ? stable + 1 : 0;
+      previous = next;
+    }
+    return stable;
+  })).toBe(3);
   const seq = await logs.evaluate(node => {
     const bounds = node.getBoundingClientRect();
     return [...node.querySelectorAll<HTMLElement>(".log-entry")].find(row => {
@@ -92,7 +108,15 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   expect(seq).toBeTruthy();
   const row = logs.locator(`[data-seq="${seq}"]`);
   const opener = row.locator(".task-team-log-open");
-  const sourceTop = await logs.evaluate(node => node.scrollTop);
+  const source = await logs.evaluate((node, seq) => {
+    const bounds = node.getBoundingClientRect();
+    const opener = node.querySelector<HTMLElement>(`[data-seq="${seq}"] .task-team-log-open`);
+    return {
+      top: node.scrollTop,
+      height: node.scrollHeight,
+      openerTop: opener!.getBoundingClientRect().top - bounds.top,
+    };
+  }, seq!);
   await opener.click();
   const reader = detail.getByRole("region", { name: "日志详情" });
   const position = reader.locator(".task-team-reader-sequence span");
@@ -105,7 +129,20 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await reader.getByRole("button", { name: "返回团队日志" }).click();
   await expect(filter).toHaveValue(setup.workers[0].id);
   await expect(opener).toBeFocused();
-  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), sourceTop)).toBeLessThan(30);
+  // The original scrollTop must survive when the virtual prefix did not
+  // change. When the hidden panel remounts and previously estimated rows
+  // above the fold are measured, the prefix height changes and scrollTop
+  // follows it; the record-relative assertion below is authoritative then.
+  await expect.poll(() => logs.evaluate((node, anchor) =>
+    node.scrollHeight === anchor.height ? Math.abs(node.scrollTop - anchor.top) : 0,
+  { top: source.top, height: source.height })).toBeLessThan(30);
+  // The same record stays under the fold at the same relative viewport
+  // position after returning.
+  await expect.poll(() => logs.evaluate((node, anchor) => {
+    const bounds = node.getBoundingClientRect();
+    const opener = node.querySelector<HTMLElement>(`[data-seq="${anchor.seq}"] .task-team-log-open`);
+    return opener ? Math.abs(opener.getBoundingClientRect().top - bounds.top - anchor.top) : 9999;
+  }, { seq: seq!, top: source.openerTop })).toBeLessThan(3);
   await page.screenshot({ path: info.outputPath("compact-log.png") });
   if (!realZoom) {
     await page.setViewportSize({ width: 1440, height: 1000 });

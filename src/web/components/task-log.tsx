@@ -128,7 +128,7 @@ export function TaskLog({
   const [activeSeq, setActiveSeq] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const stream = useRef<HTMLDivElement>(null);
-  const openerScroll = useRef<{ seq: number; top: number } | null>(null);
+  const openerScroll = useRef<{ seq: number; top: number; offset: number | null } | null>(null);
   const followedKey = useRef<string | null>(null);
   const announcedSeq = useRef<number | null>(null);
   // An upward gesture suspends automatic following until the list actually
@@ -294,20 +294,39 @@ export function TaskLog({
         rect.top < bounds.bottom
       );
     };
+    // Rows above the fold may be re-measured after the hidden panel remounts,
+    // changing the virtual prefix height. Keep the record at the viewport
+    // offset it had when opened instead of trusting a saved pixel offset.
+    let settled = 0;
+    let previousMetrics = "";
     const attempt = () => {
       if (!node.isConnected) return;
+      const savedOffset = saved?.seq === focusRequest.seq ? saved.offset : null;
       if (!attempts && saved?.seq === focusRequest.seq) node.scrollTop = saved.top;
       const opener = node.querySelector<HTMLElement>(
         `[data-open-seq="${focusRequest.seq}"]`,
       );
-      if (opener && visible(opener)) {
+      if (savedOffset !== null && opener?.getClientRects().length) {
+        const bounds = node.getBoundingClientRect();
+        const offset = opener.getBoundingClientRect().top - bounds.top;
+        if (Math.abs(offset - savedOffset) > 0.5)
+          node.scrollTop += offset - savedOffset;
+        const metrics = `${node.scrollTop}:${node.scrollHeight}`;
+        settled = metrics === previousMetrics ? settled + 1 : 0;
+        previousMetrics = metrics;
+        if (settled >= 3) {
+          opener.focus({ preventScroll: true });
+          return;
+        }
+      } else if (opener && visible(opener)) {
         opener.focus({ preventScroll: true });
         return;
       }
       if (attempts++ === 0) {
-        if (opener?.getClientRects().length)
-          opener.scrollIntoView({ block: "nearest", inline: "nearest" });
-        else virtualizerRef.current.scrollToIndex(index, { align: "auto" });
+        if (opener?.getClientRects().length) {
+          if (savedOffset === null)
+            opener.scrollIntoView({ block: "nearest", inline: "nearest" });
+        } else virtualizerRef.current.scrollToIndex(index, { align: "auto" });
       }
       if (attempts < 30) frame = requestAnimationFrame(attempt);
       else node.focus({ preventScroll: true });
@@ -600,7 +619,13 @@ export function TaskLog({
                           summary: summaryPreview(logSummary(event, locale), 120),
                         })}
                         onClick={(click) => {
-                          openerScroll.current = { seq: event.seq, top: stream.current?.scrollTop ?? 0 };
+                          const bounds = stream.current?.getBoundingClientRect();
+                          const openerBounds = click.currentTarget.getBoundingClientRect();
+                          openerScroll.current = {
+                            seq: event.seq,
+                            top: stream.current?.scrollTop ?? 0,
+                            offset: bounds ? openerBounds.top - bounds.top : null,
+                          };
                           onOpen(event, click.currentTarget);
                         }}
                       >
