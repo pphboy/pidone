@@ -232,6 +232,8 @@ try {
   const tracked = proposal.review.files.find(file => file.tracked);
   if (!tracked) throw new Error("No tracking file on the reviewed proposal");
   const checklist = await runtime.readProposalFile(main.id, proposal.id, tracked.path);
+  if (checklist.kind !== "text" && checklist.kind !== "markdown")
+    throw new Error(`Reviewed checklist is not text: ${checklist.path}`);
   evidence.initialReview = {
     scopeId, proposalId: proposal.id, files: proposal.review.files.map(file => file.path),
     todos: [...checklist.content.matchAll(/^\s*-\s*\[\s*\]\s+(.+)$/gm)].map(match => match[1]!.trim()),

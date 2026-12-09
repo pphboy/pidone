@@ -120,6 +120,11 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/sessions/:id/messages", async (request) =>
     store.messages(idParams.parse(request.params).id),
   );
+  app.get("/api/sessions/:id/proposals/:proposalId/change", (request, reply) => {
+    const { id, proposalId } = idParams.extend({ proposalId: z.string().regex(/^P-[a-f0-9]+$/) }).parse(request.params);
+    reply.header("Cache-Control", "no-store");
+    return runtime.readProposalChange(id, proposalId);
+  });
   app.get("/api/sessions/:id/proposals/:proposalId/file", (request, reply) => {
     const { id, proposalId } = idParams.extend({ proposalId: z.string().regex(/^P-[a-f0-9]+$/) }).parse(request.params);
     const { path } = z.object({ path: z.string().min(1).max(4096) }).strict().parse(request.query);
@@ -220,6 +225,20 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
   app.get("/api/tasks/:id", async (request) =>
     runtime.view(idParams.parse(request.params).id),
   );
+  app.get("/api/tasks/:id/change", async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    reply.header("Cache-Control", "no-store");
+    return runtime.changeDirectory(id);
+  });
+  app.get("/api/tasks/:id/change/file", async (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    const { path, version } = z.object({
+      path: z.string().min(1).max(4096),
+      version: z.string().min(1).max(1024),
+    }).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return runtime.changeFile(id, path, version);
+  });
   app.get("/api/tasks/:id/monitor", async (request) =>
     runtime.monitor(idParams.parse(request.params).id),
   );

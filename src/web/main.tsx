@@ -1,4 +1,7 @@
-import { PrototypeAttachments } from "./components/prototype-attachment";
+import { PrototypeAttachment } from "./components/prototype-attachment";
+import { PreviewFrame } from "./components/preview-frame";
+import { ChangeReader, type ChangeReaderHandle } from "./components/change-reader";
+import type { PrototypeReference } from "../shared/prototype";
 import { trashMessages } from "./i18n/trash-settings.messages";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -10,7 +13,9 @@ import {
 import {
   Check,
   CheckCheck,
-  ChevronDown,
+  ArrowLeft,
+  Eye,
+  FileText,
   Circle,
   CircleCheck,
   Copy,
@@ -443,12 +448,26 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
     [confirmPurge, setConfirmPurge] = useState(false),
     [actionError, setActionError] = useState<unknown>(null);
   const [tab, setTab] = useState<"task" | "team">("task");
-  const [goalOpen, setGoalOpen] = useState(false);
-  const [todosOpen, setTodosOpen] = useState(false);
+  const [reading, setReading] = useState<"goal" | "change" | PrototypeReference | null>(null);
+  const [logReading, setLogReading] = useState(false);
+  const changeReader = useRef<ChangeReaderHandle>(null);
+  const readingOrigin = useRef<HTMLElement>(null);
+  const readingHeading = useRef<HTMLHeadingElement>(null);
+  const read = (next: NonNullable<typeof reading>, origin: HTMLElement) => {
+    readingOrigin.current = origin;
+    setReading(next);
+  };
+  const closeReading = () => {
+    setReading(null);
+    requestAnimationFrame(() => readingOrigin.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    if (tab === "task" && reading) readingHeading.current?.focus({ preventScroll: true });
+  }, [tab, reading]);
   useEffect(() => {
     setTab("task");
-    setGoalOpen(false);
-    setTodosOpen(false);
+    setReading(null);
+    setLogReading(false);
     setPending(null);
     setConfirmPurge(false);
     setActionError("");
@@ -570,7 +589,12 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
           <Trash2 size={15} />
         </Button>}
       </>}
-      className="task-details-sheet"
+      className={cn("task-details-sheet", (tab === "task" ? reading : logReading) && "task-details-reading")}
+      onEscapeKeyDown={event => {
+        if (tab !== "task" || !reading) return;
+        event.preventDefault();
+        if (!changeReader.current?.closeDirectory()) closeReading();
+      }}
     >
       {error ? (
         <div className="drawer-loading">{presentError(locale, error)}</div>
@@ -682,8 +706,32 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
             {(["task", "team"] as const).map((name) => <button type="button" role="tab" id={`task-detail-tab-${name}`} aria-controls={`task-detail-panel-${name}`} aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} key={name} onClick={() => setTab(name)}>{t(boardMessages, name === "task" ? "taskTab" : "teamTab")}</button>)}
           </div>
           <div className="task-details-panels">
-            <div className="task-content-panel" id="task-detail-panel-task" role="tabpanel" aria-labelledby="task-detail-tab-task" tabIndex={0} hidden={tab !== "task"}>
-            <section className="task-goal"><div className="task-section-heading"><h3>{t(boardMessages, "taskGoal")}</h3>{(task.confirmedGoal.length > 240 || task.confirmedGoal.split("\n").length > 4) && <button type="button" aria-label={t(boardMessages, goalOpen ? "collapseGoal" : "expandGoal")} aria-expanded={goalOpen} aria-controls="task-goal-text" onClick={() => setGoalOpen(!goalOpen)}><ChevronDown size={16} /></button>}</div><p id="task-goal-text" className={cn(!goalOpen && (task.confirmedGoal.length > 240 || task.confirmedGoal.split("\n").length > 4) && "task-goal-clamped")}>{task.confirmedGoal}</p></section>
+            <div className="task-reading-layout" id="task-detail-panel-task" role="tabpanel" aria-labelledby="task-detail-tab-task" hidden={tab !== "task"} data-reading={!!reading}>
+            <div className="task-content-panel" tabIndex={0}>
+            <section className="task-goal">
+              <div className="task-section-heading">
+                <h3>{t(boardMessages, "taskGoal")}</h3>
+                <button type="button" aria-label={t(boardMessages, "expandGoal")} title={t(boardMessages, "expandGoal")}
+                  onClick={event => read("goal", event.currentTarget)}><Eye size={16} aria-hidden="true" /></button>
+              </div>
+              <p id="task-goal-text" className="task-goal-clamped">{task.confirmedGoal}</p>
+            </section>
+            {(task.changeName || task.changeRoot || !!task.prototypes?.length) && <section className="task-materials">
+              <div className="task-section-heading"><h3>{t(boardMessages, "materials")}</h3></div>
+              {task.prototypes?.map(item => {
+                const version = /-v\d+\/$/.exec(item.path)?.[0].slice(1, -1);
+                return <div className="task-material-row" key={item.path}>
+                  <span>{item.title}{version && <small>{version}</small>}</span>
+                  <button type="button" aria-label={t(boardMessages, "openPrototype", { title: item.title })} title={t(boardMessages, "openPrototype", { title: item.title })}
+                    onClick={event => read(item, event.currentTarget)}><Eye size={16} aria-hidden="true" /></button>
+                </div>;
+              })}
+              {(task.changeName || task.changeRoot) && <div className="task-material-row">
+                <span>{t(boardMessages, "changeMaterial")}</span>
+                <button type="button" aria-label={t(boardMessages, "openChange")} title={t(boardMessages, "openChange")}
+                  onClick={event => read("change", event.currentTarget)}><FileText size={16} aria-hidden="true" /></button>
+              </div>}
+            </section>}
             <section className="detail-section todos-section">
               <div className="task-section-heading">
                 <h3>{t(boardMessages, "progress")}</h3>{" "}
@@ -691,12 +739,11 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                   {task.todos.filter((t) => t.done).length.toLocaleString(locale)} /{" "}
                   {task.todos.length.toLocaleString(locale)}
                 </span>
-                {task.todos.length > 2 && <button type="button" aria-label={t(boardMessages, todosOpen ? "collapseTodos" : "expandTodos")} aria-expanded={todosOpen} aria-controls="task-todo-list" onClick={() => setTodosOpen(!todosOpen)}><ChevronDown size={16} /></button>}
               </div>
               {task.todos.length > 0 && <progress className="task-progress" aria-label={t(boardMessages, "progress")} value={task.todos.filter(todo => todo.done).length} max={task.todos.length} />}
               <div className="todo-list" id="task-todo-list">
                 {task.todos.length ? (
-                  (todosOpen ? task.todos : task.todos.slice(0, 2)).map((todo) => (
+                  task.todos.map((todo) => (
                     <div
                       className={cn("todo", todo.done && "done")}
                       key={todo.id}
@@ -704,7 +751,7 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                       {todo.done
                         ? <SquareCheck className="todo-mark" size={14} aria-hidden="true" />
                         : <Square className="todo-mark" size={14} aria-hidden="true" />}
-                      <span>{todo.text}</span>
+                      <span aria-label={`${t(boardMessages, todo.done ? "todoDone" : "todoPending")}: ${todo.text}`}>{todo.text}</span>
                     </div>
                   ))
                 ) : (
@@ -714,10 +761,27 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                 )}
               </div>
             </section>
-            {!!task.prototypes?.length && <section className="task-prototypes"><h3>{t(boardMessages, "confirmedPrototypes")}</h3><PrototypeAttachments items={task.prototypes} detail /></section>}
+            </div>
+            {reading && <section className="task-reading-pane" aria-labelledby="task-reading-heading">
+              <header className={cn("task-reading-header", reading === "change" && "task-reading-label")}>
+                {reading !== "change" && <button type="button" aria-label={t(boardMessages, "backToTask")} title={t(boardMessages, "backToTask")} onClick={closeReading}><ArrowLeft size={16} aria-hidden="true" /></button>}
+                <h3 id="task-reading-heading" ref={readingHeading} tabIndex={-1}>
+                  {reading === "goal" ? t(boardMessages, "taskGoal") : reading === "change" ? t(boardMessages, "changeMaterial") : reading.title}
+                </h3>
+              </header>
+              {reading === "change" ? <ChangeReader ref={changeReader} identity={`task:${task.id}`} active={tab === "task"}
+                directoryUrl={`/api/tasks/${task.id}/change`} fileUrl={`/api/tasks/${task.id}/change/file`} back={closeReading} onBackLabel={t(boardMessages, "backToTask")} />
+                : <div className="task-reading-document">
+                  {reading === "goal" ? <p className="task-goal-full" data-task-goal-full>{task.confirmedGoal}</p>
+                    : <PrototypeAttachment key={reading.path} item={reading} detail inline
+                      frame={(source, onRetry) => <PreviewFrame key={source} source={source} title={reading.title} onRetry={onRetry} onEscape={closeReading} />} />}
+                </div>}
+            </section>}
             </div>
             <div className="task-team-panel" id="task-detail-panel-team" role="tabpanel" aria-labelledby="task-detail-tab-team" hidden={tab !== "team"}>
-              <TaskTeam key={task.id} task={task} active={tab === "team"} monitor={<TaskMonitor task={task} onOpenMemory={onOpenMemory} />} />
+              <TaskTeam key={task.id} task={task} active={tab === "team"} reading={logReading}
+                onRead={() => setLogReading(true)} onCloseReader={() => setLogReading(false)}
+                monitor={<TaskMonitor task={task} onOpenMemory={onOpenMemory} />} />
             </div>
           </div>
           </div>

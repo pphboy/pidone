@@ -7,46 +7,21 @@
   border-radius: var(--aw-radius-lg);
 }
 .proposal-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 224px) minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  width: min(100%, var(--proposal-chat-width, 100%));
+  margin-inline: auto;
   border-block: 1px solid var(--aw-line);
   min-height: 0;
-  height: min(418px, 62dvh);
+  height: min(550px, 68dvh);
   overflow: hidden;
 }
-.proposal-directory, .proposal-preview { min-width: 0; min-height: 0; overflow: auto; }
-.proposal-directory {
-  padding: 12px 10px;
-  background: var(--aw-sidebar);
-  border-inline-end: 1px solid var(--aw-line);
-}
-.proposal-directory h3 { margin: 0 8px 6px; color: var(--aw-secondary); font-size: 12px; }
-.proposal-entry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--aw-radius-md);
-  background: transparent;
-  text-align: start;
-  color: var(--aw-ink);
-  cursor: pointer;
-}
-.proposal-entry > svg { flex: none; color: var(--aw-secondary); }
-.proposal-entry > :is(code, span, small) { overflow-wrap: anywhere; min-width: 0; }
-.proposal-entry:hover { background: var(--aw-hover); }
-.proposal-entry[aria-current="true"] { background: var(--aw-selected); color: var(--aw-accent); }
-.proposal-folder > summary { list-style: none; }
-.proposal-folder > summary::-webkit-details-marker { display: none; }
-.proposal-folder[open] > summary > .disclosure-icon { transform: rotate(90deg); }
-.proposal-folder-contents { margin-inline-start: 14px; }
+.proposal-workspace > .change-reader { flex: 1; }
 .proposal-prototypes { border-top: 1px solid var(--aw-line); margin-top: 8px; padding-top: 9px; }
-.proposal-entry small { margin-inline-start: auto; color: var(--aw-muted); }
-.proposal-preview { padding: 14px 20px; overflow-wrap: anywhere; }
-.proposal-path { display: block; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--aw-line); color: var(--aw-muted); }
+.proposal-prototypes h3 { font-size: 13px; margin: 0; color: var(--aw-secondary); }
+.proposal-prototype-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.proposal-prototype-row button { flex: none; }
+.proposal-prototype-row button[aria-current="true"] { color: var(--aw-accent); background: var(--aw-selected); }
 .proposal-history { color: var(--aw-secondary); font-size: 13px; margin-bottom: 10px; }
 .proposal-markdown { max-width: 72ch; line-height: 1.65; }
 .proposal-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--aw-ink); line-height: 1.35; margin: 20px 0 8px; font-weight: 600; }
@@ -69,9 +44,6 @@
 .proposal-error { color: var(--aw-danger); white-space: pre-wrap; overflow-wrap: anywhere; }
 .proposal-footer > .proposal-error { margin-block: 1px 7px; }
 @media (max-width: 640px) {
-  .proposal-workspace { display: block; height: auto; overflow: auto; }
-  .proposal-directory { border-inline-end: 0; border-bottom: 1px solid var(--aw-line); }
-  .proposal-preview { padding: 12px; overflow: visible; }
   .proposal-footer { padding-inline: 10px; }
   .proposal-actions { flex-wrap: wrap; }
   .proposal-actions p { margin: 0; }

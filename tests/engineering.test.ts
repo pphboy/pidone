@@ -1396,9 +1396,18 @@ it("snapshots and installs a reviewed draft using the committed custom schema", 
     await mkdir(join(root, "plan"));
     await writeFile(join(root, "plan/first.md"), "- [ ] Use the first reviewed item\n");
     await writeFile(join(root, "plan/second.md"), "- [ ] Use the second reviewed item\n");
+    await writeFile(join(root, "notes.md"), "Not a plan artifact\n");
     const files = await eng.snapshotPlan(draft, snapshot, name, signal);
     expect(files.filter(file => file.tracked).map(file => file.path)).toEqual(["plan/first.md", "plan/second.md"]);
     expect(files.some(file => file.path === "design.md")).toBe(false);
+    // The original entry point keeps its install-only snapshot.
+    expect(await exists(join(snapshot, "notes.md"))).toBe(false);
+
+    const previewSnapshot = join(data, "review-preview");
+    const previewed = await eng.snapshotPlanWithPreview(draft, previewSnapshot, name, "P-preview", signal);
+    expect(previewed.files).toEqual(files);
+    expect(previewed.preview.files.map(file => file.path)).toContain("notes.md");
+    expect(await readFile(join(previewSnapshot, "notes.md"), "utf8")).toBe("Not a plan artifact\n");
     const { workspace } = await eng.prepareWorkspace("T-review", signal);
     const task = { id: "T-review", ...workspace, changeName: name, changeRoot: null, artifacts: {} };
     const { plan } = await eng.installReviewedPlan(task, snapshot, files, signal);

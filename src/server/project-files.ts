@@ -10,23 +10,22 @@ const maxBytes = 1024 * 1024;
 const failure = (status: number, code: string) => new AppError(status, code, "项目文件不可用");
 const within = (root: string, path: string) => path === root || (!relative(root, path).startsWith(`..${sep}`) && relative(root, path) !== ".." && !isAbsolute(relative(root, path)));
 
-function parts(path: string) {
+export function projectPathSegments(path: string) {
   if (path.length > 4096 || isAbsolute(path) || path.includes("\\") || path.includes("\0")) throw failure(400, "PROJECT_FILE_INVALID_PATH");
   const segments = path ? path.split("/") : [];
   if (segments.some(part => !part || part === "." || part === ".." || part === ".git" || part === ".pidone"))
     throw failure(400, "PROJECT_FILE_INVALID_PATH");
   return segments;
 }
-
-async function protectedPaths(config: ServerConfig, worktrees: string[]) {
+export async function projectProtectedPaths(config: ServerConfig, worktrees: string[]) {
   const paths = [config.dataDir, config.piDir, config.globalModelSettingsFile, config.globalMemoryFile, config.globalSkillsDir, config.settingsFile, ...worktrees].filter((p): p is string => !!p);
   return (await Promise.all(paths.map(async path => [resolve(path), await realpath(path).catch(() => resolve(path))]))).flat();
 }
 
 async function checked(config: ServerConfig, path: string, worktrees: string[], context?: { root: string; protectedRoots: string[] }, expectedKind?: "directory" | "file") {
-  const segments = parts(path);
+  const segments = projectPathSegments(path);
   const root = context?.root ?? await realpath(config.project);
-  const protectedRoots = context?.protectedRoots ?? await protectedPaths(config, worktrees);
+  const protectedRoots = context?.protectedRoots ?? await projectProtectedPaths(config, worktrees);
   let target = root;
   if (protectedRoots.some(p => within(p, root))) throw failure(404, "PROJECT_FILE_NOT_FOUND");
   for (const segment of segments) {
@@ -77,7 +76,7 @@ async function visible(root: string, entries: { path: string; kind: "directory" 
 }
 
 async function ensureVisible(root: string, path: string, kind: "directory" | "file") {
-  const segments = parts(path);
+  const segments = projectPathSegments(path);
   for (let i = 0; i < segments.length; i++) {
     const current = segments.slice(0, i + 1).join("/");
     if (!(await visible(root, [{ path: current, kind: i === segments.length - 1 ? kind : "directory" }])).has(current))
@@ -133,7 +132,7 @@ export async function searchProjectFiles(config: ServerConfig, query: string, wo
   const maxScanned = 10000, maxResults = 200, batchSize = 64;
   let scanned = 0;
   try {
-    const context = { root: await realpath(config.project), protectedRoots: await protectedPaths(config, worktrees) };
+    const context = { root: await realpath(config.project), protectedRoots: await projectProtectedPaths(config, worktrees) };
     const { root } = await checked(config, "", worktrees, context);
     const pending = [""];
     while (pending.length) {
