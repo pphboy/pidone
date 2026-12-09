@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  History,
 } from "lucide-react";
 import type { Message, TaskEvent, TaskView } from "../../shared/contracts";
 import {
@@ -68,6 +69,18 @@ export function TaskTeam({
   const [localReading, setLocalReading] = useState(false);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [focusRequest, setFocusRequest] = useState<LogFocusRequest | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  // The previous rendered team window, retained once and only while a reader
+  // would otherwise lose the record under the fold or the open body. The live
+  // task, executions and roster keep updating; this is the render source.
+  const [oldWindow, setOldWindow] = useState<{
+    taskId: string;
+    filter: string;
+    events: TaskEvent[];
+  } | null>(null);
+  const liveWindow = useRef<{ taskId: string; filter: string; events: TaskEvent[] } | null>(null);
+  const viewportAnchor = useRef<number | null>(null);
+  const skipRetention = useRef(false);
   const roster = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
   const root = useRef<HTMLDivElement>(null);
@@ -85,14 +98,64 @@ export function TaskTeam({
   const lastReaderSeq = useRef<number | null>(null);
   const emptyHandled = useRef(false);
 
-  const events = useMemo(() => filterTaskEvents(task, filter, true), [task, filter]);
+  const liveEvents = useMemo(() => filterTaskEvents(task, filter, true), [task, filter]);
+  const retained =
+    oldWindow && oldWindow.taskId === task.id && oldWindow.filter === filter
+      ? oldWindow
+      : null;
+  if (oldWindow && !retained) setOldWindow(null);
+  const previousLive = liveWindow.current;
+  const sameScope =
+    previousLive?.taskId === task.id && previousLive.filter === filter;
+  if (!sameScope && previousLive) liveWindow.current = null;
+  const readingActive = reading ?? localReading;
+  const readerOpen = readingActive && selectedSeq !== null;
+  const reviewing = readerOpen || !bottom;
+  const sourceVisible = !readerOpen || (!narrow && !sourceHidden);
+  // The body and, when the list is visible away from its tail, the record
+  // under the fold both need to survive the next committed window. A stale
+  // closed-reader selection is never an anchor.
+  const retentionAnchors: number[] = [];
+  if (readerOpen && selectedSeq !== null) retentionAnchors.push(selectedSeq);
+  if (sourceVisible && !bottom && viewportAnchor.current !== null)
+    retentionAnchors.push(viewportAnchor.current);
+  const evictedAnchor = retentionAnchors.find(
+    (seq) =>
+      previousLive?.events.some((event) => event.seq === seq) &&
+      !liveEvents.some((event) => event.seq === seq),
+  );
+  let activeWindow = retained;
+  if (
+    !retained &&
+    !skipRetention.current &&
+    sameScope &&
+    previousLive &&
+    reviewing &&
+    evictedAnchor !== undefined
+  ) {
+    // Decide on the render that would evict the anchor, before committing a
+    // window without it. React re-renders immediately; the reader and the
+    // virtualized rows stay on the previous bounded window.
+    activeWindow = { taskId: task.id, filter, events: previousLive.events };
+    setOldWindow(activeWindow);
+  }
+  if (!activeWindow)
+    liveWindow.current = { taskId: task.id, filter, events: liveEvents };
+  skipRetention.current = false;
+  const events = activeWindow ? activeWindow.events : liveEvents;
   const selectedIndex =
     selectedSeq === null
       ? -1
       : events.findIndex((event) => event.seq === selectedSeq);
   const selected = selectedIndex >= 0 ? events[selectedIndex] : undefined;
-  const readingActive = reading ?? localReading;
-  const open = readingActive && !!selected;
+  const open = readerOpen && !!selected;
+  const trackViewportAnchor = useCallback((seq: number | null) => {
+    viewportAnchor.current = seq;
+  }, []);
+  const viewTask = useMemo(
+    () => (activeWindow ? { ...task, events: activeWindow.events } : task),
+    [task, activeWindow],
+  );
   const filterName =
     filter === "all"
       ? t(w, "allActors")
@@ -115,6 +178,17 @@ export function TaskTeam({
     observer.observe(roster.current);
     return () => observer.disconnect();
   }, [active, task.executions.length]);
+  // The prompt lives beside the list when it is visible and in the reader when
+  // the narrow layout hides the list, so only one status is exposed to AT.
+  useLayoutEffect(() => {
+    const node = root.current;
+    if (!active || !node) return;
+    const update = () => setNarrow(node.clientWidth < 760);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active]);
   useEffect(() => {
     const seq = task.events.at(-1)?.seq ?? 0;
     const statuses = new Map(task.executions.map((execution) => [execution.id, execution.status]));
@@ -249,7 +323,23 @@ export function TaskTeam({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, active, closeReader]);
 
+  const releaseOldWindow = () => {
+    setOldWindow(null);
+    liveWindow.current = null;
+    viewportAnchor.current = null;
+    skipRetention.current = true;
+  };
   const select = (value: string) => {
+    releaseOldWindow();
+    // A filter change positions both the list and an open reader at the new
+    // filter's newest matching record, never at the old window's selection.
+    if (open) {
+      const next = filterTaskEvents(task, value, true);
+      const seq = next.at(-1)?.seq ?? null;
+      setSelectedSeq(seq);
+      originSeq.current = seq;
+      emptyHandled.current = false;
+    }
     setFilter(value);
     const node = roster.current;
     const card = cards.current.get(value);
@@ -259,6 +349,16 @@ export function TaskTeam({
       if (rect.left < bounds.left) node.scrollLeft -= bounds.left - rect.left;
       else if (rect.right > bounds.right) node.scrollLeft += rect.right - bounds.right;
     }
+  };
+  const jumpToLatest = () => {
+    const latest = liveEvents.at(-1)?.seq ?? null;
+    releaseOldWindow();
+    if (open) {
+      setSelectedSeq(latest);
+      originSeq.current = latest;
+      emptyHandled.current = false;
+    }
+    setJump((value) => value + 1);
   };
   const move = (direction: -1 | 1) => {
     const next = selectedIndex >= 0 ? events[selectedIndex + direction] : undefined;
@@ -288,7 +388,7 @@ export function TaskTeam({
         hour12: false,
       })
     : "";
-  return <div className="task-team" data-active={active} data-reading={open ? "true" : "false"} data-source-hidden={sourceHidden ? "true" : undefined} ref={root}>
+  return <div className="task-team" data-active={active} data-reading={open ? "true" : "false"} data-source-hidden={sourceHidden ? "true" : undefined} data-old-window={activeWindow ? "true" : undefined} ref={root}>
     <div className="task-team-layout">
       <div className="task-team-source">
         <div className="task-team-toolbar">
@@ -306,10 +406,15 @@ export function TaskTeam({
           </div> : <p className="task-team-empty">{t(m, "noMembers")}</p>}
           <div className="task-team-log-heading"><h2>{t(w, "executionLog")}</h2><Select aria-label={t(w, "filterActors")} value={filter} onChange={(event) => select(event.target.value)}><option value="all">{t(w, "allActors")}</option><option value="runtime">{t(m, "runtime")}</option>{task.executions.map((execution) => <option key={execution.id} value={execution.id}>{execution.name} · {execution.id.slice(0, 10)}</option>)}</Select>
             {filter !== "all" && filter !== "runtime" && <button type="button" className="task-team-icon" aria-label={t(m, "copy")} title={t(m, "copy")} onClick={copy}><Copy size={16} /></button>}
-            {!bottom && <button type="button" className="task-team-icon" aria-label={t(m, "latest")} title={t(m, "latest")} onClick={() => setJump((n) => n + 1)}><ArrowDownToLine size={16} /></button>}{monitor}
+            {(!bottom || activeWindow) && <button type="button" className="task-team-icon" aria-label={t(m, "latest")} title={t(m, "latest")} onClick={jumpToLatest}><ArrowDownToLine size={16} /></button>}{monitor}
           </div><div className="sr-only" role="status">{copyStatus}</div>
+          {activeWindow && (!open || (!narrow && !sourceHidden)) && (
+            <p className="task-team-old-window" role="status">
+              <History size={14} aria-hidden="true" />{t(m, "olderWindow")}
+            </p>
+          )}
         </div>
-        <TaskLog task={task} filter={filter} setFilter={setFilter} visible={active} team jump={jump} onBottomChange={setBottom} selectedSeq={selectedSeq} onOpen={openEvent} focusRequest={focusRequest} />
+        <TaskLog task={viewTask} filter={filter} setFilter={setFilter} visible={active} team jump={jump} onBottomChange={setBottom} onViewportAnchor={trackViewportAnchor} selectedSeq={selectedSeq} onOpen={openEvent} focusRequest={focusRequest} />
       </div>
       {open && selected && identity && (
         <section className="task-team-reader" role="region" aria-label={t(m, "logDetails")}>
@@ -326,6 +431,11 @@ export function TaskTeam({
                 <button ref={nextButton} type="button" aria-label={t(m, "nextLog")} title={t(m, "nextLog")} disabled={selectedIndex >= events.length - 1} onClick={() => move(1)}><ChevronRight size={16} /></button>
               </div>
             </div>
+            {activeWindow && (narrow || sourceHidden) && (
+              <p className="task-team-old-window task-team-reader-old-window" role="status">
+                <History size={14} aria-hidden="true" />{t(m, "olderWindow")}
+              </p>
+            )}
           </header>
           <div className="task-team-reader-scroll" ref={readerScroll} tabIndex={0} aria-label={t(m, "logBody")}>
             <article className="task-team-reader-document">

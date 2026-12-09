@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 async function openTeam(page: Page, id: string) {
   await page.goto("/");
@@ -6,6 +6,87 @@ async function openTeam(page: Page, id: string) {
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   await detail.getByRole("tab", { name: "团队", exact: true }).click();
   return detail;
+}
+
+async function logViewport(logs: Locator) {
+  return logs.evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    return {
+      height: bounds.height,
+      bottom: node.scrollHeight - node.scrollTop - node.clientHeight,
+      rows: [...node.querySelectorAll<HTMLElement>(".log-entry")]
+        .map((row) => {
+          const rect = row.getBoundingClientRect();
+          return {
+            seq: Number(row.dataset.seq),
+            top: rect.top - bounds.top,
+            bottom: rect.bottom - bounds.top,
+            text: row.innerText.slice(0, 120),
+          };
+        })
+        // Include partially-visible edge rows: the reading anchor is the row
+        // crossing the fold, not only rows fully inside the list.
+        .filter((row) => row.bottom > 0 && row.top < bounds.height)
+        .sort((left, right) => left.top - right.top),
+    };
+  });
+}
+
+async function visibleLogRows(logs: Locator) {
+  return (await logViewport(logs)).rows;
+}
+
+async function waitForVisibleRows(logs: Locator) {
+  await expect.poll(async () => (await visibleLogRows(logs)).length).toBeGreaterThan(0);
+}
+
+async function expectRowInViewport(logs: Locator, seq: number) {
+  const view = await logViewport(logs);
+  const row = view.rows.find((candidate) => candidate.seq === seq);
+  expect(row, `record ${seq} must be inside the log viewport`).toBeTruthy();
+  expect(row!.bottom).toBeLessThanOrEqual(view.height + 1);
+}
+
+async function expectTailInViewport(logs: Locator, text: string) {
+  // Wait for the virtual range to commit before reading geometry; Playwright's
+  // visibility check is DOM-based, so the bounding box below proves viewport.
+  await expect(logs.locator(".log-entry").filter({ hasText: text })).toBeVisible();
+  const view = await logViewport(logs);
+  const tail = view.rows.at(-1);
+  expect(tail?.text).toContain(text);
+  expect(tail!.bottom).toBeLessThanOrEqual(view.height + 1);
+  expect(view.bottom).toBeLessThan(3);
+}
+
+function announcement(detail: Locator) {
+  return detail.locator(".team-log > .sr-only[role='status'][aria-live='polite']");
+}
+
+async function scrollToOldest(page: Page, logs: Locator) {
+  await logs.hover();
+  // Repeated wheel gestures reach the oldest rows and cancel pending tail
+  // alignment. The virtual list mounts rows along the way.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await page.mouse.wheel(0, -20000);
+    if ((await logs.evaluate((node) => node.scrollTop)) < 20) break;
+  }
+  await expect.poll(() => logs.evaluate((node) => node.scrollTop)).toBeLessThan(20);
+  await waitForVisibleRows(logs);
+  // Nudge the top rows one pixel so the reader-anchor scroll event sees the
+  // mounted records instead of an empty virtual range.
+  await logs.evaluate((node) => { node.scrollTop = 1; });
+  await logs.evaluate((node) => { node.scrollTop = 0; });
+  await expect.poll(() => logs.evaluate((node) => node.scrollTop)).toBeLessThan(20);
+  await waitForVisibleRows(logs);
+  await expect(page.getByRole("button", { name: "跳到最新记录" })).toBeVisible();
+}
+
+async function waitForMemberLog(detail: Locator, member: string, label: string) {
+  await expect(detail.locator(".task-team-member").filter({ hasText: member })).toHaveAttribute("title", new RegExp(label));
+}
+
+async function settleFrames(page: Page) {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
 test("empty and many real executions, duplicate names and thinking levels", async ({ page, request }) => {
@@ -42,25 +123,45 @@ test("live SSE follows matching updates only at bottom; dialog and tabs preserve
   await filter.selectOption(`${task.id}-W-0`);
   await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "BOTTOM" } });
   await expect(logs.getByText(/BOTTOM-0/)).toBeVisible();
+  await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+  await expectTailInViewport(logs, "BOTTOM-0");
+  const bottomTail = (await visibleLogRows(logs)).at(-1);
+  expect(bottomTail?.text).toContain("BOTTOM-0");
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "OTHER-BOTTOM", actorIndex: 1 } });
+  await waitForMemberLog(detail, "Developer 2", "OTHER-BOTTOM-0");
+  await settleFrames(page);
+  expect((await visibleLogRows(logs)).at(-1)?.seq).toBe(bottomTail?.seq);
+  await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+
   await logs.evaluate(node => { node.scrollTop = 0; });
   await expect(detail.getByRole("button", { name: "跳到最新记录" })).toBeVisible();
-  const reading = await logs.evaluate(node => node.scrollTop);
-  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "OTHER-MEMBER", actorIndex: 1 } });
-  await expect(logs.getByText(/OTHER-MEMBER/)).toHaveCount(0);
+  const reading = await visibleLogRows(logs);
+  const readingTop = await logs.evaluate(node => node.scrollTop);
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "OTHER-READ", actorIndex: 1 } });
+  await waitForMemberLog(detail, "Developer 2", "OTHER-READ-0");
+  await expect(logs.getByText(/OTHER-READ/)).toHaveCount(0);
+  const afterOther = await visibleLogRows(logs);
+  expect(afterOther[0]?.seq).toBe(reading[0]?.seq);
+  expect(Math.abs((afterOther[0]?.top ?? 0) - (reading[0]?.top ?? 0))).toBeLessThan(2);
   await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "OLD-READ" } });
-  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading)).toBeLessThan(20);
+  await waitForMemberLog(detail, "Developer 1", "OLD-READ-0");
+  await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(reading[0]?.seq);
+  expect(Math.abs(((await visibleLogRows(logs))[0]?.top ?? 0) - (reading[0]?.top ?? 0))).toBeLessThan(2);
+  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), readingTop)).toBeLessThan(20);
   await detail.getByRole("tab", { name: "任务", exact: true }).click();
   await detail.getByRole("tab", { name: "团队", exact: true }).click();
   await expect(filter).toHaveValue(`${task.id}-W-0`);
-  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading)).toBeLessThan(20);
+  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), readingTop)).toBeLessThan(20);
+  await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(reading[0]?.seq);
   const entry = detail.getByRole("button", { name: "运行详情" });
   await entry.click();
   await page.keyboard.press("Escape");
   await expect(entry).toBeFocused();
   await expect(filter).toHaveValue(`${task.id}-W-0`);
-  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading)).toBeLessThan(20);
+  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), readingTop)).toBeLessThan(20);
   await detail.getByRole("button", { name: "跳到最新记录" }).click();
-  await expect(logs.getByText(/OLD-READ-0/)).toBeVisible();
+  await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+  await expectTailInViewport(logs, "OLD-READ-0");
   await detail.getByRole("button", { name: "关闭详情" }).click();
   await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
   await expect(detail.getByRole("tab", { name: "任务", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -290,4 +391,386 @@ test("run details keeps the independent non-team log expansion", async ({ page, 
   await page.keyboard.press("Escape");
   await expect(monitor).toHaveCount(0);
   await expect(detail).toBeVisible();
+});
+
+test("sustained matching logs yield to one wheel or keyboard scroll and keep the reading anchor", async ({ page, request }) => {
+  const { task } = await (await request.post("/__test/live/setup")).json();
+  await request.post(`/__test/live/${task.id}/members`, { data: { count: 1 } });
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 60, label: "YIELD-BEFORE" } });
+  const detail = await openTeam(page, task.id);
+  const logs = detail.getByRole("log", { name: "Task 执行日志" });
+  await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+  await expectTailInViewport(logs, "YIELD-BEFORE-59");
+  const box = (await logs.boundingBox())!;
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+  for (const [index, gesture] of (["wheel", "PageUp"] as const).entries()) {
+    const jump = detail.getByRole("button", { name: "跳到最新记录" });
+    if (await jump.count()) {
+      await jump.click();
+      await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    }
+    await page.mouse.move(center.x, center.y);
+    await logs.focus();
+
+    const prefix = `YIELD-${index}`;
+    const streaming = (async () => {
+      for (let i = 0; i < 60; i++) {
+        await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: `${prefix}-${i}` } });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    })();
+    // The first SSE rows have landed while the tail alignment for them is
+    // still pending; this is the overlap the upward gesture must win.
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-1`);
+    if (gesture === "wheel") await page.mouse.wheel(0, -300);
+    else await page.keyboard.press("PageUp");
+    await streaming;
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-59`);
+    await settleFrames(page);
+
+    const stoppedView = await logViewport(logs);
+    expect(stoppedView.bottom, `${gesture} must leave the live tail`).toBeGreaterThan(100);
+    const stopped = stoppedView.rows[0]!;
+    expect(await logs.evaluate((node) => node.contains(document.activeElement)), `${gesture} must leave keyboard focus in the log`).toBe(true);
+
+    await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: `${prefix}-AFTER` } });
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-AFTER-0`);
+    await settleFrames(page);
+    const laterView = await logViewport(logs);
+    expect(laterView.rows[0]?.seq, `${gesture} must keep the same visible record`).toBe(stopped.seq);
+    expect(Math.abs((laterView.rows[0]?.top ?? 0) - stopped.top), `${gesture} must keep the relative record position`).toBeLessThan(2);
+    expect(laterView.bottom, `${gesture} must not resume following`).toBeGreaterThan(100);
+    expect(await logs.evaluate((node) => node.contains(document.activeElement)), `${gesture} must not steal focus`).toBe(true);
+
+    // An ordinary reader can return to the live tail themselves; the next
+    // matching update follows again.
+    await logs.hover();
+    await page.mouse.wheel(0, 20000);
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: `${prefix}-RETURN` } });
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-RETURN-0`);
+    await settleFrames(page);
+    await expectTailInViewport(logs, `${prefix}-RETURN-0`);
+  }
+});
+
+test("an inspected record and reader survive the 500-event window in one bounded old view", async ({ page, request }) => {
+  const setup = await (await request.post("/__test/live/large")).json();
+  try {
+    await page.goto("/");
+    await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+    const detail = page.getByRole("dialog", { name: "Task 详情" });
+    await detail.getByRole("tab", { name: "团队", exact: true }).click();
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    await expect(logs.locator(`.log-entry[data-seq="${setup.expected.latestSeq}"]`)).toBeVisible();
+    // The virtualizer keeps the mounted set bounded instead of the whole window.
+    expect(await logs.locator(".log-entry").count()).toBeLessThan(100);
+    await page.locator(".task-details-sheet").evaluate((node) => { (node as HTMLElement).style.width = "1100px"; });
+
+    await scrollToOldest(page, logs);
+    const earliest = logs.locator(`.log-entry[data-seq="${setup.expected.earliestSeq}"]`);
+    await expect(earliest).toBeVisible();
+    const before = await visibleLogRows(logs);
+    expect(before[0]?.seq).toBe(setup.expected.earliestSeq);
+    await earliest.locator(".task-team-log-open").click();
+
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    const position = reader.locator(".task-team-reader-sequence span");
+    const body = reader.getByLabel("完整公开日志");
+    await expect(reader.getByRole("heading", { name: "日志详情", exact: true })).toBeFocused();
+    await expect(reader.locator(".task-team-reader-document")).toContainText("LARGE-LOG-EARLY");
+    await expect(position).toHaveText("1 / 500");
+    await body.evaluate((node) => { node.scrollTop = 240; });
+    await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    const bodyTop = await body.evaluate((node) => node.scrollTop);
+
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EVICT-ONE", actorIndex: 0 } });
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 2, label: "EVICT-MORE", actorIndex: 0 } });
+
+    await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+    await expect(reader.locator(".task-team-reader-document")).toContainText("LARGE-LOG-EARLY");
+    await expect(position).toHaveText("1 / 500");
+    await expect(reader.getByRole("heading", { name: "日志详情", exact: true })).toBeFocused();
+    expect(await body.evaluate((node) => node.scrollTop)).toBe(bodyTop);
+    await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(setup.expected.earliestSeq);
+    const anchored = await visibleLogRows(logs);
+    expect(Math.abs((anchored[0]?.top ?? 0) - (before[0]?.top ?? 0))).toBeLessThan(2);
+    expect(await detail.getByText("正在回看旧记录").count()).toBe(1);
+
+    await reader.getByRole("button", { name: "返回团队日志" }).click();
+    await expect(earliest.locator(".task-team-log-open")).toBeFocused();
+    await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+
+    // The old window's bottom is a bounded history edge, not the live tail:
+    // reaching it neither follows new live records nor clears the banner.
+    await logs.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await waitForVisibleRows(logs);
+    const oldTail = await logViewport(logs);
+    expect(oldTail.rows.at(-1)?.text).toContain("LARGE-LOG-LATEST");
+    expect(oldTail.rows.at(-1)?.bottom).toBeLessThanOrEqual(oldTail.height + 1);
+    expect(oldTail.rows.some((row) => row.text.includes("EVICT-"))).toBe(false);
+    const jump = detail.getByRole("button", { name: "跳到最新记录" });
+    await expect(jump).toBeVisible();
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EVICT-TAIL", actorIndex: 0 } });
+    await waitForMemberLog(detail, "Large Coder One", "EVICT-TAIL-0");
+    await settleFrames(page);
+    expect((await visibleLogRows(logs)).at(-1)?.text).toContain("LARGE-LOG-LATEST");
+    expect(await logs.getByText(/EVICT-TAIL/).count()).toBe(0);
+    await expect(jump).toBeVisible();
+    await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+
+    await jump.click();
+    await expect(detail.getByText("正在回看旧记录")).toHaveCount(0);
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await expectTailInViewport(logs, "EVICT-TAIL-0");
+
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "AFTER-JUMP", actorIndex: 0 } });
+    await waitForMemberLog(detail, "Large Coder One", "AFTER-JUMP-0");
+    await settleFrames(page);
+    await expectTailInViewport(logs, "AFTER-JUMP-0");
+  } finally {
+    await request.post("/__test/live/large/cleanup");
+  }
+});
+
+test("switching filters leaves the old window and targets the new live tail", async ({ page, request }) => {
+  const setup = await (await request.post("/__test/live/large")).json();
+  const sibling = (await (await request.post("/__test/live/setup")).json()).task;
+  try {
+    await page.goto("/");
+    await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+    const detail = page.getByRole("dialog", { name: "Task 详情" });
+    await detail.getByRole("tab", { name: "团队", exact: true }).click();
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    await expect(logs.locator(`.log-entry[data-seq="${setup.expected.latestSeq}"]`)).toBeVisible();
+    await page.locator(".task-details-sheet").evaluate((node) => { (node as HTMLElement).style.width = "1100px"; });
+
+    await scrollToOldest(page, logs);
+    const earliest = logs.locator(`.log-entry[data-seq="${setup.expected.earliestSeq}"]`);
+    await expect(earliest).toBeVisible();
+    await earliest.locator(".task-team-log-open").click();
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    const position = reader.locator(".task-team-reader-sequence span");
+    await expect(reader.locator(".task-team-reader-document")).toContainText("LARGE-LOG-EARLY");
+
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EVICT-ONE", actorIndex: 0 } });
+    await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+
+    const filter = detail.getByLabel("筛选执行成员");
+    await filter.selectOption(`${setup.task.id}-W-1`);
+    await expect(detail.getByText("正在回看旧记录")).toHaveCount(0);
+    await expect(reader.locator(".task-team-reader-meta")).toContainText(`${setup.task.id}-W-1`);
+    await expect(reader.locator(".task-team-reader-document")).toContainText("LARGE-LOG-LATEST");
+    await expect(position).toHaveText(/^(\d+) \/ \1$/);
+
+    await filter.selectOption("all");
+    await expect(detail.getByText("正在回看旧记录")).toHaveCount(0);
+    await expect(reader.locator(".task-team-reader-document")).toContainText("EVICT-ONE-0");
+    await expect(reader.locator(".task-team-reader-meta")).toContainText(`${setup.task.id}-W-0`);
+
+    // Closing and changing tasks starts a fresh view: re-arm the bounded old
+    // window, then confirm it cannot survive the detail/task lifecycle.
+    await reader.getByRole("button", { name: "返回团队日志" }).click();
+    await scrollToOldest(page, logs);
+    const anchor = (await visibleLogRows(logs))[0]!.seq;
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EVICT-TWO", actorIndex: 0 } });
+    await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+    await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(anchor);
+    await detail.getByRole("button", { name: "关闭详情" }).click();
+    await expect(detail).toHaveCount(0);
+
+    const siblingDetail = await openTeam(page, sibling.id);
+    await expect(siblingDetail.getByText("正在回看旧记录")).toHaveCount(0);
+    await siblingDetail.getByRole("button", { name: "关闭详情" }).click();
+    await expect(siblingDetail).toHaveCount(0);
+
+    const reopened = await openTeam(page, setup.task.id);
+    await expect(reopened.getByText("正在回看旧记录")).toHaveCount(0);
+    const reopenedLogs = reopened.getByRole("log", { name: "Task 执行日志" });
+    await expect.poll(() => reopenedLogs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await expectTailInViewport(reopenedLogs, "EVICT-TWO-0");
+  } finally {
+    await request.post("/__test/live/large/cleanup");
+  }
+});
+
+test("a member-filtered review keeps its anchor through live window trims and bounded eviction", async ({ page, request }) => {
+  const setup = await (await request.post("/__test/live/large")).json();
+  try {
+    await page.goto("/");
+    await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+    const detail = page.getByRole("dialog", { name: "Task 详情" });
+    await detail.getByRole("tab", { name: "团队", exact: true }).click();
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    await page.locator(".task-details-sheet").evaluate((node) => { (node as HTMLElement).style.width = "1100px"; });
+    const filter = detail.getByLabel("筛选执行成员");
+    await filter.selectOption(`${setup.task.id}-W-0`);
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    expect(await logs.locator(".log-entry").count()).toBeLessThan(100);
+
+    // A non-matching live record trims the shared 500-event head but not the
+    // mid-list anchor, so the reader keeps the same record without a banner.
+    await logs.evaluate((node) => { node.scrollTop = node.scrollHeight / 2; });
+    await waitForVisibleRows(logs);
+    await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).not.toBe(setup.expected.earliestSeq);
+    const mid = await logViewport(logs);
+    const midAnchor = mid.rows[0]!;
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "HEAD-TRIM", actorIndex: 1 } });
+    await waitForMemberLog(detail, "Large Coder Two", "HEAD-TRIM-0");
+    await settleFrames(page);
+    const afterTrim = await logViewport(logs);
+    expect(afterTrim.rows[0]?.seq).toBe(midAnchor.seq);
+    expect(Math.abs((afterTrim.rows[0]?.top ?? 0) - midAnchor.top)).toBeLessThan(2);
+    expect(afterTrim.bottom).toBeGreaterThan(100);
+    await expect(detail.getByText("正在回看旧记录")).toHaveCount(0);
+
+    // The earliest surviving matching record becomes the anchor; matching and
+    // non-matching events now push it out of the live 500-event window.
+    await scrollToOldest(page, logs);
+    const oldest = (await visibleLogRows(logs))[0]!;
+    expect(oldest.text).toContain("large-log-3");
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EDGE-A", actorIndex: 1 } });
+    await waitForMemberLog(detail, "Large Coder Two", "EDGE-A-0");
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EDGE-B", actorIndex: 1 } });
+    await waitForMemberLog(detail, "Large Coder Two", "EDGE-B-0");
+    await settleFrames(page);
+    await expect(detail.getByText("正在回看旧记录")).toHaveCount(0);
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EDGE-MATCH", actorIndex: 0 } });
+    await waitForMemberLog(detail, "Large Coder One", "EDGE-MATCH-0");
+    await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+    await settleFrames(page);
+    const retained = await logViewport(logs);
+    expect(retained.rows[0]?.seq).toBe(oldest.seq);
+    expect(Math.abs((retained.rows[0]?.top ?? 0) - oldest.top)).toBeLessThan(2);
+    expect(await detail.getByText("正在回看旧记录").count()).toBe(1);
+    const jump = detail.getByRole("button", { name: "跳到最新记录" });
+    await expect(jump).toBeVisible();
+
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EDGE-MATCH-2", actorIndex: 0 } });
+    await waitForMemberLog(detail, "Large Coder One", "EDGE-MATCH-2-0");
+    await settleFrames(page);
+    const stillOld = await logViewport(logs);
+    expect(stillOld.rows[0]?.seq).toBe(oldest.seq);
+    expect(stillOld.bottom).toBeGreaterThan(100);
+    expect(await detail.getByText("正在回看旧记录").count()).toBe(1);
+
+    await jump.click();
+    await expect(detail.getByText("正在回看旧记录")).toHaveCount(0);
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await expectTailInViewport(logs, "EDGE-MATCH-2-0");
+
+    // Non-matching updates at the filtered live tail do not move it; the next
+    // matching update follows again.
+    const liveTail = (await visibleLogRows(logs)).at(-1)!;
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EDGE-NON", actorIndex: 1 } });
+    await waitForMemberLog(detail, "Large Coder Two", "EDGE-NON-0");
+    await settleFrames(page);
+    expect((await visibleLogRows(logs)).at(-1)?.seq).toBe(liveTail.seq);
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EDGE-NEXT", actorIndex: 0 } });
+    await waitForMemberLog(detail, "Large Coder One", "EDGE-NEXT-0");
+    await settleFrames(page);
+    await expectTailInViewport(logs, "EDGE-NEXT-0");
+  } finally {
+    await request.post("/__test/live/large/cleanup");
+  }
+});
+
+test.describe("narrow team log", () => {
+  test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
+
+  test("a narrow reader keeps its old record, body scroll and return focus", async ({ page, request }) => {
+    const setup = await (await request.post("/__test/live/large")).json();
+    try {
+      await page.goto("/");
+      await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+      const detail = page.getByRole("dialog", { name: "Task 详情" });
+      await detail.getByRole("tab", { name: "团队", exact: true }).click();
+      const logs = detail.getByRole("log", { name: "Task 执行日志" });
+      await expect(logs.locator(`.log-entry[data-seq="${setup.expected.latestSeq}"]`)).toBeVisible();
+      await scrollToOldest(page, logs);
+      const earliest = logs.locator(`.log-entry[data-seq="${setup.expected.earliestSeq}"]`);
+      await earliest.locator(".task-team-log-open").click();
+      const reader = detail.getByRole("region", { name: "日志详情" });
+      const position = reader.locator(".task-team-reader-sequence span");
+      const body = reader.getByLabel("完整公开日志");
+      await expect(logs).toBeHidden();
+      await expect(reader.getByRole("heading", { name: "日志详情", exact: true })).toBeFocused();
+      await expect(reader.locator(".task-team-reader-document")).toContainText("LARGE-LOG-EARLY");
+      await expect(position).toHaveText("1 / 500");
+      await body.evaluate((node) => { node.scrollTop = 240; });
+      await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      const bodyTop = await body.evaluate((node) => node.scrollTop);
+
+      await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "EVICT-NARROW", actorIndex: 0 } });
+      await expect(reader.getByRole("status")).toContainText("正在回看旧记录");
+      await expect(detail.getByText("正在回看旧记录")).toHaveCount(1);
+      await expect(reader.locator(".task-team-reader-document")).toContainText("LARGE-LOG-EARLY");
+      await expect(position).toHaveText("1 / 500");
+      await expect(reader.getByRole("heading", { name: "日志详情", exact: true })).toBeFocused();
+      expect(await body.evaluate((node) => node.scrollTop)).toBe(bodyTop);
+      await expect(logs).toBeHidden();
+
+      await body.focus();
+      await page.keyboard.press("Escape");
+      await expect(reader).toHaveCount(0);
+      await expect(logs).toBeVisible();
+      await expect(earliest.locator(".task-team-log-open")).toBeFocused();
+      await expect(detail.getByText("正在回看旧记录")).toBeVisible();
+      await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(setup.expected.earliestSeq);
+
+      await page.keyboard.press("Escape");
+      await expect(detail).toHaveCount(0);
+    } finally {
+      await request.post("/__test/live/large/cleanup");
+    }
+  });
+
+  test("a real touch drag outranks pending updates while matching logs stream", async ({ page, request, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch input is Chromium-only");
+    const { task } = await (await request.post("/__test/live/setup")).json();
+    await request.post(`/__test/live/${task.id}/members`, { data: { count: 1 } });
+    await request.post(`/__test/live/${task.id}/logs`, { data: { count: 60, label: "TOUCH-BEFORE" } });
+    const detail = await openTeam(page, task.id);
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    await expect.poll(() => logs.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(3);
+    await expectTailInViewport(logs, "TOUCH-BEFORE-59");
+
+    const prefix = "TOUCH-LIVE";
+    const streaming = (async () => {
+      for (let i = 0; i < 40; i++) {
+        await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: `${prefix}-${i}` } });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    })();
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-1`);
+    const box = (await logs.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const x = box.x + box.width / 2;
+    const startY = box.y + box.height - 70;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: startY }] });
+    for (let step = 1; step <= 10; step++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: startY + step * 16 }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await streaming;
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-39`);
+    await settleFrames(page);
+
+    const stoppedView = await logViewport(logs);
+    expect(stoppedView.bottom, "touch must leave the live tail").toBeGreaterThan(100);
+    const stopped = stoppedView.rows[0]!;
+
+    await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: `${prefix}-AFTER` } });
+    await waitForMemberLog(detail, "Developer 1", `${prefix}-AFTER-0`);
+    await settleFrames(page);
+    const laterView = await logViewport(logs);
+    expect(laterView.rows[0]?.seq, "touch must keep the same visible record").toBe(stopped.seq);
+    expect(Math.abs((laterView.rows[0]?.top ?? 0) - stopped.top), "touch must keep the relative record position").toBeLessThan(2);
+    expect(laterView.bottom, "touch must not resume following").toBeGreaterThan(100);
+    await expect(detail.getByRole("button", { name: "跳到最新记录" })).toBeVisible();
+  });
 });
