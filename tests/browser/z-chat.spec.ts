@@ -772,13 +772,16 @@ test("reviews scope and the actual change artifacts before starting a new task",
   await expect(open.locator("xpath=ancestor::*[@data-message-id][1]")).toBeFocused();
   await open.click();
   const dialog = page.getByRole("dialog", { name: "已评审的计划" });
-  const directory = dialog.getByRole("navigation", { name: "Change 目录" });
+  const directory = dialog.getByRole("navigation", { name: "Change 文件目录" });
+  const body = dialog.locator("[data-change-reader-body]");
+  await expect(body).toContainText("核对已审计划的真实清单");
+  await dialog.locator("[data-change-directory-toggle]").click();
+  await expect(body).toBeHidden();
   await expect(directory.getByRole("button", { name: "tasks.md" })).toHaveAttribute("aria-current", "true");
-  await expect(dialog.locator(".proposal-preview")).toContainText("核对已审计划的真实清单");
   await expect(directory.getByText("原型", { exact: true })).toHaveCount(0);
   await directory.getByRole("button", { name: "proposal.md" }).focus();
   await page.keyboard.press("Enter");
-  await expect(dialog.locator(".proposal-preview")).toContainText("Exercise the confirmed workflow.");
+  await expect(body).toContainText("Exercise the confirmed workflow.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await dialog.getByRole("button", { name: "返回聊天" }).click();
   await expect(open).toBeFocused();
@@ -814,9 +817,16 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
     page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
     await open.click();
     const dialog = page.getByRole("dialog", { name: "已评审的计划" });
-    const directory = dialog.getByRole("navigation", { name: language === "en" ? "Change directory" : "Change 目录" });
+    const directory = dialog.getByRole("navigation", { name: language === "en" ? "Change file directory" : "Change 文件目录" });
+    const toggle = dialog.locator("[data-change-directory-toggle]");
+    if (width === 360) await toggle.click();
     await expect(directory.getByRole("button", { name: "tasks.md" })).toHaveAttribute("aria-current", "true");
-    await expect(dialog.getByRole("heading", { name: "Tasks" })).toBeVisible();
+    if (width === 360) {
+      await expect(dialog.locator("[data-change-reader-body]")).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(toggle).toBeFocused();
+    }
+    await expect(dialog.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "阅读层次" })).toBeVisible();
     const boxes = dialog.getByRole("checkbox");
     await expect(boxes).toHaveCount(2);
@@ -833,6 +843,7 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
     const back = dialog.getByRole("button", { name: language === "en" ? "Back to chat" : "返回聊天", exact: true });
     await expect(create).toBeInViewport();
     await expect(back).toBeInViewport();
+    if (width === 360) await toggle.click();
     await directory.getByRole("button", { name: "proposal.md" }).focus();
     await page.keyboard.press("Enter");
     await expect(dialog.getByText("Exercise the confirmed workflow.")).toBeVisible();
@@ -851,11 +862,57 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
     await open.click();
     await expect(dialog.getByText(language === "en" ? "Past proposal · Read only" : "历史提案 · 仅供回看")).toBeVisible();
     await expect(dialog.locator(".proposal-footer")).toHaveCount(0);
+    if (width === 360) await toggle.click();
     await directory.getByRole("button", { name: "proposal.md" }).click();
     await expect(dialog.getByText(language === "en" ? "Past proposal · Read only" : "历史提案 · 仅供回看")).toBeVisible();
     await testInfo.attach("proposal-return", { body: Buffer.from(JSON.stringify({ width, language, confirmations: confirmations.length })), contentType: "application/json" });
   });
 }
+
+test("docked Chat uses the narrow reader and older proposals do not backfill files", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const session = await openMain(page, request);
+  const composer = page.getByRole("textbox", { name: "输入消息" });
+  await composer.fill("fixture:scoped-proposal");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await page.getByRole("button", { name: "按此范围拟提案" }).click();
+  const open = page.getByRole("button", { name: "查看提案", exact: true });
+  const card = page.locator(".question-card.goal-question");
+  const proposalId = await card.getAttribute("data-proposal-id");
+  expect(proposalId).toBeTruthy();
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
+  await expect(page.getByRole("separator", { name: "调整左侧 Chat 宽度" })).toBeVisible();
+  await composer.fill("docked draft stays");
+  const confirmations: string[] = [];
+  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/confirm")) confirmations.push(req.url()); });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "已评审的计划" });
+  const reader = dialog.locator("[data-change-reader]");
+  const toggle = dialog.locator("[data-change-directory-toggle]");
+  await expect(reader).toHaveAttribute("data-layout", "focus");
+  await expect(dialog.locator("[data-change-reader-body]")).toContainText("核对已审计划的真实清单");
+  await toggle.click();
+  await expect(dialog.locator('[data-change-file-path=".openspec.yaml"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  await expect(composer).toHaveText("docked draft stays");
+  expect(confirmations).toEqual([]);
+
+  const legacy = await request.post("/__test/proposal/legacy", { data: { sessionId: session.id, proposalId } });
+  expect(legacy.ok()).toBeTruthy();
+  await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
+  await open.click();
+  await expect(reader).toHaveAttribute("data-layout", "focus");
+  await toggle.click();
+  const directory = dialog.locator("[data-change-directory]");
+  await expect(directory.locator('[data-change-note="legacy"]')).toBeVisible();
+  await expect(directory.locator('[data-change-file-path=".openspec.yaml"]')).toHaveCount(0);
+  await expect(directory.locator('[data-change-file-path="tasks.md"]')).toHaveAttribute("aria-current", "true");
+});
 
 test("proposal creation reports real workspace conflict and recovers after repair", async ({ page, request }) => {
   const session = await openMain(page, request);
@@ -3132,6 +3189,9 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await expect(file.locator("iframe")).toHaveCount(0);
   await file.getByRole("button", { name: "刷新" }).click();
   await file.frameLocator("iframe").getByRole("button", { name: "查看日志" }).press("Escape");
+  await expect(file).toBeHidden();
+  await expect(review).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(review).toBeHidden();
   await goalCard.getByRole("button", { name: "查看提案" }).click();
   await review.locator(".proposal-prototypes button").first().click();
@@ -3163,9 +3223,9 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   if (process.env.PIDONE_DETAIL_REAL_ZOOM === "1") {
     await expect(sheet.getByRole("tab", { name: "任务", exact: true })).toHaveAttribute("aria-selected", "true");
   }
+  await sheet.getByRole("button", { name: /试用原型/ }).click();
   const detail = sheet.locator(".prototype-attachment");
   await expect(detail.locator(".prototype-path")).toHaveText("v1");
-  await detail.getByRole("button", { name: "渲染效果" }).click();
   await detail
     .frameLocator("iframe")
     .getByRole("button", { name: "查看日志" })

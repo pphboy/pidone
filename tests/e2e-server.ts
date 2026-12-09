@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, reviewedProposalFixture, previewTestTls, testConfig as serverConfig } from "./helpers.js";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
@@ -24,6 +24,7 @@ import { ModelSettingsStore } from "../src/server/model-settings.js";
 import type { ModelSave } from "../src/shared/model-settings.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 import { recordModelUsage } from "../src/server/model-usage.js";
+import { changeReaderLimits } from "../src/shared/change-reader.js";
 
 initializeAgentProcessEnvironment();
 // PIDONE_E2E_PORT remains the Playwright override; PORT/HOST allow managed previews.
@@ -113,6 +114,9 @@ const fixture = controlledFactory(
         if (block?.type !== "text") throw new Error("Missing draft plan");
         const { changeName, writeDirectory } = JSON.parse(block.text);
         await writeFixturePlan(writeDirectory, "核对已审计划的真实清单");
+        // Extra real files extend the published snapshot; the install list and
+        // TODOs still come only from the reviewed plan artifacts.
+        await writeProposalReaderExtras(writeDirectory);
         await writeFile(join(writeDirectory, "tasks.md"), `# Tasks\n\n## 阅读层次\n\n实际评审正文。\n\n- [ ] 核对已审计划的真实清单\n- [x] 已完成的准备\n\n| ${Array.from({ length: 16 }, (_, i) => `列${i + 1}`).join(" | ")} |\n| ${Array(16).fill("---").join(" | ")} |\n| ${Array(16).fill("内容").join(" | ")} |\n\n\`\`\`text\n${"wide-code-".repeat(60)}\n\`\`\`\n\n[参考链接](https://example.com/)\n`);
         await invoke(input, "propose_task", {
           scopeId: question.id, changeName, title: "已评审的计划", goal: "审阅工件", criteria: ["可核对 TODO"],
@@ -536,6 +540,355 @@ fixture.factory.createActor = (input) => {
   return originalCreateActor(input);
 };
 runtime = new Runtime(config, store, fixture.factory);
+// Real, isolated Change fixtures for the task and proposal readers (TODO 2.2 /
+// 3.1 / 3.2 / 4.2). Each Task owns a temporary worktree with a registered
+// Change; the production read-only routes resolve the source from the Task
+// record only. Synthetic test data never reaches the production server.
+type ChangeFixtureKind = "worktree" | "archive";
+const changeFixtureTasks = new Set<string>();
+const changeFixtureWorktrees = new Set<string>();
+const changeFixtureProjectDirs = new Set<string>();
+const changeFixtureFiles = new Map<string, Map<string, Buffer>>();
+const changeFixtureTitles: Record<ChangeFixtureKind, string> = {
+  worktree: "受控 Change · 工作区",
+  archive: "受控 Change · 交付归档",
+};
+const changeFixturePixel = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+const changeFixtureMarkers = {
+  worktree: {
+    proposal: "WORKTREE-PROPOSAL-BODY",
+    nested: "WORKTREE-NESTED-METADATA",
+    long: "WORKTREE-LONG-MARKDOWN",
+    source: "WORKTREE-SOURCE-CODE",
+    removable: "WORKTREE-REMOVABLE-FILE",
+    todos: [
+      "WORKTREE-TODO-ONE",
+      "WORKTREE-TODO-TWO",
+      "WORKTREE-TODO-THREE",
+      "WORKTREE-TODO-FOUR",
+      "WORKTREE-TODO-FIVE",
+    ],
+    projectSameName: "PROJECT-SAME-NAME-WORKTREE-DO-NOT-READ",
+  },
+  archive: {
+    proposal: "ARCHIVE-PROPOSAL-BODY",
+    nested: "ARCHIVE-NESTED-METADATA",
+    long: "ARCHIVE-LONG-MARKDOWN",
+    source: "ARCHIVE-SOURCE-CODE",
+    removable: "ARCHIVE-REMOVABLE-FILE",
+    todos: ["ARCHIVE-TODO-ONE", "ARCHIVE-TODO-TWO", "ARCHIVE-TODO-THREE"],
+    projectSameName: "PROJECT-SAME-NAME-ARCHIVE-DO-NOT-READ",
+  },
+  prototype: {
+    title: "任务资料原型",
+    pathSuffix: "task-reader-v1",
+    interaction: "切换视图",
+    details: "详细信息",
+  },
+} as const;
+const changeRemovablePath = "notes/removable.md";
+
+function changeFixtureContent(kind: ChangeFixtureKind) {
+  const upper = kind === "worktree" ? "WORKTREE" : "ARCHIVE";
+  const files = new Map<string, Buffer>();
+  const worktree = kind === "worktree";
+  files.set(
+    ".openspec.yaml",
+    Buffer.from(`schema: spec-driven\nskip_specs: true\n# ${upper} METADATA\n`),
+  );
+  files.set("proposal.md", Buffer.from(`# Proposal\n\n${upper}-PROPOSAL-BODY\n`));
+  files.set("design.md", Buffer.from(`# Design\n\n${upper}-DESIGN-BODY\n`));
+  files.set(
+    "tasks.md",
+    Buffer.from(
+      `# Tasks\n\n## 阅读\n\n${
+        worktree
+          ? [
+              "- [ ] WORKTREE-TODO-ONE",
+              "- [x] WORKTREE-TODO-TWO",
+              "- [ ] WORKTREE-TODO-THREE",
+              "- [x] WORKTREE-TODO-FOUR",
+              "- [ ] WORKTREE-TODO-FIVE",
+            ].join("\n")
+          : [
+              "- [x] ARCHIVE-TODO-ONE",
+              "- [x] ARCHIVE-TODO-TWO",
+              "- [x] ARCHIVE-TODO-THREE",
+            ].join("\n")
+      }\n`,
+    ),
+  );
+  files.set(
+    "notes/nested/context.md",
+    Buffer.from(`# Nested\n\n${upper}-NESTED-METADATA\n`),
+  );
+  files.set(
+    "notes/long-body.md",
+    Buffer.from(
+      `# 长正文\n\n${upper}-LONG-MARKDOWN\n\n${Array.from(
+        { length: 240 },
+        (_, index) => `- 阅读段落 ${index + 1}：这是一份真实目录中的长 Markdown 正文。`,
+      ).join("\n")}\n`,
+    ),
+  );
+  files.set(
+    changeRemovablePath,
+    Buffer.from(`${upper}-REMOVABLE-FILE\n`),
+  );
+  files.set(
+    "src/reader-notes.ts",
+    Buffer.from(`export const ${kind}Fixture = "${upper}-SOURCE-CODE";\n`),
+  );
+  files.set("assets/pixel.png", changeFixturePixel);
+  files.set(
+    "assets/binary.dat",
+    Buffer.from([...Buffer.from(`${upper}-BINARY`), 0, 0xff, 1]),
+  );
+  // Larger than the reader's text budget so the unavailable reason is the real
+  // size check, not a hand-written response.
+  if (worktree)
+    files.set(
+      "assets/oversized.md",
+      Buffer.concat([
+        Buffer.from("WORKTREE-OVERSIZED-FILE\n"),
+        Buffer.alloc(changeReaderLimits.maxTextBytes),
+      ]),
+    );
+  return files;
+}
+
+async function writeChangeFixtureFiles(root: string, files: Map<string, Buffer>) {
+  for (const [path, bytes] of files) {
+    const target = join(root, ...path.split("/"));
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, bytes);
+  }
+}
+
+async function createTaskChangeFixture(
+  kind: ChangeFixtureKind,
+  changeName: string,
+  archiveName?: string,
+) {
+  const workspace = await tempDir();
+  changeFixtureWorktrees.add(workspace);
+  const changes = join(workspace, "openspec", "changes");
+  const changeRoot =
+    kind === "worktree"
+      ? join(changes, changeName)
+      : join(changes, "archive", archiveName!);
+  const files = changeFixtureContent(kind);
+  await writeChangeFixtureFiles(changeRoot, files);
+  const task = store.insertTask(
+    taskFixture(store, {
+      title: changeFixtureTitles[kind],
+      status: kind === "archive" ? "completed" : "running",
+      phase: kind === "archive" ? "已验证并交付" : "正在核对 Change 阅读",
+      implementationStarted: true,
+      worktree: workspace,
+      changeName,
+      changeRoot,
+      artifacts: { tasks: [join(changeRoot, "tasks.md")] },
+      ...(kind === "archive"
+        ? {
+            commitSha: "a".repeat(40),
+            mergeSha: "a".repeat(40),
+            result: {
+              summary: "受控归档交付夹具，不是真实 Agent 交付证据。",
+              url: `http://127.0.0.1:${port}/api/health`,
+              commitSha: "a".repeat(40),
+              mergeSha: "a".repeat(40),
+              checks: [],
+              deliveredAt: now(),
+              previewStatus: "running" as const,
+            },
+          }
+        : {}),
+    }),
+  );
+  changeFixtureTasks.add(task.id);
+  changeFixtureFiles.set(task.id, files);
+  const session = store.createSession(task.title, task.id);
+
+  // The project keeps an unrelated same-name Change. Readers must stay on the
+  // Task's registered worktree or archive and never fall back to this copy.
+  const projectDir =
+    kind === "worktree"
+      ? join(root, "openspec", "changes", changeName)
+      : join(root, "openspec", "changes", "archive", archiveName!);
+  const marker = changeFixtureMarkers[kind].projectSameName;
+  await mkdir(projectDir, { recursive: true });
+  await writeFile(join(projectDir, "proposal.md"), `# Proposal\n\n${marker}\n`);
+  await writeFile(join(projectDir, "tasks.md"), `# Tasks\n\n- [ ] ${marker}-TODO\n`);
+  changeFixtureProjectDirs.add(projectDir);
+
+  let prototype:
+    | { title: string; path: string; files: string[] }
+    | undefined;
+  if (kind === "worktree") {
+    const ref = {
+      type: "prototype" as const,
+      title: changeFixtureMarkers.prototype.title,
+      path: `tasks/${task.id}/attachments/${changeFixtureMarkers.prototype.pathSuffix}/`,
+    };
+    const directory = runtime.prototypeFiles.absolute(ref);
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "index.html"),
+      `<!-- Prototype: ${changeFixtureMarkers.prototype.pathSuffix}
+Task: ${task.id}
+Changes: 任务详情阅读
+Scope: 受控浏览器夹具
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>${changeFixtureMarkers.prototype.title}</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-fixture="task-reader-prototype">
+<main>
+<h1>${changeFixtureMarkers.prototype.title}</h1>
+<p id="reader-view" data-view="overview">概览</p>
+<button id="reader-toggle" type="button">${changeFixtureMarkers.prototype.interaction}</button>
+</main>
+<script src="app.js"></script>
+</body>
+</html>`,
+    );
+    await writeFile(
+      join(directory, "style.css"),
+      "body { margin: 0; font-family: sans-serif } main { padding: 16px; color: rgb(33, 44, 55) } button { padding: 6px 12px }\n",
+    );
+    await writeFile(
+      join(directory, "app.js"),
+      `const view = document.getElementById("reader-view");
+const button = document.getElementById("reader-toggle");
+button.addEventListener("click", () => {
+  const next = view.dataset.view === "overview" ? "details" : "overview";
+  view.dataset.view = next;
+  view.textContent = next === "details" ? "${changeFixtureMarkers.prototype.details}" : "概览";
+});
+`,
+    );
+    store.patchTask(task.id, { prototypes: [ref] });
+    prototype = { title: ref.title, path: ref.path, files: ["index.html", "style.css", "app.js"] };
+  }
+
+  return {
+    task: store.task(task.id),
+    session,
+    changeName,
+    changeRoot,
+    version:
+      kind === "worktree" ? `worktree:${changeName}` : `archive:${archiveName!}`,
+    files: [...files.keys()].sort(),
+    ...(prototype ? { prototype } : {}),
+  };
+}
+
+async function cleanupChangeFixtures() {
+  const sessionScope = "SELECT id FROM sessions WHERE taskId = ?";
+  const messageScope = `SELECT id FROM messages WHERE taskId = ? OR sessionId IN (${sessionScope})`;
+  store.raw.transaction(() => {
+    for (const id of changeFixtureTasks) {
+      const run = (sql: string, ...args: string[]) =>
+        store.raw.prepare(sql).run(...args);
+      // Remove every row owned by the fixture Task or its Task session before
+      // the parent rows, including session-only events and skill usage.
+      run(`DELETE FROM attachments WHERE messageId IN (${messageScope})`, id, id);
+      run(`DELETE FROM visual_previews WHERE messageId IN (${messageScope})`, id, id);
+      run(
+        `DELETE FROM execution_monitor_snapshots WHERE taskId = ? OR sessionId IN (${sessionScope})`,
+        id,
+        id,
+      );
+      run("DELETE FROM checks WHERE taskId = ?", id);
+      run(
+        `DELETE FROM executions WHERE taskId = ? OR sessionId IN (${sessionScope})`,
+        id,
+        id,
+      );
+      run(
+        `DELETE FROM messages WHERE taskId = ? OR sessionId IN (${sessionScope})`,
+        id,
+        id,
+      );
+      run(
+        `DELETE FROM events WHERE taskId = ? OR sessionId IN (${sessionScope})`,
+        id,
+        id,
+      );
+      run("DELETE FROM sessions WHERE taskId = ?", id);
+      run(
+        `DELETE FROM project_model_usage WHERE taskId = ? OR sessionId IN (${sessionScope})`,
+        id,
+        id,
+      );
+      run("DELETE FROM skill_usage WHERE taskId = ?", id);
+      run("DELETE FROM skill_usage_collection WHERE taskId = ?", id);
+      run("DELETE FROM tasks WHERE id = ?", id);
+    }
+  })();
+  for (const id of changeFixtureTasks)
+    await rm(join(config.dataDir, "tasks", id), { recursive: true, force: true });
+  changeFixtureTasks.clear();
+  changeFixtureFiles.clear();
+  for (const directory of changeFixtureWorktrees)
+    await rm(directory, { recursive: true, force: true });
+  changeFixtureWorktrees.clear();
+  for (const directory of changeFixtureProjectDirs)
+    await rm(directory, { recursive: true, force: true });
+  changeFixtureProjectDirs.clear();
+}
+
+// Existing empty-plan fixture, reused by the Change setup for the empty TODO
+// state. The file does not exist until a later stage writes it.
+async function planFixture(title = "Test task") {
+  const workspace = await tempDir();
+  return store.insertTask(
+    taskFixture(store, {
+      title,
+      status: "running",
+      phase: "制定计划中",
+      worktree: workspace,
+      artifacts: { tasks: [join(workspace, "tasks.md")] },
+    }),
+  );
+}
+
+// Additional real files for the reviewed proposal fixture. They are published
+// into the immutable proposal snapshot but stay out of the install list/TODOs.
+async function writeProposalReaderExtras(directory: string) {
+  await mkdir(join(directory, "notes", "nested"), { recursive: true });
+  await mkdir(join(directory, "samples"), { recursive: true });
+  await mkdir(join(directory, "assets"), { recursive: true });
+  await writeFile(
+    join(directory, "notes", "long-body.md"),
+    `# 长文阅读\n\nSCOPED-LONG-MARKDOWN\n\n${Array.from(
+      { length: 220 },
+      (_, index) => `- 已审范围的阅读段落 ${index + 1}。`,
+    ).join("\n")}\n`,
+  );
+  await writeFile(
+    join(directory, "notes", "nested", "context.md"),
+    "# Nested metadata\n\nSCOPED-NESTED-METADATA\n",
+  );
+  await writeFile(
+    join(directory, "samples", "reader.ts"),
+    'export const scopedFixture = "SCOPED-SOURCE-CODE";\n',
+  );
+  await writeFile(join(directory, "assets", "pixel.png"), changeFixturePixel);
+  await writeFile(
+    join(directory, "assets", "unavailable.dat"),
+    Buffer.from([...Buffer.from("SCOPED-BINARY"), 0, 0xff, 1]),
+  );
+}
+
 const logs = new ServiceLogs(data);
 await logs.init();
 logs.append(Buffer.from("browser fixture old output\n"));
@@ -1209,12 +1562,63 @@ app.post<{ Params: { id: string } }>("/__test/completed-board/:id/deliver", asyn
     commitSha: "fixture", mergeSha: "fixture", checks: [], deliveredAt: now(), previewStatus: "running",
   }),
 );
-app.post("/__test/plan", async () => {
-  const workspace = await tempDir();
-  return store.insertTask(taskFixture(store, {
-    status: "running", phase: "制定计划中", worktree: workspace,
-    artifacts: { tasks: [join(workspace, "tasks.md")] },
-  }));
+app.post("/__test/plan", async () => planFixture());
+// Creates two isolated Task sources plus the existing empty-plan fixture. The
+// production read-only routes decide worktree vs archive from each Task record.
+app.post("/__test/change/setup", async () => {
+  await cleanupChangeFixtures();
+  // One timestamp keeps the worktree, archive and archive date suffix aligned.
+  const stamp = Date.now().toString(16);
+  const archiveName = `task-${stamp}a`;
+  const worktree = await createTaskChangeFixture("worktree", `task-${stamp}w`);
+  const archive = await createTaskChangeFixture(
+    "archive",
+    archiveName,
+    `2026-01-15-${archiveName}`,
+  );
+  const empty = await planFixture("受控 Change · 空待办");
+  changeFixtureTasks.add(empty.id);
+  if (empty.worktree) changeFixtureWorktrees.add(empty.worktree);
+  return {
+    worktree,
+    archive,
+    empty: { task: empty },
+    markers: changeFixtureMarkers,
+    removablePath: changeRemovablePath,
+  };
+});
+app.post("/__test/change/cleanup", async () => {
+  await cleanupChangeFixtures();
+  return { removed: true };
+});
+// Removes or restores one known fixture file so browser tests can observe a
+// live directory change and same-name isolation between the two Task sources.
+app.post<{
+  Body: { taskId: string; path: string; action: "remove" | "restore" };
+}>("/__test/change/file", async (request) => {
+  const { taskId, path, action } = request.body;
+  if (!changeFixtureTasks.has(taskId))
+    throw new Error("Unknown Change fixture task");
+  const original = changeFixtureFiles.get(taskId)?.get(path);
+  if (!original) throw new Error("Unknown Change fixture file");
+  if (path.split("/").some((segment) => !segment || segment === ".." || segment === "."))
+    throw new Error("Invalid Change fixture path");
+  const task = store.task(taskId);
+  if (!task.changeRoot) throw new Error("Change fixture root is missing");
+  const target = join(task.changeRoot, ...path.split("/"));
+  if (action === "remove") await rm(target, { force: true });
+  else {
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, original);
+  }
+  const directory = await runtime.changeDirectory(taskId);
+  return {
+    taskId,
+    path,
+    action,
+    removed: !directory.files.some((file) => file.path === path),
+    files: directory.files.map((file) => file.path),
+  };
 });
 app.post<{Params: {id: string}; Body: {stage: "plan" | "verified" | "update" | "failed" | "deliver"}}>(
   "/__test/plan/:id/stage", async ({params, body}) => {
@@ -1416,6 +1820,41 @@ app.post<{ Body: { tags?: string[] } }>("/__test/proposal", async (request) => {
   );
   return proposal;
 });
+// Downgrade a just-published proposal to the older saved-file shape. The
+// reader must show only its recorded files and never rescan live drafts.
+app.post<{ Body: { sessionId: string; proposalId: string } }>(
+  "/__test/proposal/legacy",
+  async (request) => {
+    const session = store.session(request.body.sessionId);
+    if (session.target !== "main") throw new Error("Expected Main session");
+    const proposal = store.reviewProposal(
+      session.id,
+      request.body.proposalId,
+    );
+    if (!proposal?.review) throw new Error("Missing reviewed proposal");
+    const legacy = JSON.parse(JSON.stringify(proposal)) as Proposal & {
+      review: NonNullable<Proposal["review"]> & { preview?: unknown };
+    };
+    delete legacy.review.preview;
+    const row = store.raw
+      .prepare(
+        `SELECT id FROM messages WHERE sessionId = ? AND role = 'assistant'
+         AND json_extract(proposal, '$.id') = ? ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(session.id, proposal.id) as { id: string } | undefined;
+    if (!row) throw new Error("Missing proposal message");
+    store.raw
+      .prepare("UPDATE messages SET proposal = ? WHERE id = ?")
+      .run(JSON.stringify(legacy), row.id);
+    // Keep the current pending card consistent if this proposal is still open.
+    if (session.pendingProposal?.id === proposal.id)
+      store.patchSession(session.id, { pendingProposal: legacy });
+    return {
+      proposal: legacy,
+      change: await runtime.readProposalChange(session.id, proposal.id),
+    };
+  },
+);
 app.post<{ Params: { id: string }; Body: { tags: string[] } }>(
   "/__test/live/:id/tags",
   async (request) =>

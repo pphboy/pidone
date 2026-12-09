@@ -2,11 +2,20 @@ import { it, expect, vi } from "vitest";
 import { mkdir, open, readdir, readFile, writeFile, rm, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
-import { Store } from "../src/server/store.js";
+import { Store, registerSecret } from "../src/server/store.js";
+import { buildServer } from "../src/server/app.js";
+import { registerRuntimeRoutes } from "../src/server/routes.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
+import { changeReaderLimits, type ChangeFile } from "../src/shared/change-reader.js";
 import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import { controlledFactory, invoke, waitFor } from "./fakes.js";
+
+function fileText(file: ChangeFile) {
+  if (file.kind !== "text" && file.kind !== "markdown")
+    throw new Error(`Expected a text Change file, received ${file.kind}`);
+  return file.content;
+}
 
 it("binds a published plan to its confirmed scope, session and exact task checklist", async () => {
   const config = testConfig(await gitProject(), await tempDir(), 4310);
@@ -45,6 +54,195 @@ it("binds a published plan to its confirmed scope, session and exact task checkl
     expect("changeRoot" in task && await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toBe("- [ ] Final review\n");
     expect(store.listTasks()).toHaveLength(1);
     expect(await runtime.readProposalFile(main.id, current.proposalId, "tasks.md")).toMatchObject({ content: "- [ ] Final review\n" });
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("fixes a proposal preview to its published bytes without widening install or todos", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const app = await buildServer(config, store, { logger: false, snapshot: () => runtime.snapshot() });
+  registerRuntimeRoutes(app, runtime);
+  const headers = { host: "127.0.0.1:4310" };
+  const main = store.sessions()[0]!, other = store.createSession("Other Main");
+  const goal = { title: "Fixed preview", goal: "Keep the published Change readable", criteria: ["Preview stays fixed"] };
+  try {
+    const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
+    await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
+    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    await writeFixturePlan(draft.writeDirectory, "Hand off the reviewed item");
+    await mkdir(join(draft.writeDirectory, "notes"));
+    await mkdir(join(draft.writeDirectory, "assets"));
+    await writeFile(join(draft.writeDirectory, "notes/evidence.txt"), "Captured evidence\n");
+    await writeFile(join(draft.writeDirectory, "notes/nested.md"), "# Notes\n\n- [ ] Extra, not a task\n");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    await writeFile(join(draft.writeDirectory, "assets/flow.png"), png);
+    await writeFile(join(draft.writeDirectory, "binary.dat"), Buffer.from([0, 1, 2, 3]));
+    await writeFile(join(draft.writeDirectory, "large.txt"), Buffer.alloc(changeReaderLimits.maxTextBytes + 1, 97));
+    const previewSecret = "preview-secret-2f5a8c";
+    registerSecret(previewSecret);
+    await writeFile(join(draft.writeDirectory, "notes/secret.txt"), `token=${previewSecret}\n`);
+    await writeFile(join(draft.writeDirectory, `${previewSecret}.md`), "# Hidden path\n");
+    const published = await runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName);
+    const review = store.reviewProposal(main.id, published.proposalId)!.review!;
+    expect(review.files.map(file => file.path).sort()).toEqual([".openspec.yaml", "design.md", "proposal.md", "tasks.md"]);
+    expect(review.preview).toMatchObject({ version: published.proposalId, trackedPath: "tasks.md" });
+    expect(review.preview!.files.find(file => file.path === "binary.dat")).toMatchObject({ unavailable: "unsupported" });
+    expect(review.preview!.files.find(file => file.path === "large.txt")).toMatchObject({ unavailable: "too-large" });
+    expect(review.preview!.files.find(file => file.path === "notes/secret.txt")).toMatchObject({ unavailable: "unreadable" });
+    expect(review.preview!.files.map(file => file.path)).not.toContain(`${previewSecret}.md`);
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "notes/secret.txt"))
+      .toEqual({ path: "notes/secret.txt", kind: "unavailable", reason: "unreadable" });
+    await expect(runtime.readProposalFile(main.id, published.proposalId, `${previewSecret}.md`))
+      .rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+
+    const directory = await runtime.readProposalChange(main.id, published.proposalId);
+    expect(directory).toEqual({
+      source: "proposal",
+      version: published.proposalId,
+      files: ["assets/flow.png", ".openspec.yaml", "binary.dat", "design.md", "large.txt", "notes/evidence.txt", "notes/nested.md", "notes/secret.txt", "proposal.md", "tasks.md"]
+        .sort().map(path => ({ path })),
+      trackedPath: "tasks.md",
+      limited: false,
+    });
+    expect(directory).not.toHaveProperty("legacy");
+    expect(fileText(await runtime.readProposalFile(main.id, published.proposalId, ".openspec.yaml")))
+      .toBe("schema: spec-driven\nskip_specs: true\n");
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "notes/evidence.txt"))
+      .toEqual({ path: "notes/evidence.txt", kind: "text", content: "Captured evidence\n" });
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "tasks.md"))
+      .toEqual({ path: "tasks.md", kind: "markdown", content: "# Tasks\n\n- [ ] Hand off the reviewed item\n" });
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "assets/flow.png"))
+      .toEqual({ path: "assets/flow.png", kind: "image", mimeType: "image/png", base64: png.toString("base64") });
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "binary.dat"))
+      .toEqual({ path: "binary.dat", kind: "unavailable", reason: "unsupported" });
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "large.txt"))
+      .toEqual({ path: "large.txt", kind: "unavailable", reason: "too-large" });
+    const snapshot = join(config.dataDir, "sessions", main.id, "proposal-reviews", published.proposalId);
+    expect(await exists(join(snapshot, "binary.dat"))).toBe(false);
+    expect(await exists(join(snapshot, "large.txt"))).toBe(false);
+    expect(await exists(join(snapshot, "notes/secret.txt"))).toBe(false);
+    expect(await exists(join(snapshot, `${previewSecret}.md`))).toBe(false);
+
+    const routeDirectory = await app.inject({
+      url: `/api/sessions/${main.id}/proposals/${published.proposalId}/change`, headers,
+    });
+    expect(routeDirectory.statusCode).toBe(200);
+    expect(routeDirectory.headers["cache-control"]).toBe("no-store");
+    expect(routeDirectory.json()).toEqual(directory);
+    const routeFile = await app.inject({
+      url: `/api/sessions/${main.id}/proposals/${published.proposalId}/file?path=tasks.md`, headers,
+    });
+    expect(routeFile.statusCode).toBe(200);
+    expect(routeFile.headers["cache-control"]).toBe("no-store");
+    expect(routeFile.json()).toEqual({ path: "tasks.md", kind: "markdown", content: "# Tasks\n\n- [ ] Hand off the reviewed item\n" });
+
+    await expect(runtime.readProposalChange(other.id, published.proposalId))
+      .rejects.toMatchObject({ code: "PROPOSAL_NOT_FOUND" });
+    await expect(runtime.readProposalFile(other.id, published.proposalId, "tasks.md"))
+      .rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+    const wrongDirectory = await app.inject({
+      url: `/api/sessions/${other.id}/proposals/${published.proposalId}/change`, headers,
+    });
+    expect(wrongDirectory.statusCode).toBe(404);
+    expect(wrongDirectory.json()).toMatchObject({ code: "PROPOSAL_NOT_FOUND" });
+    const wrongFile = await app.inject({
+      url: `/api/sessions/${other.id}/proposals/${published.proposalId}/file?path=tasks.md`, headers,
+    });
+    expect(wrongFile.statusCode).toBe(404);
+    expect(wrongFile.json()).toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+    const missing = await app.inject({
+      url: `/api/sessions/${main.id}/proposals/${published.proposalId}/file?path=missing.md`, headers,
+    });
+    expect(missing.statusCode).toBe(404);
+
+    // Draft changes after publication do not alter the fixed directory or bytes.
+    await writeFile(join(draft.writeDirectory, "tasks.md"), "# Tasks\n\n- [ ] Draft after publication\n");
+    await writeFile(join(draft.writeDirectory, "later.md"), "# Later\n");
+    await rm(join(draft.writeDirectory, "notes/evidence.txt"));
+    expect(fileText(await runtime.readProposalFile(main.id, published.proposalId, "tasks.md")))
+      .toBe("# Tasks\n\n- [ ] Hand off the reviewed item\n");
+    expect(fileText(await runtime.readProposalFile(main.id, published.proposalId, "notes/evidence.txt")))
+      .toBe("Captured evidence\n");
+    expect((await runtime.readProposalChange(main.id, published.proposalId)).files.map(file => file.path))
+      .not.toContain("later.md");
+
+    // The real handoff still installs only the reviewed schema files and uses
+    // the same captured bytes; extra previews stay out of the Task and TODOs.
+    const confirmed = await runtime.confirm(main.id, published.proposalId);
+    if (!("changeRoot" in confirmed)) throw new Error("Task was not created");
+    const task = confirmed;
+    expect(task.changeRoot).toBeTruthy();
+    for (const file of review.files) {
+      const view = await runtime.readProposalFile(main.id, published.proposalId, file.path);
+      if (view.kind === "text" || view.kind === "markdown")
+        expect(await readFile(join(task.changeRoot!, file.path), "utf8")).toBe(view.content);
+    }
+    for (const extra of ["notes/evidence.txt", "notes/nested.md", "notes/secret.txt", "assets/flow.png", "binary.dat", "large.txt"])
+      expect(await exists(join(task.changeRoot!, extra))).toBe(false);
+    expect((await runtime.view(task.id)).todos.map(todo => todo.text))
+      .toEqual(["Hand off the reviewed item"]);
+
+    // Changes in the Task worktree stay on the Task source and never feed the proposal.
+    await writeFile(join(task.changeRoot!, "tasks.md"), "# Tasks\n\n- [ ] Changed after handoff\n");
+    await writeFile(join(task.changeRoot!, "worktree-only.md"), "# Worktree only\n");
+    expect(fileText(await runtime.readProposalFile(main.id, published.proposalId, "tasks.md")))
+      .toBe("# Tasks\n\n- [ ] Hand off the reviewed item\n");
+    const proposalAfter = await runtime.readProposalChange(main.id, published.proposalId);
+    expect(proposalAfter.files.map(file => file.path)).not.toContain("worktree-only.md");
+    const taskDirectory = await runtime.changeDirectory(task.id);
+    expect(taskDirectory).toMatchObject({ source: "worktree" });
+    expect(taskDirectory.version).not.toContain(task.worktree!);
+    expect(taskDirectory.files.map(file => file.path)).toContain("worktree-only.md");
+  } finally { await app.close(); await runtime.close(); store.close(); }
+});
+
+it("keeps an older proposal on its saved list without rescuing it from live files", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const runtime = new Runtime(config, store, controlledFactory(config, store, async () => "Ready").factory);
+  const main = store.sessions()[0]!;
+  const goal = { title: "Legacy preview", goal: "Read only the older saved files", criteria: ["No live fallback"] };
+  try {
+    const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
+    await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
+    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    await writeFixturePlan(draft.writeDirectory, "Older saved item");
+    const published = await runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName);
+    const row = store.raw.prepare(`SELECT id, proposal FROM messages WHERE sessionId = ?
+      AND json_extract(proposal, '$.id') = ? ORDER BY rowid DESC LIMIT 1`)
+      .get(main.id, published.proposalId) as { id: string; proposal: string };
+    const stored = JSON.parse(row.proposal) as { review: { preview?: unknown } };
+    delete stored.review.preview;
+    store.raw.prepare("UPDATE messages SET proposal = ? WHERE id = ?")
+      .run(JSON.stringify(stored), row.id);
+
+    expect(await runtime.readProposalChange(main.id, published.proposalId)).toEqual({
+      source: "proposal",
+      version: published.proposalId,
+      files: ["design.md", "proposal.md", "tasks.md"].map(path => ({ path })),
+      trackedPath: "tasks.md",
+      limited: false,
+      legacy: true,
+    });
+    await expect(runtime.readProposalFile(main.id, published.proposalId, ".openspec.yaml"))
+      .rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+    expect(fileText(await runtime.readProposalFile(main.id, published.proposalId, "tasks.md")))
+      .toBe("# Tasks\n\n- [ ] Older saved item\n");
+
+    await writeFile(join(draft.writeDirectory, "live.md"), "# Live draft\n");
+    await writeFile(join(draft.writeDirectory, "tasks.md"), "# Tasks\n\n- [ ] Live draft\n");
+    const snapshot = join(config.dataDir, "sessions", main.id, "proposal-reviews", published.proposalId);
+    await rm(join(snapshot, "design.md"));
+    await expect(runtime.readProposalFile(main.id, published.proposalId, "live.md"))
+      .rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
+    expect((await runtime.readProposalChange(main.id, published.proposalId)).files.map(file => file.path))
+      .toEqual(["design.md", "proposal.md", "tasks.md"]);
+    expect(await runtime.readProposalFile(main.id, published.proposalId, "design.md"))
+      .toEqual({ path: "design.md", kind: "unavailable", reason: "unreadable" });
+    expect(fileText(await runtime.readProposalFile(main.id, published.proposalId, "tasks.md")))
+      .toBe("# Tasks\n\n- [ ] Older saved item\n");
   } finally { await runtime.close(); store.close(); }
 });
 
@@ -216,7 +414,7 @@ it("can retry the same proposal after an artifact write fails partway", async ()
     expect(result).toMatchObject({ id: taskId, changeName: pending.review!.changeName });
     const first = pending.review!.files[0]!.path;
     expect(await readFile(join(directory, "openspec", "changes", pending.review!.changeName, first), "utf8"))
-      .toBe((await runtime.readProposalFile(main.id, proposalId, first)).content);
+      .toBe(fileText(await runtime.readProposalFile(main.id, proposalId, first)));
   } finally { await runtime.close(); store.close(); }
 });
 

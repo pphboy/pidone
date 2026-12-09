@@ -28,6 +28,9 @@ import {
 import { Previews } from "./preview.js";
 import { buildMonitorView, deliveryEvidence } from "./monitor.js";
 import { AppError, errorText, hasRegisteredSecret, newId, now, redactText, Store } from "./store.js";
+import { changeFileDigest, changePathSegments, listTaskChangeDirectory, readChangeEntry, readTaskChangeFile } from "./change-reader.js";
+import type { ChangeDirectory, ChangeFile } from "../shared/change-reader.js";
+import { projectProtectedPaths } from "./project-files.js";
 import {
   loadSettings,
   saveMainThinkingLevel,
@@ -276,6 +279,19 @@ export class Runtime {
       checks: this.store.checks(taskId),
     };
   }
+  private async changeReaderOptions() {
+    const worktrees = [...this.store.listTasks(), ...this.store.listTrash()]
+      .flatMap(task => task.worktree ? [task.worktree] : []);
+    return { protectedPaths: await projectProtectedPaths(this.config, worktrees) };
+  }
+  // Read-only projections: no model request, Task mutation or command execution.
+  async changeDirectory(taskId: string) {
+    return listTaskChangeDirectory(this.store.task(taskId), await this.changeReaderOptions());
+  }
+  async changeFile(taskId: string, path: string, version: string) {
+    return readTaskChangeFile(this.store.task(taskId), path, version,
+      await this.changeReaderOptions());
+  }
   trash(): Task[] {
     return this.store.listTrash();
   }
@@ -408,20 +424,98 @@ export class Runtime {
     const snapshot = this.proposalSnapshot(sessionId, proposal.id);
     if (this.store.reviewedChangeWasCreated(changeName))
       throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task，请为新任务准备独立 change");
-    const files = await this.engineering.snapshotPlan(this.taskDraft(sessionId, scopeId, changeName), snapshot, changeName, signal);
+    const captured = await this.engineering.snapshotPlanWithPreview(
+      this.taskDraft(sessionId, scopeId, changeName), snapshot, changeName, proposal.id, signal,
+      await this.changeReaderOptions());
     this.requireReviewedScope(sessionId, scopeId);
     signal.throwIfAborted();
     if (this.store.reviewedChangeWasCreated(changeName))
       throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task，请为新任务准备独立 change");
-    return this.publishProposal(sessionId, { ...proposal, review: { scopeId, changeName, files } });
+    return this.publishProposal(sessionId, {
+      ...proposal,
+      review: { scopeId, changeName, files: captured.files, preview: captured.preview },
+    });
   }
-  async readProposalFile(sessionId: string, proposalId: string, path: string) {
+  async readProposalChange(sessionId: string, proposalId: string): Promise<ChangeDirectory> {
     const proposal = this.store.reviewProposal(sessionId, proposalId);
-    const file = path !== ".openspec.yaml" && proposal?.review?.files.find(file => file.path === path);
-    if (!file) throw new AppError(404, "PROPOSAL_FILE_NOT_FOUND", "找不到这份提案的工件");
-    const bytes = await this.engineering.readReviewedFile(this.proposalSnapshot(sessionId, proposalId), file);
-    if (hasRegisteredSecret(bytes)) throw new AppError(409, "INVALID_MATERIAL", "评审工件含受保护的数据");
-    return { path, content: bytes.toString("utf8") };
+    if (!proposal?.review)
+      throw new AppError(404, "PROPOSAL_NOT_FOUND", "找不到这份提案");
+    const { review } = proposal;
+    const safePath = (value: string) => {
+      if (hasRegisteredSecret(value)) return null;
+      try { return changePathSegments(value).join("/"); } catch { return null; }
+    };
+    const files = new Map<string, { path: string }>();
+    if (review.preview) {
+      for (const file of review.preview.files) {
+        const path = safePath(file.path);
+        if (path) files.set(path, { path });
+      }
+      const trackedPath = review.preview.trackedPath
+        ? safePath(review.preview.trackedPath) : null;
+      return {
+        source: "proposal",
+        version: review.preview.version || proposal.id,
+        files: [...files.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+        trackedPath,
+        limited: review.preview.limited === true,
+      };
+    }
+    // Older records only ever exposed the saved install list; never rescan the
+    // snapshot or the live draft to fill in missing files, and keep its
+    // .openspec.yaml hidden as before.
+    for (const file of review.files) {
+      if (file.path === ".openspec.yaml") continue;
+      const path = safePath(file.path);
+      if (path) files.set(path, { path });
+    }
+    const tracked = review.files.find(file =>
+      file.tracked && file.path !== ".openspec.yaml" && safePath(file.path));
+    return {
+      source: "proposal",
+      version: proposal.id,
+      files: [...files.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+      trackedPath: tracked ? safePath(tracked.path) : null,
+      limited: false,
+      legacy: true,
+    };
+  }
+  async readProposalFile(sessionId: string, proposalId: string, path: string): Promise<ChangeFile> {
+    const notFound = () => new AppError(404, "PROPOSAL_FILE_NOT_FOUND", "找不到这份提案的工件");
+    const proposal = this.store.reviewProposal(sessionId, proposalId);
+    if (!proposal?.review) throw notFound();
+    const { review } = proposal;
+    let normalized: string;
+    try { normalized = changePathSegments(path).join("/"); }
+    catch { throw notFound(); }
+    if (normalized !== path || hasRegisteredSecret(path)) throw notFound();
+    const preview = review.preview;
+    const file = preview
+      ? preview.files.find(entry => entry.path === path)
+      : path === ".openspec.yaml" ? undefined : review.files.find(entry => entry.path === path);
+    if (!file) throw notFound();
+    if ("unavailable" in file && file.unavailable)
+      return { path, kind: "unavailable", reason: file.unavailable };
+    if (!("digest" in file) || typeof file.digest !== "string" || !file.digest)
+      throw new AppError(409, "PROPOSAL_CHANGED", `评审工件记录不完整：${path}`);
+    const version = preview?.version || proposal.id;
+    const snapshot = this.proposalSnapshot(sessionId, proposalId);
+    // Keep the reviewed snapshot inside this data directory; a replaced parent
+    // link must not turn this proposal into a reader for another location.
+    try { await existingWithin(this.config.dataDir, snapshot); }
+    catch { throw notFound(); }
+    const read = await readChangeEntry({
+      source: "proposal",
+      root: snapshot,
+      version,
+    }, path, undefined, {
+      ...await this.changeReaderOptions(),
+      sourceParent: this.config.dataDir,
+    });
+    if (read.file.kind === "unavailable") return read.file;
+    if (!read.bytes || changeFileDigest(read.bytes) !== file.digest)
+      throw new AppError(409, "PROPOSAL_CHANGED", `评审工件已变化：${path}`);
+    return read.file;
   }
   private prototypePaths(refs: PrototypeReference[]) {
     return refs.map((ref) => ({

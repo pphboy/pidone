@@ -5,7 +5,7 @@ import React, {
   useState,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { CircleHelp, Terminal, UserRound } from "lucide-react";
+import { ChevronRight, CircleHelp, Terminal, UserRound } from "lucide-react";
 import { Avatar, DisclosureIcon, Select, cn } from "./ui";
 import {
   outputPreview,
@@ -16,9 +16,10 @@ import {
 import type { Message, TaskEvent, TaskView } from "../../shared/contracts";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
+import { taskTeamMessages as teamMessages } from "../i18n/task-team.messages";
 
 const short = (id: string) => id.slice(0, 10);
-const tags: Record<TaskEvent["kind"], string> = {
+export const tags: Record<TaskEvent["kind"], string> = {
   message: "MSG",
   task: "SYS",
   agent: "TEAM",
@@ -28,6 +29,23 @@ const tags: Record<TaskEvent["kind"], string> = {
   delivery: "DONE",
   error: "ERR",
 };
+
+// One filter rule for the team source list and its reader navigation. The
+// reader receives the same bounded event window as the virtual list.
+export function filterTaskEvents(
+  task: Pick<TaskView, "executions" | "events">,
+  filter: string,
+  team: boolean,
+): TaskEvent[] {
+  return task.events.filter(
+    (event) =>
+      !event.data.hideFromLog &&
+      (filter === "all" ||
+        (team && filter === "runtime"
+          ? resolveLogIdentity(task, event).kind === "runtime"
+          : event.actorId === filter)),
+  );
+}
 
 export function LogIdentityAvatar({ identity }: { identity: LogIdentity }) {
   const { t } = useI18n();
@@ -68,6 +86,11 @@ const OVERSCAN_ROWS = 8;
 // frames when the estimated and measured offsets disagree.
 const MAX_TAIL_CORRECTIONS = 2;
 
+export interface LogFocusRequest {
+  token: number;
+  seq: number;
+}
+
 export function TaskLog({
   task,
   filter,
@@ -77,6 +100,9 @@ export function TaskLog({
   team = false,
   jump = 0,
   onBottomChange,
+  selectedSeq = null,
+  onOpen,
+  focusRequest = null,
 }: {
   task: TaskView;
   filter: string;
@@ -86,6 +112,9 @@ export function TaskLog({
   team?: boolean;
   jump?: number;
   onBottomChange?(atBottom: boolean): void;
+  selectedSeq?: number | null;
+  onOpen?(event: TaskEvent, origin: HTMLElement): void;
+  focusRequest?: LogFocusRequest | null;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(true);
@@ -97,6 +126,7 @@ export function TaskLog({
   const [activeSeq, setActiveSeq] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const stream = useRef<HTMLDivElement>(null);
+  const openerScroll = useRef<{ seq: number; top: number } | null>(null);
   const followedKey = useRef<string | null>(null);
   const announcedSeq = useRef<number | null>(null);
   // Whether the newest record was at the bottom before a container resize.
@@ -108,11 +138,12 @@ export function TaskLog({
     if (team) onBottomChange?.(atBottom.current);
   };
 
-  const events = task.events.filter(
-    (event) =>
-      !event.data.hideFromLog && (filter === "all" || (team && filter === "runtime" ? resolveLogIdentity(task, event).kind === "runtime" : event.actorId === filter)),
-  );
+  const events = filterTaskEvents(task, filter, team);
   const latestSeq = events.at(-1)?.seq ?? null;
+  const selectedIndex =
+    selectedSeq === null
+      ? -1
+      : events.findIndex((event) => event.seq === selectedSeq);
   // Identity changes whenever the bounded window changes, without running on
   // every render caused by unrelated parent state.
   const seqWindow = events.length
@@ -135,11 +166,13 @@ export function TaskLog({
     initialOffset: () => events.length * ESTIMATED_ROW_HEIGHT,
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
-      // A focused control must survive scrolling and appended events.
-      if (activeIndex >= 0 && !indexes.includes(activeIndex)) {
-        indexes.push(activeIndex);
-        indexes.sort((left, right) => left - right);
+      // Focused and currently-read records must survive scrolling and
+      // appended events so returning from the reader has a stable anchor.
+      for (const index of [activeIndex, selectedIndex]) {
+        if (index >= 0 && !indexes.includes(index)) indexes.push(index);
       }
+      if (indexes.length > defaultRangeExtractor(range).length)
+        indexes.sort((left, right) => left - right);
       return indexes;
     },
   });
@@ -173,6 +206,60 @@ export function TaskLog({
     )
       stream.current?.focus();
   }, [seqWindow, activeSeq]);
+
+  // Closing the reader asks the virtual list to restore the triggering row's
+  // focus. The row may need to be scrolled back into the virtual range first;
+  // if it left the data window entirely, the log region is the local fallback.
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
+  useLayoutEffect(() => {
+    if (!team || !focusRequest) return;
+    const node = stream.current;
+    if (!node) return;
+    const index = eventsRef.current.findIndex(
+      (event) => event.seq === focusRequest.seq,
+    );
+    if (index < 0) {
+      node.focus({ preventScroll: true });
+      return;
+    }
+    let frame = 0;
+    let attempts = 0;
+    const saved = openerScroll.current;
+    openerScroll.current = null;
+    const visible = (element: HTMLElement) => {
+      const bounds = node.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.bottom > bounds.top &&
+        rect.top < bounds.bottom
+      );
+    };
+    const attempt = () => {
+      if (!node.isConnected) return;
+      if (!attempts && saved?.seq === focusRequest.seq) node.scrollTop = saved.top;
+      const opener = node.querySelector<HTMLElement>(
+        `[data-open-seq="${focusRequest.seq}"]`,
+      );
+      if (opener && visible(opener)) {
+        opener.focus({ preventScroll: true });
+        return;
+      }
+      if (attempts++ === 0) {
+        if (opener?.getClientRects().length)
+          opener.scrollIntoView({ block: "nearest", inline: "nearest" });
+        else virtualizerRef.current.scrollToIndex(index, { align: "auto" });
+      }
+      if (attempts < 30) frame = requestAnimationFrame(attempt);
+      else node.focus({ preventScroll: true });
+    };
+    attempt();
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest, team]);
 
   // Announce actual new public events. Re-mounted rows from scrolling are not
   // new content and never reach this live region.
@@ -389,28 +476,17 @@ export function TaskLog({
                 const visibleOutput =
                   output &&
                   !(event.data.phase === "end" && event.data.streamed);
-                return (
-                  <article
-                    className={cn(
-                      "log-entry",
-                      event.kind === "error" && "log-error",
-                    )}
-                    key={event.seq}
-                    data-index={row.index}
-                    ref={virtualizer.measureElement}
-                    data-seq={event.seq}
-                    data-actor-id={event.actorId ?? ""}
-                    style={{ transform: `translate3d(0, ${row.start}px, 0)` }}
-                  >
+                const time = new Date(event.createdAt).toLocaleTimeString(
+                  locale,
+                  { hour12: false },
+                );
+                const summary = (
+                  <>
                     <div className="log-meta">
                       <LogIdentityAvatar identity={identity} />
                       <strong className="log-actor">{logIdentityName(identity, locale)}</strong>
                       {!team && <span className="log-tag">{tags[event.kind]}</span>}
-                      <time dateTime={event.createdAt}>
-                        {new Date(event.createdAt).toLocaleTimeString(locale, {
-                          hour12: false,
-                        })}
-                      </time>
+                      <time dateTime={event.createdAt}>{time}</time>
                     </div>
                     <div className="log-text">
                       {summaryPreview(logSummary(event, locale))}
@@ -420,35 +496,79 @@ export function TaskLog({
                         {outputPreview(output)}
                       </div>
                     )}
-                    <details
-                      className="log-details"
-                      open={isExpanded}
-                      onToggle={(toggle) =>
-                        setExpandedFor(event.seq, toggle.currentTarget.open)
-                      }
-                    >
-                      <summary><DisclosureIcon size={12} />{t(m, "executionDetails")}</summary>
-                      {/* The full public body mounts only while expanded, so a
-                          collapsed record carries no command/message/output
-                          nodes. */}
-                      {isExpanded && (
-                        <>
-                          {team && <span className="log-tag">{tags[event.kind]}</span>}
-                          <small>
-                            {event.role ?? "Runtime"} ·{" "}
-                            {event.model ?? actor?.model ?? ""}{" "}
-                            {event.actorId ?? ""}
-                          </small>
-                          <div className="log-command">{logSummary(event, locale)}</div>
-                          {chat?.content && (
-                            <pre className="log-message">{chat.content}</pre>
+                  </>
+                );
+                return (
+                  <article
+                    className={cn(
+                      "log-entry",
+                      event.kind === "error" && "log-error",
+                      team && onOpen && "log-entry-team",
+                    )}
+                    key={event.seq}
+                    data-index={row.index}
+                    ref={virtualizer.measureElement}
+                    data-seq={event.seq}
+                    data-actor-id={event.actorId ?? ""}
+                    style={{ transform: `translate3d(0, ${row.start}px, 0)` }}
+                  >
+                    {team && onOpen ? (
+                      <button
+                        type="button"
+                        className="task-team-log-open"
+                        data-open-seq={event.seq}
+                        aria-current={selectedSeq === event.seq ? "true" : undefined}
+                        aria-label={t(teamMessages, "openLogEntry", {
+                          actor: logIdentityName(identity, locale),
+                          time,
+                          summary: summaryPreview(logSummary(event, locale), 120),
+                        })}
+                        onClick={(click) => {
+                          openerScroll.current = { seq: event.seq, top: stream.current?.scrollTop ?? 0 };
+                          onOpen(event, click.currentTarget);
+                        }}
+                      >
+                        {summary}
+                        <ChevronRight
+                          className="task-team-log-chevron"
+                          size={16}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : (
+                      <>
+                        {summary}
+                        <details
+                          className="log-details"
+                          open={isExpanded}
+                          onToggle={(toggle) =>
+                            setExpandedFor(event.seq, toggle.currentTarget.open)
+                          }
+                        >
+                          <summary><DisclosureIcon size={12} />{t(m, "executionDetails")}</summary>
+                          {/* The full public body mounts only while expanded, so a
+                              collapsed record carries no command/message/output
+                              nodes. */}
+                          {isExpanded && (
+                            <>
+                              {team && <span className="log-tag">{tags[event.kind]}</span>}
+                              <small>
+                                {event.role ?? "Runtime"} ·{" "}
+                                {event.model ?? actor?.model ?? ""}{" "}
+                                {event.actorId ?? ""}
+                              </small>
+                              <div className="log-command">{logSummary(event, locale)}</div>
+                              {chat?.content && (
+                                <pre className="log-message">{chat.content}</pre>
+                              )}
+                              {output && (
+                                <pre className="log-full-output">{output}</pre>
+                              )}
+                            </>
                           )}
-                          {output && (
-                            <pre className="log-full-output">{output}</pre>
-                          )}
-                        </>
-                      )}
-                    </details>
+                        </details>
+                      </>
+                    )}
                   </article>
                 );
               })}

@@ -997,7 +997,7 @@ for (const viewport of [
     );
     await expect(workerEntry.locator(".pixel-avatar")).toHaveCount(1);
     await expect(workerEntry.locator(".log-text")).toHaveText("initial-log-44");
-    await expect(logs.locator("details.log-details[open]")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "日志详情" })).toHaveCount(0);
     // Collapsed virtual rows never mount the full public body.
     await expect(logs.locator(".log-full-output")).toHaveCount(0);
     await expect(logs.locator(".log-message")).toHaveCount(0);
@@ -1014,6 +1014,27 @@ for (const viewport of [
       expect(box!.y).toBeGreaterThanOrEqual(0);
       expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
       expect(box!.height).toBeGreaterThan(70);
+    };
+    // Closing a reader restores focus to the record that opened it, which may
+    // sit above newly arrived records. Wait for that restoration, then use the
+    // product's newest-record control or a direct tail scroll before the
+    // original bottom-follow assertion.
+    const settleAtBottom = async (opener: Locator) => {
+      await expect(opener).toBeFocused();
+      await expect
+        .poll(async () => {
+          const jump = page.getByRole("button", { name: "跳到最新记录" });
+          if (await jump.isVisible()) await jump.click();
+          else
+            await logs.evaluate((el) => {
+              el.scrollTop = el.scrollHeight;
+            });
+          return logs.evaluate(
+            (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+          );
+        })
+        .toBeLessThan(3);
+      await assertBottom();
     };
     await assertBottom();
     await assertBottom();
@@ -1048,15 +1069,14 @@ for (const viewport of [
     await expect(header.locator("time")).toBeVisible();
     await expect(header.locator("strong")).toHaveText("Fixture Lead");
     await expect(header.locator(".pixel-avatar")).toHaveCount(1);
-    const leadDetails = leadEntry.locator("details.log-details");
-    await expect(leadDetails).toHaveJSProperty("open", false);
-    await leadDetails.locator("summary").click();
-    await expect(leadDetails).toHaveJSProperty("open", true);
-    await expect(leadDetails.locator(".log-tag")).toHaveText("CMD");
+    await expect(leadEntry.locator("details.log-details")).toHaveCount(0);
+    await leadEntry.locator(".task-team-log-open").click();
+    const reader = page.getByRole("region", { name: "日志详情" });
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".log-tag")).toHaveText("CMD");
+    const leadPosition = reader.locator(".task-team-reader-sequence span");
+    const leadSelected = (await leadPosition.innerText()).split(" / ")[0];
 
-    await logs.evaluate((el) => {
-      el.scrollTop = 0;
-    });
     await request.post(`/__test/live/${task.id}/logs`, {
       data: { count: 3, label: "latest-log" },
     });
@@ -1075,9 +1095,12 @@ for (const viewport of [
       "data-preview-key",
       `seq-${latest.events.at(-1)!.seq}`,
     );
-    await expect(leadDetails).toHaveJSProperty("open", true);
-    await expect(logs.locator("details.log-details[open]")).toHaveCount(1);
-    await assertBottom();
+    // New public records do not steal a historical reader's selection.
+    await expect(reader).toBeVisible();
+    expect((await leadPosition.innerText()).split(" / ")[0]).toBe(leadSelected);
+    await reader.getByRole("button", { name: "返回团队日志" }).click();
+    await expect(reader).toHaveCount(0);
+    await settleAtBottom(leadEntry.locator(".task-team-log-open"));
 
     const before = await page.evaluate(() => window.scrollY);
     await request.post(`/__test/live/${task.id}/command`);
@@ -1102,39 +1125,38 @@ for (const viewport of [
         .filter((event) => event.data.activityId === commandActivity)
         .some((event) => event.data.phase === "end"),
     ).toBe(false);
-    await expect(logs.locator("details.log-details[open]")).toHaveCount(1);
     const commandStart = running.events.find(
       (event) =>
         event.data.activityId === commandActivity &&
         event.data.phase === "start",
     )!;
-    const commandDetails = logs
-      .locator(`[data-seq="${commandStart.seq}"]`)
-      .locator("details.log-details");
-    await expect(commandDetails).toHaveJSProperty("open", false);
-    await commandDetails.locator("summary").click();
-    await expect(commandDetails).toHaveJSProperty("open", true);
-    await expect(commandDetails.locator(".log-command")).toContainText("$ ");
-    await expect(commandDetails.locator("small")).toContainText("worker");
-    await expect(commandDetails.locator("small")).toContainText(second.actorId!);
+    const commandOpener = logs.locator(
+      `[data-seq="${commandStart.seq}"] .task-team-log-open`,
+    );
+    await commandOpener.click();
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".log-command")).toContainText("$ ");
+    await expect(reader.locator(".task-team-reader-meta")).toContainText("worker");
+    await expect(reader.locator(".task-team-reader-meta")).toContainText(
+      second.actorId!,
+    );
+    const commandPosition = reader.locator(".task-team-reader-sequence span");
+    const commandSelected = (await commandPosition.innerText()).split(" / ")[0];
     await request.post(`/__test/live/${task.id}/logs`, {
       data: { count: 3, label: "open-details" },
     });
-    // Updating other records must not reset an expansion choice. Each record
-    // is brought back into the virtual range before asserting on it.
-    const afterOpenDetails = (await (
-      await request.get(`/api/tasks/${task.id}`)
-    ).json()) as TaskView;
-    // Bring a record from the bounded window into the virtual range before
-    // asserting on it.
-    await scrollLogToSeq(logs, afterOpenDetails, commandStart.seq);
-    await expect(commandDetails).toHaveJSProperty("open", true);
-    await scrollLogToSeq(logs, afterOpenDetails, leadEvent.seq);
-    await expect(leadDetails).toHaveJSProperty("open", true);
-    await logs.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-    await assertBottom();
+    // Updating other records while the reader is open keeps its record.
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".log-command")).toContainText("$ ");
+    expect((await commandPosition.innerText()).split(" / ")[0]).toBe(
+      commandSelected,
+    );
+    await page.keyboard.press("Escape");
+    await expect(reader).toHaveCount(0);
+    await expect(
+      page.getByRole("dialog", { name: "Task 详情" }),
+    ).toBeVisible();
+    await settleAtBottom(commandOpener);
 
     await request.post(`/__test/live/${task.id}/release`);
     await expect(
@@ -1152,18 +1174,21 @@ for (const viewport of [
         event.data.phase === "end",
     )!;
     const endEntry = logs.locator(`[data-seq="${endEvent.seq}"]`);
-    await expect(endEntry.locator("details.log-details")).toHaveJSProperty(
-      "open",
-      false,
-    );
-    await endEntry.locator("details.log-details summary").click();
-    await expect(endEntry.locator(".log-full-output")).toContainText(
+    const endOpener = endEntry.locator(".task-team-log-open");
+    await endOpener.click();
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".log-full-output")).toContainText(
       "live-first",
     );
-    await expect(endEntry.locator(".log-full-output")).toContainText(
+    await expect(reader.locator(".log-full-output")).toContainText(
       "live-second",
     );
-    await assertBottom();
+    await page.keyboard.press("Escape");
+    await expect(reader).toHaveCount(0);
+    await expect(
+      page.getByRole("dialog", { name: "Task 详情" }),
+    ).toBeVisible();
+    await settleAtBottom(endOpener);
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
     await page.getByRole("tab", { name: "任务", exact: true }).click();
     await expect(logs).not.toBeVisible();
@@ -1213,9 +1238,9 @@ for (const viewport of [
     await expect(
       page.getByRole("log").getByText("暂无执行记录"),
     ).toBeVisible();
-    // A different task never inherits the previous view's expansion choices.
+    // A different task never inherits the previous view's reader.
     await expect(
-      page.getByRole("log").locator("details.log-details[open]"),
+      page.getByRole("region", { name: "日志详情" }),
     ).toHaveCount(0);
     expect(navigations).toBe(1);
     expect(errors).toEqual([]);
@@ -1557,31 +1582,25 @@ test("virtualized log keeps keyboard focus and announcements across range change
     const earliest = logs.locator(
       `[data-seq="${setup.expected.earliestSeq}"]`,
     );
-    const earliestSummary = earliest.locator(
-      "details.log-details summary",
-    );
-    await earliestSummary.focus();
-    await expect(earliestSummary).toBeFocused();
-    // Native summary semantics expand and collapse from the keyboard.
-    await earliestSummary.press("Enter");
-    await expect(earliest.locator("details.log-details")).toHaveJSProperty(
-      "open",
-      true,
-    );
-    const fullOutput = earliest.locator(".log-full-output");
+    const earliestOpen = earliest.locator(".task-team-log-open");
+    await earliestOpen.focus();
+    await expect(earliestOpen).toBeFocused();
+    // The list opener is a real button; Enter reads the independent body.
+    await earliestOpen.press("Enter");
+    const reader = page.getByRole("region", { name: "日志详情" });
+    await expect(reader).toBeVisible();
+    const fullOutput = reader.locator(".log-full-output");
     await expect(fullOutput).toContainText(setup.expected.markers.earliest);
     expect(
       await fullOutput.evaluate((element) => element.textContent?.length),
     ).toBe(output.length);
-    await earliestSummary.press("Enter");
-    await expect(earliest.locator("details.log-details")).toHaveJSProperty(
-      "open",
-      false,
-    );
-    await earliestSummary.press("Enter");
+    // Escape returns one level to the record that opened the reader.
+    await page.keyboard.press("Escape");
+    await expect(reader).toHaveCount(0);
+    await expect(earliestOpen).toBeFocused();
 
-    // Moving the range to the tail keeps the focused row mounted and the
-    // expansion choice; both survive leaving and returning to the viewport.
+    // Moving the range to the tail keeps the focused row mounted; returning
+    // reopens the same record and body.
     await logs.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -1592,10 +1611,13 @@ test("virtualized log keeps keyboard focus and announcements across range change
       ),
     ).toBe(String(setup.expected.earliestSeq));
     await scrollLogToSeq(logs, view, setup.expected.earliestSeq);
-    await expect(earliest.locator("details.log-details")).toHaveJSProperty(
-      "open",
-      true,
+    await earliestOpen.press("Enter");
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".log-full-output")).toContainText(
+      setup.expected.markers.earliest,
     );
+    await page.keyboard.press("Escape");
+    await expect(reader).toHaveCount(0);
 
     // Only real new public events reach the live region; scrolling a record
     // out and back in does not re-announce it.
@@ -1623,12 +1645,12 @@ test("virtualized log keeps keyboard focus and announcements across range change
     await logs.evaluate((element) => {
       element.scrollTop = 0;
     });
-    const firstSummary = logs.locator(
-      `[data-seq="${focusedSeq}"] details.log-details summary`,
+    const firstOpen = logs.locator(
+      `[data-seq="${focusedSeq}"] .task-team-log-open`,
     );
-    await expect(firstSummary).toBeAttached();
-    await firstSummary.focus();
-    await expect(firstSummary).toBeFocused();
+    await expect(firstOpen).toBeAttached();
+    await firstOpen.focus();
+    await expect(firstOpen).toBeFocused();
     await request.post(`/__test/live/${setup.task.id}/logs`, {
       data: { count: 1, label: "evict-log" },
     });
@@ -1643,7 +1665,7 @@ test("virtualized log keeps keyboard focus and announcements across range change
     await card.click();
     await page.getByRole("tab", { name: "团队" }).click();
     await expect(logs).toBeVisible();
-    await expect(logs.locator("details.log-details[open]")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "日志详情" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Task 详情" })).toHaveCount(0);
   } finally {

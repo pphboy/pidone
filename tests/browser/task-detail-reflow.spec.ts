@@ -29,7 +29,7 @@ test("split Chat retains detail tabs, keyboard navigation and close focus", asyn
   await expect(separator).toBeVisible();
 });
 
-for (const long of [false, true]) test(`${long ? "long" : "short"} goal and multiple todos expand in place`, async ({ page, request }) => {
+for (const long of [false, true]) test(`${long ? "long" : "short"} goal opens read-only and todos never collapse`, async ({ page, request }) => {
   const setup = await (await request.post("/__test/live/large")).json();
   const goal = long ? "长目标内容".repeat(70) : "简短目标";
   const todos = Array.from({ length: 5 }, (_, i) => ({ id: `todo-${i}`, text: `受控待办 ${i + 1}`, done: i < 2 }));
@@ -44,21 +44,16 @@ for (const long of [false, true]) test(`${long ? "long" : "short"} goal and mult
   const text = detail.locator("#task-goal-text");
   await expect(text).toHaveText(goal);
   const expandGoal = detail.getByRole("button", { name: "展开全文" });
-  if (long) {
-    await expect(text).toHaveClass(/task-goal-clamped/);
-    await expandGoal.click();
-    await expect(text).not.toHaveClass(/task-goal-clamped/);
-    await detail.getByRole("button", { name: "收起全文" }).click();
-    await expect(text).toHaveClass(/task-goal-clamped/);
-  } else await expect(expandGoal).toHaveCount(0);
+  await expandGoal.click();
+  await expect(detail.locator("[data-task-goal-full]")).toHaveText(goal);
+  await page.keyboard.press("Escape");
+  await expect(detail.locator("[data-task-goal-full]")).toHaveCount(0);
+  await expect(expandGoal).toBeFocused();
   const list = detail.locator("#task-todo-list");
-  await expect(list).toContainText("受控待办 1");
-  await expect(list).not.toContainText("受控待办 5");
+  await expect(list.locator(".todo span")).toHaveText(todos.map(todo => todo.text));
+  await expect(list.locator(".todo.done")).toHaveCount(2);
+  await expect(list.getByRole("checkbox")).toHaveCount(0);
   await expect(detail.locator(".todos-section")).toContainText("2 / 5");
-  await detail.getByRole("button", { name: "查看全部待办" }).click();
-  await expect(list).toContainText("受控待办 5");
-  await detail.getByRole("button", { name: "收起待办" }).click();
-  await expect(list).not.toContainText("受控待办 5");
 });
 
 test("compact detail keeps its filtered log and reading state across tabs and resize", async ({ page, request }, info) => {
@@ -91,34 +86,26 @@ test("compact detail keeps its filtered log and reading state across tabs and re
     const bounds = node.getBoundingClientRect();
     return [...node.querySelectorAll<HTMLElement>(".log-entry")].find(row => {
       const top = row.getBoundingClientRect().top;
-      return top > bounds.top + 30 && top < bounds.bottom - 80 && row.querySelector("summary");
+      return top > bounds.top + 30 && top < bounds.bottom - 80 && row.querySelector(".task-team-log-open");
     })?.dataset.seq;
   });
   expect(seq).toBeTruthy();
   const row = logs.locator(`[data-seq="${seq}"]`);
-  await row.locator("summary").click();
-  await expect(row.locator("details")).toHaveAttribute("open", "");
-  // Expansion can make this row taller than the entire viewport. Anchor the
-  // reader at its summary, not at an overscan-only row that happens to remain
-  // mounted after focus moves to the tab.
-  await row.locator("summary").scrollIntoViewIfNeeded();
-  const reading = await logs.evaluate((node, seq) => {
-    const summary = node.querySelector(`[data-seq="${seq}"] summary`)!;
-    return { scrollTop: node.scrollTop, offset: summary.getBoundingClientRect().top - node.getBoundingClientRect().top };
-  }, seq);
-  expect(reading.offset).toBeGreaterThanOrEqual(0);
-  expect(reading.offset).toBeLessThan(await logs.evaluate(node => node.clientHeight));
+  const opener = row.locator(".task-team-log-open");
+  const sourceTop = await logs.evaluate(node => node.scrollTop);
+  await opener.click();
+  const reader = detail.getByRole("region", { name: "日志详情" });
+  const position = reader.locator(".task-team-reader-sequence span");
+  await expect(reader).toBeVisible();
+  const reading = await position.innerText();
   await taskTab.click();
   await logTab.click();
+  await expect(reader).toBeVisible();
+  await expect(position).toHaveText(reading);
+  await reader.getByRole("button", { name: "返回团队日志" }).click();
   await expect(filter).toHaveValue(setup.workers[0].id);
-  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), reading.scrollTop)).toBeLessThan(20);
-  await expect(logs.locator(`[data-seq="${seq}"] details`)).toHaveAttribute("open", "");
-  await expect.poll(() => logs.evaluate((node, seq) => {
-    const summary = node.querySelector(`[data-seq="${seq}"] summary`);
-    return summary ? summary.getBoundingClientRect().top - node.getBoundingClientRect().top : null;
-  }, seq)).toBeGreaterThanOrEqual(0);
-  const restoredOffset = await row.locator("summary").evaluate((summary, node) => summary.getBoundingClientRect().top - (node as HTMLElement).getBoundingClientRect().top, await logs.elementHandle());
-  expect(Math.abs(restoredOffset - reading.offset)).toBeLessThan(20);
+  await expect(opener).toBeFocused();
+  await expect.poll(() => logs.evaluate((node, top) => Math.abs(node.scrollTop - top), sourceTop)).toBeLessThan(30);
   await page.screenshot({ path: info.outputPath("compact-log.png") });
   if (!realZoom) {
     await page.setViewportSize({ width: 1440, height: 1000 });

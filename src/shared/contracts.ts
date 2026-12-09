@@ -152,10 +152,35 @@ export const goalSchema = z.object({
   tags: tagListSchema.optional(),
 });
 export type Goal = z.infer<typeof goalSchema>;
+export interface ProposalReviewFile {
+  path: string;
+  digest: string;
+  tracked?: boolean;
+}
+
+/** A file captured in the immutable proposal preview directory. */
+export interface ProposalPreviewFile {
+  path: string;
+  /** Present only when the snapshot stores bytes that can be previewed. */
+  digest?: string;
+  tracked?: boolean;
+  /** A compliant file that was listed but deliberately not captured. */
+  unavailable?: "unsupported" | "too-large" | "unreadable";
+}
+
+/** Read-only publication metadata; install and TODO checks still use `files`. */
+export interface ProposalPreview {
+  version: string;
+  files: ProposalPreviewFile[];
+  trackedPath: string | null;
+  limited?: boolean;
+}
+
 export interface ProposalReview {
   scopeId: string;
   changeName: string;
-  files: { path: string; digest: string; tracked?: boolean }[];
+  files: ProposalReviewFile[];
+  preview?: ProposalPreview;
 }
 export interface Proposal extends Goal {
   id: string;

@@ -1,24 +1,106 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy } from "lucide-react";
-import type { TaskView } from "../../shared/contracts";
-import { resolveLogIdentity, logSummary } from "../logs";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowDownToLine,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+} from "lucide-react";
+import type { Message, TaskEvent, TaskView } from "../../shared/contracts";
+import {
+  logIdentityName,
+  logSummary,
+  resolveLogIdentity,
+  summaryPreview,
+} from "../logs";
 import { useI18n } from "../i18n";
 import { workspaceMessages as w } from "../i18n/workspace.messages";
 import { taskTeamMessages as m } from "../i18n/task-team.messages";
 import { Avatar, Select } from "./ui";
-import { TaskLog } from "./task-log";
+import {
+  filterTaskEvents,
+  LogIdentityAvatar,
+  tags,
+  TaskLog,
+  type LogFocusRequest,
+} from "./task-log";
 import "./task-team.css";
 
-export function TaskTeam({ task, active, monitor }: { task: TaskView; active: boolean; monitor: ReactNode }) {
+export interface TaskTeamProps {
+  task: TaskView;
+  active: boolean;
+  monitor: ReactNode;
+  /**
+   * Optional controlled reading state. TaskTeam owns the selected record and
+   * sibling navigation; the shell only mirrors whether the reader is open.
+   * Omit it to let the team page manage its own reader, which keeps the
+   * page usable from the TaskDetails reader shell or on its own.
+   */
+  reading?: boolean;
+  onRead?(origin: HTMLElement): void;
+  onCloseReader?(): void;
+  /** Force the source list out of view even when the container is wide. */
+  sourceHidden?: boolean;
+}
+
+export function TaskTeam({
+  task,
+  active,
+  monitor,
+  reading,
+  onRead,
+  onCloseReader,
+  sourceHidden,
+}: TaskTeamProps) {
   const { t, locale } = useI18n();
   const [filter, setFilter] = useState("all");
   const [bottom, setBottom] = useState(true);
   const [jump, setJump] = useState(0);
   const [copyStatus, setCopyStatus] = useState("");
   const [range, setRange] = useState({ overflow: false, start: true, end: true, first: 0, last: 0 });
+  const [localReading, setLocalReading] = useState(false);
+  const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const [focusRequest, setFocusRequest] = useState<LogFocusRequest | null>(null);
   const roster = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
+  const root = useRef<HTMLDivElement>(null);
+  const readerScroll = useRef<HTMLDivElement>(null);
+  const readerHeading = useRef<HTMLHeadingElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const previousButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
   const previous = useRef<{ seq: number; statuses: Map<string, string> } | null>(null);
+  const originSeq = useRef<number | null>(null);
+  const pendingFocus = useRef<number | null>(null);
+  const focusToken = useRef(0);
+  const focusOnOpen = useRef(false);
+  const navigated = useRef<"previous" | "next" | null>(null);
+  const lastReaderSeq = useRef<number | null>(null);
+  const emptyHandled = useRef(false);
+
+  const events = useMemo(() => filterTaskEvents(task, filter, true), [task, filter]);
+  const selectedIndex =
+    selectedSeq === null
+      ? -1
+      : events.findIndex((event) => event.seq === selectedSeq);
+  const selected = selectedIndex >= 0 ? events[selectedIndex] : undefined;
+  const readingActive = reading ?? localReading;
+  const open = readingActive && !!selected;
+  const filterName =
+    filter === "all"
+      ? t(w, "allActors")
+      : filter === "runtime"
+        ? t(m, "runtime")
+        : task.executions.find((execution) => execution.id === filter)?.name ??
+          filter.slice(0, 10);
+
   const updateRange = () => {
     const node = roster.current;
     if (!node || !node.clientWidth) return;
@@ -54,6 +136,119 @@ export function TaskTeam({ task, active, monitor }: { task: TaskView; active: bo
       card.animate([{ transform: "translateY(0)" }, { transform: "translateY(-3px)" }, { transform: "translateY(0)" }], { duration: 280 });
     }
   }, [task.events, task.executions, active]);
+
+  // Keep the selected record stable while the public window and filter update.
+  // A filter change follows its newest matching record; losing every matching
+  // record closes the reader and returns focus to the usable log region.
+  useEffect(() => {
+    if (!readingActive) {
+      emptyHandled.current = false;
+      return;
+    }
+    if (selected) {
+      emptyHandled.current = false;
+      return;
+    }
+    const fallback = events.at(-1);
+    if (fallback) {
+      emptyHandled.current = false;
+      setSelectedSeq(fallback.seq);
+      originSeq.current = fallback.seq;
+      return;
+    }
+    if (emptyHandled.current) return;
+    emptyHandled.current = true;
+    pendingFocus.current = originSeq.current ?? selectedSeq;
+    originSeq.current = null;
+    setLocalReading(false);
+    onCloseReader?.();
+  }, [readingActive, events, selected, selectedSeq, onCloseReader]);
+
+  // Focus moves into the reader when a record is opened, not when the user
+  // merely switches tabs or the reader reflows.
+  useLayoutEffect(() => {
+    if (!open || !active || !focusOnOpen.current) return;
+    focusOnOpen.current = false;
+    readerHeading.current?.focus({ preventScroll: true });
+  }, [open, active, selectedSeq]);
+
+  // Switching records starts the body at its own top; live updates to the
+  // same record never reset the reader's scroll position.
+  useLayoutEffect(() => {
+    if (!open) {
+      lastReaderSeq.current = null;
+      return;
+    }
+    if (lastReaderSeq.current === (selected?.seq ?? null)) return;
+    lastReaderSeq.current = selected?.seq ?? null;
+    if (readerScroll.current) readerScroll.current.scrollTop = 0;
+  }, [open, selected?.seq]);
+
+  // Return focus only after the reader has actually left the layout.
+  useEffect(() => {
+    if (open || pendingFocus.current === null) return;
+    const seq = pendingFocus.current;
+    pendingFocus.current = null;
+    setFocusRequest({ token: ++focusToken.current, seq });
+  }, [open]);
+
+  // If a sibling button becomes disabled at the edge, keep focus on the other
+  // navigation control instead of leaving it on a disabled target.
+  useEffect(() => {
+    if (!open || navigated.current === null) return;
+    const direction = navigated.current;
+    navigated.current = null;
+    let frame = requestAnimationFrame(() => {
+      const preferred = direction === "next" ? nextButton.current : previousButton.current;
+      const alternate = direction === "next" ? previousButton.current : nextButton.current;
+      if (preferred && !preferred.disabled) preferred.focus({ preventScroll: true });
+      else if (alternate && !alternate.disabled) alternate.focus({ preventScroll: true });
+      else backButton.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, selectedSeq]);
+
+  const openEvent = useCallback((event: TaskEvent, trigger: HTMLElement) => {
+    setLocalReading(true);
+    setSelectedSeq(event.seq);
+    originSeq.current = event.seq;
+    navigated.current = null;
+    focusOnOpen.current = true;
+    emptyHandled.current = false;
+    onRead?.(trigger);
+  }, [onRead]);
+
+  const closeReader = useCallback(() => {
+    if (!open) return;
+    pendingFocus.current = originSeq.current ?? selectedSeq;
+    originSeq.current = null;
+    navigated.current = null;
+    setLocalReading(false);
+    onCloseReader?.();
+  }, [open, selectedSeq, onCloseReader]);
+
+  // Escape returns from the body to the source before Radix can close the
+  // whole TaskDetails dialog. Native selects and nested controls keep their
+  // own Escape semantics.
+  useEffect(() => {
+    if (!open || !active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      const node = root.current;
+      if (!node || !target || !node.contains(target)) return;
+      if (target.closest("select, input, textarea, [role='combobox'], [role='listbox']")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      closeReader();
+    };
+    // Window capture runs before Radix's document capture listener, so the
+    // reader closes one level without dismissing the whole TaskDetails.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open, active, closeReader]);
+
   const select = (value: string) => {
     setFilter(value);
     const node = roster.current;
@@ -65,29 +260,111 @@ export function TaskTeam({ task, active, monitor }: { task: TaskView; active: bo
       else if (rect.right > bounds.right) node.scrollLeft += rect.right - bounds.right;
     }
   };
+  const move = (direction: -1 | 1) => {
+    const next = selectedIndex >= 0 ? events[selectedIndex + direction] : undefined;
+    if (!next) return;
+    navigated.current = direction < 0 ? "previous" : "next";
+    setSelectedSeq(next.seq);
+  };
   const copy = async () => {
     try { await navigator.clipboard.writeText(filter); setCopyStatus(t(m, "copied")); }
     catch { setCopyStatus(t(m, "copyFailed")); }
   };
-  return <div className="task-team" data-active={active}>
-    <div className="task-team-toolbar">
-      <div className="task-team-heading"><h2>{t(m, "members")} <span>{range.overflow ? `${range.first + 1}–${range.last + 1} / ` : ""}{task.executions.length}</span></h2>
-        {range.overflow && <div className="task-team-arrows"><button type="button" aria-label={t(m, "previous")} title={t(m, "previous")} disabled={range.start} onClick={() => roster.current?.scrollBy({ left: -roster.current.clientWidth, behavior: "smooth" })}><ChevronLeft size={16} /></button><button type="button" aria-label={t(m, "next")} title={t(m, "next")} disabled={range.end} onClick={() => roster.current?.scrollBy({ left: roster.current.clientWidth, behavior: "smooth" })}><ChevronRight size={16} /></button></div>}
+  const identity = selected ? resolveLogIdentity(task, selected) : undefined;
+  const actor = selected?.actorId
+    ? task.executions.find((execution) => execution.id === selected.actorId)
+    : undefined;
+  const message = selected?.data.message as Message | undefined;
+  const output = selected?.data.output;
+  const summary = selected ? logSummary(selected, locale) : "";
+  const createdAt = selected
+    ? new Date(selected.createdAt).toLocaleString(locale, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      })
+    : "";
+  return <div className="task-team" data-active={active} data-reading={open ? "true" : "false"} data-source-hidden={sourceHidden ? "true" : undefined} ref={root}>
+    <div className="task-team-layout">
+      <div className="task-team-source">
+        <div className="task-team-toolbar">
+          <div className="task-team-heading"><h2>{t(m, "members")} <span>{range.overflow ? `${range.first + 1}–${range.last + 1} / ` : ""}{task.executions.length}</span></h2>
+            {range.overflow && <div className="task-team-arrows"><button type="button" aria-label={t(m, "previous")} title={t(m, "previous")} disabled={range.start} onClick={() => roster.current?.scrollBy({ left: -roster.current.clientWidth, behavior: "smooth" })}><ChevronLeft size={16} /></button><button type="button" aria-label={t(m, "next")} title={t(m, "next")} disabled={range.end} onClick={() => roster.current?.scrollBy({ left: roster.current.clientWidth, behavior: "smooth" })}><ChevronRight size={16} /></button></div>}
+          </div>
+          {task.executions.length ? <div className="task-team-roster" ref={roster} onScroll={updateRange}>
+            {task.executions.map((execution) => {
+              const last = [...task.events].reverse().find((event) => event.actorId === execution.id && !event.data.hideFromLog);
+              const label = [execution.name, t(m, execution.status), last && logSummary(last, locale)].filter(Boolean).join(" · ");
+              return <button key={execution.id} ref={(node) => { if (node) cards.current.set(execution.id, node); else cards.current.delete(execution.id); }} type="button" className="task-team-member" title={label} aria-label={label} aria-pressed={filter === execution.id} onClick={() => select(filter === execution.id ? "all" : execution.id)}>
+                <span className="task-team-avatar"><Avatar seed={execution.id} small /><i className={`task-team-status ${execution.status}`} /></span><span className="task-team-member-text"><strong>{execution.name}</strong>{execution.thinkingLevel != null && <small>{execution.thinkingLevel}</small>}</span>
+              </button>;
+            })}
+          </div> : <p className="task-team-empty">{t(m, "noMembers")}</p>}
+          <div className="task-team-log-heading"><h2>{t(w, "executionLog")}</h2><Select aria-label={t(w, "filterActors")} value={filter} onChange={(event) => select(event.target.value)}><option value="all">{t(w, "allActors")}</option><option value="runtime">{t(m, "runtime")}</option>{task.executions.map((execution) => <option key={execution.id} value={execution.id}>{execution.name} · {execution.id.slice(0, 10)}</option>)}</Select>
+            {filter !== "all" && filter !== "runtime" && <button type="button" className="task-team-icon" aria-label={t(m, "copy")} title={t(m, "copy")} onClick={copy}><Copy size={16} /></button>}
+            {!bottom && <button type="button" className="task-team-icon" aria-label={t(m, "latest")} title={t(m, "latest")} onClick={() => setJump((n) => n + 1)}><ArrowDownToLine size={16} /></button>}{monitor}
+          </div><div className="sr-only" role="status">{copyStatus}</div>
+        </div>
+        <TaskLog task={task} filter={filter} setFilter={setFilter} visible={active} team jump={jump} onBottomChange={setBottom} selectedSeq={selectedSeq} onOpen={openEvent} focusRequest={focusRequest} />
       </div>
-      {task.executions.length ? <div className="task-team-roster" ref={roster} onScroll={updateRange}>
-        {task.executions.map((execution) => {
-          const last = [...task.events].reverse().find((event) => event.actorId === execution.id && !event.data.hideFromLog);
-          const label = [execution.name, t(m, execution.status), last && logSummary(last, locale)].filter(Boolean).join(" · ");
-          return <button key={execution.id} ref={(node) => { if (node) cards.current.set(execution.id, node); else cards.current.delete(execution.id); }} type="button" className="task-team-member" title={label} aria-label={label} aria-pressed={filter === execution.id} onClick={() => select(filter === execution.id ? "all" : execution.id)}>
-            <span className="task-team-avatar"><Avatar seed={execution.id} small /><i className={`task-team-status ${execution.status}`} /></span><span className="task-team-member-text"><strong>{execution.name}</strong>{execution.thinkingLevel != null && <small>{execution.thinkingLevel}</small>}</span>
-          </button>;
-        })}
-      </div> : <p className="task-team-empty">{t(m, "noMembers")}</p>}
-      <div className="task-team-log-heading"><h2>{t(w, "executionLog")}</h2><Select aria-label={t(w, "filterActors")} value={filter} onChange={(event) => select(event.target.value)}><option value="all">{t(w, "allActors")}</option><option value="runtime">{t(m, "runtime")}</option>{task.executions.map((execution) => <option key={execution.id} value={execution.id}>{execution.name} · {execution.id.slice(0, 10)}</option>)}</Select>
-        {filter !== "all" && filter !== "runtime" && <button type="button" className="task-team-icon" aria-label={t(m, "copy")} title={t(m, "copy")} onClick={copy}><Copy size={16} /></button>}
-        {!bottom && <button type="button" className="task-team-icon" aria-label={t(m, "latest")} title={t(m, "latest")} onClick={() => setJump((n) => n + 1)}><ArrowDownToLine size={16} /></button>}{monitor}
-      </div><div className="sr-only" role="status">{copyStatus}</div>
+      {open && selected && identity && (
+        <section className="task-team-reader" role="region" aria-label={t(m, "logDetails")}>
+          <header className="task-team-reader-header">
+            <div className="task-team-reader-back-row">
+              <button ref={backButton} type="button" className="task-team-reader-back" aria-label={t(m, "backToLog")} title={t(m, "backToLog")} onClick={closeReader}><ChevronLeft size={18} /></button>
+              <span className="task-team-reader-context">{filterName}</span>
+            </div>
+            <div className="task-team-reader-title">
+              <h2 ref={readerHeading} tabIndex={-1}>{t(m, "logDetails")}</h2>
+              <div className="task-team-reader-sequence">
+                <button ref={previousButton} type="button" aria-label={t(m, "previousLog")} title={t(m, "previousLog")} disabled={selectedIndex <= 0} onClick={() => move(-1)}><ChevronLeft size={16} /></button>
+                <span>{selectedIndex + 1} / {events.length}</span>
+                <button ref={nextButton} type="button" aria-label={t(m, "nextLog")} title={t(m, "nextLog")} disabled={selectedIndex >= events.length - 1} onClick={() => move(1)}><ChevronRight size={16} /></button>
+              </div>
+            </div>
+          </header>
+          <div className="task-team-reader-scroll" ref={readerScroll} tabIndex={0} aria-label={t(m, "logBody")}>
+            <article className="task-team-reader-document">
+              <header>
+                <div className="task-team-reader-event">
+                  <LogIdentityAvatar identity={identity} />
+                  <strong>{logIdentityName(identity, locale)}</strong>
+                  <time dateTime={selected.createdAt}>{createdAt}</time>
+                  <span className="log-tag">{tags[selected.kind]}</span>
+                </div>
+                <h2>{summary}</h2>
+              </header>
+              <dl className="task-team-reader-meta">
+                <div><dt>{t(m, "role")}</dt><dd>{selected.role ?? "Runtime"}</dd></div>
+                {(selected.model || actor?.model) && <div><dt>{t(m, "model")}</dt><dd>{selected.model ?? actor?.model}</dd></div>}
+                {selected.actorId && <div><dt>{t(m, "actorId")}</dt><dd><code>{selected.actorId}</code></dd></div>}
+              </dl>
+              {(selected.kind === "tool" || selected.kind === "test" || summary.startsWith("$ ")) && (
+                <section className="task-team-reader-section">
+                  <h3>{t(m, "command")}</h3>
+                  <pre className="log-command" tabIndex={0}>{summary}</pre>
+                </section>
+              )}
+              {message?.content && (
+                <section className="task-team-reader-section">
+                  <h3>{t(m, "message")}</h3>
+                  <pre className="log-message" tabIndex={0}>{message.content}</pre>
+                </section>
+              )}
+              {output && (
+                <section className="task-team-reader-section">
+                  <h3>{t(m, "output")}</h3>
+                  <pre className="log-full-output" tabIndex={0}>{output}</pre>
+                </section>
+              )}
+            </article>
+          </div>
+        </section>
+      )}
     </div>
-    <TaskLog task={task} filter={filter} setFilter={setFilter} visible={active} team jump={jump} onBottomChange={setBottom} />
   </div>;
 }

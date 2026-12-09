@@ -12,7 +12,9 @@ import type { IntegrationRecord } from "./store.js";
 import { applyToBranch, CheckoutChanged, CheckoutRetainedPaths, LocalWorkConflict } from "./git-fast-forward.js";
 import { ActivityOutput } from "./activity.js";
 import type { ServerConfig } from "./config.js";
-import type { Execution, ProposalReview, Task, Todo } from "../shared/contracts.js";
+import type { Execution, ProposalPreview, ProposalPreviewFile, ProposalReview, Task, Todo } from "../shared/contracts.js";
+import { changeSnapshotLimits } from "../shared/change-reader.js";
+import { changeFileDigest, listChangeDirectory, readChangeEntry, type ChangeReaderOptions } from "./change-reader.js";
 
 type PlanLocation = Pick<Task, "id" | "worktree" | "changeName" | "changeRoot" | "artifacts">;
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -788,7 +790,34 @@ export class Engineering {
       ["validate", task.changeName, "--type", "change", "--strict", "--no-interactive"], signal);
     return plan;
   }
+  /** Keep the original install-list entry point for setup and handoff checks. */
   async snapshotPlan(draft: string, snapshot: string, changeName: string, signal: AbortSignal): Promise<ProposalReview["files"]> {
+    return (await this.capturePlanSnapshot(draft, snapshot, changeName, changeName, signal, {}, false)).files;
+  }
+  /** Publish the install list and its independent read-only preview together. */
+  async snapshotPlanWithPreview(
+    draft: string,
+    snapshot: string,
+    changeName: string,
+    version: string,
+    signal: AbortSignal,
+    options: ChangeReaderOptions = {},
+  ) {
+    const captured = await this.capturePlanSnapshot(
+      draft, snapshot, changeName, version, signal, options, true);
+    if (!captured.preview)
+      throw new AppError(500, "PREVIEW_UNAVAILABLE", "无法生成提案预览");
+    return { files: captured.files, preview: captured.preview };
+  }
+  private async capturePlanSnapshot(
+    draft: string,
+    snapshot: string,
+    changeName: string,
+    version: string,
+    signal: AbortSignal,
+    options: ChangeReaderOptions,
+    withPreview: boolean,
+  ): Promise<{ files: ProposalReview["files"]; preview?: ProposalPreview }> {
     const worktree = await existingWithin(this.config.dataDir, draft);
     const changeRoot = await existingWithin(worktree, join("openspec", "changes", changeName));
     const task = { id: "", worktree, changeName, changeRoot, artifacts: {} };
@@ -798,11 +827,18 @@ export class Engineering {
     const plan = await this.validatePlan(task, signal);
     const paths = await this.planPaths(task, signal);
     const tracked = new Set(plan.artifacts.tasks);
+    const trackedPaths = withPreview ? [...new Set((plan.artifacts.tasks ?? []).flatMap(value => {
+      if (!value) return [];
+      const rel = relative(changeRoot, value);
+      if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return [];
+      const path = rel.split(sep).join("/");
+      return hasRegisteredSecret(path) ? [] : [path];
+    }))] : [];
     await mkdir(dirname(snapshot), { recursive: true });
     await existingWithin(this.config.dataDir, dirname(snapshot));
     await mkdir(snapshot);
     try {
-      const files = [];
+      const files: ProposalReview["files"] = [];
       for (const source of new Set([...paths, metadata])) {
         const bytes = await readFile(source, { signal });
         const path = relative(changeRoot, source);
@@ -814,17 +850,106 @@ export class Engineering {
         files.push({ path: path.split(sep).join("/"), digest: digest(bytes),
           ...(tracked.has(source) ? { tracked: true } : {}) });
       }
+
+      const preview = withPreview
+        ? await this.captureProposalPreview(
+          changeRoot, snapshot, version, files, trackedPaths, options, signal)
+        : undefined;
+
       const captured = files.filter(file => file.path !== ".openspec.yaml")
         .map(file => [file.path.split("/").join(sep), file.digest]);
       if (JSON.stringify(captured) !== before || await this.planContent(task, signal) !== before ||
           files.find(file => file.path === ".openspec.yaml")?.digest !== metadataDigest ||
           digest(await readFile(metadata, { signal })) !== metadataDigest)
         throw new AppError(409, "PROPOSAL_CHANGED", "读取期间规划工件已变化，请重新发布提案");
-      return files;
+      return { files, ...(preview ? { preview } : {}) };
     } catch (error) {
       await rm(snapshot, { recursive: true, force: true });
       throw error;
     }
+  }
+  /**
+   * Capture a separate preview list. Only the formal `files` decide install and
+   * TODO checks; an optional file that cannot be listed or read leaves the
+   * preview limited without changing that handoff.
+   */
+  private async captureProposalPreview(
+    changeRoot: string,
+    snapshot: string,
+    version: string,
+    files: ProposalReview["files"],
+    trackedPaths: string[],
+    options: ChangeReaderOptions,
+    signal: AbortSignal,
+  ): Promise<ProposalPreview> {
+    const trackedPathsSet = new Set(trackedPaths);
+    const previewFiles: ProposalPreviewFile[] = files.map(file => ({
+      path: file.path,
+      digest: file.digest,
+      ...(file.tracked ? { tracked: true } : {}),
+    }));
+    const captured = new Set(previewFiles.map(file => file.path));
+    const readerOptions: ChangeReaderOptions = {
+      ...options,
+      sourceParent: this.config.dataDir,
+    };
+    let previewLimited = false;
+    try {
+      const directory = await listChangeDirectory({
+        source: "proposal",
+        root: changeRoot,
+        version,
+        trackedPaths,
+      }, {
+        ...readerOptions,
+        limits: { ...options.limits, maxEntries: changeSnapshotLimits.maxEntries },
+      });
+      previewLimited = directory.limited;
+      let extraBytes = 0;
+      for (const { path } of directory.files) {
+        if (captured.has(path)) continue;
+        captured.add(path);
+        const isTracked = trackedPathsSet.has(path);
+        try {
+          const entry = await readChangeEntry(
+            { source: "proposal", root: changeRoot, version }, path, undefined, readerOptions);
+          if (entry.file.kind === "unavailable") {
+            previewFiles.push({ path, ...(isTracked ? { tracked: true } : {}), unavailable: entry.file.reason });
+            continue;
+          }
+          if (!entry.bytes) {
+            previewFiles.push({ path, ...(isTracked ? { tracked: true } : {}), unavailable: "unreadable" });
+            continue;
+          }
+          if (extraBytes + entry.bytes.length > changeSnapshotLimits.maxBytes) {
+            // Keep the path visible, but do not publish bytes beyond the fixed budget.
+            previewLimited = true;
+            previewFiles.push({ path, ...(isTracked ? { tracked: true } : {}), unavailable: "too-large" });
+            continue;
+          }
+          extraBytes += entry.bytes.length;
+          const file = within(snapshot, path);
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(file, entry.bytes, { flag: "wx", signal });
+          previewFiles.push({ path, digest: changeFileDigest(entry.bytes),
+            ...(isTracked ? { tracked: true } : {}) });
+        } catch {
+          // A preview-only file is bounded by this entry; never fail publication
+          // or widen the install list because it could not be read.
+          previewFiles.push({ path, ...(isTracked ? { tracked: true } : {}), unavailable: "unreadable" });
+        }
+      }
+    } catch {
+      previewLimited = true;
+    }
+    const trackedPath = trackedPaths.find(path => previewFiles.some(file => file.path === path)) ??
+      previewFiles.find(file => file.tracked)?.path ?? null;
+    return {
+      version,
+      files: previewFiles,
+      trackedPath,
+      ...(previewLimited ? { limited: true } : {}),
+    };
   }
   async readReviewedFile(snapshot: string, file: ProposalReview["files"][number], signal?: AbortSignal, owner = this.config.dataDir) {
     try {
