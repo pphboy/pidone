@@ -22,7 +22,7 @@ export interface CommandResult {
 export class IntegrationBlocked extends AppError {
   constructor(
     code: "TARGET_CHANGED" | "TASK_SOURCE_CHANGED" | "INTEGRATION_CONFLICT" | "INTEGRATION_APPLY_BLOCKED" | "INTEGRATION_SYNC_BLOCKED"
-      | "INTEGRATION_UNCONFIRMED" | "CHECK_REQUIRED" | "TODOS_UNFINISHED" | "PLAN_NOT_READY" | "PROJECT_ROOT",
+      | "INTEGRATION_MESSAGE_INVALID" | "INTEGRATION_UNCONFIRMED" | "CHECK_REQUIRED" | "TODOS_UNFINISHED" | "PLAN_NOT_READY" | "PROJECT_ROOT",
     message: string,
     readonly nextStep: string,
     readonly diagnostic?: string,
@@ -42,6 +42,19 @@ const targetChanged = () => new IntegrationBlocked(
   "项目当前版本在准备交付时发生了变化",
   "核对实际交付目标和当前版本，再准备符合目标的结果",
 );
+
+export function mergeCommitMessageProblem(message: string): string | undefined {
+  if (message.includes("\0")) return "合并提交消息含有无效的空字符";
+  const lines = message.trimEnd().split(/\r?\n/);
+  const header = /^[a-z][a-z0-9-]*(?:\(([^()]*)\))?!?: (\S.*)$/i.exec(lines[0]!);
+  const scope = header?.[1];
+  if (!header || (scope !== undefined && (!scope || scope !== scope.trim())))
+    return "首行须为 type(scope): subject 或 type: subject，破坏性变更可在冒号前加 !";
+  const subject = header[2]!.trimEnd();
+  if ([...subject].length > 50) return "subject 最多 50 个字符";
+  if (/[.。]$/.test(subject)) return "subject 末尾不得加句号";
+  if (lines.length > 1 && lines[1]!.trim()) return "标题与正文或 footer 之间需要一个空行";
+}
 
 interface RunningCommand {
   done: Promise<unknown>;
@@ -856,7 +869,7 @@ export class Engineering {
     return { task, shouldArchive };
   }
 
-  async integrate(taskId: string, signal: AbortSignal, taskSignal = signal) {
+  async integrate(taskId: string, signal: AbortSignal, message: string, taskSignal = signal) {
     const current = this.store.task(taskId);
     if (!current.worktree)
       throw new AppError(409, "WORKSPACE_NOT_READY", "工作区尚未就绪");
@@ -885,7 +898,7 @@ export class Engineering {
     let integration: IntegrationRecord;
     try {
       signal.throwIfAborted();
-      integration = await this.applyIntegration(task, project, sha, shouldArchive, previous, signal, taskSignal);
+      integration = await this.applyIntegration(task, project, sha, shouldArchive, previous, message, signal, taskSignal);
     } finally { release(); }
     return this.syncIntegratedTask(task, project, integration, signal, taskSignal);
   }
@@ -921,12 +934,12 @@ export class Engineering {
   }
 
   private async applyIntegration(task: Task, project: ProjectRepository, sha: string,
-    shouldArchive: boolean, previous: IntegrationRecord | undefined, signal: AbortSignal, taskSignal: AbortSignal) {
+    shouldArchive: boolean, previous: IntegrationRecord | undefined, message: string, signal: AbortSignal, taskSignal: AbortSignal) {
     const taskId = task.id;
     const targetSha = await this.integrationTarget(task, project.git);
     const integration = previous?.verifiedSha === sha && previous.candidate.targetSha === targetSha
       ? previous
-      : await this.prepareIntegration(task, project.git, targetSha, sha, shouldArchive, signal);
+      : await this.prepareIntegration(task, project.git, targetSha, sha, shouldArchive, message, signal);
     const { mergeSha } = integration.candidate;
     this.store.event({
       taskId, kind: "system", summary: "已准备整合版本，正在核对目标工作区",
@@ -998,7 +1011,7 @@ export class Engineering {
   }
 
   private async prepareIntegration(
-    task: Task, git: ProjectGit, targetSha: string, verifiedSha: string, shouldArchive: boolean, signal: AbortSignal,
+    task: Task, git: ProjectGit, targetSha: string, verifiedSha: string, shouldArchive: boolean, message: string, signal: AbortSignal,
   ): Promise<IntegrationRecord> {
     return this.withIntegrationWorkspace(task, git, shouldArchive ? verifiedSha : targetSha, async workspace => {
       let sourceSha = verifiedSha;
@@ -1022,9 +1035,21 @@ export class Engineering {
         throw new AppError(409, "GIT_FAILED", preflight.output || "无法检查整合结果");
       await this.git(task.id, workspace, [
         "-c", "user.name=PiDone", "-c", "user.email=pidone@localhost", "-c", "commit.gpgsign=false",
-        "merge", "--no-ff", "--no-edit", "--no-autostash", sourceSha,
+        "-c", "i18n.commitEncoding=UTF-8",
+        "merge", "--no-ff", "--no-edit", "--no-autostash", "--no-log", "--cleanup=whitespace",
+        "-m", message, sourceSha,
       ], signal);
       const mergeSha = await this.git(task.id, workspace, ["rev-parse", "HEAD"], signal);
+      if (mergeSha !== targetSha) {
+        const actualMessage = await this.git(task.id, workspace,
+          ["show", "-s", "--no-notes", "--format=%B", "--encoding=UTF-8", mergeSha], signal);
+        const problem = mergeCommitMessageProblem(actualMessage);
+        if (problem)
+          throw new IntegrationBlocked(
+            "INTEGRATION_MESSAGE_INVALID", "实际合并提交的消息格式无效",
+            "核对仓库 Git hooks 对提交消息的处理，再继续整合", problem,
+          );
+      }
       return { goalRevision: task.goalRevision, verifiedSha, sourceSha, candidate: { targetSha, mergeSha, archiveName } };
     });
   }

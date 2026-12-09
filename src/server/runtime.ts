@@ -21,6 +21,7 @@ import {
   IntegrationBlocked,
   exists,
   existingWithin,
+  mergeCommitMessageProblem,
   within,
 } from "./engineering.js";
 import { Previews } from "./preview.js";
@@ -1639,8 +1640,15 @@ export class Runtime {
       tool(
         "integrate",
         "验证 Spec 检查项与当前测试后归档并本地整合；随后必须再验证整合版本",
-        z.object({}),
-        async (_args, signal) => {
+        z.object({
+          message: z.string({ error: "请提供合并提交消息 message" })
+            .describe("纯文本 Conventional Commits 消息，例如 fix(storage): prevent deadlock。subject 最多 50 个字符，末尾无句号。正文和 footer 用空行分隔。")
+            .superRefine((message, context) => {
+              const problem = mergeCommitMessageProblem(message);
+              if (problem) context.addIssue({ code: "custom", message: problem });
+            }),
+        }),
+        async ({ message }, signal) => {
           const { task, scope } = this.requireRunning(taskId);
           const taskSignal = scope.controller.signal;
           const combined = AbortSignal.any([taskSignal, ...(signal ? [signal] : [])]);
@@ -1653,7 +1661,7 @@ export class Runtime {
               await this.previews.stop(taskId);
               combined.throwIfAborted();
               step = "整合任务成果";
-              const result = await this.engineering.integrate(taskId, combined, taskSignal);
+              const result = await this.engineering.integrate(taskId, combined, message, taskSignal);
               taskSignal.throwIfAborted();
               scope.integrationBlock = undefined;
               if (scope.mainWait?.rechecking) scope.mainWait = undefined;

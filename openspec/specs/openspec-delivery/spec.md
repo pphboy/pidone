@@ -117,6 +117,31 @@ Task Todos 的完成状态 MUST 来自 OpenSpec 实际追踪的检查项；当�
 - **AND** 回退绕过用户配置的 Git 过滤器，使用检出前的工作区字节恢复可安全撤回的文件。保留并报告并发编辑及来源无法确认的文件
 - **AND** 确认项目已合入后，若仅 Task 同步工具中断，工具和卡片保留项目已更新的事实，Task 的同步结果待续接核对
 
+### Requirement: Delivery merge commits describe the verified task changes
+
+PiDone 正式交付在目标分支新建的双父合并提交 MUST 使用 `type(scope): subject` 或省略 scope 的 Conventional Commits 消息。Subject MUST 非空、最多 50 字符且末尾无句号。消息 SHALL 支持用空行分隔的可选正文和 footer，以及通过 `!` 或 `BREAKING CHANGE:` 标明破坏性变更。默认 TaskLead SHALL 根据当前目标的实际已验证改动选择 type，使用动词原形开头的祈使句概括成果，并在调用 `integrate` 时传入完整的 `message`。
+
+#### Scenario: Inspect the merge commit after local integration
+
+- **WHEN** 已验证的 Task 使用含有效标题及可选正文或 footer 的消息完成正式整合，且 Git hooks 未改写消息
+- **THEN** 目标分支上的新提交有两个父提交，实际消息包含该标题及传入的正文和 footer
+
+#### Scenario: Correct malformed input before integration
+
+- **WHEN** TaskLead 调用 `integrate` 时缺少消息，或消息不满足可校验的格式
+- **THEN** 工具在停止预览或执行整合写入前返回可修正的输入错误
+- **AND** TaskLead 提交修正后的消息即可按既有验证和整合条件继续
+
+#### Scenario: A repository hook leaves an invalid merge message
+
+- **WHEN** Git 在临时工作区创建合并提交后，实际消息不满足可校验的格式
+- **THEN** 工具报告具体格式错误，目标分支保持在原提交
+
+#### Scenario: Resume the synchronization of a published merge
+
+- **WHEN** 合并提交已应用到目标分支，Task 工作区同步中断，随后使用有效工具参数续接
+- **THEN** 系统核对并复用同一合并提交及其消息，完成剩余同步和验证
+
 ### Requirement: Concurrent deliveries integrate sequentially into the same target branch
 
 同一项目内向同一目标分支交付的 Task MUST 依次整合。每个 Task SHALL 在轮到自己时读取最新目标提交，基于该提交准备或核对候选版本，并在写入前重核目标分支、目标提交和已验证的来源提交。等待合入仅影响本次整合请求。各 Task SHALL 针对自己实际合入的版本分别完成后续验证。

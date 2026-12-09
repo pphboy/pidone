@@ -8,6 +8,8 @@ import { Store, newId, now } from "../src/server/store.js";
 import { serverConfig } from "../src/server/config.js";
 import { exec } from "../scripts/validation-process.js";
 export { exec };
+export const integrationInput = { message: "feat(delivery): add a validation page" };
+
 export function testConfig(project: string, dataDir: string, port: number) {
   return {
     ...serverConfig(project, dataDir, port), piDir: join(dataDir, "pi"),
