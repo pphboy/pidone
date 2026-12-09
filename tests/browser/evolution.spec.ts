@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Locator } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { EvolutionView } from "../../src/shared/contracts.js";
 import { readFileSync } from "node:fs";
 
@@ -20,6 +20,158 @@ async function expectTitlelessCanvas(sheet: Locator) {
   });
   expect(Math.abs(gap)).toBeLessThan(1);
   await expect(sheet.locator(".evolution-content")).toHaveCSS("padding-top", "0px");
+}
+
+type FrameProbe = {
+  zoom: string;
+  scroll: [number, number];
+  cards: Array<{ id: string; active: boolean; visible: boolean }>;
+  connectors: Array<{ taskId: string; kind: string; cardVisible: boolean; endVisible: boolean; portVisible: boolean; glued: boolean }>;
+};
+
+/** Sample the first painted canvas, not the final DOM after arbitrary waits. */
+async function armFirstVisibleFrame(page: Page, actionSelector?: string) {
+  await page.evaluate((selector) => {
+    const state: { armed: boolean; sample: FrameProbe | null } = { armed: true, sample: null };
+    (window as any).__evolutionFrameProbe = state;
+    // Run the navigation/reset in the same task as arming the probe. A reset
+    // can apply its frame before the next paint, so arming and clicking in
+    // separate tool calls could sample the view the user just left.
+    if (selector) {
+      const action = document.querySelector<HTMLElement>(selector);
+      if (!action) throw new Error(`missing frame action ${selector}`);
+      action.click();
+    }
+    const capture = () => {
+      if (!state.armed) return;
+      const sheet = document.querySelector<HTMLElement>(".workspace-evolution");
+      const canvas = sheet?.querySelector<HTMLElement>(".evolution-canvas");
+      if (!sheet || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1 || getComputedStyle(canvas).visibility === "hidden") return;
+      const inside = (r: DOMRect) => r.left >= rect.left - 1 && r.right <= rect.right + 1 && r.top >= rect.top - 1 && r.bottom <= rect.bottom + 1;
+      const pointInside = (x: number, y: number) => x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1;
+      const cards = [...sheet.querySelectorAll<HTMLElement>(".evolution-world .tree-task")].map(el => {
+        const r = el.getBoundingClientRect();
+        return { id: el.dataset.taskId!, active: el.dataset.active === "true", visible: inside(r) };
+      });
+      const connectors = [...sheet.querySelectorAll<SVGPathElement>(".evolution-work-path")].map(path => {
+        const taskId = path.dataset.taskId!;
+        const card = sheet.querySelector<HTMLElement>(`.evolution-world .tree-task[data-task-id="${taskId}"]`);
+        const port = sheet.querySelector<SVGCircleElement>(`.evolution-work-port[data-task-id="${taskId}"]`);
+        const matrix = path.getScreenCTM()!;
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+        const cr = card?.getBoundingClientRect(), pr = port?.getBoundingClientRect();
+        return {
+          taskId, kind: path.dataset.link!,
+          cardVisible: !!cr && inside(cr),
+          endVisible: pointInside(end.x, end.y),
+          portVisible: !!pr && pointInside(pr.left + pr.width / 2, pr.top + pr.height / 2),
+          glued: !!cr && Math.abs(end.x - cr.left) <= 2 && Math.abs(end.y - (cr.top + cr.height / 2)) <= 2,
+        };
+      });
+      state.sample = {
+        zoom: sheet.querySelector<HTMLElement>('[aria-label="演进图缩放"]')?.textContent ?? "",
+        scroll: [canvas.scrollLeft, canvas.scrollTop],
+        cards, connectors,
+      };
+      state.armed = false;
+    };
+    const tick = () => { capture(); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, actionSelector);
+}
+
+type CanvasView = { zoom: string; scroll: [number, number] };
+async function canvasView(page: Page): Promise<CanvasView> {
+  return page.evaluate(() => {
+    const sheet = document.querySelector<HTMLElement>(".workspace-evolution")!;
+    const canvas = sheet.querySelector<HTMLElement>(".evolution-canvas")!;
+    return {
+      zoom: sheet.querySelector<HTMLElement>('[aria-label="演进图缩放"]')?.textContent ?? "",
+      scroll: [canvas.scrollLeft, canvas.scrollTop],
+    };
+  });
+}
+function expectSameView(actual: CanvasView, expected: CanvasView) {
+  expect(actual.zoom).toBe(expected.zoom);
+  expect(Math.abs(actual.scroll[0] - expected.scroll[0])).toBeLessThanOrEqual(1);
+  expect(Math.abs(actual.scroll[1] - expected.scroll[1])).toBeLessThanOrEqual(1);
+}
+
+async function firstVisibleFrame(page: Page): Promise<FrameProbe> {
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).__evolutionFrameProbe?.sample))).toBe(true);
+  return page.evaluate(() => (window as any).__evolutionFrameProbe.sample) as Promise<FrameProbe>;
+}
+
+function expectFrameShowsWork(frame: FrameProbe, taskIds?: string[]) {
+  const work = frame.cards.filter(card => card.active && card.visible && (!taskIds || taskIds.includes(card.id)));
+  expect(work.length).toBeGreaterThan(0);
+  for (const card of work) {
+    const connector = frame.connectors.find(item => item.taskId === card.id);
+    expect(connector, `missing work connector for ${card.id}`).toBeTruthy();
+    expect(connector!.cardVisible).toBe(true);
+    expect(connector!.endVisible).toBe(true);
+    expect(connector!.portVisible).toBe(true);
+    expect(connector!.glued).toBe(true);
+  }
+}
+
+type WorkGeometry = {
+  taskId: string; kind: string;
+  start: [number, number]; end: [number, number]; port: [number, number];
+  cardLeft: number; cardCenterY: number; hits: string[]; dash: string;
+};
+
+async function workGeometry(page: Page): Promise<WorkGeometry[]> {
+  return page.evaluate(() => {
+    const sheet = document.querySelector<HTMLElement>(".workspace-evolution")!;
+    const cards = new Map([...sheet.querySelectorAll<HTMLElement>(".evolution-world .tree-task")].map(card => [card.dataset.taskId!, card]));
+    const ports = new Map([...sheet.querySelectorAll<SVGCircleElement>(".evolution-work-port")].map(port => [port.dataset.taskId!, port]));
+    return [...sheet.querySelectorAll<SVGPathElement>(".evolution-work-path")].map(path => {
+      const taskId = path.dataset.taskId!;
+      const card = cards.get(taskId), port = ports.get(taskId);
+      if (!card || !port) throw new Error(`connector ${taskId} has no card or port`);
+      const matrix = path.getScreenCTM()!, length = path.getTotalLength();
+      const start = path.getPointAtLength(0).matrixTransform(matrix);
+      const end = path.getPointAtLength(length).matrixTransform(matrix);
+      const pr = port.getBoundingClientRect(), cr = card.getBoundingClientRect();
+      const hits = new Set<string>();
+      for (let step = 0; step <= 240; step++) {
+        const point = path.getPointAtLength(length * step / 240).matrixTransform(matrix);
+        for (const [id, node] of cards) {
+          const r = node.getBoundingClientRect();
+          if (point.x > r.left + 1.5 && point.x < r.right - 1.5 && point.y > r.top + 1.5 && point.y < r.bottom - 1.5) hits.add(id);
+        }
+      }
+      return {
+        taskId, kind: path.dataset.link!,
+        start: [start.x, start.y], end: [end.x, end.y],
+        port: [pr.left + pr.width / 2, pr.top + pr.height / 2],
+        cardLeft: cr.left, cardCenterY: cr.top + cr.height / 2,
+        hits: [...hits], dash: getComputedStyle(path).strokeDasharray,
+      };
+    });
+  });
+}
+
+async function expectWorkGeometry(page: Page) {
+  const geometry = await workGeometry(page);
+  const sheet = page.locator(".workspace-evolution");
+  expect(geometry.length).toBeGreaterThan(0);
+  await expect(sheet.locator(".evolution-work-port")).toHaveCount(geometry.length);
+  for (const item of geometry) {
+    expect(Math.abs(item.end[0] - item.cardLeft), `${item.taskId} endpoint x`).toBeLessThanOrEqual(2);
+    expect(Math.abs(item.end[1] - item.cardCenterY), `${item.taskId} endpoint y`).toBeLessThanOrEqual(2);
+    expect(Math.hypot(item.port[0] - item.end[0], item.port[1] - item.end[1]), `${item.taskId} port`).toBeLessThanOrEqual(2);
+    expect(item.hits, `${item.taskId} crosses a card`).toEqual([]);
+    const path = sheet.locator(`.evolution-work-path[data-task-id="${item.taskId}"]`);
+    await expect(path).not.toHaveAttribute("data-from");
+    await expect(path).not.toHaveAttribute("data-to");
+    if (item.kind === "track") expect(item.dash, `${item.taskId} solid`).toBe("none");
+    else { expect(item.kind).toBe("execution"); expect(item.dash, `${item.taskId} dashed`).not.toBe("none"); }
+  }
+  return geometry;
 }
 
 test("frozen history opens with both latest sibling badges inside the 360px canvas", async ({ page, request }, testInfo) => {
@@ -54,10 +206,15 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     const fixture: Fixture = await response.json();
     await page.setViewportSize(viewport);
     await page.goto("/");
+    await armFirstVisibleFrame(page);
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
     const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`);
     await expect(card).toContainText("执行中");
+    const frame = await firstVisibleFrame(page);
+    expectFrameShowsWork(frame, [fixture.queued]);
+    await expect(page.getByLabel("演进图缩放")).toHaveText(frame.zoom);
+    await expectWorkGeometry(page);
     const fullyVisible = await card.evaluate(el => {
       const r = el.getBoundingClientRect(), list = el.closest(".evolution-canvas")!.getBoundingClientRect();
       return r.top >= list.top && r.bottom <= list.bottom && r.left >= list.left && r.right <= list.right && r.width >= 180 && r.height >= 46;
@@ -73,10 +230,15 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     const fixture: Fixture = await response.json();
     await page.setViewportSize(viewport);
     await page.goto("/");
+    await armFirstVisibleFrame(page);
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
     const canvas = page.locator(".evolution-canvas");
     const card = canvas.locator(`.tree-task[data-task-id="${fixture.a}"]`);
     await expect(card).toBeAttached();
+    const frame = await firstVisibleFrame(page);
+    expect(frame.cards.find(item => item.id === fixture.a)?.visible).toBe(true);
+    expect(frame.cards.some(item => item.active)).toBe(false);
+    expect(frame.connectors).toHaveLength(0);
     await expect.poll(() => card.evaluate(el => {
       const r = el.getBoundingClientRect(), c = el.closest(".evolution-canvas")!.getBoundingClientRect();
       return r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom;
@@ -100,6 +262,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await expect(page.locator(`.task-card[data-task-id="${fixture.active}"]`)).toBeVisible();
     expect(reads).toBe(0);
     const trigger = page.getByRole("button", { name: "任务演进", exact: true });
+    await armFirstVisibleFrame(page);
     await trigger.click();
     const sheet = page.locator(".workspace-evolution");
     const status = sheet.getByRole("status");
@@ -126,6 +289,10 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     await expect(sheet.locator(`.tree-task[data-task-id="${fixture.active}"]`)).toBeAttached();
     await expect(sheet.locator(`.evolution-world .tree-task[data-task-id="${fixture.queued}"]`)).toBeAttached();
     await expect(sheet.locator(".evolution-loading")).toHaveCount(0);
+    const frame = await firstVisibleFrame(page);
+    expectFrameShowsWork(frame);
+    await expect(page.getByLabel("演进图缩放")).toHaveText(frame.zoom);
+    await expectWorkGeometry(page);
     const canvas = sheet.locator(".evolution-canvas");
     const box = (await canvas.boundingBox())!;
     const before = await page.getByLabel("演进图缩放").innerText();
@@ -231,19 +398,140 @@ test("background history refresh retains the existing view", async ({ page, requ
   await expect.poll(() => canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).toEqual(position);
 });
 
-test("split chat keeps the titleless canvas and zoom controls usable", async ({ page, request }) => {
+test("split chat opens on work and keeps the card anchor while the divider moves", async ({ page, request }) => {
   await setup(request);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await expect(page.locator(".evolution-canvas")).toBeVisible();
   await page.getByRole("button", { name: "Chat", exact: true }).click();
+  // Reopen at split width after visiting at full width: the prior canvas
+  // measurements must not leak into the first visible frame.
+  await armFirstVisibleFrame(page);
   await page.getByRole("button", { name: "与任务演进并排" }).click();
   const sheet = page.locator(".workspace-evolution");
   await expectTitlelessCanvas(sheet);
+  const frame = await firstVisibleFrame(page);
+  expectFrameShowsWork(frame);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+  await expectWorkGeometry(page);
+  const taskId = frame.cards.find(card => card.active && card.visible)!.id;
+  const anchor = () => sheet.evaluate((element, id) => {
+    const canvas = element.querySelector<HTMLElement>(".evolution-canvas")!;
+    const card = element.querySelector<HTMLElement>(`.evolution-world .tree-task[data-task-id="${id}"]`)!;
+    const viewport = canvas.getBoundingClientRect(), rect = card.getBoundingClientRect();
+    return {
+      width: viewport.width,
+      dx: rect.left + rect.width / 2 - (viewport.left + viewport.width / 2),
+      dy: rect.top + rect.height / 2 - (viewport.top + viewport.height / 2),
+    };
+  }, taskId);
+  const before = await anchor();
   const zoom = sheet.getByLabel("演进图缩放");
-  const before = await zoom.innerText();
+  const zoomBefore = await zoom.innerText();
+  const handle = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  const box = (await handle.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 96, y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await anchor()).width).not.toBe(before.width);
+  const after = await anchor();
+  expect(before.width - after.width).toBeGreaterThan(40);
+  expect(Math.abs(after.dx - before.dx)).toBeLessThan(3);
+  expect(Math.abs(after.dy - before.dy)).toBeLessThan(3);
+  await expect(zoom).toHaveText(zoomBefore);
+  await expectWorkGeometry(page);
+  const beforeZoom = await zoom.innerText();
   await sheet.getByRole("button", { name: "放大演进图" }).click();
-  await expect(zoom).not.toHaveText(before);
+  await expect(zoom).not.toHaveText(beforeZoom);
+  await expectWorkGeometry(page);
+});
+
+test("reopen frames cached history while the refresh request is still pending", async ({ page, request }) => {
+  await setup(request);
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "任务演进", exact: true });
+  await trigger.click();
+  const sheet = page.locator(".workspace-evolution");
+  const canvas = sheet.locator(".evolution-canvas");
+  await expect(canvas).toBeVisible();
+  await expectWorkGeometry(page);
+  const initial = await canvasView(page);
+  await page.getByRole("button", { name: "缩小演进图" }).click();
+  const moved = await canvasView(page);
+  expect(moved.zoom).not.toBe(initial.zoom);
+  await page.getByRole("button", { name: "任务看板", exact: true }).click();
+  await expect(canvas).toBeHidden();
+  let release!: () => void, requested = false, finished = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/evolution", async route => {
+    const response = await route.fetch();
+    requested = true;
+    await gate;
+    await route.fulfill({ response });
+    finished = true;
+  });
+  await armFirstVisibleFrame(page);
+  await trigger.click();
+  await expect.poll(() => requested).toBe(true);
+  const frame = await firstVisibleFrame(page);
+  expectFrameShowsWork(frame);
+  expect(frame.zoom).toBe(initial.zoom);
+  expect(Math.abs(frame.scroll[0] - initial.scroll[0])).toBeLessThanOrEqual(1);
+  expect(Math.abs(frame.scroll[1] - initial.scroll[1])).toBeLessThanOrEqual(1);
+  await expect(sheet.locator(".evolution-loading")).toHaveCount(0);
+  await expectWorkGeometry(page);
+  expectSameView(await canvasView(page), initial);
+  release();
+  await expect.poll(() => finished).toBe(true);
+  expectSameView(await canvasView(page), initial);
+});
+
+test("back to latest explicitly reframes the same work endpoint", async ({ page, request }) => {
+  await setup(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const sheet = page.locator(".workspace-evolution");
+  const canvas = sheet.locator(".evolution-canvas");
+  await expect(canvas).toBeVisible();
+  await expectWorkGeometry(page);
+  const initial = await canvasView(page);
+  await canvas.evaluate(el => { el.scrollLeft = 0; el.scrollTop = 0; });
+  await page.getByRole("button", { name: "缩小演进图" }).click();
+  const moved = await canvasView(page);
+  expect(moved.zoom).not.toBe(initial.zoom);
+  await armFirstVisibleFrame(page, '[aria-label="回到最新"]');
+  const frame = await firstVisibleFrame(page);
+  expectFrameShowsWork(frame);
+  expect(frame.zoom).toBe(initial.zoom);
+  expect(Math.abs(frame.scroll[0] - initial.scroll[0])).toBeLessThanOrEqual(1);
+  expect(Math.abs(frame.scroll[1] - initial.scroll[1])).toBeLessThanOrEqual(1);
+  await expectWorkGeometry(page);
+  expectSameView(await canvasView(page), initial);
+});
+
+test("pan and zoom keep work cables glued to their cards", async ({ page, request }) => {
+  await setup(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  const sheet = page.locator(".workspace-evolution");
+  const canvas = sheet.locator(".evolution-canvas");
+  const zoom = sheet.getByLabel("演进图缩放");
+  await expect(canvas).toBeVisible();
+  await expectWorkGeometry(page);
+  const initialZoom = await zoom.innerText();
+  await sheet.getByRole("button", { name: "放大演进图" }).click();
+  await expect(zoom).not.toHaveText(initialZoom);
+  await expectWorkGeometry(page);
+  const before = await canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }));
+  await canvas.evaluate(el => { el.scrollLeft += 80; el.scrollTop += 45; });
+  await expect.poll(() => canvas.evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).not.toEqual(before);
+  await expectWorkGeometry(page);
+  await sheet.getByRole("button", { name: "缩小演进图" }).click();
+  await expect(zoom).toHaveText(initialZoom);
+  await expectWorkGeometry(page);
 });
 
 test("toolbar and wheel share zoom limits and keep the toolbar zoom centered", async ({ page, request }) => {
@@ -319,6 +607,25 @@ test("shared tree reads a real repository, hides engineering metadata and reuses
     });
   });
   expect(occluded).toBe(false);
+  await expectWorkGeometry(page);
+  let checkedTrackStarts = 0;
+  for (const row of graph.tasks) {
+    if (!row.tipId) continue;
+    const link = sheet.locator(`.evolution-work-path[data-task-id="${row.taskId}"][data-link="track"]`);
+    if (await link.count() === 0) continue;
+    const incoming = sheet.locator(`path[data-to="${row.tipId}"]`);
+    if (await incoming.count() !== 1) continue;
+    const [start, tip] = await Promise.all([
+      link.evaluate(path => { const p = path as SVGPathElement; return [p.getPointAtLength(0).x, p.getPointAtLength(0).y]; }),
+      incoming.evaluate(path => { const p = path as SVGPathElement; return [p.getPointAtLength(p.getTotalLength()).x, p.getPointAtLength(p.getTotalLength()).y]; }),
+    ]);
+    expect(Math.hypot(start[0]! - tip[0]!, start[1]! - tip[1]!)).toBeLessThan(2);
+    checkedTrackStarts++;
+  }
+  expect(checkedTrackStarts).toBeGreaterThan(0);
+  const freshRow = graph.tasks.find(task => task.taskId === fixture.fresh)!;
+  expect(freshRow.updateIds).toHaveLength(0);
+  await expect(sheet.locator(`.evolution-work-path[data-task-id="${fixture.fresh}"][data-link="execution"]`)).toHaveCount(1);
   await expect(sheet.getByText("更新详情", { exact: true })).toHaveCount(0);
   await expect(sheet.locator("button[data-update-id],button[data-time-id]")).toHaveCount(0);
   const generated = await sheet.locator(".evolution-time").evaluateAll(nodes => nodes.map(node => [node.textContent, node.getAttribute("title"), node.getAttribute("aria-label")].join(" ")).join("\n"));
@@ -378,6 +685,7 @@ test("shared tree reads a real repository, hides engineering metadata and reuses
   await expect(card).toBeFocused();
   await expect(page.getByLabel("演进图缩放", { exact: true })).toHaveText(zoom);
   await expect.poll(() => sheet.locator(".evolution-canvas").evaluate(el => ({ left: el.scrollLeft, top: el.scrollTop }))).toEqual(before);
+  await expectWorkGeometry(page);
   const next = await (await request.post(`/__test/evolution/${fixture.active}/update`)).json();
   await expect(sheet.locator(`path[data-to="${next.sha}"]`)).toHaveCount(1);
   await expect(card).not.toContainText("条记录");
@@ -499,7 +807,13 @@ test("history failure leaves a usable standalone canvas without invented rails",
   const sheet = page.locator(".workspace-evolution"), canvas = sheet.locator(".evolution-canvas");
   await expect(sheet.getByRole("alert")).toBeVisible();
   await expect(sheet.locator(".evolution-world .tree-task")).toHaveCount(7);
-  await expect(sheet.locator(".evolution-lines path")).toHaveCount(0);
+  // No trustworthy history: execution hints may exist, but no invented
+  // version edge, project line or fake origin.
+  await expect(sheet.locator(".evolution-lines path[data-from]")).toHaveCount(0);
+  await expect(sheet.locator(".evolution-project-anchor,.evolution-project-line")).toHaveCount(0);
+  const kinds = await sheet.locator(".evolution-work-path").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-link")));
+  expect(kinds.length).toBeGreaterThan(0);
+  expect(kinds.every(kind => kind === "execution")).toBe(true);
   await page.getByRole("button", { name: "适应画布" }).click();
   const zoom = await page.getByLabel("演进图缩放").innerText();
   await page.getByRole("button", { name: "放大演进图" }).click();

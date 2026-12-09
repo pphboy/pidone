@@ -2393,8 +2393,23 @@ details[open] > summary > .disclosure-icon,
 .evolution-lines path:not(.evolution-project-line) { stroke: #7d90a0; stroke-width: 1.8; }
 .evolution-lines path[data-growing] { animation: evolution-trace .66s cubic-bezier(.25,.7,.35,1) both; }
 @keyframes evolution-trace { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
-.evolution-project-caption { position: absolute; z-index: 1; top: 9px; left: 14px; color: #283f63; font-size: 12px; font-weight: 700; pointer-events: none; }
+.evolution-lines path.evolution-work-path { fill: none; stroke: var(--aw-active); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.evolution-lines path.evolution-work-path[data-link="execution"] { stroke: color-mix(in srgb, var(--aw-active) 62%, var(--aw-muted)); stroke-width: 1.8; stroke-dasharray: 4 5; }
+.evolution-work-overlay { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.evolution-work-port { fill: var(--aw-canvas); stroke: var(--aw-active); stroke-width: 1.5; }
+.evolution-lines path.evolution-work-light { fill: none; stroke: var(--aw-active); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: var(--light-dash, 12 88); stroke-dashoffset: 0; opacity: 0; filter: drop-shadow(0 0 2px rgb(61 112 93 / 32%)); animation: evolution-work-travel 5.6s linear var(--light-delay, 0ms) infinite; }
+[data-motion="off"] .evolution-lines path.evolution-work-light { display: none; animation: none; }
+@keyframes evolution-work-travel {
+  0% { stroke-dashoffset: 0; opacity: 0; }
+  12% { opacity: .5; }
+  72% { opacity: .46; }
+  96%, 100% { stroke-dashoffset: -100; opacity: 0; }
+}
+.evolution-stage-notes { position: absolute; z-index: 1; top: 9px; left: 14px; display: flex; align-items: center; gap: 14px; pointer-events: none; }
+.evolution-project-caption { color: #283f63; font-size: 12px; font-weight: 700; pointer-events: none; }
 .evolution-project-caption::before { content: ''; display: inline-block; width: 19px; height: 3px; margin: 0 7px 3px 0; border-radius: 3px; background: #283f63; }
+.evolution-work-key { display: inline-flex; align-items: center; gap: 6px; color: #526681; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.evolution-work-key i { display: block; width: 18px; height: 0; border-top: 2px dashed color-mix(in srgb, var(--aw-active) 62%, var(--aw-muted)); border-radius: 2px; }
 .evolution-time { position: absolute; width: 1px; color: #526681; pointer-events: none; }
 .evolution-time > i { display: none; }
 .evolution-time time { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10px; line-height: 1.5; }
@@ -2423,8 +2438,6 @@ details[open] > summary > .disclosure-icon,
 .evolution-task-status { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--evolution-color); background: #eff1f3; border-radius: 4px; padding: 1px 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .evolution-task[data-active="true"] .evolution-task-status { color: var(--aw-active); background: var(--aw-active-bg); border-radius: 4px; padding: 1px 4px; }
 .evolution-task-status i { width: 5px; height: 5px; border-radius: 50%; background: var(--aw-active); }
-[data-motion="on"] .evolution-task[data-active="true"]::after { content: ""; position: absolute; inset: -1px; border: 1px solid color-mix(in srgb, var(--aw-active) 56%, white); border-radius: inherit; pointer-events: none; animation: evolution-breathe 4.4s ease-in-out var(--breath-delay) infinite; }
-@keyframes evolution-breathe { 0%, 78%, 100% { opacity: 0; } 36% { opacity: .85; } }
 .evolution-task-log { display: flex; align-items: center; gap: 4px; height: 17px; min-width: 0; color: var(--aw-secondary); font-size: 10px; line-height: 17px; }
 .evolution-task-log-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evolution-worker-face { display: inline-block; }
@@ -2432,16 +2445,19 @@ details[open] > summary > .disclosure-icon,
 .evolution-toolbar > span { color: #a1acbd; font-size: 10px; }
 .evolution-zoom { display: flex; align-items: center; gap: 2px; border: 1px solid #e2e8f1; border-radius: 7px; padding: 3px; }
 .evolution-stage > .evolution-zoom { position: absolute; left: 12px; bottom: 12px; z-index: 2; background: var(--aw-canvas); box-shadow: 0 2px 8px #26304708; }
+.evolution-stage > .evolution-latest { position: absolute; right: 12px; top: 9px; z-index: 2; color: var(--aw-secondary); background: var(--aw-canvas); border-color: var(--aw-line); box-shadow: 0 2px 8px #26304708; }
 .evolution-zoom output { font-size: 10px; width: 40px; text-align: center; color: #8090a8; }
 .evolution-notice { color: #8b98aa; font-size: 11px; padding: 4px 0 12px; line-height: 1.8; flex-shrink: 0; }
 .evolution-empty { display: grid; place-items: center; flex: 1; color: var(--aw-muted); font-size: 12px; line-height: 1.8; padding: 20px; text-align: center; }
 .evolution-loading { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--aw-muted); font-size: 12px; text-align: center; }
 .evolution-loading-indicator { width: 14px; height: 14px; flex: none; border: 2px solid var(--aw-line); border-top-color: var(--aw-muted); border-radius: 50%; animation: evolution-spin .8s linear infinite; }
 @keyframes evolution-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .evolution-loading-indicator, .evolution-lines path[data-growing], [data-motion="on"] .evolution-task[data-active="true"]::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .evolution-loading-indicator, .evolution-lines path[data-growing], .evolution-lines path.evolution-work-light { animation: none; } .evolution-lines path.evolution-work-light { display: none; } }
 @media (max-width: 600px) {
   .evolution-legend { gap: 9px; font-size: 9px; }
   .evolution-legend span:last-child, .evolution-toolbar > span { display: none; }
+  .evolution-stage-notes { gap: 10px; left: 10px; }
+  .evolution-stage > .evolution-latest { right: 9px; padding-inline: 8px; }
 }
 .boot {
   min-height: 100vh;
