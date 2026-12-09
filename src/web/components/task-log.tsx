@@ -100,6 +100,7 @@ export function TaskLog({
   team = false,
   jump = 0,
   onBottomChange,
+  onViewportAnchor,
   selectedSeq = null,
   onOpen,
   focusRequest = null,
@@ -112,6 +113,7 @@ export function TaskLog({
   team?: boolean;
   jump?: number;
   onBottomChange?(atBottom: boolean): void;
+  onViewportAnchor?(seq: number | null): void;
   selectedSeq?: number | null;
   onOpen?(event: TaskEvent, origin: HTMLElement): void;
   focusRequest?: LogFocusRequest | null;
@@ -129,13 +131,20 @@ export function TaskLog({
   const openerScroll = useRef<{ seq: number; top: number } | null>(null);
   const followedKey = useRef<string | null>(null);
   const announcedSeq = useRef<number | null>(null);
+  // An upward gesture suspends automatic following until the list actually
+  // leaves the tail. The virtualizer cannot otherwise tell a pending native
+  // scroll from an append while its observed offset is still one event behind.
+  const gestureBlocked = useRef(false);
+  const touchStartY = useRef<number | null>(null);
   // Whether the newest record was at the bottom before a container resize.
   // The observer fires after the size changed, so this cannot be derived then.
   const atBottom = useRef(true);
   const trackBottom = (element: HTMLDivElement) => {
-    atBottom.current =
+    const nextBottom =
       element.scrollHeight - element.scrollTop - element.clientHeight <= 2;
-    if (team) onBottomChange?.(atBottom.current);
+    atBottom.current = nextBottom;
+    if (!nextBottom) gestureBlocked.current = false;
+    if (team) onBottomChange?.(nextBottom);
   };
 
   const events = filterTaskEvents(task, filter, team);
@@ -164,6 +173,17 @@ export function TaskLog({
     // Seed the first range at the estimated tail instead of mounting rows from
     // the top and jumping down after layout.
     initialOffset: () => events.length * ESTIMATED_ROW_HEIGHT,
+    // A team reader away from the tail keeps the record under the fold when
+    // a bounded window trims its head or appends and re-measures rows. The
+    // follow effect below asks for the tail explicitly; appending alone must
+    // never move a reader who scrolled up. While an upward gesture has not
+    // moved the offset yet, leave the virtualizer in start mode so it cannot
+    // write the tail back over the pending native scroll.
+    anchorTo: team && !gestureBlocked.current ? "end" : "start",
+    // Appending at the live tail follows through the virtualizer's own
+    // scroll command, so measured rows settle without a competing manual
+    // correction. A gesture that has not moved yet disables it for one frame.
+    followOnAppend: team && !gestureBlocked.current,
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
       // Focused and currently-read records must survive scrolling and
@@ -176,6 +196,43 @@ export function TaskLog({
       return indexes;
     },
   });
+  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
+
+  const suspendFollow = () => {
+    const node = stream.current;
+    if (
+      !team ||
+      !node ||
+      node.scrollHeight - node.clientHeight <= 2
+    )
+      return;
+    gestureBlocked.current = true;
+    atBottom.current = false;
+    virtualizerRef.current.cancelScroll();
+    onBottomChange?.(false);
+  };
+  // The first record crossing (or nearest) the top of the viewport is the one
+  // a reader is looking at. TaskTeam uses its seq to decide whether the next
+  // live window would evict the reading anchor.
+  const reportViewportAnchor = () => {
+    if (!team) return;
+    const node = stream.current;
+    if (!node || !visible) return;
+    if (atBottom.current) {
+      onViewportAnchor?.(null);
+      return;
+    }
+    const bounds = node.getBoundingClientRect();
+    let seq: number | null = null;
+    for (const row of node.querySelectorAll<HTMLElement>("[data-seq]")) {
+      if (row.getBoundingClientRect().bottom <= bounds.top + 1) continue;
+      const value = Number(row.dataset.seq);
+      seq = Number.isFinite(value) ? value : null;
+      break;
+    }
+    onViewportAnchor?.(seq);
+  };
 
   // Drop expansion choices for records that left the data window.
   useEffect(() => {
@@ -212,8 +269,6 @@ export function TaskLog({
   // if it left the data window entirely, the log region is the local fallback.
   const eventsRef = useRef(events);
   eventsRef.current = events;
-  const virtualizerRef = useRef(virtualizer);
-  virtualizerRef.current = virtualizer;
   useLayoutEffect(() => {
     if (!team || !focusRequest) return;
     const node = stream.current;
@@ -308,23 +363,17 @@ export function TaskLog({
     }
     if (team) {
       const previous = teamFollow.current;
-      const shouldFollow = restoreBottom.current || !previous || previous.filter !== filter || previous.jump !== jump || (previous.latest !== latestSeq && atBottom.current);
+      const forced = restoreBottom.current || !previous || previous.filter !== filter || previous.jump !== jump;
       restoreBottom.current = false;
       teamFollow.current = { filter, latest: latestSeq, jump };
-      if (!shouldFollow || !events.length) return;
-      virtualizer.scrollToIndex(events.length - 1, { align: "end" });
+      if (!forced || !events.length) return;
+      // Opening, filtering and jumping are explicit tail requests. Matching
+      // appends otherwise follow through followOnAppend only while at the end.
+      gestureBlocked.current = false;
+      virtualizer.scrollToEnd();
       atBottom.current = true;
       onBottomChange?.(true);
-      let frames = 0;
-      let frame = 0;
-      const align = () => {
-        const node = stream.current;
-        if (!node || !atBottom.current) return;
-        node.scrollTop = node.scrollHeight;
-        if (++frames < MAX_TAIL_CORRECTIONS) frame = requestAnimationFrame(align);
-      };
-      frame = requestAnimationFrame(align);
-      return () => cancelAnimationFrame(frame);
+      return;
     }
     if (!open) {
       followedKey.current = null;
@@ -446,7 +495,34 @@ export function TaskLog({
             onScroll={(event) => {
               // Hidden panels report zero layout dimensions; their delayed
               // scroll events must not overwrite the reader's follow state.
-              if (visible && event.currentTarget.clientHeight) trackBottom(event.currentTarget);
+              if (visible && event.currentTarget.clientHeight) {
+                trackBottom(event.currentTarget);
+                reportViewportAnchor();
+              }
+            }}
+            onWheel={(event) => {
+              if (event.deltaY < 0) suspendFollow();
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === "PageUp" ||
+                event.key === "ArrowUp" ||
+                event.key === "Home" ||
+                (event.key === " " && event.shiftKey)
+              )
+                suspendFollow();
+            }}
+            onTouchStart={(event) => {
+              touchStartY.current = event.touches[0]?.clientY ?? null;
+            }}
+            onTouchMove={(event) => {
+              const start = touchStartY.current;
+              const current = event.touches[0]?.clientY;
+              if (start === null || current === undefined) return;
+              if (current - start > 4) {
+                touchStartY.current = null;
+                suspendFollow();
+              }
             }}
             onFocus={(event) => focusEntry(event.target)}
             onBlur={(event) => {

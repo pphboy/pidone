@@ -27,6 +27,9 @@
 .task-team-empty { color: var(--aw-muted); font-size: 13px; margin: 8px 0; }
 .task-team-log-heading { border-top: 1px solid var(--aw-line); margin-top: 9px; min-height: 49px; }
 .task-team-log-heading h2 { flex: 1 0 auto; }
+.task-team-old-window { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; padding: 6px 9px; border-radius: 6px; background: var(--aw-attention-bg); color: var(--aw-attention); font-size: 12px; line-height: 1.5; }
+.task-team-old-window svg { flex: none; }
+.task-team-reader-old-window { margin: 8px 0 0; }
 .task-team-log-heading select { min-width: 0; width: 132px; flex: 0 1 132px; font-size: 13px; }
 .task-team-log-heading > button:last-child { flex: none; white-space: nowrap; }
 .task-team[data-reading="true"] .task-team-source { display: none; }
