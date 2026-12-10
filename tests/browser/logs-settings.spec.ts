@@ -8,7 +8,11 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
     const tail = Array.from({ length: 100 }, (_, i) => `  line ${i}\n`).join("");
     await page.route("**/api/logs/tail", route => { reads++; return route.fulfill({ contentType: "text/plain", body: tail }); });
     await page.route("**/api/logs/export", route => {
-      if (route.request().method() === "HEAD") { heads++; return route.fulfill({ status: 200 }); }
+      if (route.request().method() === "HEAD") {
+        heads++;
+        // A distinct HEAD name proves the download adopts the GET response instead.
+        return route.fulfill({ status: 200, headers: { "Content-Disposition": 'attachment; filename="pidone-head.log"' } });
+      }
       return route.continue();
     });
     await page.goto("/");
@@ -38,8 +42,12 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: language === "en" ? "Export full log" : "导出完整日志" }).click();
     const download = await downloadPromise;
+    const filename = download.suggestedFilename();
     expect(heads).toBe(1);
-    expect(download.suggestedFilename()).toBe("pidone.log");
+    // Browser download navigations bypass request routing, so verify the adopted name's
+    // contract and that the distinct HEAD name is not used.
+    expect(filename).toMatch(/^pidone-\d{8}T\d{6}Z\.log$/);
+    expect(filename).not.toBe("pidone-head.log");
     expect(await readFile((await download.path())!, "utf8")).toBe("browser fixture old output\n");
     await page.screenshot({ path: info.outputPath(`logs-${width}-${language}.png`) });
     await page.getByRole("tab", { name: language === "en" ? "Language" : "语言", exact: true }).click();

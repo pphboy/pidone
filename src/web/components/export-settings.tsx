@@ -35,7 +35,7 @@ export function ExportSettings() {
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = "pidone-tasks.zip";
+      link.download = /filename="(pidone-tasks-\d{8}T\d{6}Z\.zip)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? "pidone-tasks.zip";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (err) { setError(err); }

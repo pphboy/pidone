@@ -33,8 +33,9 @@ export function LogsSettings() {
       const response = await fetch("/api/logs/export", { method: "HEAD", cache: "no-store" });
       if (response.headers.has("X-Log-Capture-Incomplete")) setIncomplete(true);
       if (!response.ok) throw new Error("Log export unavailable");
+      // The GET response names the file; HEAD only checks availability.
       const link = document.createElement("a");
-      link.href = "/api/logs/export"; link.download = "pidone.log";
+      link.href = "/api/logs/export"; link.download = "";
       document.body.appendChild(link); link.click(); link.remove();
     } catch { setExportError(true); }
     finally { setExporting(false); }
