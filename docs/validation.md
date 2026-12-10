@@ -197,6 +197,20 @@ pnpm exec playwright test tests/browser/model-settings.spec.ts --grep 'confirmed
 
 ### 执行中对话与单项改派
 
+在默认角色交接回归中，先运行 `pnpm exec vitest run tests/harness.test.ts tests/agents.test.ts tests/worker-dispatch.test.ts tests/runtime.test.ts tests/harness-runtime.test.ts` 检查 SDK 实际加载的规则、依赖放行和既有门禁。构建后用 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.test.ts` 核对构建包。真实交接从最后一项有效定向验证计时至后继实际开工，正式交付耗时和同版本验收证据单列。
+
+使用同一模型网络接入，顺次运行 [交接验收脚本](../scripts/verify-worker-handoff.ts) 的 `incident baseline`、`incident candidate`、`short candidate`、`short baseline`。每次指定新的输出目录、事故所在项目数据目录、已锁定基线构建目录。脚本从事故记录只读重建同题目标、计划和原型，短案例使用独立的计数器项目。候选从当前 `dist/` 加载，脚本核对 Server 构建与基线一致。报告用 `evidence.json` 的构建和角色配置关联 `task.zip` 中的 Task ID、事件序号和正式验证。缩短交接和缩短总工期分别用各配对结果判定。
+
+后续三次运行均传入首个基线输出目录作为最后一个参数，复用其模型连接 ID、思考档位和技能副本。若角色实际采用的配置不同，保留该样本并排除出耗时对照。
+
+```sh
+pnpm exec tsx scripts/verify-worker-handoff.ts incident baseline "$case_baseline_output" "$incident_data_dir" "$baseline_release"
+```
+
+分工结算与复核的事故样本位于 [worker-review-replay.json](../tests/fixtures/worker-review-replay.json)，来自 Task `T-20cbaf349f06` 的公开记录及对应委派。夹具保留报告包装并缩短摘要，用开始事件序号关联每次工具调用的结束记录。98 次调用、两组直接依赖及各次门禁结果可在临时工作区重放。运行 `pnpm exec vitest run tests/worker-dispatch.test.ts tests/runtime.test.ts tests/agents.test.ts`。回放跳过历史等待，模型和工程操作的计数用于验证调度行为。
+
+SDK 用例按原始序号交错投递工具开始与结束事件。预期在 76149（首次声明内编辑）、76714（首次声明外写入）各形成一个复核回合；暂停、撤销、用户问答及结算竞争另用受控 Runtime 时序检验。门禁回放分别比较五次预览及一次检查的 Worker 阻塞清单、缺整合的预览及整合后的入口。连续 SDK 用例用本机受控模型核对：委派和首次门禁共两个 Lead 请求，门禁至新事实期间零新增请求、快照、检查或启动。真实用户追问和预录的唤醒均不驱动此用例。
+
 受控回归运行 `pnpm exec vitest run tests/runtime.test.ts tests/agents.test.ts tests/harness-runtime.test.ts`。用例保留真实 SDK 的工具与消息调度并控制上游输出，验证 Worker 结算前的原会话回复和附件交付，并检查回答、撤销、文件范围及 Task 停止的时序。
 
 真实验收使用包含 WorkItem 调度和构建后 TaskLead Harness 的候选、独立 Git 项目、项目数据目录、全局资源目录及本机端口。按[本机接入与隔离](#本机接入与隔离)只读选择凭据并在进程内使用。在同一 Task 内通过自然语言安排两个写入范围独立的前台分工 A、B，保持 B 运行，在原会话要求 A 换做法。公开记录应能核对原会话回复、A 的实际停止、替代 Worker 开工和 B 仍在执行。核对替代 Worker 保留并读回 A 的改动，再用修改已确认验收条件的请求验证 Main 接手确认。使用公开消息和分工事件取证，与受控回归分别记录。

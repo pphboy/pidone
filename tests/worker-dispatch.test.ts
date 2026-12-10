@@ -6,6 +6,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
 import { taskFixture, tempDir, testConfig } from "./helpers.js";
+import replay from "./fixtures/worker-review-replay.json";
 
 function item(id: string, dependencies: string[] = [], ownedPaths = [`src/${id}.ts`]) {
   return { id, name: id, assignment: `Implement ${id}`, thinkingLevel: "medium",
@@ -22,7 +23,8 @@ function payload(result: Awaited<ReturnType<typeof invoke>>) {
   return JSON.parse(first.text);
 }
 
-async function fixture(worker?: Behavior, taskLead?: Behavior) {
+async function fixture(worker?: Behavior, taskLead?: Behavior,
+  formatReport = (summary: string) => JSON.stringify({ status: "completed", summary })) {
   const root = await tempDir(), dataDir = await tempDir();
   const config = testConfig(root, dataDir, 4310);
   const store = new Store(join(dataDir, "test.sqlite"));
@@ -43,7 +45,7 @@ async function fixture(worker?: Behavior, taskLead?: Behavior) {
       await hold.wait;
       signal.throwIfAborted();
       const summary = worker ? await worker(input, text, signal, images) : name + " result";
-      return JSON.parse(text).workItem ? JSON.stringify({ status: "completed", summary }) : summary;
+      return JSON.parse(text).workItem ? formatReport(summary) : summary;
     } finally {
       active.delete(name);
       trace.push("-" + name);
@@ -91,6 +93,64 @@ it("A: runs all three independent Workers before any of them returns", async () 
   expect(await f.outcomes(await job)).toHaveLength(3);
   expect(f.trace).toHaveLength(6);
   expect(f.peak()).toBe(3);
+});
+
+it("settles the three wrapped incident reports before starting their dependent once", async () => {
+  const f = await fixture(async input => replay.reports[Number(input.name)] ??
+    JSON.stringify({ status: "completed", summary: "verified" }), undefined, report => report);
+  const sources = replay.reports.map((report, i) => {
+    expect(() => JSON.parse(report)).toThrow(); // Exact parser used by the incident build.
+    return item(String(i));
+  });
+  const ids = sources.map(input => input.id);
+  const job = await f.group([...sources, item("dependent", ids)]);
+  await f.running(...ids);
+  f.finish(...ids.slice(1));
+  await waitFor(() => f.active.size === 1);
+  expect(f.trace).not.toContain("+dependent");
+  f.finish(ids[0]!);
+  await f.running("dependent");
+  f.finish("dependent");
+  expect((await f.outcomes(job)).map(row => row.status)).toEqual(Array(4).fill("completed"));
+  expect(f.trace.filter(entry => entry === "+dependent")).toHaveLength(1);
+});
+
+it.each([
+  ["", "failed"], ['{"status":"completed","summary":"ok","extra":1}', "failed"],
+  ['{"status":"completed","summary":"ok"}\n{"status":"failed","summary":"error"}', "failed"],
+  ['example: {"status":"completed","summary":"ok"}', "failed"],
+  ['{"status":"failed","summary":"error"}', "failed"], ['{"status":"blocked","summary":"waiting"}', "blocked"],
+])("preserves an unfinished report %j and blocks its dependent", async (report, status) => {
+  const f = await fixture(async () => report, undefined, body => body);
+  const job = await f.group([item("source"), item("dependent", ["source"])]);
+  await f.running("source");
+  f.finish("source");
+  expect(await f.outcomes(job)).toMatchObject([{ status, reason: expect.any(String) }, { status: "blocked" }]);
+  expect(f.trace).not.toContain("+dependent");
+});
+
+it("accepts a single plain Markdown fence and Windows line endings", async () => {
+  const f = await fixture(undefined, undefined, summary =>
+    "JSON final report:\r\n\r\n```\r\n" + JSON.stringify({ status: "completed", summary }) + "\r\n```");
+  const job = await f.group([item("source")]);
+  await f.running("source");
+  f.finish("source");
+  expect(await f.outcomes(job)).toMatchObject([{ status: "completed", result: "source result" }]);
+});
+
+it("keeps the dependent parked when the assigned broader check fails", async () => {
+  const f = await fixture(async () => JSON.stringify({ status: "failed", summary: "Required browser suite failed" }),
+    undefined, report => report);
+  const upstream = { ...item("source"), acceptanceCriteria: ["Pass the browser suite required by the downstream"] };
+  const job = await f.group([upstream, item("dependent", ["source"])]);
+  await f.running("source");
+  expect(f.active.has("dependent")).toBe(false);
+  f.finish("source");
+  expect(await f.outcomes(job)).toMatchObject([
+    { status: "failed", reason: "Required browser suite failed" },
+    { status: "blocked", reason: expect.stringContaining("source") },
+  ]);
+  expect(f.trace).not.toContain("+dependent");
 });
 
 it("C: refills each freed slot until five items finish once", async () => {
@@ -354,6 +414,70 @@ it("reads current goal outcomes from durable events when TaskLead returns after 
     { id: "D", status: "completed" }, { id: "Interrupted", status: "claimed" },
   ]); }
   finally { reopened.close(); }
+});
+
+it("attributes reviews to the owning Worker, matching path components and current direct waiters", async () => {
+  const f = await fixture();
+  await mkdir(join(f.root, "src"));
+  await mkdir(join(f.root, "src-other"));
+  await writeFile(join(f.root, "src", "a"), "A");
+  await writeFile(join(f.root, "src-other", "a"), "B");
+  const job = await f.group([item("A", [], ["src"]), item("B", [], ["another"]), item("wait", ["A"])]);
+  await f.running("A", "B");
+  const observe = (name: string) => f.controlled.inputs.find(input => input.name === name)!.onWorkerWrite!;
+  const pool = f.runtime.scope(f.task.id).workerJobs;
+  observe("B")(join(f.root, "src", "a"));
+  await symlink(join(f.root, "src"), join(f.root, "alias"), "dir");
+  observe("A")(join(f.root, "alias", "a"));
+  expect(pool.pendingWriteReviews()).toEqual([]);
+  observe("A")(join(f.root, "src-other", "a"));
+  observe("A")(join(f.root, "src", "a"));
+  expect(pool.pendingWriteReviews()).toMatchObject([
+    { workItemId: "A", path: "src-other/a", range: "outside", waitingForThisItem: ["wait"] },
+    { workItemId: "A", path: "src/a", range: "inside", waitingForThisItem: ["wait"] },
+  ]);
+  await invoke(f.lead, "cancel_work_item", { assignmentId: "wait", goalRevision: 1 });
+  expect(pool.pendingWriteReviews()).toEqual([]);
+  f.finish("A", "B");
+  await f.outcomes(job);
+
+  const unknown = await f.group([item("unknown", [], []), item("later", ["unknown"])]);
+  await f.running("unknown");
+  observe("unknown")(join(f.root, "src", "a"));
+  expect(pool.pendingWriteReviews()).toEqual([]);
+  f.finish("unknown");
+  await f.running("later");
+  f.finish("later");
+  await f.outcomes(unknown);
+});
+
+it("gives distinct case-sensitive paths their own write review categories", async ({ skip }) => {
+  const f = await fixture();
+  await mkdir(join(f.root, "src"));
+  try {
+    await mkdir(join(f.root, "SRC"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      skip();
+      return;
+    }
+    throw error;
+  }
+  const inside = join(f.root, "src", "view.ts"), outside = join(f.root, "SRC", "view.ts");
+  await writeFile(inside, "inside");
+  await writeFile(outside, "outside");
+  const job = await f.group([item("A", [], ["src"]), item("B", ["A"])]);
+  await f.running("A");
+  const observe = f.controlled.inputs.find(input => input.name === "A")!.onWorkerWrite!;
+  const pool = f.runtime.scope(f.task.id).workerJobs;
+  observe(outside);
+  expect(pool.pendingWriteReviews(true)).toMatchObject([{ path: "SRC/view.ts", range: "outside" }]);
+  observe(inside);
+  expect(pool.pendingWriteReviews(true)).toMatchObject([{ path: "src/view.ts", range: "inside" }]);
+  f.finish("A");
+  await f.running("B");
+  f.finish("B");
+  await f.outcomes(job);
 });
 
 it.each(["pause", "goal update", "close"])("drains initializing and running Workers during %s without starting queued work", async operation => {

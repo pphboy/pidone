@@ -27,7 +27,7 @@ import { ModelSettingsStore, type ModelConfiguration, type StoredModel } from ".
 import { createManagedModelRuntime, mainManagedModel, managedProviderId, modelConnectionKey, supportedModelApis } from "./model-runtime.js";
 import { createModelTransport, type ModelTransport } from "./model-transport.js";
 import type { ModelSettings } from "../shared/model-settings.js";
-import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
+import { ActivityOutput, readsPrototypeFile, sdkToolPath, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
 import { ProjectUsageCollector } from "./model-usage.js";
 import { OVERSIZED_TEXT_LENGTH, type Execution, type Role, type MainSettings, type TaskLeadSettings, type ThinkingLevel, type ReplyActivity, type ReplyActivityKind, type ReplySegment, type ReplyTool } from "../shared/contracts.js";
@@ -68,6 +68,8 @@ export interface Actor {
 export interface ActorInput {
   /** This Worker will run an admitted implementation assignment. */
   implementationWorker?: boolean;
+  onWorkerWrite?: (path: string) => void;
+  endWorkerWaitTurn?: () => boolean;
   onModelAvailability?: (state: ModelAvailability) => void;
   /** Public summary for a Worker assignment carrying private Skill materials. */
   publicAssignment?: string;
@@ -423,6 +425,19 @@ export class AgentFactory {
       customTools: input.tools,
     });
     await session.bindExtensions({});
+    if (input.endWorkerWaitTurn) {
+      const finishTurn = session.agent.finishTurn;
+      session.agent.finishTurn = async (turn, signal) => {
+        const decision = await finishTurn?.(turn, signal);
+        if (input.endWorkerWaitTurn?.()) {
+          // The batch is already saved. Stop the outer SDK call as well as
+          // the core turn. Runtime can resume any queued foreground input.
+          void session.abort();
+          return { action: "end" };
+        }
+        return decision || undefined;
+      };
+    }
     // Wrap this session only, preserving SDK request preparation and provider routing.
     const streamFunction = session.agent.streamFunction;
     let transportAbort = new AbortController();
@@ -627,6 +642,7 @@ export class AgentFactory {
     let settledBody: { activityId: string; text: string } | undefined;
     const settledActivityIds = new Set<string>();
     const outputs = new Map<string, ActivityOutput>();
+    const writeCalls = new Map<string, string>();
     const hiddenTools = new Set(["read_scope", "get_task", "list_tasks"]);
     const startMessage = () => {
       messageOutput?.flush();
@@ -645,6 +661,7 @@ export class AgentFactory {
       messageOutput = undefined;
       for (const output of outputs.values()) output.flush();
       outputs.clear();
+      writeCalls.clear();
     };
     const skillReadCalls = new Map<string, string>();
     const skillPrompts = new Map<string, SkillPrompt>();
@@ -740,6 +757,11 @@ export class AgentFactory {
         chatDelta(event.assistantMessageEvent.delta);
       }
       if (event.type === "tool_execution_start") {
+        if (input.onWorkerWrite && (event.toolName === "edit" || event.toolName === "write") &&
+            session.getAllTools().some(t => t.name === event.toolName && t.sourceInfo.source === "builtin")) {
+          const path = sdkToolPath(input.cwd, event.args.path ?? event.args.file_path);
+          if (path) writeCalls.set(event.toolCallId, path);
+        }
         addReplyEvent("tool_start", toolCategory(event.toolName));
         messageOutput?.flush();
         const action = redactText(toolAction(event.toolName, event.args));
@@ -770,6 +792,9 @@ export class AgentFactory {
       if (event.type === "tool_execution_update")
         outputs.get(event.toolCallId)?.snapshot(toolText(event.partialResult));
       if (event.type === "tool_execution_end") {
+        const written = writeCalls.get(event.toolCallId);
+        writeCalls.delete(event.toolCallId);
+        if (written && !event.isError) input.onWorkerWrite?.(written);
         addReplyEvent(event.isError ? "tool_error" : "tool_end", toolCategory(event.toolName));
         const output = outputs.get(event.toolCallId);
         output?.complete(toolText(event.result));

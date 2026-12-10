@@ -7,6 +7,7 @@ import { AppError, Store, newId, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
 import { controlledFactory, invoke, toolData, waitFor, type Behavior } from "./fakes.js";
+import replay from "./fixtures/worker-review-replay.json";
 import { exec, fixtureProposalSchema, gitProject, integrationInput, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import {
   prepareAttachments,
@@ -1315,6 +1316,160 @@ it("keeps formal worktree operations exclusive with Worker admission in either o
     expect(checkpoint.mock.calls).toHaveLength(1);
   } finally { formal.resolve(); worker.resolve(); await f.close(); }
 });
+
+it("replays formal gate outcomes and reports the occupied stage before any engineering side effect", async () => {
+  const work = gate(), admit = gate(), init = gate(), stopping = gate();
+  const f = await completionFixture(async input => {
+    if (input.role === "worker") await work.promise;
+    return "Ready";
+  });
+  vi.spyOn(f.runtime.engineering, "requirePlan").mockImplementation(async () => { await admit.promise; });
+  const create = f.controlled.factory.createActor.bind(f.controlled.factory);
+  f.controlled.factory.createActor = async input => {
+    if (input.name === "writer") await init.promise;
+    const actor = await create(input);
+    if (input.name === "writer") {
+      const abort = actor.abort.bind(actor);
+      actor.abort = async () => { await abort(); await stopping.promise; };
+    }
+    return actor;
+  };
+  const preview = vi.spyOn(f.runtime.previews, "start").mockResolvedValue(f.preview as never);
+  const command = vi.spyOn(f.runtime.runner, "run");
+  const checkpoint = vi.mocked(f.runtime.engineering.checkpoint);
+  f.store.patchTask(f.task.id, { status: "running", mergeSha: null });
+  const sessionId = f.store.createSession(f.task.title, f.task.id).id;
+  try {
+    await f.runtime.send(sessionId, "Read the task");
+    await waitFor(() => !!f.runtime.scope(f.task.id).lead);
+    const lead = f.controlled.inputs.find(i => i.role === "taskLead")!;
+    const call = async (tool: string) => toolData<{code?: string; blockedBy?: unknown[]; action?: string; url?: string}>(
+      await invoke(lead, tool, tool === "run_check" ? { name: "Check", command: "fixture-check" } : { command: "preview" }));
+    const dispatch = invoke(lead, "delegate_worker", {workItems: [
+      workItem("writer", ["a"]), workItem("next", ["b"], ["writer"]),
+    ]});
+    await waitFor(() => vi.mocked(f.runtime.engineering.requirePlan).mock.calls.length > 0);
+    expect((await call("start_preview")).blockedBy).toEqual([{ status: "admitting" }]);
+    admit.resolve();
+    await dispatch;
+    await waitFor(() => f.store.workItemOutcomes(f.task.id, 1).some(x => x.status === "claimed"));
+    expect((await call("start_preview")).blockedBy).toMatchObject([
+      { workItemId: "writer", status: "starting" }, { workItemId: "next", status: "queued" },
+    ]);
+    init.resolve();
+    await waitFor(() => f.store.currentActiveWorkers().length === 1);
+    const workerGates = replay.gates.filter(g => g.outcome === "WORKERS_ACTIVE");
+    expect(workerGates.filter(g => g.tool === "start_preview")).toHaveLength(5);
+    expect(workerGates.filter(g => g.tool === "run_check")).toHaveLength(1);
+    for (const sample of workerGates) {
+      expect(await call(sample.tool)).toMatchObject({ code: sample.outcome, action: "wait_for_events",
+        blockedBy: [{ workItemId: "writer", status: "running", workerId: expect.any(String) },
+          { workItemId: "next", status: "queued" }] });
+    }
+    await invoke(lead, "cancel_work_item", { assignmentId: "writer", goalRevision: 1 });
+    expect((await call("run_check")).blockedBy).toMatchObject([{ status: "cancelling" }, { status: "queued" }]);
+    stopping.resolve();
+    await f.runtime.scope(f.task.id).workerJobs.drain();
+    const missing = replay.gates.find(g => g.outcome === "INTEGRATION_REQUIRED")!;
+    expect(await call(missing.tool)).toMatchObject({ ok: false, code: missing.outcome, action: "integrate" });
+    expect(checkpoint).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(command.mock.calls.some(args => args[2] === "fixture-check")).toBe(false);
+    expect(f.store.checks(f.task.id)).toHaveLength(2); // Only completionFixture's original evidence.
+    f.store.patchTask(f.task.id, { mergeSha: "current" });
+    expect(await call(replay.gates.at(-1)!.tool)).toHaveProperty("url", f.preview.url);
+    expect(preview).toHaveBeenCalledTimes(1);
+  } finally {
+    admit.resolve(); init.resolve(); stopping.resolve(); work.resolve(); await f.close();
+  }
+});
+
+it.each(["early", "question", "main", "cancel", "settle", "pause", "goal update"] as const)(
+  "consumes only current write reviews across %s", async timing => {
+    const first = gate(), work = gate();
+    const reviews: { range: string }[][] = [];
+    let peakLead = 0, activeLead = 0;
+    const f = await completionFixture(async (input, text, signal) => {
+      if (input.role === "worker") {
+        if (input.name === "source") await work.promise;
+        return '{"status":"completed","summary":"done"}';
+      }
+      peakLead = Math.max(peakLead, ++activeLead);
+      try {
+        const prompt = JSON.parse(text);
+        if (prompt.event === "task_start") {
+          await invoke(input, "delegate_worker", { workItems: [
+            workItem("source", ["source.md"]), workItem("downstream", ["check.md"], ["source"]),
+          ] }, signal);
+          if (timing === "question") await invoke(input, "ask_user", { kind: "text", question: "Review?" }, signal);
+          if (timing === "main") await invoke(input, "ask_main", { message: "Need a decision" }, signal);
+          if (timing === "settle") {
+            const result = toolData(await invoke(input, "start_preview", { command: "preview" }, signal));
+            expect(result).toMatchObject({ code: "WORKERS_ACTIVE" });
+          }
+          await first.promise;
+        }
+        if (prompt.workerReviews) {
+          reviews.push(prompt.workerReviews);
+          if (timing === "cancel")
+            await invoke(input, "cancel_work_item", { assignmentId: "source", goalRevision: 1 }, signal);
+        }
+        return "Reviewed";
+      } finally { activeLead--; }
+    });
+    vi.spyOn(f.runtime.engineering, "requirePlan").mockResolvedValue();
+    const scope = f.runtime.scope(f.task.id);
+    try {
+      for (const path of ["source.md", "probe.md"]) await writeFile(join(f.config.project, path), "output");
+      await f.runtime.resume(f.task.id);
+      await waitFor(() => f.store.currentActiveWorkers().length === 1);
+      const observe = f.controlled.inputs.find(i => i.name === "source")!.onWorkerWrite!;
+      observe(join(f.config.project, "source.md"));
+      if (timing !== "cancel") observe(join(f.config.project, "probe.md"));
+      expect(scope.workerJobs.pendingWriteReviews().length).toBe(timing === "cancel" ? 1 : 2);
+      expect(reviews).toEqual([]);
+      if (timing === "pause" || timing === "goal update") {
+        const stop = timing === "pause" ? f.runtime.pause(f.task.id) :
+          f.runtime.changeGoal(f.task.originMainSessionId, f.task.id, 1, {
+            title: "Replan", goal: "Update goal", criteria: ["Evidence"],
+          }).catch(() => {});
+        await waitFor(() => scope.controller.signal.aborted);
+        first.resolve(); work.resolve(); await stop;
+        observe(join(f.config.project, "source.md"));
+        expect(scope.workerJobs.pendingWriteReviews()).toEqual([]);
+        expect(reviews).toEqual([]);
+        return;
+      }
+      if (timing === "settle") {
+        work.resolve();
+        await scope.workerJobs.drain();
+      }
+      first.resolve();
+      if (timing === "question" || timing === "main") {
+        await waitFor(() => !scope.leadTurn);
+        expect(reviews).toEqual([]);
+        if (timing === "question") {
+          const sid = scope.lead!.record.sessionId;
+          await f.runtime.answer(sid, { questionId: f.store.session(sid).pendingQuestionId!, optionIds: [], text: "Go" });
+        } else work.resolve();
+      }
+      if (timing === "main" || timing === "settle") {
+        await scope.job;
+        expect(reviews).toEqual([]);
+        if (timing === "settle") expect(f.store.task(f.task.id).status).toBe("completed");
+      } else {
+        await waitFor(() => reviews.length > 0);
+        if (timing === "cancel") {
+          await scope.workerJobs.drain();
+          observe(join(f.config.project, "probe.md"));
+        }
+        expect(reviews.map(r => r.map(fact => fact.range))).toEqual([timing === "cancel" ? ["inside"] : ["inside","outside"]]);
+        expect(scope.workerJobs.pendingWriteReviews()).toEqual([]);
+      }
+      expect(peakLead).toBe(1);
+    } finally { first.resolve(); work.resolve(); await f.close(); }
+  },
+);
 
 it("counts only executing implementation Workers through initialization and completion", async () => {
   let releaseInit!: () => void, releaseWork!: () => void, initializing = false;

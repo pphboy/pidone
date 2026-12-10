@@ -88,22 +88,32 @@ export function toolText(result: unknown): string {
     .join("\n");
 }
 
+// Interpret the path spellings accepted by the SDK's native file tools.
+export function sdkToolPath(cwd: string, input: unknown): string | undefined {
+  if (typeof input !== "string" || !input) return;
+  let path = input.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+  if (process.platform === "win32" && !path.includes("\\"))
+    path = path.replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/|$)/i, "$1:/");
+  if (path === "~") path = homedir();
+  if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\")))
+    path = join(homedir(), path.slice(2));
+  if (path.startsWith("file://")) {
+    try { path = fileURLToPath(path); } catch { return; }
+  }
+  return resolve(cwd, path);
+}
+
 // Only the public activity stream needs filtering; the SDK still returns
 // the original file to the agent. Resolve aliases to the managed directory.
 export function readsPrototypeFile(dataDir: string, cwd: string, input: unknown): boolean {
-  if (typeof input !== "string") return false;
-  let path = input.replace(/^@/, "");
-  if (path.startsWith("~/")) path = join(homedir(), path.slice(2));
-  if (path.startsWith("file://")) {
-    try { path = fileURLToPath(path); } catch { return false; }
-  }
+  const absolute = sdkToolPath(cwd, input);
+  if (!absolute) return false;
   const isManaged = (root: string, file: string) => {
     const parts = relative(root, file).split(sep);
     if (parts.length < 5 || parts[2] !== "attachments") return false;
     const directory = parts[3]!.replace(/^\.edit-/, "");
     return prototypePath.safeParse(parts.slice(0, 3).join("/") + "/" + directory + "/").success;
   };
-  const absolute = resolve(cwd, path);
   if (isManaged(dataDir, absolute)) return true;
   try { return isManaged(realpathSync.native(dataDir), realpathSync.native(absolute)); }
   catch { return false; }

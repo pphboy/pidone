@@ -1,6 +1,7 @@
 import { addAbortListener } from "node:events";
+import { lstatSync, realpathSync } from "node:fs";
 import { lstat, opendir, realpath } from "node:fs/promises";
-import { join, relative, sep, win32 } from "node:path";
+import { join, relative, resolve, sep, win32 } from "node:path";
 import { z } from "zod";
 import { thinkingLevelSchema, type Task } from "../shared/contracts.js";
 import { within } from "./engineering.js";
@@ -33,6 +34,15 @@ export const delegation = z.union([singleWorker, group]);
 export type Delegation = z.infer<typeof delegation>;
 export type WorkItem = z.infer<typeof workItem>;
 type WorkerAssignment = z.infer<typeof singleWorker>;
+type WriteRange = "inside" | "outside";
+interface WriteReview {
+  workItemId: string;
+  workerId: string;
+  goalRevision: number;
+  path: string;
+  range: WriteRange;
+  waitingForThisItem: string[];
+}
 
 const workItemResultSchema = z.strictObject({
   status: z.enum(["completed", "failed", "blocked"]),
@@ -55,8 +65,23 @@ interface Job {
   goalRevision: number;
   workerId?: string;
   status: "queued" | "starting" | "running";
+  dependencies: string[];
+  // A consumed category remains present with no pending path until the job settles.
+  writes: Map<WriteRange, string | null>;
   controller: AbortController;
   done: Promise<Outcome>;
+}
+
+interface WorkerBlocker {
+  status: Job["status"] | "admitting" | "cancelling";
+  workItemId?: string;
+  workerId?: string;
+}
+
+export class WorkersActive extends AppError {
+  constructor(readonly blockedBy: WorkerBlocker[]) {
+    super(409, "WORKERS_ACTIVE", "还有 Worker 分工未结束");
+  }
 }
 
 interface Dispatch {
@@ -70,7 +95,7 @@ interface Dispatch {
     assignment: WorkerAssignment,
     signal: AbortSignal,
     started: (id: string) => void,
-    work?: { item: WorkItem; prerequisites: Outcome[] },
+    work?: { item: WorkItem; prerequisites: Outcome[]; onWrite(path: string): void },
   ): Promise<WorkerResult>;
   onChange(continues?: boolean, outcome?: Outcome): void;
   onSettled?(assignment: WorkerAssignment): void;
@@ -79,7 +104,13 @@ interface Dispatch {
 function parseWorkItemResult(reply: string) {
   let value: unknown;
   try { value = JSON.parse(reply); }
-  catch { /* Non-JSON replies fail the same schema check. */ }
+  catch {
+    const body = reply.trim()
+      .replace(/^(?:JSON final report:|Done\. Final structured result\.)[ \t]*\r?\n/, "").trim();
+    const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(body);
+    try { value = JSON.parse(fenced?.[1] ?? body); }
+    catch { /* The entire unwrapped body must be a single report. */ }
+  }
   const parsed = workItemResultSchema.safeParse(value);
   if (!parsed.success)
     throw new AppError(502, "INVALID_WORK_ITEM_RESULT", "Worker 未返回有效的 WorkItem 状态和摘要");
@@ -140,7 +171,7 @@ async function hasOrdinaryContents(directories: string[], signal: AbortSignal) {
 // An empty footprint is exclusive. Links and patterns have an uncertain
 // footprint, even if their current target is inside the shared worktree.
 async function ownedPaths(root: string, paths: string[], recheckSignal?: AbortSignal) {
-  const keys: string[] = [];
+  const pathsWithinWorktree: string[] = [];
   const directories: string[] = [];
   let exclusive = false;
   for (const path of paths) {
@@ -171,10 +202,41 @@ async function ownedPaths(root: string, paths: string[], recheckSignal?: AbortSi
         break;
       }
     }
-    keys.push(relative(root, target).normalize("NFC").toLowerCase());
+    pathsWithinWorktree.push(relative(root, target));
   }
   if (exclusive || (recheckSignal && !await hasOrdinaryContents(directories, recheckSignal))) return [];
-  return keys;
+  return pathsWithinWorktree;
+}
+
+// Reservations conservatively treat case and Unicode variants as overlapping.
+function reservationKey(path: string) {
+  return path.normalize("NFC").toLowerCase();
+}
+
+function writeRange(root: string, owners: string[], path: string): WriteRange | undefined {
+  const key = reservationKey(path);
+  let range: WriteRange | undefined = "outside";
+  for (const owner of owners) {
+    if (path === owner || path.startsWith(owner + sep)) return "inside";
+    const ownerKey = reservationKey(owner);
+    if (key !== ownerKey && !key.startsWith(ownerKey + sep)) continue;
+
+    // An equivalent reservation key says nothing about whether these names
+    // resolve to the same file or directory on this filesystem.
+    const ancestor = path.split(sep).slice(0, owner.split(sep).length).join(sep);
+    try {
+      const declared = lstatSync(join(root, owner), { bigint: true });
+      const written = lstatSync(join(root, ancestor), { bigint: true });
+      if (declared.isSymbolicLink() || written.isSymbolicLink() || !declared.ino || !written.ino) {
+        range = undefined;
+      } else if (declared.dev === written.dev && declared.ino === written.ino) {
+        return "inside";
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") range = undefined;
+    }
+  }
+  return range;
 }
 
 function overlap(left: string[], right: string[]) {
@@ -207,6 +269,45 @@ export class WorkerPool {
 
   get size() { return this.admissions.size + this.jobs.size; }
 
+  private dependents(job: Job) {
+    return Array.from(this.jobs.values()).filter(other => other.goalRevision === job.goalRevision &&
+      other.status === "queued" && !other.controller.signal.aborted && other.dependencies.includes(job.id));
+  }
+
+  pendingWriteReviews(consume = false): WriteReview[] {
+    const pending: WriteReview[] = [];
+    for (const job of this.jobs.values()) {
+      if (!job.workerId || job.controller.signal.aborted || !job.writes.size) continue;
+      const waitingForThisItem = this.dependents(job).map(other => other.id);
+      if (!waitingForThisItem.length) continue;
+      for (const [range, path] of job.writes) {
+        if (!path) continue;
+        pending.push({ workItemId: job.id, goalRevision: job.goalRevision, workerId: job.workerId,
+          path, range, waitingForThisItem });
+        if (consume) job.writes.set(range, null);
+      }
+    }
+    return pending;
+  }
+
+  private reviewWrite(job: Job, root: string, footprint: string[], path: string) {
+    if (!footprint.length || this.jobs.get(job.id) !== job || job.status !== "running" ||
+        job.controller.signal.aborted || job.writes.size === 2) return false;
+    const target = resolve(root, path);
+    const local = relative(root, target);
+    if (!local || !this.dependents(job).length) return false;
+    try {
+      // Reject aliases and targets that disappeared between the tool result and this observation.
+      if (relative(target, realpathSync.native(target)) !== "") return false;
+      const stat = lstatSync(target);
+      if (!stat.isFile() || stat.nlink !== 1) return false;
+    } catch { return false; }
+    const range = writeRange(root, footprint, local);
+    if (!range || job.writes.has(range)) return false;
+    job.writes.set(range, redactText(local.split(sep).join("/")));
+    return true;
+  }
+
   async drain() {
     await Promise.allSettled([...this.admissions, ...Array.from(this.jobs.values(), job => job.done)]);
   }
@@ -218,7 +319,14 @@ export class WorkerPool {
 
   async exclusive<T>(action: () => Promise<T>) {
     this.requireAvailableWorktree();
-    if (this.size) throw new AppError(409, "WORKERS_ACTIVE", "还有 Worker 分工未结束");
+    if (this.size) {
+      const blockedBy: WorkerBlocker[] = Array.from(this.jobs.values(), job => ({
+        workItemId: job.id, workerId: job.workerId,
+        status: job.controller.signal.aborted ? "cancelling" : job.status,
+      }));
+      if (this.admissions.size) blockedBy.push({ status: "admitting" });
+      throw new WorkersActive(blockedBy);
+    }
     this.worktreeOperation = true;
     try { return await action(); }
     finally { this.worktreeOperation = false; }
@@ -254,16 +362,16 @@ export class WorkerPool {
   // A preceding writer can create a link while this item is waiting. Check
   // under the reservation and reacquire exclusively if the footprint widened.
   private async runOwned(root: string, item: WorkItem, footprint: string[],
-    signal: AbortSignal, execute: () => Promise<WorkerResult>) {
-    const result = await this.run(footprint, signal, async () => {
+    signal: AbortSignal, execute: (reservation: string[]) => Promise<WorkerResult>) {
+    const result = await this.run(footprint.map(reservationKey), signal, async () => {
       const current = await ownedPaths(root, item.ownedPaths, footprint.length ? signal : undefined);
       if (footprint.length && !current.length) return undefined;
-      return execute();
+      return execute(footprint.length ? current : []);
     });
     if (result) return result;
     return this.run([], signal, async () => {
       await ownedPaths(root, item.ownedPaths);
-      return execute();
+      return execute([]);
     });
   }
 
@@ -315,7 +423,8 @@ export class WorkerPool {
         }
         return outcome;
       });
-      const job: Job = { id, name: input.name, goalRevision: task.goalRevision, status: "queued", controller, done };
+      const job: Job = { id, name: input.name, goalRevision: task.goalRevision, status: "queued", controller, done,
+        dependencies: item?.dependencies ?? [], writes: new Map() };
       batch.set(id, job);
       this.jobs.set(id, job);
       void done.catch(error => console.error("Worker settlement failed:", errorText(error)));
@@ -344,7 +453,7 @@ export class WorkerPool {
       options.checkCurrent();
       const failed = dependencies.filter(dep => dep.status !== "completed");
       if (failed.length) return { id, status: "blocked", reason: `前置项未成功：${failed.map(dep => dep.id).join(", ")}` };
-      const execute = () => {
+      const execute = (reservation: string[]) => {
         signal.throwIfAborted();
         options.checkCurrent();
         job.status = "starting";
@@ -352,10 +461,12 @@ export class WorkerPool {
         return options.execute(assignment, signal, workerId => {
           job.workerId = workerId;
           job.status = "running";
-        }, item && { item, prerequisites: dependencies });
+        }, item && { item, prerequisites: dependencies, onWrite: path => {
+          if (!signal.aborted && this.reviewWrite(job, root, reservation, path)) options.onChange();
+        } });
       };
       const result = item ? await this.runOwned(root, item, footprint, signal, execute)
-        : await this.run([], signal, execute);
+        : await this.run([], signal, () => execute([]));
       signal.throwIfAborted();
       options.checkCurrent();
       const outcome = item ? parseWorkItemResult(result.result) : { status: "completed" as const, summary: result.result };
