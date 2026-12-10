@@ -1117,6 +1117,148 @@ app.post("/__test/evolution/cleanup", async () => {
   evolutionTasks.clear(); evolutionContexts.clear(); evolutionEventsBlocked = false;
   return { removed: true };
 });
+// Test-only elapsed lifecycle fixture. It creates real worktrees and changes
+// status through the same Store methods as Runtime; elapsed values themselves
+// are never written by these routes.
+const elapsedTasks = new Set<string>();
+const elapsedWorktrees = new Map<string, { path: string; branch: string }>();
+async function setupElapsed() {
+  const base = (await exec("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
+  const directory = await tempDir();
+  const addTask = (title: string, patch: Parameters<typeof taskFixture>[1] = {}) => {
+    const task = store.insertTask(taskFixture(store, { title, ...patch }));
+    elapsedTasks.add(task.id);
+    return task;
+  };
+  const attachWorktree = async (task: ReturnType<typeof taskFixture>) => {
+    const path = join(directory, task.id);
+    const branch = `test/elapsed-${task.id}`;
+    await exec("git", ["worktree", "add", "-b", branch, path, base], { cwd: root });
+    elapsedWorktrees.set(task.id, { path, branch });
+    return store.patchTask(task.id, { worktree: path });
+  };
+
+  // Preparation starts timing before any Worker execution exists.
+  const timed = await addTask("准备期计时任务", {
+    status: "queued", phase: "等待执行", baseSha: base, baseBranch: "main",
+  });
+  await attachWorktree(timed);
+  store.patchTask(timed.id, {
+    status: "running", implementationStarted: false, phase: "后台准备中",
+  });
+  store.event({
+    taskId: timed.id, actorId: `${timed.id}-worker`, role: "worker", kind: "message",
+    summary: "fixture output",
+    data: { phase: "update", output: "准备阶段日志" },
+  });
+  // A Task Chat session keeps the normal workbench mounted without the Main
+  // chat's existing two-second memory-proposal poll during request assertions.
+  const session = store.createSession(timed.title, timed.id);
+
+  // An existing task created before timing records existed.
+  const legacy = await addTask("历史无计时任务", {
+    status: "failed", phase: "需处理", implementationStarted: true,
+    baseSha: base, baseBranch: "main",
+  });
+  await attachWorktree(legacy);
+  store.event({
+    taskId: legacy.id, actorId: `${legacy.id}-worker`, role: "worker", kind: "message",
+    summary: "fixture output",
+    data: { phase: "update", output: "历史任务执行日志" },
+  });
+
+  const fresh = await addTask("尚未开始的计时任务", {
+    status: "queued", phase: "等待执行",
+    elapsed: { state: "not-started", revision: 0 },
+  });
+  const failed = await addTask("失败后冻结计时任务", { status: "queued", phase: "等待执行" });
+  store.patchTask(failed.id, { status: "running", implementationStarted: false, phase: "后台准备中" });
+  const done = await addTask("完成后冻结计时任务", { status: "queued", phase: "等待执行" });
+  store.patchTask(done.id, { status: "running", implementationStarted: false, phase: "后台准备中" });
+
+  return {
+    base, session: session.id, timed: timed.id, legacy: legacy.id, fresh: fresh.id,
+    failed: failed.id, done: done.id,
+  };
+}
+app.post("/__test/elapsed/setup", setupElapsed);
+function elapsedFixtureTask(id: string) {
+  if (!elapsedTasks.has(id)) throw new Error("Unknown elapsed fixture");
+  return store.task(id);
+}
+app.post<{ Params: { id: string } }>("/__test/elapsed/:id/pausing", (request) => {
+  elapsedFixtureTask(request.params.id);
+  store.patchTask(request.params.id, { status: "pausing", phase: "正在暂停" });
+  return { ok: true };
+});
+app.post<{ Params: { id: string } }>("/__test/elapsed/:id/paused", (request) => {
+  elapsedFixtureTask(request.params.id);
+  store.patchTask(request.params.id, { status: "paused", phase: "已暂停" });
+  return { ok: true };
+});
+app.post<{ Params: { id: string } }>("/__test/elapsed/:id/queue", (request) => {
+  elapsedFixtureTask(request.params.id);
+  store.patchTask(request.params.id, { status: "queued", phase: "等待执行" });
+  return { ok: true };
+});
+app.post<{ Params: { id: string } }>("/__test/elapsed/:id/resume", (request) => {
+  elapsedFixtureTask(request.params.id);
+  store.patchTask(request.params.id, {
+    status: "running", implementationStarted: false, phase: "后台准备中",
+  });
+  return { ok: true };
+});
+app.post<{ Params: { id: string } }>("/__test/elapsed/:id/fail", (request) => {
+  elapsedFixtureTask(request.params.id);
+  store.patchTask(request.params.id, { status: "failed", phase: "执行失败，需处理" });
+  return { ok: true };
+});
+app.post<{ Params: { id: string } }>("/__test/elapsed/:id/complete", (request) => {
+  const task = elapsedFixtureTask(request.params.id);
+  store.completeTask(task.id, {
+    summary: "Controlled elapsed fixture; not real Agent delivery evidence.",
+    url: `http://127.0.0.1:${port}/api/health`,
+    commitSha: task.baseSha ?? "",
+    mergeSha: task.baseSha ?? "",
+    checks: [],
+    deliveredAt: now(),
+    previewStatus: "stopped",
+  });
+  return { ok: true };
+});
+app.post("/__test/elapsed/cleanup", async () => {
+  for (const { path } of elapsedWorktrees.values()) {
+    try {
+      await exec("git", ["worktree", "remove", "--force", path], { cwd: root });
+    } catch {
+      await rm(path, { recursive: true, force: true });
+    }
+    await rm(path, { recursive: true, force: true });
+  }
+  try {
+    await exec("git", ["worktree", "prune"], { cwd: root });
+  } catch {
+    // Best effort: cleanup of the temporary fixture must not fail the test.
+  }
+  for (const { branch } of elapsedWorktrees.values()) {
+    try {
+      await exec("git", ["branch", "-D", branch], { cwd: root });
+    } catch {
+      // The branch may already be gone after a failed worktree creation.
+    }
+  }
+  elapsedWorktrees.clear();
+  for (const id of elapsedTasks) {
+    const sessionScope = "SELECT id FROM sessions WHERE taskId = ?";
+    store.raw.prepare(`DELETE FROM messages WHERE taskId = ? OR sessionId IN (${sessionScope})`).run(id, id);
+    store.raw.prepare(`DELETE FROM events WHERE taskId = ? OR sessionId IN (${sessionScope})`).run(id, id);
+    store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM skill_usage_collection WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  }
+  elapsedTasks.clear();
+  return { removed: true };
+});
 // Test-only monitor fixtures. Usage values are seeded facts, never model calls.
 const monitorTasks = new Set<string>();
 async function monitorWorkspace() {

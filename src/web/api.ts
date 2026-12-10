@@ -3,6 +3,7 @@ import {
   useQuery,
   useQueryClient,
   queryOptions,
+  replaceEqualDeep,
   type QueryClient,
 } from "@tanstack/react-query";
 import type {
@@ -13,6 +14,7 @@ import type {
   MainSettings,
   Snapshot,
   Task,
+  TaskElapsed,
   TaskEvent,
   TaskMonitorView,
   TaskView,
@@ -24,6 +26,7 @@ import { useUI } from "./state";
 import { mergeChatHistory } from "./chat-history";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
 import { receiveEvolutionWorkerOutput, setEvolutionConnected, type EvolutionWorkerOutput } from "./evolution-activity";
+import { setTaskElapsedConnected } from "./task-elapsed";
 import type { ModelSettings } from "../shared/model-settings";
 import type {
   AgentResourcesView,
@@ -62,6 +65,8 @@ export const useSnapshot = () =>
     queryKey: ["snapshot"],
     queryFn: () => api<Snapshot>("/api/snapshot"),
     staleTime: 1000,
+    structuralSharing: (previous, incoming) =>
+      mergeSnapshotElapsed(previous as Snapshot | undefined, incoming as Snapshot),
   });
 export const evolutionQueryOptions = (enabled: boolean) => queryOptions({
   queryKey: ["evolution"],
@@ -72,9 +77,16 @@ export const evolutionQueryOptions = (enabled: boolean) => queryOptions({
 });
 export const useEvolution = (enabled: boolean) => useQuery(evolutionQueryOptions(enabled));
 export function refreshEvolution(query: QueryClient, event: TaskEvent) {
+  const taskPatch = event.data.task as Record<string, unknown> | undefined;
+  // A timing-only patch carries no topology or status fact, so it must not
+  // reload history or disturb the evolution view.
+  const timingOnly = !!taskPatch && "elapsed" in taskPatch &&
+    Object.keys(taskPatch).every((key) => key === "id" || key === "elapsed");
   if (
     event.taskId &&
-    ((event.kind === "task" && (event.data.task || event.data.purged)) ||
+    ((event.kind === "task" &&
+      (event.data.task || event.data.purged) &&
+      !timingOnly) ||
       event.kind === "delivery")
   )
     void query.invalidateQueries({ queryKey: ["evolution"] });
@@ -186,6 +198,43 @@ export function applyMonitorEvent(
   return "none";
 }
 
+// A newer elapsed fact can arrive from a detail response, the snapshot query or
+// a replayed task event. Revision alone orders them; this map only remembers
+// what the server already sent so an in-flight response cannot restore an older
+// running anchor. It is not a timer or a persisted second ledger.
+const observedElapsed = new Map<string, TaskElapsed>();
+function mergeTaskElapsed(
+  taskId: string,
+  ...facts: (TaskElapsed | undefined)[]
+): TaskElapsed | undefined {
+  let newest: TaskElapsed | undefined;
+  for (const fact of facts) {
+    if (!fact || !Number.isSafeInteger(fact.revision)) continue;
+    if (!newest || fact.revision > newest.revision) newest = fact;
+  }
+  const known = observedElapsed.get(taskId);
+  if (newest && (!known || newest.revision > known.revision))
+    observedElapsed.set(taskId, newest);
+  return observedElapsed.get(taskId) ?? newest;
+}
+// The snapshot query and the open detail query each carry their own Task copy.
+// Keep the newest elapsed fact across them without changing other snapshot data.
+export function mergeSnapshotElapsed(
+  previous: Snapshot | undefined,
+  incoming: Snapshot,
+): Snapshot {
+  for (const task of previous?.tasks ?? [])
+    mergeTaskElapsed(task.id, task.elapsed);
+  let changed = false;
+  const tasks = incoming.tasks.map((task) => {
+    const elapsed = mergeTaskElapsed(task.id, task.elapsed);
+    if (elapsed === task.elapsed) return task;
+    changed = true;
+    return { ...task, elapsed };
+  });
+  return replaceEqualDeep(previous, changed ? { ...incoming, tasks } : incoming);
+}
+
 // Merge server query responses with newer SSE facts, including responses that
 // were already in flight when those facts arrived. This is one Query cache.
 // Task events are the newest task facts available without a tag-specific
@@ -221,7 +270,10 @@ export function mergeTaskView(
   previous: TaskView | undefined,
   incoming: TaskView,
 ): TaskView {
-  if (!previous || previous.id !== incoming.id) return incoming;
+  if (!previous || previous.id !== incoming.id) {
+    const elapsed = mergeTaskElapsed(incoming.id, incoming.elapsed);
+    return elapsed === incoming.elapsed ? incoming : { ...incoming, elapsed };
+  }
   const events = [
     ...new Map(
       [...previous.events, ...incoming.events].map((event) => [
@@ -258,6 +310,12 @@ export function mergeTaskView(
             : previous.deletedAt;
   return {
     ...incoming,
+    // Revisions order timing facts independently of the bounded event window.
+    elapsed: mergeTaskElapsed(
+      incoming.id,
+      previous.elapsed,
+      incoming.elapsed,
+    ),
     // A legacy event or an older in-flight response may omit tags or carry the
     // value read before a newer tag event. Newer task events win; otherwise an
     // older response must not roll back the cache's known tag fact.
@@ -277,6 +335,9 @@ export function mergeTaskView(
 
 export function applyTaskEvent(query: QueryClient, event: TaskEvent) {
   if (!event.taskId) return;
+  const eventTask = event.data.task as Partial<Task> | undefined;
+  if (eventTask?.id === event.taskId)
+    mergeTaskElapsed(event.taskId, eventTask.elapsed);
   query.setQueryData<TaskView>(["task", event.taskId], (current) => {
     if (!current) return undefined;
     const execution = event.data.execution as Execution | undefined;
@@ -337,6 +398,9 @@ export function applyPurgeEvent(query: QueryClient, event: TaskEvent) {
         }
       : current,
   );
+  // Remove the remembered fact after the snapshot update, whose structural
+  // sharing still sees the purged task in the previous cache value.
+  observedElapsed.delete(id);
   void query.invalidateQueries({ queryKey: ["trash"] });
 }
 export function cacheSession(query: QueryClient, session: ChatSession) {
@@ -357,6 +421,11 @@ export function useEvents(after: number | undefined) {
     if (after === undefined) return;
     setAlertCursor(after);
     const events = new EventSource(`/api/events?after=${after}`);
+    let closed = false;
+    let openGeneration = 0;
+    const setElapsedConnected = (connected: boolean) => {
+      if (!closed) setTaskElapsedConnected(connected);
+    };
     events.addEventListener("active-workers", (message) => {
       useUI.getState().set({ activeWorkers: JSON.parse(message.data) as ActiveWorkersEvent });
     });
@@ -364,7 +433,9 @@ export function useEvents(after: number | undefined) {
       receiveEvolutionWorkerOutput(JSON.parse(message.data) as EvolutionWorkerOutput);
     });
     events.onerror = () => {
+      openGeneration++;
       setEvolutionConnected(false);
+      setElapsedConnected(false);
       const state = useUI.getState();
       const streams = { ...state.streams };
       for (const activity of Object.values(state.replyActivities)) {
@@ -451,17 +522,31 @@ export function useEvents(after: number | undefined) {
     });
     events.onopen = () => {
       setEvolutionConnected(true);
+      // A reconnect stays frozen until the reads that carry the server's elapsed
+      // facts settle. Replayed events still merge by revision in the meantime, so
+      // an older running fact cannot win over a newer stop or resume.
+      const generation = ++openGeneration;
+      const resume = () => {
+        if (generation === openGeneration) setElapsedConnected(true);
+      };
+      const timingReads = Promise.all([
+        query.invalidateQueries({ queryKey: ["snapshot"] }),
+        query.invalidateQueries({ queryKey: ["task"], refetchType: "active" }),
+      ]);
+      void timingReads.then(resume, resume);
       void query.invalidateQueries({ queryKey: ["messages"], refetchType: "active" });
       void query.invalidateQueries({ queryKey: ["evolution"] });
-      void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["message-center"] });
       void query.invalidateQueries({ queryKey: ["main-settings"] });
       void query.invalidateQueries({ queryKey: ["tasklead-settings"] });
-      void query.invalidateQueries({
-        queryKey: ["task"],
-        refetchType: "active",
-      });
     };
-    return () => { events.close(); setEvolutionConnected(false); useUI.getState().set({ activeWorkers: null }); };
+    return () => {
+      closed = true;
+      openGeneration++;
+      events.close();
+      setEvolutionConnected(false);
+      setTaskElapsedConnected(false);
+      useUI.getState().set({ activeWorkers: null });
+    };
   }, [after === undefined, query]);
 }

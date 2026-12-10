@@ -528,6 +528,32 @@ svg.lucide {
   background: var(--aw-danger-bg);
   color: var(--aw-danger);
 }
+/* One compact readout for the board and evolution, plus a labelled detail
+   variant. Tabular digits and a reserved clock width keep ticks from moving
+   nearby text; only this text node changes each second. */
+.task-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-width: 0;
+  color: var(--aw-muted);
+  font-size: 10px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.task-elapsed svg { width: 12px; height: 12px; }
+.task-elapsed [data-elapsed-value] { font-weight: 650; letter-spacing: 0.01em; }
+.task-elapsed:not(.task-elapsed-detail) [data-elapsed-value] { display: inline-block; min-width: 8ch; text-align: right; }
+.task-elapsed[data-elapsed-running="true"] { color: var(--aw-active); }
+.task-elapsed-detail { gap: 6px; font-size: 11px; }
+.task-elapsed-detail svg { width: 14px; height: 14px; }
+.task-elapsed-caption { color: var(--aw-muted); }
+.task-elapsed-detail [data-elapsed-value] { color: var(--aw-ink); font-weight: 650; }
+.task-elapsed-detail[data-elapsed-state="not-started"] [data-elapsed-value],
+.task-elapsed-detail[data-elapsed-state="not-recorded"] [data-elapsed-value] { color: var(--aw-muted); font-weight: 500; }
+.task-card .task-elapsed, .drawer-meta .task-elapsed-detail { margin-left: auto; }
 .badge.trashed {
   background: #f3f0e9;
   color: #8a7a55;
@@ -2447,6 +2473,9 @@ details[open] > summary > .disclosure-icon,
 .evolution-task-status { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--evolution-color); background: #eff1f3; border-radius: 4px; padding: 1px 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .evolution-task[data-active="true"] .evolution-task-status { color: var(--aw-active); background: var(--aw-active-bg); border-radius: 4px; padding: 1px 4px; }
 .evolution-task-status i { width: 5px; height: 5px; border-radius: 50%; background: var(--aw-active); }
+.evolution-task-heading > .task-elapsed { gap: 3px; color: var(--aw-secondary); }
+.evolution-task-heading > .task-elapsed svg { width: 11px; height: 11px; }
+.evolution-task[data-active="true"] .task-elapsed { color: var(--aw-active); }
 .evolution-task-log { display: flex; align-items: center; gap: 4px; height: 17px; min-width: 0; color: var(--aw-secondary); font-size: 10px; line-height: 17px; }
 .evolution-task-log-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evolution-worker-face { display: inline-block; }

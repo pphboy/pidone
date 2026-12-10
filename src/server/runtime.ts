@@ -200,6 +200,10 @@ const browserInput = z.object({
     .max(60),
 });
 
+// One process-wide checkpoint keeps crash loss bounded without per-task timers,
+// request traffic or event noise.
+const ELAPSED_CHECKPOINT_INTERVAL_MS = 15_000;
+
 export class Runtime {
   readonly prototypeFiles: PrototypeFiles;
   readonly memory: MemoryService;
@@ -218,6 +222,7 @@ export class Runtime {
   // One in-memory guard per task covers the delete/purge stop boundary. It is
   // not a durable operation queue: a normal restart leaves no pending removal.
   private removals = new Map<string, { kind: "delete" | "purge"; job: Promise<unknown> }>();
+  private readonly elapsedCheckpoint: NodeJS.Timeout;
   constructor(
     readonly config: ServerConfig,
     readonly store: Store,
@@ -230,6 +235,14 @@ export class Runtime {
     this.runner = new CommandRunner(store);
     this.engineering = new Engineering(config, store, this.runner);
     this.previews = new Previews(store, config.dataDir);
+    this.elapsedCheckpoint = setInterval(() => {
+      try {
+        this.store.checkpointElapsed();
+      } catch {
+        // Timing persistence is independent from execution, logs and clients.
+      }
+    }, ELAPSED_CHECKPOINT_INTERVAL_MS);
+    this.elapsedCheckpoint.unref?.();
     if (!store.sessions().some((s) => s.target === "main"))
       store.createSession("Main · 新的讨论");
   }
@@ -270,10 +283,15 @@ export class Runtime {
     return scope;
   }
   async view(taskId: string): Promise<TaskView> {
+    const initial = this.store.task(taskId);
+    const checklist = await this.engineering.readChecklist(initial);
+    // The async checklist may span a lifecycle change. Publish task timing and
+    // events from one later synchronous read so the detail cannot pair a new
+    // event with an older timer anchor.
     const task = this.store.task(taskId);
     return {
       ...task,
-      ...await this.engineering.readChecklist(task),
+      ...checklist,
       executions: this.store.executions(taskId),
       events: this.store.eventList(taskId),
       checks: this.store.checks(taskId),
@@ -735,6 +753,7 @@ export class Runtime {
       originMainSessionId: sessionId,
       relatedTaskId: proposal.relatedTaskId ?? null,
       implementationStarted: false,
+      elapsed: { state: "not-started", revision: 0 },
       goalRevision: 1,
       status: "queued",
       phase: "目标已确认，等待启动",
@@ -3289,6 +3308,9 @@ export class Runtime {
   }
   async close() {
     this.closed = true;
+    // Stop the timer source at the shutdown boundary; cleanup time is not run time.
+    clearInterval(this.elapsedCheckpoint);
+    this.store.settleElapsed();
     for (const confirmation of this.taskConfirmations.values()) confirmation.controller.abort();
     for (const mutation of this.mutations.values()) mutation.controller.abort();
     for (const questionId of [...this.questionWaiters.keys()])
@@ -3323,6 +3345,8 @@ export class Runtime {
     await Promise.allSettled([...this.mutations.values()].map(mutation => mutation.done));
     await Promise.allSettled([...this.taskConfirmations.values()].map(confirmation => confirmation.done));
     await Promise.allSettled([...this.actorPreparations.values()]);
+    // A late-started job must not leave an unconfirmed tail after shutdown.
+    this.store.freezeElapsed();
     await this.runner.close();
     await this.previews.close();
     await this.factory.resources.close();

@@ -202,9 +202,22 @@ export interface Delivery {
   deliveredAt: string;
   previewStatus: "running" | "stopped";
 }
+export type TaskElapsed =
+  | { state: "not-started"; revision: number }
+  | {
+      state: "recorded";
+      /** Monotonic version of this task's timing facts; changes on each start and stop. */
+      revision: number;
+      /** Time before the current interval; fixed while `runningSince` is null. */
+      accumulatedMs: number;
+      /** UTC start of the current interval, or null when the timer is stopped. */
+      runningSince: string | null;
+    };
 export interface Task {
   /** Null denotes an older task whose implementation start was not recorded. */
   implementationStarted: boolean | null;
+  /** Missing means the task predates timing records; never inferred from other timestamps. */
+  elapsed?: TaskElapsed;
   id: string;
   title: string;
   confirmedGoal: string;

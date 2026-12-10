@@ -29,6 +29,8 @@ program
       await loadSettings(config);
       const store = new Store(join(config.dataDir, "pidone.sqlite"));
       const runtime = new Runtime(config, store);
+      // Settle leftover timing before any client can read or advance it.
+      store.markInterrupted();
       const app = await buildServer(config, store, {
         logs,
         snapshot: () => runtime.snapshot(),
@@ -44,7 +46,6 @@ program
           void app.close().then(() => process.exit(0));
         });
       await app.listen({ host: config.host, port: config.port });
-      store.markInterrupted();
       console.log(`PiDone: http://127.0.0.1:${port}`);
     },
   );

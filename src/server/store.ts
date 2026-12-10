@@ -23,7 +23,9 @@ import type {
   Proposal,
   Question,
   Task,
+  TaskElapsed,
   TaskEvent,
+  TaskStatus,
   TextDelta,
   ThinkingLevel,
   ReplyActivity,
@@ -86,6 +88,7 @@ const tasks = sqliteTable("tasks", {
   createdAt: text().notNull(),
   updatedAt: text().notNull(),
   deletedAt: text(),
+  elapsed: text({ mode: "json" }).$type<TaskElapsed>(),
 });
 const sessions = sqliteTable("sessions", {
   id: text().primaryKey(),
@@ -206,6 +209,15 @@ const checks = sqliteTable("checks", {
 });
 
 export const now = () => new Date().toISOString();
+/** Wall time anchors display only; accumulation uses the process-local monotonic clock. */
+export interface TaskElapsedClock {
+  wallNow(): number;
+  monotonicNow(): number;
+}
+const defaultTaskElapsedClock: TaskElapsedClock = {
+  wallNow: () => Date.now(),
+  monotonicNow: () => performance.now(),
+};
 export const newId = (prefix: string) =>
   `${prefix}-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 type ResultRedactor = (text: string) => string;
@@ -317,13 +329,19 @@ export class Store {
   // Only outputs verified while their Worker was live; never infer identity from old events.
   private latestWorkerOutputs = new Map<string, { taskId: string; workerId: string; text: string; seq: number }>();
   private activeWorkerListeners = new Set<(event: import("../shared/contracts.js").ActiveWorkersEvent) => void>();
-  constructor(path: string) {
+  // Monotonic start of each in-process active interval. Absent for records
+  // observed after a restart; those keep only their last confirmed value.
+  private elapsedAnchors = new Map<string, number>();
+  constructor(
+    path: string,
+    private readonly elapsedClock: TaskElapsedClock = defaultTaskElapsedClock,
+  ) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.raw = new Database(path);
     this.raw.pragma("journal_mode = WAL");
     this.raw.pragma("foreign_keys = ON");
     this.raw.exec(`
-      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT, implementationStarted INTEGER);
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT, implementationStarted INTEGER, elapsed TEXT);
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
@@ -388,6 +406,8 @@ export class Store {
         this.raw.exec("ALTER TABLE tasks ADD COLUMN implementationStarted INTEGER");
         this.raw.exec("UPDATE tasks SET implementationStarted = 1 WHERE mergeSha IS NOT NULL");
       })();
+    if (!columns.some((column) => column.name === "elapsed"))
+      this.raw.exec("ALTER TABLE tasks ADD COLUMN elapsed TEXT");
     const executionColumns = this.raw.pragma("table_info(executions)") as {
       name: string;
     }[];
@@ -406,6 +426,7 @@ export class Store {
     this.db = drizzle(this.raw);
   }
   close() {
+    this.elapsedAnchors.clear();
     this.chatRedactionTails.clear();
     this.raw.close();
   }
@@ -584,13 +605,17 @@ export class Store {
   }
   // Normal collections, scheduling and statistics read only tasks outside the
   // recycle bin. `task(id)` stays the access path for details and Main.
+  private publicTaskRow(row: typeof tasks.$inferSelect): Task {
+    return { ...row, elapsed: row.elapsed ?? undefined };
+  }
   listTasks(): Task[] {
     return this.db
       .select()
       .from(tasks)
       .where(isNull(tasks.deletedAt))
       .orderBy(desc(tasks.createdAt))
-      .all();
+      .all()
+      .map((row) => this.publicTaskRow(row));
   }
   listTrash(): Task[] {
     return this.db
@@ -598,7 +623,8 @@ export class Store {
       .from(tasks)
       .where(isNotNull(tasks.deletedAt))
       .orderBy(desc(tasks.deletedAt))
-      .all();
+      .all()
+      .map((row) => this.publicTaskRow(row));
   }
   // Session selection follows task visibility: Main sessions always remain,
   // task sessions remain only while their task still exists outside the bin.
@@ -625,7 +651,127 @@ export class Store {
   task(id: string): Task {
     const row = this.db.select().from(tasks).where(eq(tasks.id, id)).get();
     if (!row) throw new AppError(404, "TASK_NOT_FOUND", "找不到这个 Task");
-    return row;
+    return this.publicTaskRow(row);
+  }
+  private transitionElapsed(
+    id: string,
+    elapsed: TaskElapsed | undefined,
+    from: TaskStatus,
+    to: TaskStatus,
+  ): TaskElapsed | undefined {
+    if (from === to) return elapsed;
+    if (to === "running") return this.startElapsed(id, elapsed);
+    if (from === "running") return this.stopElapsed(id, elapsed, "settle");
+    return elapsed;
+  }
+  private startElapsed(id: string, elapsed: TaskElapsed | undefined): TaskElapsed {
+    // A stale active record can only come from a row written outside this process.
+    const previous = this.stopElapsed(id, elapsed, "settle");
+    const accumulatedMs = previous?.state === "recorded" ? previous.accumulatedMs : 0;
+    const revision = previous?.revision ?? 0;
+    this.elapsedAnchors.set(id, this.elapsedClock.monotonicNow());
+    return {
+      state: "recorded",
+      revision: revision + 1,
+      accumulatedMs,
+      runningSince: new Date(this.elapsedClock.wallNow()).toISOString(),
+    };
+  }
+  private stopElapsed(
+    id: string,
+    elapsed: TaskElapsed | undefined,
+    mode: "settle" | "freeze",
+    mono = this.elapsedClock.monotonicNow(),
+  ): TaskElapsed | undefined {
+    if (elapsed?.state !== "recorded" || elapsed.runningSince === null)
+      return elapsed;
+    const anchor = this.elapsedAnchors.get(id);
+    // A restart has no in-process anchor, so only its confirmed value survives.
+    const extra = mode === "settle" && anchor !== undefined
+      ? Math.max(0, mono - anchor)
+      : 0;
+    this.elapsedAnchors.delete(id);
+    return {
+      state: "recorded",
+      revision: elapsed.revision + 1,
+      accumulatedMs: elapsed.accumulatedMs + extra,
+      runningSince: null,
+    };
+  }
+  private elapsedRows(): {
+    id: string;
+    elapsed: Extract<TaskElapsed, { state: "recorded" }>;
+  }[] {
+    const rows: {
+      id: string;
+      elapsed: Extract<TaskElapsed, { state: "recorded" }>;
+    }[] = [];
+    for (const id of [...this.elapsedAnchors.keys()]) {
+      const row = this.db
+        .select({ status: tasks.status, elapsed: tasks.elapsed })
+        .from(tasks)
+        .where(eq(tasks.id, id))
+        .get();
+      if (
+        !row ||
+        row.status !== "running" ||
+        row.elapsed?.state !== "recorded" ||
+        row.elapsed.runningSince === null
+      ) {
+        this.elapsedAnchors.delete(id);
+        continue;
+      }
+      rows.push({ id, elapsed: row.elapsed });
+    }
+    return rows;
+  }
+  private writeElapsed(id: string, elapsed: TaskElapsed) {
+    this.db.update(tasks).set({ elapsed }).where(eq(tasks.id, id)).run();
+  }
+  private stopActiveElapsed(mode: "settle" | "freeze") {
+    const active = this.elapsedRows();
+    if (!active.length) return;
+    const mono = this.elapsedClock.monotonicNow();
+    const updates = active.map(({ id, elapsed }) => ({
+      id,
+      elapsed: this.stopElapsed(id, elapsed, mode, mono)!,
+    }));
+    this.db.transaction(() => {
+      for (const item of updates) this.writeElapsed(item.id, item.elapsed);
+    });
+  }
+  /**
+   * Persist active intervals without changing their revision, updatedAt or
+   * public events. Base and anchor move together so the read projection stays
+   * continuous. Safe to repeat.
+   */
+  checkpointElapsed() {
+    const active = this.elapsedRows();
+    if (!active.length) return;
+    const mono = this.elapsedClock.monotonicNow();
+    const runningSince = new Date(this.elapsedClock.wallNow()).toISOString();
+    this.db.transaction(() => {
+      for (const { id, elapsed } of active) {
+        const anchor = this.elapsedAnchors.get(id);
+        const accumulatedMs = elapsed.accumulatedMs +
+          (anchor === undefined ? 0 : Math.max(0, mono - anchor));
+        this.writeElapsed(id, {
+          state: "recorded",
+          revision: elapsed.revision,
+          accumulatedMs,
+          runningSince,
+        });
+      }
+    });
+    for (const { id } of active) this.elapsedAnchors.set(id, mono);
+  }
+  /** Settle every in-process interval at one stop boundary; safe to repeat. */
+  settleElapsed() {
+    this.stopActiveElapsed("settle");
+  }
+  /** Drop unconfirmed tails while keeping confirmed totals; safe to repeat. */
+  freezeElapsed() {
+    this.stopActiveElapsed("freeze");
   }
   skillUsage(taskId: string): import("../shared/contracts.js").TaskSkillUsage {
     this.task(taskId);
@@ -677,14 +823,24 @@ export class Store {
   }
   patchTask(id: string, patch: Partial<Omit<Task, "id" | "createdAt">>, beforeWrite?: () => void) {
     const previous = this.task(id);
+    // Timing facts only move with lifecycle status; metadata cannot overwrite them.
+    const fields = { ...patch };
+    delete fields.elapsed;
+    const elapsed = this.transitionElapsed(
+      id,
+      previous.elapsed,
+      previous.status,
+      fields.status ?? previous.status,
+    );
     if (
-      Object.entries(patch).every(
+      Object.entries(fields).every(
         ([key, value]) =>
           JSON.stringify(previous[key as keyof Task]) === JSON.stringify(value),
-      )
+      ) &&
+      JSON.stringify(previous.elapsed) === JSON.stringify(elapsed)
     )
       return previous;
-    const task: Task = { ...previous, ...patch, id, updatedAt: now() };
+    const task: Task = { ...previous, ...fields, elapsed, id, updatedAt: now() };
     let event: TaskEvent;
     this.db.transaction(() => {
       beforeWrite?.();
@@ -757,6 +913,7 @@ export class Store {
       this.raw.prepare("DELETE FROM project_model_usage WHERE taskId = ?").run(id);
       this.raw.prepare("DELETE FROM skill_usage WHERE taskId = ?").run(id);
       this.raw.prepare("DELETE FROM skill_usage_collection WHERE taskId = ?").run(id);
+      this.elapsedAnchors.delete(id);
       this.db.delete(tasks).where(eq(tasks.id, id)).run();
       event = this.insertEvent({
         taskId: id,
@@ -1666,6 +1823,7 @@ export class Store {
       status: "completed",
       phase: "已验证并交付",
       result,
+      elapsed: this.transitionElapsed(id, current.elapsed, current.status, "completed"),
       updatedAt: now(),
     };
     const message: Message = {
@@ -1708,14 +1866,32 @@ export class Store {
     for (const event of pending) this.publish(event);
     return task;
   }
+  private interruptTask(task: Task) {
+    const interrupted: Task = {
+      ...task,
+      status: "paused",
+      phase: "执行已中断",
+      pauseReason: "Server 曾退出；请检查工作区后通过 Main 继续",
+      elapsed: this.stopElapsed(task.id, task.elapsed, "freeze"),
+      updatedAt: now(),
+    };
+    let event: TaskEvent;
+    this.db.transaction(() => {
+      this.db.update(tasks).set(interrupted).where(eq(tasks.id, task.id)).run();
+      event = this.insertEvent({
+        taskId: task.id,
+        kind: "task",
+        summary: interrupted.phase,
+        data: { task: interrupted },
+      });
+    });
+    this.publish(event!);
+    return interrupted;
+  }
   markInterrupted() {
     for (const task of this.listTasks())
       if (["running", "pausing", "queued"].includes(task.status))
-        this.patchTask(task.id, {
-          status: "paused",
-          phase: "执行已中断",
-          pauseReason: "Server 曾退出；请检查工作区后通过 Main 继续",
-        });
+        this.interruptTask(task);
     for (const run of this.executions())
       if (run.status === "running")
         this.putExecution({ ...run, status: "paused", updatedAt: now() });

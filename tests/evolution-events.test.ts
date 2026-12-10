@@ -24,8 +24,15 @@ it("loads only when enabled, refreshes task facts, and ignores streamed tool act
     await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
     refreshEvolution(query, { ...event, kind: "tool", data: { phase: "update", output: "stream" } });
     expect(fetcher).toHaveBeenCalledTimes(2);
+    // A timing-only task patch must not reload history or re-layout the view.
+    refreshEvolution(query, { ...event, data: { task: { id: "T-query", elapsed: { state: "recorded", revision: 2, accumulatedMs: 1_000, runningSince: null } } } });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // A lifecycle patch that also carries timing still refreshes as before.
+    refreshEvolution(query, { ...event, data: { task: { id: "T-query", status: "paused", elapsed: { state: "recorded", revision: 3, accumulatedMs: 2_000, runningSince: null } } } });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
     observer.setOptions(evolutionQueryOptions(false));
     refreshEvolution(query, { ...event, kind: "delivery", data: { result: {} } });
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   } finally { stop(); query.clear(); fetcher.mockRestore(); }
 });

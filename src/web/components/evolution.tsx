@@ -7,6 +7,7 @@ import { EVOLUTION_CARD_WIDTH, evolutionColor, evolutionStatus, initialEvolution
 import { useEvolutionActivity, useEvolutionActivitySession } from "../evolution-activity";
 import { useUI } from "../state";
 import { Avatar, Button } from "./ui";
+import { TaskElapsed } from "./task-elapsed";
 import { useI18n, type Locale } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
 
@@ -78,6 +79,7 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
         <strong>{task.title}</strong>
         {history?.historyUnavailable && <span className="evolution-task-warning" title={t(m, "historyUnavailable")} aria-hidden="true">!</span>}
         <span className="evolution-task-status">{active && <i aria-hidden="true" />}{evolutionStatus(task, locale)}</span>
+        <TaskElapsed taskId={task.id} elapsed={task.elapsed} />
       </span>
       {(active || activity) && <span className="evolution-task-log">{activity && <><span className="active-worker-face evolution-worker-face" ref={face} aria-hidden="true"><Avatar seed={activity.workerId} small /></span><span className="evolution-task-log-text">{activity.text}</span></>}</span>}
     </span>
