@@ -30,7 +30,7 @@ import type { ModelSettings } from "../shared/model-settings.js";
 import { ActivityOutput, readsPrototypeFile, toolAction, toolText } from "./activity.js";
 import { ExecutionMonitorCollector } from "./monitor.js";
 import { ProjectUsageCollector } from "./model-usage.js";
-import type { Execution, Role, MainSettings, TaskLeadSettings, ThinkingLevel, ReplyActivity, ReplyActivityKind, ReplySegment, ReplyTool } from "../shared/contracts.js";
+import { OVERSIZED_TEXT_LENGTH, type Execution, type Role, type MainSettings, type TaskLeadSettings, type ThinkingLevel, type ReplyActivity, type ReplyActivityKind, type ReplySegment, type ReplyTool } from "../shared/contracts.js";
 import { exists } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
@@ -621,16 +621,24 @@ export class AgentFactory {
       return "other";
     };
     let messageOutput: ActivityOutput | undefined;
+    let messageActivityId: string | undefined;
+    // A repeated message_end callback must not invent a second activity or a
+    // second settled fact for the same assistant body.
+    let settledBody: { activityId: string; text: string } | undefined;
+    const settledActivityIds = new Set<string>();
     const outputs = new Map<string, ActivityOutput>();
     const hiddenTools = new Set(["read_scope", "get_task", "list_tasks"]);
     const startMessage = () => {
       messageOutput?.flush();
-      messageOutput = input.taskId
+      messageActivityId = input.taskId ? newId("msg") : undefined;
+      messageOutput = input.taskId && messageActivityId
         ? new ActivityOutput(this.store, context, "message", "公开消息", {
-            activityId: newId("msg"),
+            activityId: messageActivityId,
             logOnly: true,
+            messageStreaming: true,
           })
         : undefined;
+      settledBody = undefined;
     };
     const flushOutputs = () => {
       messageOutput?.flush();
@@ -782,20 +790,60 @@ export class AgentFactory {
         });
       }
       if (event.type === "message_end" && event.message.role === "assistant") {
-        chatDelta("", true);
         const text = redactText(
           event.message.content
             .filter((part) => part.type === "text")
             .map((part) => part.text)
             .join("\n"),
         );
+        // Ignore a repeated end callback for the same body (same text, no
+        // message_start in between) so it cannot create a new activityId.
+        if (
+          input.taskId &&
+          text &&
+          !messageOutput &&
+          settledBody?.text === text &&
+          settledActivityIds.has(settledBody.activityId)
+        )
+          return;
+        chatDelta("", true);
         if (input.taskId && text && !messageOutput?.received) {
           if (!messageOutput) startMessage();
           messageOutput?.append(text);
         }
         messageOutput?.flush();
         const hideFromLog = messageOutput?.emitted;
+        const activityId = messageOutput ? messageActivityId : undefined;
         messageOutput = undefined;
+        // Record the classification fact once, after the final body chunk, so
+        // readers can settle the existing activity in place. The fact carries
+        // no copy of the body.
+        if (input.taskId && text && activityId && !settledActivityIds.has(activityId)) {
+          const messageSettled = event.message.content.some(
+            (part) => part.type === "toolCall",
+          )
+            ? "narration" as const
+            : "public" as const;
+          const oversized =
+            text.length > OVERSIZED_TEXT_LENGTH ||
+            event.message.stopReason === "length";
+          settledActivityIds.add(activityId);
+          settledBody = { activityId, text };
+          this.store.event({
+            ...context,
+            kind: "message",
+            summary: "消息落定",
+            data: {
+              activityId,
+              phase: "settled",
+              messageSettled,
+              textLength: text.length,
+              oversized,
+              hideFromLog: true,
+              logOnly: true,
+            },
+          });
+        }
         if (text && input.role !== "worker") {
           beginSegment();
           const message = this.store.message(

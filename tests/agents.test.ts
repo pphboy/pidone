@@ -19,6 +19,7 @@ import {
   saveTaskLeadThinkingLevel,
 } from "../src/server/config.js";
 import { Store, registerSecret } from "../src/server/store.js";
+import { OVERSIZED_TEXT_LENGTH } from "../src/shared/contracts.js";
 import { waitFor } from "./fakes.js";
 import { tempDir, taskFixture, testConfig as serverConfig } from "./helpers.js";
 import { anthropicTextResponse, anthropicToolResponse } from "./model-http.js";
@@ -859,6 +860,201 @@ it("publishes live Worker text and tool output with identity, without leaking th
     await running;
     actor.dispose();
     off();
+    store.close();
+  }
+});
+
+it("settles each assistant body once with narration or public facts", async () => {
+  const root = await tempDir(),
+    store = new Store(":memory:"),
+    config = serverConfig(root, await tempDir(), 4310);
+  await loadSettings(config);
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("offline-settled", {
+    baseUrl: "http://127.0.0.1:9",
+    apiKey: "offline",
+    api: "anthropic-messages",
+    models: [
+      {
+        id: "offline",
+        name: "offline",
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 32000,
+        maxTokens: 1000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  });
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const create: typeof createAgentSession = async (options) => {
+    const result = await createAgentSession(options);
+    vi.spyOn(result.session, "subscribe").mockImplementation((fn) => {
+      listener = fn;
+      return () => {
+        listener = undefined;
+      };
+    });
+    vi.spyOn(result.session, "prompt").mockImplementation(() => gate);
+    return result;
+  };
+  const factory = new AgentFactory(config, store, create, {
+    models,
+    provider: "offline-settled",
+    model: "offline",
+  });
+  const task = store.insertTask(taskFixture(store));
+  const session = store.createSession("Task", task.id);
+  const actor = await factory.createActor({
+    role: "worker",
+    taskId: task.id,
+    sessionId: session.id,
+    name: "Settling Worker",
+    cwd: root,
+    tools: [],
+  });
+  const running = actor.run("Settle boundaries");
+  const emit = (event: unknown) => listener!(event as AgentSessionEvent);
+  const turn = (options: {
+    text?: string;
+    toolCall?: boolean;
+    stopReason?: string;
+  }) => {
+    const message = {
+      role: "assistant",
+      content: [
+        ...(options.text ? [{ type: "text", text: options.text }] : []),
+        ...(options.toolCall
+          ? [{
+              type: "toolCall",
+              id: "call-settle",
+              name: "bash",
+              arguments: { command: "npm test" },
+            }]
+          : []),
+      ],
+      stopReason: options.stopReason ?? "stop",
+    };
+    emit({ type: "message_start", message });
+    if (options.text)
+      emit({
+        type: "message_update",
+        message,
+        assistantMessageEvent: { type: "text_delta", delta: options.text },
+      });
+    emit({ type: "message_end", message });
+    return message;
+  };
+  const facts = () =>
+    store.eventList(task.id).filter((event) => event.data.phase === "settled");
+  const body = (marker: string) =>
+    store.eventList(task.id).find((event) =>
+      event.kind === "message" &&
+      event.data.phase === "update" &&
+      event.data.output?.includes(marker),
+    );
+  const expectFact = (
+    marker: string,
+    expected: { messageSettled: "narration" | "public"; textLength: number; oversized: boolean },
+  ) => {
+    const update = body(marker);
+    expect(update).toBeDefined();
+    const activityId = update!.data.activityId;
+    expect(activityId).toBeTruthy();
+    const settled = facts().filter((event) => event.data.activityId === activityId);
+    expect(settled).toHaveLength(1);
+    const fact = settled[0]!;
+    expect(fact).toMatchObject({
+      kind: "message",
+      summary: "消息落定",
+      data: {
+        activityId,
+        phase: "settled",
+        messageSettled: expected.messageSettled,
+        textLength: expected.textLength,
+        oversized: expected.oversized,
+        hideFromLog: true,
+        logOnly: true,
+      },
+    });
+    expect(fact.seq).toBeGreaterThan(update!.seq);
+    expect(fact.data.output).toBeUndefined();
+    expect(fact.data.message).toBeUndefined();
+    expect(fact.summary).not.toContain(marker);
+    expect(JSON.stringify(fact)).not.toContain(marker);
+    return fact;
+  };
+  try {
+    const narrationText = "Narration before the tool call.";
+    turn({ text: narrationText, toolCall: true });
+    expectFact("Narration before the tool call.", {
+      messageSettled: "narration",
+      textLength: narrationText.length,
+      oversized: false,
+    });
+
+    const publicText = "Closing public message.";
+    turn({ text: publicText });
+    expectFact("Closing public message.", {
+      messageSettled: "public",
+      textLength: publicText.length,
+      oversized: false,
+    });
+
+    const atLimit = `${"N".repeat(OVERSIZED_TEXT_LENGTH - "NORMAL_LONG_END".length)}NORMAL_LONG_END`;
+    expect(atLimit).toHaveLength(OVERSIZED_TEXT_LENGTH);
+    turn({ text: atLimit });
+    expectFact("NORMAL_LONG_END", {
+      messageSettled: "public",
+      textLength: OVERSIZED_TEXT_LENGTH,
+      oversized: false,
+    });
+
+    const overLimit = `${"O".repeat(OVERSIZED_TEXT_LENGTH + 1 - "OVER_LONG_END".length)}OVER_LONG_END`;
+    expect(overLimit).toHaveLength(OVERSIZED_TEXT_LENGTH + 1);
+    turn({ text: overLimit });
+    expectFact("OVER_LONG_END", {
+      messageSettled: "public",
+      textLength: OVERSIZED_TEXT_LENGTH + 1,
+      oversized: true,
+    });
+
+    turn({ text: "Cropped by the upstream length limit.", stopReason: "length" });
+    expectFact("Cropped by the upstream", {
+      messageSettled: "public",
+      textLength: "Cropped by the upstream length limit.".length,
+      oversized: true,
+    });
+
+    const beforeEmpty = store.eventList(task.id).length;
+    turn({});
+    expect(store.eventList(task.id)).toHaveLength(beforeEmpty);
+
+    const repeated = turn({ text: "Repeated end callback." });
+    const repeatedBody = body("Repeated end callback.")!;
+    const repeatedFacts = facts().filter(
+      (event) => event.data.activityId === repeatedBody.data.activityId,
+    );
+    expect(repeatedFacts).toHaveLength(1);
+    const beforeRepeat = store.eventList(task.id).length;
+    emit({ type: "message_end", message: repeated });
+    expect(store.eventList(task.id)).toHaveLength(beforeRepeat);
+    expect(
+      facts().filter(
+        (event) => event.data.activityId === repeatedBody.data.activityId,
+      ),
+    ).toHaveLength(1);
+
+    expect(facts()).toHaveLength(6);
+    expect(facts().every((event) => event.data.hideFromLog === true)).toBe(true);
+  } finally {
+    release();
+    await running;
+    actor.dispose();
     store.close();
   }
 });

@@ -10,7 +10,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { buildServer } from "../src/server/app.js";
 import { ServiceLogs } from "../src/server/logs.js";
 import { registerRuntimeRoutes } from "../src/server/routes.js";
-import type { Execution, MessageType, Proposal } from "../src/shared/contracts.js";
+import type { Execution, MessageType, Proposal, TaskEvent } from "../src/shared/contracts.js";
 import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
 import { evolutionFixture, singleEvolutionFixture } from "./evolution-fixture.js";
 import { createServer } from "node:http";
@@ -1905,6 +1905,223 @@ app.post("/__test/live/large/cleanup", async () => {
     store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
   }
   largeLogTasks.clear();
+  return { removed: true };
+});
+
+// A merged-log fixture shaped like T-76f556893e08: 198 body fragments across
+// nine narrated tool steps, one oversized public body, a narration-only card,
+// a legacy body without a settlement fact, and a writable live task. Events go
+// through the same Store/SSE path as production, so the browser reads real
+// merged records rather than UI-only rows.
+const mergedLogTasks = new Set<string>();
+app.post("/__test/live/merged", async () => {
+  const workspace = await tempDir();
+  const create = (
+    title: string,
+    status: "running" | "completed",
+  ) => {
+    const task = store.insertTask(
+      taskFixture(store, {
+        title,
+        status,
+        worktree: workspace,
+        phase: "受控合并日志验证",
+      }),
+    );
+    mergedLogTasks.add(task.id);
+    const session = store.createSession(task.title, task.id);
+    const lead: Execution = {
+      id: `${task.id}-L-0`,
+      taskId: task.id,
+      sessionId: session.id,
+      role: "taskLead",
+      name: "Merged Lead",
+      model: "fixture/merged",
+      thinkingLevel: "high",
+      status: "running",
+      assignment: "Controlled merged log",
+      result: null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    store.putExecution(lead);
+    // Keep the merged-log fixture to the log events this endpoint writes; task
+    // and membership setup would otherwise add extra detail-log records.
+    store.raw.prepare("DELETE FROM events WHERE taskId = ?").run(task.id);
+    return { task, lead };
+  };
+  const emit = (
+    task: { id: string },
+    lead: Execution,
+    kind: TaskEvent["kind"],
+    summary: string,
+    data: TaskEvent["data"],
+  ) =>
+    store.event({
+      taskId: task.id,
+      actorId: lead.id,
+      role: lead.role,
+      model: lead.model,
+      kind,
+      summary,
+      data,
+    });
+
+  const merged = create(`合并日志 ${Date.now()}`, "running");
+  const messageKeys: string[] = [];
+  let fragments = 0;
+  for (let step = 0; step < 9; step++) {
+    const messageId = `${merged.task.id}-msg-${step}`;
+    messageKeys.push(messageId);
+    let textLength = 0;
+    for (let index = 0; index < 22; index++) {
+      const chunk = `${step}:${index} `;
+      textLength += chunk.length;
+      fragments++;
+      emit(merged.task, merged.lead, "message", "公开消息", {
+        activityId: messageId,
+        phase: "update",
+        logOnly: true,
+        output: chunk,
+        messageStreaming: true,
+      });
+    }
+    emit(merged.task, merged.lead, "message", "消息落定", {
+      activityId: messageId,
+      phase: "settled",
+      messageSettled: "narration",
+      textLength,
+      oversized: false,
+      hideFromLog: true,
+      logOnly: true,
+    });
+    const toolId = `${merged.task.id}-tool-${step}`;
+    emit(merged.task, merged.lead, "tool", `执行 npm test -- step-${step}`, {
+      activityId: toolId,
+      toolName: "bash",
+      phase: "start",
+    });
+    emit(merged.task, merged.lead, "tool", "bash · 输出", {
+      activityId: toolId,
+      toolName: "bash",
+      phase: "update",
+      output: `step-${step} 的输出\n`,
+    });
+    emit(
+      merged.task,
+      merged.lead,
+      step === 4 ? "error" : "tool",
+      `bash · ${step === 4 ? "失败" : "完成"}`,
+      {
+        activityId: toolId,
+        toolName: "bash",
+        phase: "end",
+        streamed: true,
+        output: `step-${step} 的输出\n`,
+      },
+    );
+  }
+  const finalKey = `${merged.task.id}-msg-final`;
+  const oversizedText = `异常长正文开始\n${"x".repeat(19_990)}\nOVERSIZED-END`;
+  const cut = 16_000;
+  for (const output of [oversizedText.slice(0, cut), oversizedText.slice(cut)]) {
+    emit(merged.task, merged.lead, "message", "公开消息", {
+      activityId: finalKey,
+      phase: "update",
+      logOnly: true,
+      output,
+      messageStreaming: true,
+    });
+  }
+  emit(merged.task, merged.lead, "message", "消息落定", {
+    activityId: finalKey,
+    phase: "settled",
+    messageSettled: "public",
+    textLength: oversizedText.length,
+    oversized: true,
+    hideFromLog: true,
+    logOnly: true,
+  });
+
+  const card = create(`卡片说明 ${Date.now()}`, "running");
+  const cardKey = `${card.task.id}-card-note`;
+  const cardText = "先核对现状，再决定下一步。";
+  emit(card.task, card.lead, "message", "公开消息", {
+    activityId: cardKey,
+    phase: "update",
+    logOnly: true,
+    output: cardText,
+    messageStreaming: true,
+  });
+  emit(card.task, card.lead, "message", "消息落定", {
+    activityId: cardKey,
+    phase: "settled",
+    messageSettled: "narration",
+    textLength: cardText.length,
+    oversized: false,
+    hideFromLog: true,
+    logOnly: true,
+  });
+
+  const legacy = create(`历史正文 ${Date.now()}`, "completed");
+  const legacyKey = `${legacy.task.id}-legacy`;
+  emit(legacy.task, legacy.lead, "message", "旧记录", {
+    activityId: legacyKey,
+    phase: "update",
+    logOnly: true,
+    output: "更新前已有的正文记录",
+  });
+
+  const live = create(`实时落定 ${Date.now()}`, "running");
+
+  return {
+    task: merged.task,
+    lead: merged.lead,
+    cardTask: card.task,
+    cardKey,
+    cardText,
+    legacyTask: legacy.task,
+    legacyKey,
+    liveTask: live.task,
+    expected: {
+      fragments,
+      records: 10,
+      steps: 9,
+      messageKeys,
+      firstStepKey: `${merged.task.id}-tool-0`,
+      errorStepKey: `${merged.task.id}-tool-4`,
+      lastStepKey: `${merged.task.id}-tool-8`,
+      finalKey,
+      finalLength: oversizedText.length,
+    },
+  };
+});
+app.post<{ Params: { id: string }; Body: { kind?: TaskEvent["kind"]; summary: string; data: TaskEvent["data"] } }>("/__test/live/merged/:id/event", async (request) => {
+  if (!mergedLogTasks.has(request.params.id))
+    throw new Error("Merged fixture task is missing");
+  const lead = store
+    .executions(request.params.id)
+    .find((row) => row.role === "taskLead");
+  if (!lead) throw new Error("Merged fixture lead is missing");
+  return store.event({
+    taskId: request.params.id,
+    actorId: lead.id,
+    role: lead.role,
+    model: lead.model,
+    kind: request.body.kind ?? "message",
+    summary: request.body.summary,
+    data: request.body.data,
+  });
+});
+app.post("/__test/live/merged/cleanup", async () => {
+  for (const id of mergedLogTasks) {
+    store.raw.prepare("DELETE FROM events WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM executions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM messages WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM sessions WHERE taskId = ?").run(id);
+    store.raw.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+  }
+  mergedLogTasks.clear();
   return { removed: true };
 });
 app.post<{ Body: { suffix?: string } }>("/__test/tags/setup", async (request) => {

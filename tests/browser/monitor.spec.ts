@@ -127,11 +127,11 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   });
   expect(readingSeq).not.toBeNull();
   const readingEntry = logs.locator(`[data-seq="${readingSeq}"]`);
-  await readingEntry.locator("details.log-details summary").click();
-  await expect(readingEntry.locator("details.log-details")).toHaveJSProperty(
-    "open",
-    true,
-  );
+  // The team log expands a record in its reader rather than in an inline
+  // details block; the reader is the expansion this round trip must preserve.
+  await readingEntry.locator(".task-team-log-open").click();
+  const readingReader = detail.getByRole("region", { name: "日志详情" });
+  await expect(readingReader).toBeVisible();
   await page.waitForTimeout(200);
   const readingTop = await logs.evaluate((element) =>
     Math.round(element.scrollTop),
@@ -195,11 +195,13 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   await expect
     .poll(() => logs.evaluate((element) => Math.round(element.scrollTop)))
     .toBe(readingTop);
+  await expect(readingReader).toBeVisible();
   const restoredReading = logs.locator(`[data-seq="${readingSeq}"]`);
   await expect(restoredReading).toBeAttached();
-  await expect(
-    restoredReading.locator("details.log-details"),
-  ).toHaveJSProperty("open", true);
+  await expect(restoredReading.locator(".task-team-log-open")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
 
   const reopened = await openMonitor(page);
   await reopened.getByRole("tab", { name: "执行与交付" }).click();
