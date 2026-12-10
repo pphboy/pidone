@@ -170,7 +170,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   const textbox = page.getByRole("textbox", { name: "输入消息" });
   await textbox.fill("A 草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(textbox).toHaveJSProperty("textContent", "");
   await textbox.fill("B 草稿");
   const current = (await (
@@ -706,7 +706,7 @@ test("a blocked preference read keeps the page usable", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话", exact: true }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话", exact: true }).click();
   await openReminders(page);
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   const notice = page.getByRole("status").filter({ hasText: "无法读取保存的任务提醒选择，本次默认关闭。" });
@@ -736,7 +736,7 @@ test("a failed reminder save stays on the current page", async ({ page }, info) 
   await page.goto("/");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话", exact: true }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话", exact: true }).click();
   const writes: string[] = [];
   page.on("request", (r) => { if (r.method() === "POST") writes.push(r.url()); });
   await openReminders(page);
@@ -816,7 +816,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   ).toBe("running");
   await page.getByRole("textbox", { name: "输入消息" }).fill("A 未发送的草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
   const b = (
     (await (await request.get("/api/snapshot")).json()) as Snapshot
