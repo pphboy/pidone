@@ -18,6 +18,7 @@ import { AppError, errorText } from "./store.js";
 import { existingWithin } from "./engineering.js";
 import type { Runtime } from "./runtime.js";
 import { exportTasks } from "./task-export.js";
+import { diagnosticAttachment } from "./diagnostic-download.js";
 import { attachmentPath } from "./attachments.js";
 import { readEvolution } from "./evolution.js";
 import { modelAssignmentsSchema, modelSaveSchema, modelTestSchema } from "../shared/model-settings.js";
@@ -213,10 +214,11 @@ export function registerRuntimeRoutes(app: FastifyInstance, runtime: Runtime) {
     return reply.code(202).send({ accepted: true });
   });
   app.post("/api/tasks/export", (request, reply) => {
+    const exportedAt = new Date();
     const { taskIds } = z.object({ taskIds: z.array(idParams.shape.id).min(1) }).strict().parse(request.body);
     const stream = exportTasks(runtime, taskIds);
     return reply.type("application/zip").header("Cache-Control", "no-store")
-      .header("Content-Disposition", 'attachment; filename="pidone-tasks.zip"').send(stream);
+      .header("Content-Disposition", diagnosticAttachment("pidone-tasks", "zip", exportedAt)).send(stream);
   });
   app.get("/api/tasks/trash", (request) => {
     z.object({}).strict().parse(request.query);

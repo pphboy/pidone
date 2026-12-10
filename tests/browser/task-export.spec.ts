@@ -68,9 +68,14 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   await downloadButton.click();
   await expect(page.getByRole("alert")).toContainText("回收站");
   const downloaded = page.waitForEvent("download");
+  const zipResponse = page.waitForResponse(response =>
+    response.url().endsWith("/api/tasks/export") && response.request().method() === "POST");
   await downloadButton.click();
   const file = await downloaded;
-  expect(file.suggestedFilename()).toBe("pidone-tasks.zip");
+  const zipDisposition = (await zipResponse).headers()["content-disposition"];
+  const zipName = file.suggestedFilename();
+  expect(zipName).toMatch(/^pidone-tasks-\d{8}T\d{6}Z\.zip$/);
+  expect(zipName).toBe(/filename="([^"]+)"/.exec(zipDisposition ?? "")?.[1]);
   const zip = unzipSync(await readFile((await file.path())!));
   expect([...new Set(Object.keys(zip).map(path => path.split("/")[0]))].sort()).toEqual([upper.id, lower.id].sort());
   expect(JSON.parse(strFromU8(zip[upper.id + "/task.json"]!)).title).toBe(upper.title);
@@ -80,10 +85,21 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   await onlyMatches.click();
   await expect(downloadButton).toBeDisabled();
   await page.getByRole("tab", { name: "服务日志", exact: true }).click();
+  await page.route("**/api/logs/export", route => {
+    if (route.request().method() === "HEAD") {
+      // A distinct HEAD name proves the download adopts the GET response instead.
+      return route.fulfill({ status: 200, headers: { "Content-Disposition": 'attachment; filename="pidone-head.log"' } });
+    }
+    return route.continue();
+  });
   const logDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出完整日志" }).click();
   const logFile = await logDownload;
-  expect(logFile.suggestedFilename()).toBe("pidone.log");
+  const logName = logFile.suggestedFilename();
+  // Browser download navigations bypass request routing, so verify the adopted name's
+  // contract and that the distinct HEAD name is not used.
+  expect(logName).toMatch(/^pidone-\d{8}T\d{6}Z\.log$/);
+  expect(logName).not.toBe("pidone-head.log");
   expect(await readFile((await logFile.path())!, "utf8")).toBe("browser fixture old output\n");
   await page.getByRole("tab", { name: "任务执行记录", exact: true }).click();
   await expect(downloadButton).toBeDisabled();

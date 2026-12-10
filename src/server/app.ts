@@ -10,6 +10,7 @@ import type { ServerConfig } from "./config.js";
 import type { Snapshot } from "../shared/contracts.js";
 import type { ServiceLogs } from "./logs.js";
 import { isSandboxedPrototypeRead } from "./prototype-routes.js";
+import { diagnosticAttachment } from "./diagnostic-download.js";
 
 export async function buildServer(
   config: ServerConfig,
@@ -103,6 +104,7 @@ export async function buildServer(
   app.route({
     method: ["GET", "HEAD"], url: "/api/logs/export",
     handler: async (request, reply) => {
+      const exportedAt = new Date();
       reply.header("Cache-Control", "no-store");
       if (!options.logs) return reply.code(503).send();
       let snapshot: Awaited<ReturnType<ServiceLogs["snapshot"]>>;
@@ -110,7 +112,7 @@ export async function buildServer(
       catch { return reply.code(503).send(); }
       if (snapshot.incomplete) reply.header("X-Log-Capture-Incomplete", "1");
       if (!snapshot.size) { await snapshot.release(); return reply.code(404).send(); }
-      reply.type("text/plain; charset=utf-8").header("Content-Disposition", 'attachment; filename="pidone.log"').header("Content-Length", snapshot.size);
+      reply.type("text/plain; charset=utf-8").header("Content-Disposition", diagnosticAttachment("pidone", "log", exportedAt)).header("Content-Length", snapshot.size);
       if (request.method === "HEAD") { await snapshot.release(); return reply.send(); }
       return reply.send(options.logs.stream(snapshot));
     },

@@ -138,10 +138,57 @@ it("serves empty and nonempty snapshots with origin protection and no client pat
   const res = await app.inject({ url: "/api/logs/export?path=/etc/passwd", headers });
   expect(res.body).toBe("abcdefghijkl");
   expect(res.headers["content-length"]).toBe("12");
+  expect(res.headers["content-disposition"]).toMatch(/^attachment; filename="pidone-\d{8}T\d{6}Z\.log"$/);
   expect((await app.inject({ method: "HEAD", url: "/api/logs/export", headers })).statusCode).toBe(200);
   expect((await app.inject({ url: "/api/logs/tail", headers: { ...headers, origin: "https://evil.test" } })).statusCode).toBe(403);
   expect((await app.inject({ url: "/api/logs/export", headers: { host: "evil.test" } })).statusCode).toBe(403);
   await app.close(); store.close(); await logs.close();
+});
+
+it("names log exports with the request's UTC second", async () => {
+  const root = await tempDir(), logs = new ServiceLogs(root), store = new Store(":memory:");
+  await logs.init();
+  logs.append(Buffer.from("exported bytes"));
+  const app = await buildServer(testConfig(root, root, 4310), store, { logger: false, logs });
+  const headers = { host: "127.0.0.1:4310" };
+  const disposition = (response: { headers: Record<string, unknown> }) => String(response.headers["content-disposition"]);
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-09T14:23:05Z") });
+  try {
+    const first = await app.inject({ url: "/api/logs/export", headers });
+    expect(first.statusCode).toBe(200);
+    expect(disposition(first)).toBe('attachment; filename="pidone-20260809T142305Z.log"');
+    expect(first.body).toBe("exported bytes");
+    expect(first.headers["content-length"]).toBe(String(Buffer.byteLength("exported bytes")));
+
+    // HEAD only checks availability; the same-second GET keeps one suggested name.
+    const head = await app.inject({ method: "HEAD", url: "/api/logs/export", headers });
+    expect(head.statusCode).toBe(200);
+    expect(head.headers["content-length"]).toBe(first.headers["content-length"]);
+    expect(disposition(head)).toBe(disposition(first));
+    const sameSecond = await app.inject({ url: "/api/logs/export", headers });
+    expect(disposition(sameSecond)).toBe(disposition(first));
+    expect(sameSecond.body).toBe(first.body);
+
+    vi.setSystemTime(new Date("2026-08-09T14:23:06Z"));
+    const later = await app.inject({ url: "/api/logs/export", headers });
+    expect(later.statusCode).toBe(200);
+    expect(disposition(later)).toBe('attachment; filename="pidone-20260809T142306Z.log"');
+    expect(later.body).toBe(first.body);
+
+    vi.setSystemTime(new Date("2026-08-09T14:23:04Z"));
+    const earlier = await app.inject({ url: "/api/logs/export", headers });
+    expect([disposition(later), disposition(first), disposition(earlier)].sort()).toEqual(
+      [disposition(earlier), disposition(first), disposition(later)]);
+
+    // Empty exports keep their 404 without a suggested name.
+    await unlink(join(root, "logs", "pidone.log"));
+    const empty = await app.inject({ url: "/api/logs/export", headers });
+    expect(empty.statusCode).toBe(404);
+    expect(empty.headers["content-disposition"]).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    await app.close(); store.close(); await logs.close();
+  }
 });
 
 it("does not log a saved key during model save and failing connection", async () => {

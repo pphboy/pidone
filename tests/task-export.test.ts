@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { mkdir, readFile, stat, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -110,7 +110,7 @@ it("downloads independent task directories with attributed history and offline m
     const response = await request([task.id, other.id]);
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-type"]).toContain("application/zip");
-    expect(response.headers["content-disposition"]).toContain("attachment");
+    expect(response.headers["content-disposition"]).toMatch(/^attachment; filename="pidone-tasks-\d{8}T\d{6}Z\.zip"$/);
     const files = unzipSync(response.rawPayload);
     const read = (name: string) => strFromU8(files[task.id + "/" + name]!);
     expect(Object.keys(files).join("\n")).not.toContain(secret);
@@ -175,6 +175,52 @@ it("downloads independent task directories with attributed history and offline m
     expect(unavailable.json().code).toBe("MODEL_SETTINGS_UNAVAILABLE");
     expect(await readFile(cfg.globalModelSettingsFile, "utf8")).toBe("unreadable model settings");
   } finally {
+    await runtime.close();
+    await app.close();
+    store.close();
+  }
+});
+
+it("names task exports with the request's UTC second", async () => {
+  const project = await tempDir();
+  const cfg = testConfig(project, await tempDir(), 4310);
+  const store = new Store(join(cfg.dataDir, "export-name.sqlite"));
+  const runtime = new Runtime(cfg, store, controlledFactory(cfg, store, async () => "").factory);
+  const app = await buildServer(cfg, store, { logger: false, snapshot: () => runtime.snapshot() });
+  registerRuntimeRoutes(app, runtime);
+  const headers = { host: "localhost:4310", origin: "http://localhost:4310" };
+  const task = store.insertTask(taskFixture(store));
+  const request = (taskIds: string[]) => app.inject({ method: "POST", url: "/api/tasks/export", headers, payload: { taskIds } });
+  const disposition = (response: { headers: Record<string, unknown> }) => String(response.headers["content-disposition"]);
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-09T14:23:05Z") });
+  try {
+    const first = await request([task.id]);
+    expect(first.statusCode).toBe(200);
+    expect(disposition(first)).toBe('attachment; filename="pidone-tasks-20260809T142305Z.zip"');
+    expect(Object.keys(unzipSync(first.rawPayload)).some(name => name.startsWith(task.id + "/"))).toBe(true);
+
+    // Exports within the same second keep one name; browsers resolve duplicates.
+    const sameSecond = await request([task.id]);
+    expect(sameSecond.statusCode).toBe(200);
+    expect(disposition(sameSecond)).toBe(disposition(first));
+
+    vi.setSystemTime(new Date("2026-08-09T14:23:06Z"));
+    const later = await request([task.id]);
+    expect(later.statusCode).toBe(200);
+    expect(disposition(later)).toBe('attachment; filename="pidone-tasks-20260809T142306Z.zip"');
+    expect([disposition(later), disposition(first)].sort()).toEqual([disposition(first), disposition(later)]);
+
+    vi.setSystemTime(new Date("2026-08-09T14:23:04Z"));
+    const earlier = await request([task.id]);
+    expect([disposition(later), disposition(first), disposition(earlier)].sort()).toEqual(
+      [disposition(earlier), disposition(first), disposition(later)]);
+
+    // Failed exports keep the existing error contract without a suggested name.
+    const rejected = await request(["T-unknown"]);
+    expect(rejected.statusCode).toBe(404);
+    expect(rejected.headers["content-disposition"]).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
     await runtime.close();
     await app.close();
     store.close();
