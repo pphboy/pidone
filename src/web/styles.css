@@ -799,6 +799,14 @@ svg.lucide {
   width: 28px;
   height: 28px;
 }
+.deck-controls .new-main-button {
+  color: var(--aw-accent);
+  background: var(--aw-selected);
+}
+.deck-controls .new-main-button:hover {
+  color: var(--aw-ink);
+  background: var(--aw-hover);
+}
 .composer {
   position: relative;
   border: 1px solid var(--aw-line);
@@ -1149,7 +1157,8 @@ svg.lucide {
 /* Keyboard hints stay in the layout so they never obscure adjacent controls. */
 .chat-focus-hint { display: none; flex: 0 0 100%; color: var(--aw-secondary); font-size: 12px; line-height: 1.4; text-align: right; overflow-wrap: anywhere; }
 .deck-head:has(.split-toggle:focus-visible) .split-hint,
-.deck-head:has(.deck-controls .btn:not(.split-toggle):focus-visible) .list-hint,
+.deck-head:has(.deck-controls .new-main-button:focus-visible) .new-main-hint,
+.deck-head:has(.deck-controls .session-list-toggle:focus-visible) .list-hint,
 .session-picker-head:has(.btn:first-child:focus-visible) .create-hint,
 .session-picker-head:has(.btn:last-child:focus-visible) .close-hint,
 .session-picker:has(.session-search button:focus-visible) .clear-hint { display: block; }

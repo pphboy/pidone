@@ -133,6 +133,17 @@
 .docked-chat .deck-meta { font-size: 10px; }
 .docked-chat .deck-controls { gap: 0; }
 .docked-chat .deck-controls .btn { width: 26px; }
+/* Keep a long identity and the header controls on one row while its hint takes the next row. */
+.docked-chat .deck-head:has(.new-main-button:focus-visible) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+}
+.docked-chat .deck-head:has(.new-main-button:focus-visible) .deck-identity { grid-column: 1; grid-row: 1; }
+.docked-chat .deck-head:has(.new-main-button:focus-visible) .deck-controls { grid-column: 2; grid-row: 1; }
+.docked-chat .deck-head:has(.new-main-button:focus-visible) .new-main-hint { grid-column: 1 / -1; grid-row: 2; }
 .docked-chat .chat-body { position: relative; overflow: hidden; }
 .docked-chat .messages { padding: 17px 15px; gap: 18px; overscroll-behavior: contain; }
 .docked-chat .message { max-width: 100%; font-size: 14px; line-height: 1.75; }

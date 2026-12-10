@@ -1,6 +1,7 @@
 import {
   expect,
   type Page,
+  type Locator,
   type APIRequestContext,
 } from "@playwright/test";
 import { test, expectBrowserZoom } from "./task-detail-zoom.fixture";
@@ -458,7 +459,7 @@ test("question drafts survive session switching and an unclear result is never r
   await answer.press("Enter");
   await expect(page.locator(".message.user")).toHaveCount(1);
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
   await selectSession(page, session.id, "main");
   await expect(
@@ -1127,7 +1128,7 @@ test("file selection, clipboard, drop, removal and drafts work across Main and T
   await expect(page.getByRole("alert")).toContainText("最多 5 个附件");
   await page.getByRole("textbox", { name: "输入消息" }).fill("A 的草稿");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await page.getByRole("textbox", { name: "输入消息" }).fill("B 的草稿");
   await choose(page, [file("only-b.md")]);
   await selectSession(page, a.id, "main");
@@ -1332,7 +1333,7 @@ test("a rejected send stays with its origin and a delayed success preserves late
   await choose(page, [file("a.md")]);
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await input.fill("B 的新草稿");
   await choose(page, [file("b.md")]);
   release();
@@ -1396,7 +1397,7 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await menu.getByRole("menuitemradio", { name: "高", exact: true }).click();
   await expect(setting).toHaveText("高");
   await openSessions(page);
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(setting).toHaveText("高");
   await page.reload();
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
@@ -1438,7 +1439,7 @@ test("Main thinking preference is shared, durable, honest while running and hand
     route.fulfill({ status: 500, json: { message: "能力读取失败" } }),
   );
   await openSessions(page);
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(page.locator(".settings-note")).toContainText("读取失败");
   await expect(setting).toBeDisabled();
   await expect(setting).toHaveText("中");
@@ -1851,7 +1852,7 @@ test("session picker scrolls independently and keeps long names usable at 360px"
   await expect(page.getByLabel("搜索会话")).toBeVisible();
   await expect(sessionTab(page, "main")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "新建 Main 会话" }),
+    page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }),
   ).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -1923,7 +1924,7 @@ for (const width of [1280, 360]) {
     await expect(input).toHaveJSProperty("innerText", content);
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "会话列表", exact: true }).click();
-    await page.getByRole("button", { name: "新建 Main 会话" }).click();
+    await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
     await expect(
       page.getByRole("button", { name: "展开多行输入", exact: true }),
     ).toHaveAttribute("aria-expanded", "false");
@@ -2170,10 +2171,10 @@ for (const locale of ['zh', 'en'] as const) {
     await page.getByRole('button', { name: 'Chat', exact: true }).click();
     const labels = locale === 'zh'
       ? { split: '与任务看板并排', exit: '退出并排', list: '会话列表', create: '新建 Main 会话', close: '关闭会话列表', clear: '清空搜索', search: '搜索会话' }
-      : { split: 'Split with task board', exit: 'Exit split view', list: 'Session list', create: 'New Main session', close: 'Close session list', clear: 'Clear search', search: 'Search sessions' };
+      : { split: 'Split with task board', exit: 'Exit split view', list: 'Session list', create: 'New Main conversation', close: 'Close session list', clear: 'Clear search', search: 'Search sessions' };
     const button = (name: string) => page.getByRole('button', { name, exact: true }).and(page.locator('button[aria-label]'));
-    const check = async (name: string, title = name) => {
-      const control = button(name);
+    const check = async (name: string, title = name, within: Page | Locator = page) => {
+      const control = within.getByRole('button', { name, exact: true }).and(page.locator('button[aria-label]'));
       await expect(control).toHaveAttribute('title', title);
       await expect(control).toHaveText('');
       await page.keyboard.press('Tab');
@@ -2196,7 +2197,7 @@ for (const locale of ['zh', 'en'] as const) {
     await page.getByRole('button', { name: 'Chat', exact: true }).click();
     await check(labels.list);
     await page.keyboard.press('Enter');
-    await check(labels.create);
+    await check(labels.create, labels.create, page.locator(".session-picker"));
     await check(labels.close, locale === 'zh' ? '返回当前对话' : 'Return to conversation');
     await page.getByLabel(labels.search).fill('query');
     await check(labels.clear);
@@ -2208,7 +2209,7 @@ for (const locale of ['zh', 'en'] as const) {
     await page.setViewportSize({ width: 360, height: 720 });
     await check(labels.list);
     await page.keyboard.press('Enter');
-    await check(labels.create);
+    await check(labels.create, labels.create, page.locator(".session-picker"));
     await check(labels.close, locale === 'zh' ? '返回当前对话' : 'Return to conversation');
     await page.getByLabel(labels.search).fill('query');
     await check(labels.clear);
@@ -2507,7 +2508,7 @@ test("reference drafts stay with their session through rejection and delayed acc
   });
   await input.press("Enter");
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Main 会话" }).click();
+  await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await input.fill("第二个草稿");
   release();
   await selectSession(page, first.id, "main");

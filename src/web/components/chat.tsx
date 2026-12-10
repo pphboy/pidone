@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { workspaceMessages } from "../i18n/workspace.messages";
 import { currentChatReply, orderChatHistory } from "../chat-history";
 import { createPortal } from "react-dom";
@@ -22,6 +22,7 @@ import {
   Plus,
   Search,
   Square,
+  SquarePen,
   X,
 } from "lucide-react";
 import { Button, DialogCloseButton, DialogHeader, cn } from "./ui";
@@ -498,8 +499,45 @@ function SessionPicker({
   );
 }
 
+const isMacPlatform = () =>
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform || "") ||
+  /Macintosh|Mac OS X/.test(navigator.userAgent || "");
+const newMainShortcut = (mac: boolean) =>
+  mac ? "⌘ + ⌥ + N" : "Ctrl + Alt + N";
+function isModalDialog(dialog: Element) {
+  if (dialog.getAttribute("aria-modal") === "true") return true;
+  if (dialog.getAttribute("aria-modal") === "false") return false;
+  // Radix modal content (both the shared Sheet and direct Dialog.Content)
+  // hides every sibling with aria-hidden and renders an Overlay, but does not
+  // expose aria-modal. A non-modal dialog leaves its siblings interactive.
+  return dialog.getAttribute("data-state") === "open" &&
+    Array.from(dialog.parentElement?.children ?? []).some(
+      (sibling) => sibling !== dialog && sibling.getAttribute("aria-hidden") === "true",
+    );
+}
+function hasBlockingModal() {
+  if (
+    Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some(
+      isModalDialog,
+    )
+  ) return true;
+  return Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).some(
+    (dialog) => {
+      try {
+        return dialog.matches(":modal");
+      } catch {
+        // Older engines cannot report :modal; every native dialog in this app is modal.
+        return true;
+      }
+    },
+  );
+}
 function focusChat() {
-  requestAnimationFrame(() => document.getElementById("chat-draft")?.focus({ preventScroll: true }));
+  requestAnimationFrame(() => {
+    const editor = document.getElementById("chat-draft");
+    if (!editor?.getClientRects().length || hasBlockingModal()) return;
+    editor.focus({ preventScroll: true });
+  });
 }
 class FileReadError extends Error {}
 function encodeFile(file: File): Promise<string> {
@@ -658,6 +696,8 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
     fileInput = useRef<HTMLInputElement>(null),
     messageList = useRef<HTMLDivElement>(null);
   const inFlight = useRef(new Set<string>());
+  const creatingMainRef = useRef(false);
+  const composing = useRef(false);
   const initiallyPositioned = useRef(false);
   const following = useRef(true);
   const [sending, setSending] = useState(new Set<string>()),
@@ -788,6 +828,69 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
     },
     onError: (error, value) => setError({ kind: "raw", value: error }, value.sessionId),
   });
+  const makeMain = async (commandDraft?: { sessionId: string; content: string }) => {
+    // Ref check keeps every entry (button, picker, /new, shortcut) single-flight
+    // even before React applies the disabled state.
+    if (creatingMainRef.current) return;
+    creatingMainRef.current = true;
+    setCreatingMain(true);
+    try {
+      const next = await api<ChatSession>("/api/sessions", {});
+      cacheSession(query, next);
+      if (commandDraft) {
+        const state = useUI.getState();
+        if (state.drafts[commandDraft.sessionId] === commandDraft.content &&
+          !(state.references[commandDraft.sessionId] ?? []).length && !(state.files[commandDraft.sessionId] ?? []).length)
+          ui.editDraft(commandDraft.sessionId, "", []);
+      }
+      ui.set({ sessionId: next.id, showSessions: false });
+      await query.invalidateQueries({ queryKey: ["snapshot"] });
+      focusChat();
+    } catch (error) {
+      setError({ kind: "raw", value: error });
+    } finally {
+      creatingMainRef.current = false;
+      setCreatingMain(false);
+    }
+  };
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!sessionId) return;
+    if (event.code !== "KeyN" && event.key.toLowerCase() !== "n") return;
+    const primary = isMacPlatform()
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+    if (!primary || !event.altKey || event.shiftKey) return;
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      composing.current ||
+      event.getModifierState("AltGraph")
+    ) return;
+    if (hasBlockingModal()) return;
+    event.preventDefault();
+    if (creatingMainRef.current) return;
+    void makeMain();
+  });
+  useEffect(() => {
+    if (!visible) return;
+    const startComposing = () => { composing.current = true; };
+    const endComposing = () => { composing.current = false; };
+    document.addEventListener("compositionstart", startComposing, true);
+    document.addEventListener("compositionend", endComposing, true);
+    window.addEventListener("blur", endComposing);
+    window.addEventListener("keydown", shortcut);
+    return () => {
+      // A composition that ends after the Chat hides is no longer observed;
+      // reset here so reopening Chat does not leave the shortcut locked.
+      composing.current = false;
+      document.removeEventListener("compositionstart", startComposing, true);
+      document.removeEventListener("compositionend", endComposing, true);
+      window.removeEventListener("blur", endComposing);
+      window.removeEventListener("keydown", shortcut);
+    };
+  }, [visible]);
   if (!session) return null;
   const activity = ui.replyActivities[session.id],
     runningActivity = activity?.status === "running" ? activity : null,
@@ -871,26 +974,6 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
       setError({ kind: "raw", value: error });
     }
   };
-  const makeMain = async (commandDraft?: { sessionId: string; content: string }) => {
-    setCreatingMain(true);
-    try {
-      const next = await api<ChatSession>("/api/sessions", {});
-      cacheSession(query, next);
-      if (commandDraft) {
-        const state = useUI.getState();
-        if (state.drafts[commandDraft.sessionId] === commandDraft.content &&
-          !(state.references[commandDraft.sessionId] ?? []).length && !(state.files[commandDraft.sessionId] ?? []).length)
-          ui.editDraft(commandDraft.sessionId, "", []);
-      }
-      ui.set({ sessionId: next.id, showSessions: false });
-      await query.invalidateQueries({ queryKey: ["snapshot"] });
-      focusChat();
-    } catch (error) {
-      setError({ kind: "raw", value: error });
-    } finally {
-      setCreatingMain(false);
-    }
-  };
   const runCommand = (command: string) => {
     const state = useUI.getState();
     const content = state.drafts[session.id] ?? "";
@@ -917,6 +1000,10 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
     focusChat();
   };
   const mainSettings = settings.data;
+  const mac = isMacPlatform();
+  const newMainHint = t(uiMessages, "uiNewMainShortcutHint", {
+    shortcut: newMainShortcut(mac),
+  });
   const attachmentControl = <><input
               ref={fileInput}
               type="file"
@@ -1008,6 +1095,17 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
             </Button>;
           })()}
           <Button
+            className="new-main-button"
+            aria-label={t(uiMessages, "uiNewMainSession")}
+            aria-keyshortcuts={mac ? "Meta+Alt+N" : "Control+Alt+N"}
+            title={newMainHint}
+            disabled={creatingMain}
+            onClick={() => void makeMain()}
+          >
+            <SquarePen size={16} aria-hidden="true" />
+          </Button>
+          <Button
+            className="session-list-toggle"
             aria-label={t(uiMessages, "uiSessionList")}
             title={t(uiMessages, "uiSessionList")}
             aria-expanded={ui.showSessions}
@@ -1021,6 +1119,7 @@ export function Chat({ data, visible, source, onSourceDone }: { data: Snapshot; 
 
         </div>
         <span className="chat-focus-hint split-hint" aria-hidden="true">{t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "memory" ? "splitMemory" : ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}</span>
+        <span className="chat-focus-hint new-main-hint" aria-hidden="true">{newMainHint}</span>
         <span className="chat-focus-hint list-hint" aria-hidden="true">{t(uiMessages, "uiSessionList")}</span>
       </div>
         <div className="chat-body">
