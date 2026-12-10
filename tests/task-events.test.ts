@@ -5,6 +5,7 @@ import {
   applyPurgeEvent,
   applyRecycleEvent,
   applyTaskEvent,
+  mergeSnapshotElapsed,
   mergeTaskView,
 } from "../src/web/api.js";
 import {
@@ -14,6 +15,9 @@ import {
 import type {
   Execution,
   Message,
+  Snapshot,
+  Task,
+  TaskElapsed,
   TaskEvent,
   TaskView,
 } from "../src/shared/contracts.js";
@@ -436,6 +440,170 @@ it("resolves log identities from actual executions and keeps runtime or unknown 
       }),
     ),
   ).toEqual({ kind: "user", name: "用户" });
+  store.close();
+});
+
+const runningElapsed = (
+  revision: number,
+  accumulatedMs = 0,
+  runningSince = "2026-11-10T00:00:00.000Z",
+): TaskElapsed => ({
+  state: "recorded",
+  revision,
+  accumulatedMs,
+  runningSince,
+});
+const stoppedElapsed = (revision: number, accumulatedMs: number): TaskElapsed => ({
+  state: "recorded",
+  revision,
+  accumulatedMs,
+  runningSince: null,
+});
+
+it("keeps newer elapsed facts over older detail reads, replays and legacy events", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store);
+  task.elapsed = runningElapsed(3, 10_000);
+  query.setQueryData(["task", task.id], task);
+  const settled = stoppedElapsed(4, 65_000),
+    resumed = runningElapsed(5, 65_000, "2026-11-10T00:02:00.000Z");
+
+  applyTaskEvent(query, taskEvent({ ...task, elapsed: settled }, 10));
+  let current = query.getQueryData<TaskView>(["task", task.id])!;
+  expect(current.elapsed).toEqual(settled);
+
+  // A detail read that started before the stop must not restore the anchor.
+  const stale = { ...task, events: [event(task.id, 1, { output: "old read" })] };
+  current = mergeTaskView(current, stale);
+  expect(current.elapsed).toEqual(settled);
+  expect(current.events.map((row) => row.seq)).toEqual([1, 10]);
+  query.setQueryData(["task", task.id], current);
+
+  // Legacy events omit elapsed, and a replayed running fact has an older revision.
+  const { elapsed: _legacyOmitted, ...legacyTask } = { ...task, title: "Legacy update" };
+  applyTaskEvent(query, {
+    ...event(task.id, 11, { task: legacyTask }),
+    kind: "task",
+    summary: "历史任务事件",
+  });
+  current = query.getQueryData<TaskView>(["task", task.id])!;
+  expect(current.title).toBe("Legacy update");
+  applyTaskEvent(query, taskEvent({ ...task, elapsed: runningElapsed(3, 10_000) }, 12));
+  current = query.getQueryData<TaskView>(["task", task.id])!;
+  expect(current.elapsed).toEqual(settled);
+
+  // A real resume starts the next interval from the settled total.
+  applyTaskEvent(query, taskEvent({ ...task, elapsed: resumed }, 13));
+  current = query.getQueryData<TaskView>(["task", task.id])!;
+  expect(current.elapsed).toEqual(resumed);
+  expect(
+    mergeTaskView(current, {
+      ...task,
+      elapsed: stoppedElapsed(4, 65_000),
+      events: [event(task.id, 9, {})],
+    }).elapsed,
+  ).toEqual(resumed);
+  query.clear();
+  store.close();
+});
+
+it("applies an elapsed event that arrived before the first detail response", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store),
+    other = view(store);
+  // The first detail read is still in flight, so the event has no cache to update.
+  applyTaskEvent(query, taskEvent({ ...task, elapsed: stoppedElapsed(2, 3_000) }, 5));
+  expect(query.getQueryData(["task", task.id])).toBeUndefined();
+  const stale = {
+    ...task,
+    elapsed: runningElapsed(1),
+    events: [event(task.id, 4, { output: "late read" })],
+  };
+  const merged = mergeTaskView(undefined, stale);
+  expect(merged.elapsed).toEqual(stoppedElapsed(2, 3_000));
+  expect(merged.events).toEqual(stale.events);
+  // Another task's first read has no timing fact to inherit.
+  expect(mergeTaskView(undefined, other)).toBe(other);
+  query.clear();
+  store.close();
+});
+
+it("keeps snapshot and detail task facts on the same elapsed revision", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store),
+    snapshot = (next: Task): Snapshot => ({
+      hasPendingMainActions: false,
+      pendingMainActionIds: [],
+      project: "fixture",
+      sessions: [],
+      tasks: [next],
+      busySessionIds: [],
+      lastSeq: 1,
+    });
+  task.elapsed = runningElapsed(1, 2_000);
+  query.setQueryData(["task", task.id], task);
+  applyTaskEvent(query, taskEvent({ ...task, elapsed: stoppedElapsed(2, 7_000) }, 10));
+
+  // A snapshot read taken before the stop cannot roll the detail fact back.
+  const older = snapshot({ ...task, elapsed: runningElapsed(1, 2_000) }),
+    merged = mergeSnapshotElapsed(undefined, older);
+  expect(merged.tasks[0]?.elapsed).toEqual(stoppedElapsed(2, 7_000));
+  expect(merged).not.toBe(older);
+  expect(merged.tasks[0]).not.toBe(older.tasks[0]);
+
+  // A newer server snapshot wins, then an older replay cannot undo it.
+  const resumed = runningElapsed(3, 7_000, "2026-11-10T00:03:00.000Z"),
+    advanced = mergeSnapshotElapsed(
+      merged,
+      snapshot({ ...task, elapsed: resumed }),
+    );
+  expect(advanced.tasks[0]?.elapsed).toEqual(resumed);
+  const replayed = mergeSnapshotElapsed(
+    advanced,
+    snapshot({ ...task, elapsed: stoppedElapsed(2, 7_000) }),
+  );
+  expect(replayed.tasks[0]?.elapsed).toEqual(resumed);
+
+  // A deep-equal snapshot response keeps the previous identity, so a checkpoint
+  // that moved the base and anchor together does not re-render the board.
+  expect(
+    mergeSnapshotElapsed(
+      advanced,
+      snapshot({ ...task, elapsed: runningElapsed(3, 7_000, "2026-11-10T00:03:00.000Z") }),
+    ),
+  ).toBe(advanced);
+
+  // A legacy response without the field keeps the last known timing fact.
+  const { elapsed: _omitted, ...legacyTask } = task;
+  expect(
+    mergeSnapshotElapsed(replayed, snapshot(legacyTask)).tasks[0]?.elapsed,
+  ).toEqual(resumed);
+
+  // Untouched tasks keep the incoming snapshot identity.
+  const fresh = snapshot(view(store));
+  expect(mergeSnapshotElapsed(undefined, fresh)).toBe(fresh);
+  query.clear();
+  store.close();
+});
+
+it("applies elapsed task facts without starting another task request", () => {
+  const store = new Store(":memory:"),
+    query = new QueryClient(),
+    task = view(store);
+  task.elapsed = runningElapsed(1);
+  query.setQueryData(["task", task.id], task);
+  const invalidated: unknown[] = [];
+  const original = query.invalidateQueries.bind(query);
+  query.invalidateQueries = ((filters?: unknown) => {
+    invalidated.push(filters);
+    return original(filters as never);
+  }) as typeof query.invalidateQueries;
+  applyTaskEvent(query, taskEvent({ ...task, elapsed: stoppedElapsed(2, 1_000) }, 10));
+  expect(invalidated).toEqual([]);
+  query.clear();
   store.close();
 });
 

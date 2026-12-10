@@ -61,12 +61,14 @@ import { filterTasks } from "./tags";
 import { boardColumn, localizedStatus, taskCardStatusText } from "./task-status";
 import { tagIdentity } from "../shared/tags";
 import { Evolution } from "./components/evolution";
+import { TaskElapsed } from "./components/task-elapsed";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import { TaskMonitor } from "./components/task-monitor";
 import { LogIdentityAvatar } from "./components/task-log";
 import { TaskTeam } from "./components/task-team";
 import { LanguageProvider, useI18n, translate, type Locale } from "./i18n";
 import { boardMessages } from "./i18n/board.messages";
+import { elapsedMessages } from "./i18n/elapsed.messages";
 import { presentError, presentRuntimeFact } from "./presentation";
 import "./styles.css";
 import "./workspace.css";
@@ -416,6 +418,7 @@ function TaskCard({
           {taskCardStatusText(task, locale)}
         </span>
         <span className="card-phase" title={presentRuntimeFact(locale, task.phase)}>{presentRuntimeFact(locale, task.phase)}</span>
+        <TaskElapsed taskId={task.id} elapsed={task.elapsed} />
       </div>
       <div className="card-log-line"><CardLog entry={preview} /></div>
       <div className="card-bottom">
@@ -610,9 +613,13 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
                 {localizedStatus(task.status, locale)}
               </span>
               {task.deletedAt && <span className="badge trashed">{t(boardMessages, "trash")}</span>}
+              <TaskElapsed taskId={task.id} elapsed={task.elapsed} variant="detail" />
             </div>
             <TaskTagList tags={task.tags} className="detail-tags" />
             <p>{presentRuntimeFact(locale, task.phase)}</p>
+            <p className="task-elapsed-rule" data-elapsed-rule={task.elapsed ? "current" : "historical"}>
+              {t(elapsedMessages, task.elapsed ? "rule" : "historicalRule")}
+            </p>
             {task.pauseReason && (
               <p className="pause-reason">{presentRuntimeFact(locale, task.pauseReason)}</p>
             )}
