@@ -56,6 +56,7 @@
 .task-team-reader-event strong { color: var(--aw-ink); }
 .task-team-reader-event time { color: var(--aw-muted); }
 .task-team-reader-document > header h2 { margin: 10px 0 0; font-size: 18px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-team-reader-status { margin: 4px 0 0; color: var(--aw-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .task-team-reader-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 16px; padding: 10px 12px; background: var(--aw-sidebar); border-radius: 6px; font-size: 12px; }
 .task-team-reader-meta > div { display: flex; gap: 6px; min-width: 0; max-width: 100%; }
 .task-team-reader-meta dt { flex: none; color: var(--aw-muted); }
@@ -63,8 +64,13 @@
 .task-team-reader-meta code { font-family: var(--aw-mono); font-size: 11px; }
 .task-team-reader-section + .task-team-reader-section { margin-top: 16px; }
 .task-team-reader-section h3 { margin: 0 0 6px; font-size: 13px; }
-.task-team-reader pre { max-height: min(60dvh, 480px); margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--aw-line); border-radius: 6px; background: #f9fafb; color: var(--aw-secondary); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-team-reader pre { margin: 0; padding: 12px; border: 1px solid var(--aw-line); border-radius: 6px; background: #f9fafb; color: var(--aw-secondary); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-team-reader .log-command { margin-top: 0; padding: 10px 12px; background: var(--aw-sidebar); font-size: 12px; }
+.task-team-reader-note { padding: 10px 12px; border-left: 2px solid var(--aw-line); border-radius: 6px; background: var(--aw-sidebar); }
+.task-team-reader-body > h3, .task-team-reader-note > h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.task-team-reader-body > pre, .task-team-reader-note > pre { margin-top: 6px; }
+.task-team-reader-note > pre { background: transparent; }
+.task-team-reader-warning { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; background: var(--aw-attention-bg); color: var(--aw-attention); font-size: 11px; font-weight: 500; line-height: 1.6; }
 .task-team-reader pre:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
 @container task-team (min-width: 760px) {
   .task-team[data-reading="true"] .task-team-layout { flex-direction: row; }

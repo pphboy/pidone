@@ -9,17 +9,19 @@ import {
   mergeTaskView,
 } from "../src/web/api.js";
 import {
+  buildLogRecords,
   resolveLogIdentity,
   taskLogPreview,
 } from "../src/web/logs.js";
-import type {
-  Execution,
-  Message,
-  Snapshot,
-  Task,
-  TaskElapsed,
-  TaskEvent,
-  TaskView,
+import {
+  OVERSIZED_TEXT_LENGTH,
+  type Execution,
+  type Message,
+  type Snapshot,
+  type Task,
+  type TaskElapsed,
+  type TaskEvent,
+  type TaskView,
 } from "../src/shared/contracts.js";
 import { Store } from "../src/server/store.js";
 import { MessageAlerts } from "../src/web/alerts.js";
@@ -349,6 +351,567 @@ function logEvent(
     createdAt: `2026-11-10T00:00:${String(seq).padStart(2, "0")}.000Z`,
   };
 }
+
+function messageEvent(
+  taskId: string,
+  seq: number,
+  activityId: string,
+  output: string,
+  actorId: string | null,
+  streaming = false,
+): TaskEvent {
+  return {
+    ...logEvent(taskId, seq, "公开消息", {
+      activityId,
+      phase: "update",
+      output,
+      logOnly: true,
+      ...(streaming ? { messageStreaming: true } : {}),
+    }, actorId),
+    kind: "message",
+  };
+}
+
+function settledEvent(
+  taskId: string,
+  seq: number,
+  activityId: string,
+  messageSettled: "narration" | "public",
+  textLength: number,
+  oversized: boolean,
+  actorId: string | null,
+): TaskEvent {
+  return {
+    ...logEvent(taskId, seq, "公开消息", {
+      activityId,
+      phase: "settled",
+      hideFromLog: true,
+      messageSettled,
+      textLength,
+      oversized,
+    }, actorId),
+    kind: "message",
+  };
+}
+
+it("merges streamed body fragments into one record and settles it in place", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id);
+  task.status = "running";
+  task.executions = [worker];
+  const first = messageEvent(task.id, 1, "msg-live", "First.", worker.id, true);
+  task.events = [first];
+
+  let records = buildLogRecords(task);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    key: "msg-live",
+    firstSeq: 1,
+    seq: 1,
+    form: "message",
+    pending: true,
+    text: "First.",
+    identity: { kind: "agent", name: "Frontend Developer", seed: worker.id },
+  });
+  expect(records[0]!.createdAt).toBe(first.createdAt);
+  expect(taskLogPreview(task).at(-1)).toMatchObject({
+    key: "msg-live",
+    action: "输出中",
+    form: "message",
+    pending: true,
+    createdAt: first.createdAt,
+  });
+
+  task.events.push(
+    messageEvent(task.id, 2, "msg-live", " Second.", worker.id, true),
+  );
+  records = buildLogRecords(task);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    key: "msg-live",
+    firstSeq: 1,
+    seq: 2,
+    text: "First. Second.",
+    createdAt: first.createdAt,
+    pending: true,
+  });
+
+  task.events.push(
+    settledEvent(task.id, 3, "msg-live", "public", "First. Second.".length, false, worker.id),
+  );
+  records = buildLogRecords(task);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    key: "msg-live",
+    firstSeq: 1,
+    seq: 2,
+    form: "message",
+    settled: "public",
+    pending: false,
+    oversized: false,
+    textLength: "First. Second.".length,
+    createdAt: first.createdAt,
+  });
+  // The hidden fact updates the record without becoming the visible event.
+  expect(records[0]!.event.seq).toBe(2);
+  expect(taskLogPreview(task)).toEqual([
+    expect.objectContaining({
+      key: "msg-live",
+      action: "公开消息",
+      form: "message",
+      settled: "public",
+      pending: false,
+      createdAt: first.createdAt,
+    }),
+  ]);
+  store.close();
+});
+
+it("collapses a 198-fragment window into one record per body", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id);
+  task.status = "running";
+  task.executions = [worker];
+  task.events = Array.from({ length: 198 }, (_, index) =>
+    messageEvent(
+      task.id,
+      index + 1,
+      `msg-${Math.floor(index / 22)}`,
+      `fragment-${index} `,
+      worker.id,
+    ),
+  );
+  task.events.push(
+    logEvent(task.id, 199, "$ summary", {
+      activityId: "cmd-final",
+      phase: "start",
+    }, worker.id),
+  );
+
+  const records = buildLogRecords(task);
+  // Nine bodies (22 fragments each) plus the following tool step.
+  expect(records).toHaveLength(10);
+  expect(records.slice(0, 9).map((record) => record.key)).toEqual(
+    Array.from({ length: 9 }, (_, index) => `msg-${index}`),
+  );
+  expect(records[0]).toMatchObject({
+    firstSeq: 1,
+    seq: 22,
+    form: "message",
+    createdAt: task.events[0]!.createdAt,
+  });
+  expect(records[0]!.text).toContain("fragment-0 ");
+  expect(records[0]!.text).toContain("fragment-21 ");
+  expect(records[8]).toMatchObject({ firstSeq: 177, seq: 198 });
+  expect(records[9]).toMatchObject({ key: "cmd-final", form: "step" });
+  store.close();
+});
+
+it("attaches narration to the following same-actor tool and keeps closing text public", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id),
+    other = { ...worker, id: "W-other", name: "Backend Developer" };
+  task.status = "running";
+  task.executions = [worker, other];
+  const toolStart = logEvent(task.id, 6, "$ npm test", {
+    activityId: "cmd-1",
+    phase: "start",
+    toolName: "bash",
+  }, worker.id);
+  task.events = [
+    messageEvent(task.id, 1, "msg-a", "Check first.", worker.id),
+    settledEvent(task.id, 2, "msg-a", "narration", "Check first.".length, false, worker.id),
+    messageEvent(task.id, 3, "msg-b", "Then edit.", worker.id),
+    settledEvent(task.id, 4, "msg-b", "narration", "Then edit.".length, false, worker.id),
+    // A different actor's step is not the narration's destination.
+    logEvent(task.id, 5, "$ other", {
+      activityId: "cmd-other",
+      phase: "start",
+    }, other.id),
+    toolStart,
+    logEvent(task.id, 7, "命令输出", {
+      activityId: "cmd-1",
+      phase: "update",
+      output: "line one\n",
+    }, worker.id),
+    logEvent(task.id, 8, "命令退出 0", {
+      activityId: "cmd-1",
+      phase: "end",
+      streamed: true,
+      output: "line one\nline two",
+    }, worker.id),
+    messageEvent(task.id, 9, "msg-close", "Done.", worker.id),
+    settledEvent(task.id, 10, "msg-close", "public", "Done.".length, false, worker.id),
+  ];
+
+  const records = buildLogRecords(task);
+  expect(records.map((record) => record.key)).toEqual([
+    "cmd-other",
+    "cmd-1",
+    "msg-close",
+  ]);
+  const otherStep = records[0]!,
+    step = records[1]!,
+    closing = records[2]!;
+  expect(otherStep.note).toBeUndefined();
+  expect(step).toMatchObject({
+    key: "cmd-1",
+    firstSeq: 6,
+    seq: 8,
+    form: "step",
+    summary: "$ npm test",
+    status: "命令退出 0",
+    output: "line one\n",
+    error: false,
+    createdAt: toolStart.createdAt,
+  });
+  expect(step.event.data.phase).toBe("end");
+  expect(step.note).toEqual({
+    key: "msg-a",
+    text: "Check first.\n\nThen edit.",
+    oversized: false,
+    textLength: "Check first.".length + "Then edit.".length,
+    createdAt: task.events[0]!.createdAt,
+  });
+  expect(closing).toMatchObject({
+    key: "msg-close",
+    form: "message",
+    settled: "public",
+    pending: false,
+    text: "Done.",
+  });
+  expect(records.some((record) => record.key.startsWith("msg-a") || record.key === "msg-b")).toBe(false);
+  // The command and its output remain readable on the step itself.
+  expect(step.summary).not.toBe("公开消息");
+  expect(step.output).toBe("line one\n");
+  expect(taskLogPreview(task).at(-1)).toMatchObject({
+    key: "msg-close",
+    action: "公开消息",
+    settled: "public",
+  });
+  store.close();
+});
+
+it("only attaches narration to a later tool by the same actor and otherwise keeps it independent", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id),
+    other = { ...worker, id: "W-other", name: "Backend Developer" };
+  task.status = "running";
+  task.executions = [worker, other];
+  const note = messageEvent(task.id, 1, "msg-note", "I will inspect.", worker.id);
+  task.events = [
+    note,
+    settledEvent(task.id, 2, "msg-note", "narration", "I will inspect.".length, false, worker.id),
+  ];
+
+  let records = buildLogRecords(task);
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({
+    key: "msg-note",
+    form: "narration",
+    settled: "narration",
+    pending: false,
+    text: "I will inspect.",
+  });
+  expect(records[0]!.note).toBeUndefined();
+  expect(taskLogPreview(task).at(-1)).toMatchObject({
+    key: "msg-note",
+    action: "说明",
+    form: "narration",
+  });
+  expect(taskLogPreview(task).at(-1)?.action).not.toBe("公开消息");
+  expect(taskLogPreview(task, "en").at(-1)?.action).toBe("Note");
+
+  task.events.push(
+    logEvent(task.id, 3, "$ other", { activityId: "cmd-other", phase: "start" }, other.id),
+  );
+  records = buildLogRecords(task);
+  expect(records.map((record) => record.key)).toEqual(["msg-note", "cmd-other"]);
+  expect(records[0]!.form).toBe("narration");
+  expect(records[1]!.note).toBeUndefined();
+
+  task.events.push(
+    logEvent(task.id, 4, "$ target", { activityId: "cmd-target", phase: "start" }, worker.id),
+  );
+  records = buildLogRecords(task);
+  expect(records.map((record) => record.key)).toEqual(["cmd-other", "cmd-target"]);
+  expect(records[0]!.note).toBeUndefined();
+  expect(records[1]!.note).toMatchObject({
+    key: "msg-note",
+    text: "I will inspect.",
+    oversized: false,
+    textLength: "I will inspect.".length,
+    createdAt: note.createdAt,
+  });
+  store.close();
+});
+
+it("keeps legacy bodies public and presents only settled oversized facts", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id);
+  task.status = "completed";
+  task.executions = [worker];
+  const huge = "x".repeat(OVERSIZED_TEXT_LENGTH);
+  task.events = [
+    messageEvent(task.id, 1, "msg-old", "Old ", worker.id),
+    messageEvent(task.id, 2, "msg-old", "history.", worker.id),
+    messageEvent(task.id, 3, "msg-huge", huge, worker.id),
+  ];
+
+  let records = buildLogRecords(task);
+  expect(records.map((record) => record.key)).toEqual(["msg-old", "msg-huge"]);
+  expect(records[0]).toMatchObject({
+    form: "message",
+    text: "Old history.",
+    pending: false,
+  });
+  expect(records[0]!.oversized).toBeUndefined();
+  expect(records[0]!.textLength).toBeUndefined();
+  expect(records[0]!.settled).toBeUndefined();
+  // Length alone is not a fact: only the server's settled event can flag it.
+  expect(records[1]!.oversized).toBeUndefined();
+  expect(taskLogPreview(task).map((entry) => entry.action)).toEqual([
+    "公开消息",
+    "公开消息",
+  ]);
+  // History has no streaming marker even if its Task is still running, so it
+  // is not presented as a neutral body that is still being written.
+  task.status = "running";
+  expect(buildLogRecords(task).at(-1)).toMatchObject({
+    key: "msg-huge",
+    pending: false,
+  });
+  task.status = "completed";
+
+  task.events.push(
+    messageEvent(task.id, 4, "msg-at", "At threshold.", worker.id),
+    settledEvent(task.id, 5, "msg-at", "public", OVERSIZED_TEXT_LENGTH, false, worker.id),
+    messageEvent(task.id, 6, "msg-over", "Over threshold.", worker.id),
+    settledEvent(task.id, 7, "msg-over", "public", OVERSIZED_TEXT_LENGTH + 1, true, worker.id),
+  );
+  records = buildLogRecords(task);
+  expect(records.find((record) => record.key === "msg-at")).toMatchObject({
+    settled: "public",
+    oversized: false,
+    textLength: OVERSIZED_TEXT_LENGTH,
+  });
+  expect(records.find((record) => record.key === "msg-over")).toMatchObject({
+    settled: "public",
+    oversized: true,
+    textLength: OVERSIZED_TEXT_LENGTH + 1,
+  });
+  expect(taskLogPreview(task).find((entry) => entry.key === "msg-over")).toMatchObject({
+    action: "公开消息",
+    settled: "public",
+  });
+  store.close();
+});
+
+it("filters merged records like the team log and previews the same records for the card", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id),
+    other = { ...worker, id: "W-other", name: "Backend Developer" };
+  task.status = "running";
+  task.executions = [worker, other];
+  task.events = [
+    { ...event(task.id, 1, {}), kind: "system", summary: "Runtime ready" },
+    { ...event(task.id, 2, { task }), kind: "task", summary: "标签已更新" },
+    { ...event(task.id, 3, { execution: worker }), kind: "agent", summary: "成员状态" },
+    { ...event(task.id, 4, { message: { role: "user", content: "private" } as Message }), kind: "message", summary: "用户消息" },
+    logEvent(task.id, 5, "private", {
+      activityId: "hidden",
+      phase: "update",
+      output: "hidden output",
+      hideFromLog: true,
+    }, worker.id),
+    messageEvent(task.id, 6, "msg-a", "A ", worker.id),
+    messageEvent(task.id, 7, "msg-a", "text", worker.id),
+    settledEvent(task.id, 8, "msg-a", "public", "A text".length, false, worker.id),
+    logEvent(task.id, 9, "$ npm run a", { activityId: "cmd-a", phase: "start" }, worker.id),
+    messageEvent(task.id, 10, "msg-b", "B text", other.id),
+    logEvent(task.id, 11, "$ npm run b", { activityId: "cmd-b", phase: "start" }, other.id),
+  ];
+
+  // The details log keeps the task/membership/user records it showed before;
+  // only the card preview hides them.
+  const all = buildLogRecords(task);
+  expect(all.map((record) => record.key)).toEqual([
+    "seq-1",
+    "seq-2",
+    "seq-3",
+    "seq-4",
+    "msg-a",
+    "cmd-a",
+    "msg-b",
+    "cmd-b",
+  ]);
+  expect(all.some((record) => record.key === "hidden")).toBe(false);
+  expect(all.find((record) => record.key === "msg-a")).toMatchObject({
+    text: "A text",
+    firstSeq: 6,
+    seq: 7,
+    createdAt: task.events[5]!.createdAt,
+  });
+  expect(all.find((record) => record.key === "msg-a")).not.toMatchObject({ pending: true });
+
+  expect(buildLogRecords(task, { filter: worker.id }).map((record) => record.key)).toEqual([
+    "msg-a",
+    "cmd-a",
+  ]);
+  expect(buildLogRecords(task, { filter: "runtime", team: true }).map((record) => record.key)).toEqual(["seq-1", "seq-2", "seq-3"]);
+  expect(buildLogRecords(task, { filter: "runtime", team: false })).toEqual([]);
+
+  const preview = taskLogPreview(task);
+  // The card is one line of execution content: metadata, membership and user
+  // records stay out, exactly as before the merge.
+  expect(preview.map((entry) => entry.key)).toEqual([
+    "seq-1",
+    "msg-a",
+    "cmd-a",
+    "msg-b",
+    "cmd-b",
+  ]);
+  const previewRecords = new Map(
+    buildLogRecords(task, { preview: true }).map((record) => [record.key, record]),
+  );
+  expect(preview).toHaveLength(previewRecords.size);
+  for (const entry of preview) {
+    const record = previewRecords.get(entry.key)!;
+    expect(record).toBeDefined();
+    expect(entry).toMatchObject({
+      key: record.key,
+      identity: record.identity,
+      createdAt: record.createdAt,
+      form: record.form,
+      settled: record.settled,
+      pending: record.pending,
+    });
+  }
+  expect(preview.find((entry) => entry.key === "msg-a")).toMatchObject({
+    action: "公开消息",
+    form: "message",
+    settled: "public",
+  });
+  expect(preview.find((entry) => entry.key === "cmd-a")).toMatchObject({
+    action: "$ npm run a",
+    form: "step",
+  });
+  store.close();
+});
+
+it("keeps a step action while streaming output and uses the final output only before it streamed", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id);
+  task.status = "completed";
+  task.executions = [worker];
+  task.events = [
+    logEvent(task.id, 1, "$ build", { activityId: "cmd-ok", phase: "start" }, worker.id),
+    logEvent(task.id, 2, "命令输出", {
+      activityId: "cmd-ok",
+      phase: "update",
+      output: "one\n",
+    }, worker.id),
+    logEvent(task.id, 3, "命令退出 0", {
+      activityId: "cmd-ok",
+      phase: "end",
+      streamed: true,
+      output: "one\ntwo",
+    }, worker.id),
+    logEvent(task.id, 4, "$ check", { activityId: "cmd-fail", phase: "start" }, worker.id),
+    {
+      ...logEvent(task.id, 5, "命令退出 1", {
+        activityId: "cmd-fail",
+        phase: "end",
+        streamed: false,
+        output: "failure",
+      }, worker.id),
+      kind: "error",
+    },
+  ];
+
+  const records = buildLogRecords(task);
+  expect(records[0]).toMatchObject({
+    key: "cmd-ok",
+    summary: "$ build",
+    status: "命令退出 0",
+    output: "one\n",
+    error: false,
+    kind: "tool",
+  });
+  expect(records[0]!.event.data.phase).toBe("end");
+  expect(records[1]).toMatchObject({
+    key: "cmd-fail",
+    summary: "$ check",
+    status: "命令退出 1",
+    output: "failure",
+    error: true,
+    kind: "error",
+  });
+  store.close();
+});
+
+it("keeps the end result as status when the step start left the window", () => {
+  const store = new Store(":memory:"),
+    task = view(store),
+    worker = member(task.id);
+  task.status = "completed";
+  task.executions = [worker];
+  // The bounded window can trim the start event; the newest available action
+  // becomes the summary and the end result remains the status.
+  task.events = [
+    logEvent(task.id, 1, "命令输出", {
+      activityId: "cmd-mid",
+      phase: "update",
+      output: "one\n",
+    }, worker.id),
+    logEvent(task.id, 2, "命令退出 0", {
+      activityId: "cmd-mid",
+      phase: "end",
+      streamed: true,
+      output: "one\ntwo",
+    }, worker.id),
+    logEvent(task.id, 3, "$ later", {
+      activityId: "cmd-later",
+      phase: "start",
+    }, worker.id),
+  ];
+  let records = buildLogRecords(task);
+  expect(records[0]).toMatchObject({
+    key: "cmd-mid",
+    firstSeq: 1,
+    seq: 2,
+    summary: "命令退出 0",
+    status: "命令退出 0",
+    output: "one\n",
+  });
+  expect(records[1]).toMatchObject({ key: "cmd-later", summary: "$ later" });
+  expect(records[1]!.status).toBeUndefined();
+
+  // An end-only activity still carries both its fallback summary and result.
+  task.events = [
+    logEvent(task.id, 4, "命令退出 1", {
+      activityId: "cmd-orphan",
+      phase: "end",
+      streamed: false,
+      output: "failure",
+    }, worker.id),
+  ];
+  records = buildLogRecords(task);
+  expect(records[0]).toMatchObject({
+    key: "cmd-orphan",
+    summary: "命令退出 1",
+    status: "命令退出 1",
+    output: "failure",
+  });
+  store.close();
+});
 
 it("derives one live preview per activity without replaying final output or leaking hidden and foreign events", () => {
   const store = new Store(":memory:"),

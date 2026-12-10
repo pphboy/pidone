@@ -118,6 +118,9 @@ function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
       className={cn("card-log", entering && "entering")}
       data-testid="card-log"
       data-preview-key={entry.key}
+      data-form={entry.form}
+      data-settled={entry.settled}
+      data-pending={entry.pending ? "true" : undefined}
       title={`${identityName} · ${entry.action}\n${entry.text}`}
     >
       <LogIdentityAvatar identity={entry.identity} />

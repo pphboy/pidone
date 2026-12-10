@@ -1131,7 +1131,7 @@ for (const viewport of [
         event.data.phase === "start",
     )!;
     const commandOpener = logs.locator(
-      `[data-seq="${commandStart.seq}"] .task-team-log-open`,
+      `[data-key="${commandActivity}"] .task-team-log-open`,
     );
     await commandOpener.click();
     await expect(reader).toBeVisible();
@@ -1160,7 +1160,7 @@ for (const viewport of [
 
     await request.post(`/__test/live/${task.id}/release`);
     await expect(
-      logs.locator(".log-text").filter({ hasText: /^命令退出 0$/ }),
+      logs.locator(".log-status").filter({ hasText: /^命令退出 0$/ }),
     ).toBeVisible();
     await expect(card.locator(".card-log-text")).toHaveText("live-second");
     await page.waitForTimeout(500);
@@ -1641,18 +1641,27 @@ test("virtualized log keeps keyboard focus and announcements across range change
     const beforeEviction = (await (
       await request.get(`/api/tasks/${setup.task.id}`)
     ).json()) as TaskView;
-    const focusedSeq = String(beforeEviction.events[0]!.seq);
+    const jump = page.getByRole("button", { name: "跳到最新记录" });
+    if (await jump.isVisible()) await jump.click();
     await logs.evaluate((element) => {
-      element.scrollTop = 0;
+      element.scrollTop = element.scrollHeight;
     });
-    const firstOpen = logs.locator(
+    await expect
+      .poll(() => logs.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight))
+      .toBeLessThan(3);
+    const lastRow = logs.locator(".log-entry").last();
+    await expect(lastRow).toBeVisible();
+    const focusedSeq = (await lastRow.getAttribute("data-seq"))!;
+    const focusedOpen = logs.locator(
       `[data-seq="${focusedSeq}"] .task-team-log-open`,
     );
-    await expect(firstOpen).toBeAttached();
-    await firstOpen.focus();
-    await expect(firstOpen).toBeFocused();
+    await expect(focusedOpen).toBeVisible();
+    await focusedOpen.focus();
+    await expect(focusedOpen).toBeFocused();
+    // One full window replaces the tail record without creating an old
+    // window, so the focused row leaves and focus falls back to the log.
     await request.post(`/__test/live/${setup.task.id}/logs`, {
-      data: { count: 1, label: "evict-log" },
+      data: { count: 500, label: "evict-log" },
     });
     await expect(logs.locator(`[data-seq="${focusedSeq}"]`)).toHaveCount(0);
     await expect(logs).toBeFocused();

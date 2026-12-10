@@ -8,12 +8,15 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, CircleHelp, Terminal, UserRound } from "lucide-react";
 import { Avatar, DisclosureIcon, Select, cn } from "./ui";
 import {
+  buildLogRecords,
+  logIdentityName,
   outputPreview,
-  resolveLogIdentity, logIdentityName, logSummary,
+  resolveLogIdentity,
   summaryPreview,
+  type LogRecord,
   type LogIdentity,
 } from "../logs";
-import type { Message, TaskEvent, TaskView } from "../../shared/contracts";
+import type { TaskEvent, TaskView } from "../../shared/contracts";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
 import { taskTeamMessages as teamMessages } from "../i18n/task-team.messages";
@@ -85,6 +88,19 @@ const OVERSCAN_ROWS = 8;
 // Bound the tail correction so a measurement pass cannot keep scheduling
 // frames when the estimated and measured offsets disagree.
 const MAX_TAIL_CORRECTIONS = 2;
+// Expanded bodies keep reading the latest part of an output. This matches the
+// established bounded rendering ceiling and prevents a 170k-character body
+// from mounting in full.
+const FULL_TEXT_LIMIT = 16_000;
+// A collapsed body still needs enough content for the two-line CSS clamp
+// without mounting a very large text node in every virtual row.
+const COLLAPSED_TEXT_LIMIT = 4_000;
+
+function boundedText(value: string, expanded: boolean) {
+  const source = expanded ? value : value.slice(0, COLLAPSED_TEXT_LIMIT);
+  if (source.length <= FULL_TEXT_LIMIT) return { text: source, truncated: false };
+  return { text: source.slice(-FULL_TEXT_LIMIT), truncated: true };
+}
 
 export interface LogFocusRequest {
   token: number;
@@ -104,6 +120,7 @@ export function TaskLog({
   selectedSeq = null,
   onOpen,
   focusRequest = null,
+  liveTask,
 }: {
   task: TaskView;
   filter: string;
@@ -115,8 +132,10 @@ export function TaskLog({
   onBottomChange?(atBottom: boolean): void;
   onViewportAnchor?(seq: number | null): void;
   selectedSeq?: number | null;
-  onOpen?(event: TaskEvent, origin: HTMLElement): void;
+  onOpen?(record: LogRecord, origin: HTMLElement): void;
   focusRequest?: LogFocusRequest | null;
+  /** Live events for the announcement only; the rendered list may be frozen. */
+  liveTask?: TaskView;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(true);
@@ -124,8 +143,10 @@ export function TaskLog({
   // Only the current TaskLog view keeps this set: it is dropped with the
   // component on close/task switch and pruned when the data window evicts a
   // record, so virtual unmounting never silently forgets a user's choice.
-  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
-  const [activeSeq, setActiveSeq] = useState<number | null>(null);
+  // Keys come from the merged record/narration activity, so a growing fragment
+  // or a settling fact keeps its open state on the same record.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const stream = useRef<HTMLDivElement>(null);
   const openerScroll = useRef<{ seq: number; top: number; offset: number | null } | null>(null);
@@ -147,32 +168,35 @@ export function TaskLog({
     if (team) onBottomChange?.(nextBottom);
   };
 
-  const events = filterTaskEvents(task, filter, team);
-  const latestSeq = events.at(-1)?.seq ?? null;
+  const records = buildLogRecords(task, { filter, team, locale });
+  const latestSeq = records.at(-1)?.seq ?? null;
   const selectedIndex =
     selectedSeq === null
       ? -1
-      : events.findIndex((event) => event.seq === selectedSeq);
+      : records.findIndex(
+          (record) =>
+            record.seq === selectedSeq || record.firstSeq === selectedSeq,
+        );
   // Identity changes whenever the bounded window changes, without running on
   // every render caused by unrelated parent state.
-  const seqWindow = events.length
-    ? `${events[0]!.seq}:${events.at(-1)!.seq}:${events.length}`
+  const seqWindow = task.events.length
+    ? `${task.events[0]!.seq}:${task.events.at(-1)!.seq}:${task.events.length}`
     : "";
 
   const activeIndex =
-    activeSeq === null
+    activeKey === null
       ? -1
-      : events.findIndex((event) => event.seq === activeSeq);
+      : records.findIndex((record) => record.key === activeKey);
 
   const virtualizer = useVirtualizer({
-    count: events.length,
+    count: records.length,
     getScrollElement: () => stream.current,
     estimateSize: () => ESTIMATED_ROW_HEIGHT,
     overscan: OVERSCAN_ROWS,
-    getItemKey: (index) => events[index]?.seq ?? index,
+    getItemKey: (index) => records[index]?.key ?? index,
     // Seed the first range at the estimated tail instead of mounting rows from
     // the top and jumping down after layout.
-    initialOffset: () => events.length * ESTIMATED_ROW_HEIGHT,
+    initialOffset: () => records.length * ESTIMATED_ROW_HEIGHT,
     // A team reader away from the tail keeps the record under the fold when
     // a bounded window trims its head or appends and re-measures rows. The
     // follow effect below asks for the tail explicitly; appending alone must
@@ -238,23 +262,31 @@ export function TaskLog({
   useEffect(() => {
     setExpanded((current) => {
       if (!current.size) return current;
-      const seqs = new Set((team ? task.events.filter((event) => !event.data.hideFromLog) : events).map((event) => event.seq));
+      const source = team
+        ? task.events.filter((event) => !event.data.hideFromLog)
+        : filterTaskEvents(task, filter, false);
+      const keys = new Set<string>();
+      for (const event of source) {
+        const key = event.data.activityId ?? `seq-${event.seq}`;
+        keys.add(key);
+        keys.add(`details:${key}`);
+      }
       let changed = false;
-      const next = new Set<number>();
-      for (const seq of current) {
-        if (seqs.has(seq)) next.add(seq);
+      const next = new Set<string>();
+      for (const key of current) {
+        if (keys.has(key)) next.add(key);
         else changed = true;
       }
       return changed ? next : current;
     });
-  }, [seqWindow]);
+  }, [seqWindow, filter, team]);
 
   // If the focused record is evicted, return focus to the log container rather
   // than letting it fall to the page. Focus already moved elsewhere stays put.
   useEffect(() => {
-    if (activeSeq === null) return;
-    if (events.some((event) => event.seq === activeSeq)) return;
-    setActiveSeq(null);
+    if (activeKey === null) return;
+    if (records.some((record) => record.key === activeKey)) return;
+    setActiveKey(null);
     const focused = document.activeElement;
     if (
       !focused ||
@@ -262,24 +294,27 @@ export function TaskLog({
       stream.current?.contains(focused)
     )
       stream.current?.focus();
-  }, [seqWindow, activeSeq]);
+  }, [seqWindow, activeKey]);
 
   // Closing the reader asks the virtual list to restore the triggering row's
   // focus. The row may need to be scrolled back into the virtual range first;
   // if it left the data window entirely, the log region is the local fallback.
-  const eventsRef = useRef(events);
-  eventsRef.current = events;
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
   useLayoutEffect(() => {
     if (!team || !focusRequest) return;
     const node = stream.current;
     if (!node) return;
-    const index = eventsRef.current.findIndex(
-      (event) => event.seq === focusRequest.seq,
+    const index = recordsRef.current.findIndex(
+      (record) =>
+        record.seq === focusRequest.seq ||
+        record.firstSeq === focusRequest.seq,
     );
     if (index < 0) {
       node.focus({ preventScroll: true });
       return;
     }
+    const record = recordsRef.current[index]!;
     let frame = 0;
     let attempts = 0;
     const saved = openerScroll.current;
@@ -303,9 +338,13 @@ export function TaskLog({
       if (!node.isConnected) return;
       const savedOffset = saved?.seq === focusRequest.seq ? saved.offset : null;
       if (!attempts && saved?.seq === focusRequest.seq) node.scrollTop = saved.top;
-      const opener = node.querySelector<HTMLElement>(
-        `[data-open-seq="${focusRequest.seq}"]`,
-      );
+      const opener =
+        node.querySelector<HTMLElement>(
+          `[data-open-seq="${record.seq}"]`,
+        ) ??
+        node.querySelector<HTMLElement>(
+          `[data-open-seq="${focusRequest.seq}"]`,
+        );
       if (savedOffset !== null && opener?.getClientRects().length) {
         const bounds = node.getBoundingClientRect();
         const offset = opener.getBoundingClientRect().top - bounds.top;
@@ -335,9 +374,12 @@ export function TaskLog({
     return () => cancelAnimationFrame(frame);
   }, [focusRequest, team]);
 
-  // Announce actual new public events. Re-mounted rows from scrolling are not
-  // new content and never reach this live region.
-  const taskLatestSeq = task.events.at(-1)?.seq ?? null;
+  // Announce actual new visible records. Re-mounted rows from scrolling are not
+  // new content and never reach this live region. A hidden settling fact still
+  // has a visible merged record; read its current label instead of the fact
+  // event's generic summary.
+  const announcementTask = liveTask ?? task;
+  const taskLatestSeq = announcementTask.events.at(-1)?.seq ?? null;
   useEffect(() => {
     if (taskLatestSeq === null) return;
     if (announcedSeq.current === null) {
@@ -346,12 +388,49 @@ export function TaskLog({
     }
     if (taskLatestSeq <= announcedSeq.current) return;
     announcedSeq.current = taskLatestSeq;
-    const newest = events.at(-1);
-    if (!newest || newest.seq !== taskLatestSeq) return;
-    setAnnouncement(
-      `${logIdentityName(resolveLogIdentity(task, newest), locale)}：${summaryPreview(logSummary(newest, locale))}`,
-    );
-  }, [taskLatestSeq, events, task, locale]);
+    const latestEvent = announcementTask.events.at(-1);
+    if (latestEvent?.data.hideFromLog && latestEvent.data.phase !== "settled")
+      return;
+    const activityId = latestEvent?.data.activityId;
+    const announceRecords = liveTask
+      ? buildLogRecords(liveTask, { filter, team, locale })
+      : records;
+    const newest = announceRecords.at(-1);
+    if (!newest) return;
+    let target: LogRecord | undefined;
+    if (activityId)
+      target = announceRecords.find(
+        (record) => record.key === activityId || record.note?.key === activityId,
+      );
+    else
+      target = announceRecords.find(
+        (record) =>
+          record.seq === taskLatestSeq || record.firstSeq === taskLatestSeq,
+      );
+    // A fact whose body was filtered out, or an event hidden from this view,
+    // must not announce an unrelated record.
+    if (!target) return;
+    const identity = logIdentityName(target.identity, locale);
+    let label: string;
+    let detail = "";
+    if (target.form === "step") {
+      if (activityId && target.note?.key === activityId) {
+        label = t(m, "narration");
+        detail = summaryPreview(target.note.text, 120);
+      } else {
+        label = summaryPreview(target.summary);
+      }
+    } else {
+      label =
+        target.form === "narration"
+          ? t(m, "narration")
+          : target.pending
+            ? t(m, "streaming")
+            : t(m, "publicMessage");
+      detail = summaryPreview(target.text || target.summary, 120);
+    }
+    setAnnouncement(`${identity}：${detail ? `${label} · ${detail}` : label}`);
+  }, [taskLatestSeq, records, announcementTask, liveTask, filter, team, locale, t]);
 
   // Opening, re-expanding the section, switching members or receiving a newer
   // matching event aligns the tail. Plain scrolling and unrelated renders do
@@ -385,7 +464,7 @@ export function TaskLog({
       const forced = restoreBottom.current || !previous || previous.filter !== filter || previous.jump !== jump;
       restoreBottom.current = false;
       teamFollow.current = { filter, latest: latestSeq, jump };
-      if (!forced || !events.length) return;
+      if (!forced || !records.length) return;
       // Opening, filtering and jumping are explicit tail requests. Matching
       // appends otherwise follow through followOnAppend only while at the end.
       gestureBlocked.current = false;
@@ -401,8 +480,8 @@ export function TaskLog({
     const key = `${task.id}|${filter}|${latestSeq ?? 0}`;
     if (followedKey.current === key) return;
     followedKey.current = key;
-    if (!events.length) return;
-    virtualizer.scrollToIndex(events.length - 1, { align: "end" });
+    if (!records.length) return;
+    virtualizer.scrollToIndex(records.length - 1, { align: "end" });
     atBottom.current = true;
     let frames = 0;
     let frame = 0;
@@ -418,7 +497,7 @@ export function TaskLog({
     };
     frame = requestAnimationFrame(alignTail);
     return () => cancelAnimationFrame(frame);
-  }, [open, visible, task.id, filter, latestSeq, events.length, virtualizer, team, jump]);
+  }, [open, visible, task.id, filter, latestSeq, records.length, virtualizer, team, jump]);
 
   // Container size changes (viewport, Team expansion, narrow layout) keep a
   // reader who was at the newest record there; otherwise the scroll anchor is
@@ -448,11 +527,11 @@ export function TaskLog({
     };
   }, [open, visible]);
 
-  const setExpandedFor = (seq: number, nextOpen: boolean) => {
+  const setExpandedFor = (key: string, nextOpen: boolean) => {
     setExpanded((current) => {
       const next = new Set(current);
-      if (nextOpen) next.add(seq);
-      else next.delete(seq);
+      if (nextOpen) next.add(key);
+      else next.delete(key);
       return next;
     });
     // Expanding a record changes its measured height. A reader already at the
@@ -474,8 +553,39 @@ export function TaskLog({
     const entry = (target as HTMLElement | null)?.closest<HTMLElement>(
       "[data-seq]",
     );
-    const seq = entry ? Number(entry.dataset.seq) : Number.NaN;
-    setActiveSeq(Number.isFinite(seq) ? seq : null);
+    setActiveKey(entry?.dataset.key ?? null);
+  };
+
+  const characterCount = (count: number) =>
+    new Intl.NumberFormat(locale).format(count);
+
+  const formLabel = (record: LogRecord) => {
+    if (record.form === "narration") return t(m, "narration");
+    if (record.form === "message")
+      return record.pending ? t(m, "streaming") : t(m, "publicMessage");
+    return tags[record.kind];
+  };
+
+  const oversizedLabel = (textLength: number) =>
+    `${t(m, "oversizedOutput")} · ${t(m, "characterCount", {
+      count: characterCount(textLength),
+    })}`;
+
+  const expandLabel = (record: LogRecord, expandedNow: boolean) => {
+    if (record.oversized)
+      return expandedNow
+        ? t(m, "collapseFullText")
+        : t(m, "expandFullText");
+    if (record.form === "narration")
+      return expandedNow
+        ? t(m, "collapseNarration")
+        : t(m, "expandNarration");
+    return expandedNow ? t(m, "collapseFullText") : t(m, "expandFullText");
+  };
+
+  const expandAria = (record: LogRecord, expandedNow: boolean) => {
+    const actor = logIdentityName(record.identity, locale);
+    return `${expandLabel(record, expandedNow)} · ${actor} · ${formLabel(record)}`;
   };
 
   return (
@@ -487,7 +597,7 @@ export function TaskLog({
         onClick={() => setOpen(!open)}
       >
         <DisclosureIcon />
-        {t(m, "executionLog")} <span>{events.length}</span>
+        {t(m, "executionLog")} <span>{records.length}</span>
       </button>}
       {open && (
         <>
@@ -547,10 +657,10 @@ export function TaskLog({
             onBlur={(event) => {
               const next = event.relatedTarget as Node | null;
               if (next && event.currentTarget.contains(next)) return;
-              setActiveSeq(null);
+              setActiveKey(null);
             }}
           >
-            {!events.length && (
+            {!records.length && (
               <div className="detail-empty">{t(m, "noRecords")}</div>
             )}
             <div
@@ -558,78 +668,253 @@ export function TaskLog({
               style={{ height: `${virtualizer.getTotalSize()}px` }}
             >
               {virtualizer.getVirtualItems().map((row) => {
-                const event = events[row.index]!;
-                const identity = resolveLogIdentity(task, event);
-                const isExpanded = expanded.has(event.seq);
-                const actor = event.actorId
+                const record = records[row.index]!;
+                const identity = record.identity;
+                const actor = record.event.actorId
                   ? task.executions.find(
-                      (execution) => execution.id === event.actorId,
+                      (execution) => execution.id === record.event.actorId,
                     )
                   : undefined;
-                const chat = event.data.message as Message | undefined;
-                const output = event.data.output;
-                const visibleOutput =
-                  output &&
-                  !(event.data.phase === "end" && event.data.streamed);
-                const time = new Date(event.createdAt).toLocaleTimeString(
+                const time = new Date(record.createdAt).toLocaleTimeString(
                   locale,
                   { hour12: false },
                 );
-                const summary = (
-                  <>
-                    <div className="log-meta">
-                      <LogIdentityAvatar identity={identity} />
-                      <strong className="log-actor">{logIdentityName(identity, locale)}</strong>
-                      {!team && <span className="log-tag">{tags[event.kind]}</span>}
-                      <time dateTime={event.createdAt}>{time}</time>
-                    </div>
-                    <div className="log-text">
-                      {summaryPreview(logSummary(event, locale))}
-                    </div>
-                    {visibleOutput && (
-                      <div className="log-output" title={output}>
-                        {outputPreview(output)}
-                      </div>
+                const tag = formLabel(record);
+                const tagForm = record.form;
+                const tagSettled =
+                  record.form === "message" ? record.settled : undefined;
+                const bodyText =
+                  record.form === "step"
+                    ? ""
+                    : record.text || record.summary;
+                // Synthetic message events without an activity keep their
+                // labelled summary, which a long body would otherwise clamp
+                // out of view. Real streamed bodies use their settled label.
+                const eventSummary =
+                  record.form !== "step" && !record.event.data.activityId
+                    ? summaryPreview(record.summary)
+                    : "";
+                // A step keeps its start action as the summary and shows the
+                // end result separately. When the start left the window the
+                // end already serves as the summary; do not repeat it.
+                const statusText =
+                  record.status && record.status !== record.summary
+                    ? summaryPreview(record.status)
+                    : "";
+                const bodyOpen = expanded.has(record.key);
+                const bodyLimited = boundedText(bodyText, bodyOpen);
+                const note = record.note;
+                const noteOpen = note ? expanded.has(note.key) : false;
+                const noteLimited = note
+                  ? boundedText(note.text, noteOpen)
+                  : null;
+                const detailsKey = `details:${record.key}`;
+                const detailsOpen = expanded.has(detailsKey);
+                const detailsMessage =
+                  detailsOpen && record.message?.content
+                    ? boundedText(record.message.content, true)
+                    : null;
+                const detailsOutput =
+                  detailsOpen && record.output
+                    ? boundedText(record.output, true)
+                    : null;
+                const detailsBody =
+                  detailsOpen && bodyText
+                    ? boundedText(bodyText, true)
+                    : null;
+                const noteExpandedLabel = note
+                  ? noteOpen
+                    ? t(m, "collapseNarration")
+                    : t(m, "expandNarration")
+                  : "";
+                const noteOversizedLabel = note
+                  ? oversizedLabel(note.textLength)
+                  : "";
+                const noteTriggerLabel = note
+                  ? note.oversized
+                    ? noteOpen
+                      ? t(m, "collapseFullText")
+                      : t(m, "expandFullText")
+                    : noteExpandedLabel
+                  : "";
+                const teamSummary =
+                  record.form === "step"
+                    ? [
+                        summaryPreview(record.summary),
+                        statusText,
+                        note
+                          ? `${t(m, "narration")}：${summaryPreview(note.text, 120)}`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : `${tag} · ${[
+                        eventSummary,
+                        summaryPreview(bodyText, 160),
+                      ]
+                        .filter(
+                          (part, index, parts) =>
+                            part && parts.indexOf(part) === index,
+                        )
+                        .join(" · ")}`;
+                const meta = (
+                  <div className="log-meta">
+                    <LogIdentityAvatar identity={identity} />
+                    <strong className="log-actor">{logIdentityName(identity, locale)}</strong>
+                    {team ? (
+                      <span className="log-meta-end">
+                        <span
+                          className="log-tag"
+                          data-form={tagForm}
+                          data-settled={tagSettled}
+                        >
+                          {tag}
+                        </span>
+                        <time dateTime={record.createdAt}>{time}</time>
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className="log-tag"
+                          data-form={tagForm}
+                          data-settled={tagSettled}
+                        >
+                          {tag}
+                        </span>
+                        <time dateTime={record.createdAt}>{time}</time>
+                      </>
                     )}
-                  </>
+                  </div>
                 );
                 return (
                   <article
                     className={cn(
                       "log-entry",
-                      event.kind === "error" && "log-error",
+                      record.error && "log-error",
                       team && onOpen && "log-entry-team",
                     )}
-                    key={event.seq}
+                    key={record.key}
                     data-index={row.index}
                     ref={virtualizer.measureElement}
-                    data-seq={event.seq}
-                    data-actor-id={event.actorId ?? ""}
+                    data-seq={record.seq}
+                    data-first-seq={record.firstSeq}
+                    data-key={record.key}
+                    data-form={record.form}
+                    data-settled={record.settled}
+                    data-pending={record.pending ? "true" : undefined}
+                    data-oversized={
+                      record.oversized === true ? "true" : undefined
+                    }
+                    data-actor-id={record.event.actorId ?? ""}
                     style={{ transform: `translate3d(0, ${row.start}px, 0)` }}
                   >
                     {team && onOpen ? (
                       <button
                         type="button"
                         className="task-team-log-open"
-                        data-open-seq={event.seq}
-                        aria-current={selectedSeq === event.seq ? "true" : undefined}
+                        data-open-seq={record.seq}
+                        aria-current={selectedSeq === record.seq ? "true" : undefined}
                         aria-label={t(teamMessages, "openLogEntry", {
                           actor: logIdentityName(identity, locale),
                           time,
-                          summary: summaryPreview(logSummary(event, locale), 120),
+                          summary: summaryPreview(teamSummary, 120),
                         })}
                         onClick={(click) => {
                           const bounds = stream.current?.getBoundingClientRect();
                           const openerBounds = click.currentTarget.getBoundingClientRect();
                           openerScroll.current = {
-                            seq: event.seq,
+                            seq: record.seq,
                             top: stream.current?.scrollTop ?? 0,
                             offset: bounds ? openerBounds.top - bounds.top : null,
                           };
-                          onOpen(event, click.currentTarget);
+                          onOpen(record, click.currentTarget);
                         }}
                       >
-                        {summary}
+                        {meta}
+                        {record.form === "step" ? (
+                          <>
+                            <div className="log-text">
+                              {summaryPreview(record.summary)}
+                            </div>
+                            {statusText && (
+                              <div className="log-status">{statusText}</div>
+                            )}
+                            {note && (
+                              <div
+                                className="log-note"
+                                data-note-key={note.key}
+                                data-oversized={note.oversized ? "true" : undefined}
+                              >
+                                <div className="log-note-head">
+                                  <span className="log-note-label">
+                                    {t(m, "narration")}
+                                  </span>
+                                  {note.oversized && (
+                                    <span className="log-oversized">
+                                      {noteOversizedLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                {(!note.oversized || noteOpen) && noteLimited && (
+                                  <div
+                                    className={cn(
+                                      "log-note-text",
+                                      noteOpen && "is-expanded",
+                                    )}
+                                    data-expanded={noteOpen ? "true" : undefined}
+                                  >
+                                    {noteLimited.text}
+                                  </div>
+                                )}
+                                {noteOpen && noteLimited?.truncated && (
+                                  <p className="log-truncated">
+                                    {t(m, "textTailLimited", {
+                                      count: characterCount(FULL_TEXT_LIMIT),
+                                    })}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            {record.output && (
+                              <div className="log-output" title={record.output}>
+                                {outputPreview(record.output)}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {eventSummary && (
+                              <div className="log-text log-event-summary">
+                                {eventSummary}
+                              </div>
+                            )}
+                            {record.oversized && (
+                              <span className="log-oversized">
+                                {oversizedLabel(
+                                  record.textLength ?? record.text.length,
+                                )}
+                              </span>
+                            )}
+                            {(!record.oversized || bodyOpen) && (
+                              <div
+                                className={cn(
+                                  "log-output",
+                                  bodyOpen && "is-expanded",
+                                )}
+                                data-expanded={bodyOpen ? "true" : undefined}
+                              >
+                                {bodyLimited.text}
+                              </div>
+                            )}
+                            {bodyOpen && bodyLimited.truncated && (
+                              <p className="log-truncated">
+                                {t(m, "textTailLimited", {
+                                  count: characterCount(FULL_TEXT_LIMIT),
+                                })}
+                              </p>
+                            )}
+                          </>
+                        )}
                         <ChevronRight
                           className="task-team-log-chevron"
                           size={16}
@@ -638,36 +923,190 @@ export function TaskLog({
                       </button>
                     ) : (
                       <>
-                        {summary}
-                        <details
-                          className="log-details"
-                          open={isExpanded}
-                          onToggle={(toggle) =>
-                            setExpandedFor(event.seq, toggle.currentTarget.open)
-                          }
-                        >
-                          <summary><DisclosureIcon size={12} />{t(m, "executionDetails")}</summary>
-                          {/* The full public body mounts only while expanded, so a
-                              collapsed record carries no command/message/output
-                              nodes. */}
-                          {isExpanded && (
-                            <>
-                              {team && <span className="log-tag">{tags[event.kind]}</span>}
-                              <small>
-                                {event.role ?? "Runtime"} ·{" "}
-                                {event.model ?? actor?.model ?? ""}{" "}
-                                {event.actorId ?? ""}
-                              </small>
-                              <div className="log-command">{logSummary(event, locale)}</div>
-                              {chat?.content && (
-                                <pre className="log-message">{chat.content}</pre>
+                        {meta}
+                        {record.form === "step" ? (
+                          <>
+                            <div className="log-text">
+                              {summaryPreview(record.summary)}
+                            </div>
+                            {statusText && (
+                              <div className="log-status">{statusText}</div>
+                            )}
+                            {note && (
+                              <div
+                                className="log-note"
+                                data-note-key={note.key}
+                                data-oversized={note.oversized ? "true" : undefined}
+                              >
+                                <div className="log-note-head">
+                                  <span className="log-note-label">
+                                    {t(m, "narration")}
+                                  </span>
+                                  {note.oversized && (
+                                    <span className="log-oversized">
+                                      {noteOversizedLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                {(!note.oversized || noteOpen) && noteLimited && (
+                                  <div
+                                    className={cn(
+                                      "log-note-text",
+                                      noteOpen && "is-expanded",
+                                    )}
+                                    data-expanded={noteOpen ? "true" : undefined}
+                                  >
+                                    {noteLimited.text}
+                                  </div>
+                                )}
+                                {noteOpen && noteLimited?.truncated && (
+                                  <p className="log-truncated">
+                                    {t(m, "textTailLimited", {
+                                      count: characterCount(FULL_TEXT_LIMIT),
+                                    })}
+                                  </p>
+                                )}
+                                <button
+                                  type="button"
+                                  className="log-expand"
+                                  aria-expanded={noteOpen}
+                                  aria-label={`${noteTriggerLabel} · ${logIdentityName(identity, locale)} · ${t(m, "narration")}`}
+                                  onClick={() =>
+                                    setExpandedFor(note.key, !noteOpen)
+                                  }
+                                >
+                                  {noteTriggerLabel}
+                                </button>
+                              </div>
+                            )}
+                            {record.output && (
+                              <div className="log-output" title={record.output}>
+                                {outputPreview(record.output)}
+                              </div>
+                            )}
+                            <details
+                              className="log-details"
+                              open={detailsOpen}
+                              onToggle={(toggle) =>
+                                setExpandedFor(
+                                  detailsKey,
+                                  toggle.currentTarget.open,
+                                )
+                              }
+                            >
+                              <summary><DisclosureIcon size={12} />{t(m, "executionDetails")}</summary>
+                              {/* The full public body mounts only while expanded, so a
+                                  collapsed record carries no command/message/output
+                                  nodes. */}
+                              {detailsOpen && (
+                                <>
+                                  <small>
+                                    {record.event.role ?? "Runtime"} ·{" "}
+                                    {record.event.model ?? actor?.model ?? ""}{" "}
+                                    {record.event.actorId ?? ""}
+                                  </small>
+                                  <div className="log-command">{record.summary}</div>
+                                  {detailsMessage && (
+                                    <pre className="log-message">
+                                      {detailsMessage.text}
+                                    </pre>
+                                  )}
+                                  {detailsOutput && (
+                                    <pre className="log-full-output">
+                                      {detailsOutput.text}
+                                    </pre>
+                                  )}
+                                  {((detailsMessage?.truncated ?? false) ||
+                                    (detailsOutput?.truncated ?? false)) && (
+                                    <p className="log-truncated">
+                                      {t(m, "textTailLimited", {
+                                        count: characterCount(FULL_TEXT_LIMIT),
+                                      })}
+                                    </p>
+                                  )}
+                                </>
                               )}
-                              {output && (
-                                <pre className="log-full-output">{output}</pre>
+                            </details>
+                          </>
+                        ) : (
+                          <>
+                            {eventSummary && (
+                              <div className="log-text log-event-summary">
+                                {eventSummary}
+                              </div>
+                            )}
+                            {record.oversized && (
+                              <span className="log-oversized">
+                                {oversizedLabel(
+                                  record.textLength ?? record.text.length,
+                                )}
+                              </span>
+                            )}
+                            {(!record.oversized || bodyOpen) && (
+                              <div
+                                className={cn(
+                                  "log-output",
+                                  bodyOpen && "is-expanded",
+                                )}
+                                data-expanded={bodyOpen ? "true" : undefined}
+                              >
+                                {bodyLimited.text}
+                              </div>
+                            )}
+                            {bodyOpen && bodyLimited.truncated && (
+                              <p className="log-truncated">
+                                {t(m, "textTailLimited", {
+                                  count: characterCount(FULL_TEXT_LIMIT),
+                                })}
+                              </p>
+                            )}
+                            <button
+                              type="button"
+                              className="log-expand"
+                              aria-expanded={bodyOpen}
+                              aria-label={expandAria(record, bodyOpen)}
+                              onClick={() =>
+                                setExpandedFor(record.key, !bodyOpen)
+                              }
+                            >
+                              {expandLabel(record, bodyOpen)}
+                            </button>
+                            <details
+                              className="log-details"
+                              open={detailsOpen}
+                              onToggle={(toggle) =>
+                                setExpandedFor(
+                                  detailsKey,
+                                  toggle.currentTarget.open,
+                                )
+                              }
+                            >
+                              <summary><DisclosureIcon size={12} />{t(m, "executionDetails")}</summary>
+                              {detailsOpen && (
+                                <>
+                                  <small>
+                                    {record.event.role ?? "Runtime"} ·{" "}
+                                    {record.event.model ?? actor?.model ?? ""}{" "}
+                                    {record.event.actorId ?? ""}
+                                  </small>
+                                  <div className="log-command">{record.summary}</div>
+                                  {detailsBody && (
+                                    <pre className="log-message">
+                                      {detailsBody.text}
+                                    </pre>
+                                  )}
+                                  {detailsBody?.truncated && (
+                                    <p className="log-truncated">
+                                      {t(m, "textTailLimited", {
+                                        count: characterCount(FULL_TEXT_LIMIT),
+                                      })}
+                                    </p>
+                                  )}
+                                </>
                               )}
-                            </>
-                          )}
-                        </details>
+                            </details>
+                          </>
+                        )}
                       </>
                     )}
                   </article>

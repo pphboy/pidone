@@ -462,7 +462,9 @@ export function useEvents(after: number | undefined) {
         void query.invalidateQueries({ queryKey: ["agent-resources"] });
       const chatMessage = event.data.message as Message | undefined;
       const incremental =
-        event.data.phase === "update" || event.data.phase === "start";
+        event.data.phase === "update" ||
+        event.data.phase === "start" ||
+        event.data.phase === "settled";
       if (!incremental && event.kind !== "tool" && event.kind !== "error") {
         void query.invalidateQueries({ queryKey: ["snapshot"] });
         void query.invalidateQueries({ queryKey: ["message-center"] });

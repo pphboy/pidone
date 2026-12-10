@@ -2160,7 +2160,8 @@ details[open] > summary > .disclosure-icon,
   margin-top: 5px;
   color: var(--aw-secondary);
 }
-.log-text {
+.log-text,
+.log-note-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -2174,6 +2175,18 @@ details[open] > summary > .disclosure-icon,
   overflow: hidden;
   max-height: 3.4em;
   color: #7b8798;
+}
+/* Step result ("命令退出 0", "bash · 完成") stays secondary to the action. */
+.log-status {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.6;
+  color: #8592a3;
+  overflow-wrap: anywhere;
+}
+/* A synthetic event without an activity keeps its labelled summary visible. */
+.log-event-summary {
+  color: #7f8b9b;
 }
 .log-command {
   margin-top: 7px;
@@ -2192,6 +2205,9 @@ details[open] > summary > .disclosure-icon,
 .log-error .log-tag {
   background: var(--aw-danger-bg);
   color: #bc8e8e;
+}
+.log-error .log-status {
+  color: #b48282;
 }
 .log-details {
   margin-top: 5px;
@@ -2220,6 +2236,109 @@ details[open] > summary > .disclosure-icon,
   padding: 8px;
   line-height: 1.6;
   color: #919cae;
+}
+.log-meta-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.log-tag[data-form="narration"] {
+  background: var(--aw-well);
+  color: var(--aw-muted);
+}
+.log-tag[data-form="message"][data-settled="public"] {
+  background: var(--aw-selected);
+  color: var(--aw-accent);
+}
+/* A narration merged into the tool step it preceded. It stays clearly
+   secondary to the step action and command result. */
+.log-note {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-inline-start: 2px solid var(--aw-line);
+  border-radius: 0 4px 4px 0;
+  background: var(--aw-sidebar);
+}
+.log-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.log-note-label {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: #7b8798;
+}
+.log-note-text {
+  margin-top: 3px;
+  color: #6f7d8a;
+}
+.log-text.is-expanded,
+.log-output.is-expanded,
+.log-note-text.is-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  max-height: none;
+  overflow: visible;
+}
+.log-entry[data-form="narration"] > .log-output {
+  color: #6b7885;
+}
+.log-oversized {
+  display: inline-flex;
+  max-width: 100%;
+  margin-top: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--aw-attention-bg);
+  color: var(--aw-attention);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.log-note .log-oversized {
+  margin-top: 0;
+}
+.log-expand {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--aw-accent);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: start;
+}
+.log-expand:hover {
+  text-decoration: underline;
+}
+.log-expand:focus-visible {
+  outline: 2px solid var(--aw-focus);
+  outline-offset: 2px;
+}
+.log-truncated {
+  margin-top: 4px;
+  color: var(--aw-muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.task-team .log-note-label,
+.task-team .log-expand,
+.task-team .log-truncated {
+  font-size: 12px;
+}
+.task-team .log-oversized {
+  font-size: 11px;
 }
 .task-details-sheet {
   --drawer-inset: 22px;

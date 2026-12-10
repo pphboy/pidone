@@ -314,14 +314,25 @@ export type EventKind =
   | "error";
 // Optional metadata on existing Task events; seq remains the event identity.
 // activityId ties start/output/end together. logOnly messages never alter Chat.
+// A single assistant body over this length is flagged as unusually long. The
+// server records the fact; readers only present it.
+export const OVERSIZED_TEXT_LENGTH = 20_000;
+
 export interface ActivityData {
   activityId?: string;
-  phase?: "start" | "update" | "end";
+  phase?: "start" | "update" | "end" | "settled";
   toolName?: string;
   output?: string;
   streamed?: boolean;
   logOnly?: boolean;
   hideFromLog?: boolean;
+  // Facts for one assistant body, written once when the SDK ends its message.
+  messageSettled?: "narration" | "public";
+  // Present on chunks that belong to the body currently being written; old
+  // events do not have it, so readers never infer a live state for history.
+  messageStreaming?: boolean;
+  textLength?: number;
+  oversized?: boolean;
   sessionName?: string;
   modelAvailability?: "waiting" | "recovered";
 }
