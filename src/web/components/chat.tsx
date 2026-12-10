@@ -1411,7 +1411,9 @@ function ChatMessage({
           senderName={senderName}
           onError={onError}
         />
-      ) : proposal?.review ? null : (
+      ) : proposal?.review ? (
+        pending ? <ChatMarkdown>{t(m, "proposalPending")}</ChatMarkdown> : null
+      ) : (
         <ChatMarkdown>{replyQuestion?.question?.purpose === "task-scope" ? t(m, "approveScope")
           : message.role === "user" && message.proposal?.review ? t(m, "proposalCreate") : message.content}</ChatMarkdown>
       )}

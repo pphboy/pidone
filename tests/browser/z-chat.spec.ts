@@ -79,6 +79,14 @@ async function openStoredSession(
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 }
+const proposalPendingText = {
+  zh: "审阅提案后确认创建任务，确认后会自动安排执行。",
+  en: "Review the proposal, then confirm to create the task. It will be scheduled to run automatically.",
+} as const;
+function proposalReviewMessage(card: Locator) {
+  const message = card.locator("xpath=ancestor::*[@data-message-id][1]");
+  return { message, text: message.locator(":scope > .markdown") };
+}
 async function choose(
   page: Page,
   files: Parameters<import("@playwright/test").FileChooser["setFiles"]>[0],
@@ -682,12 +690,20 @@ test("a rejected goal confirmation stays dialogue and invalidates the old card",
   await expect(
     card.getByRole("button", { name: "查看提案", exact: true }),
   ).toBeEnabled();
+  const proposalId = await card.getAttribute("data-proposal-id");
+  expect(proposalId).toBeTruthy();
+  const pending = proposalReviewMessage(
+    page.locator(`.question-card.goal-question[data-proposal-id="${proposalId}"]`),
+  );
+  await expect(pending.text).toHaveText(proposalPendingText.zh);
   await page.getByRole("textbox", { name: "输入消息" }).fill("暂不创建");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.locator(".message.user").last()).toContainText(
     "暂不创建任务：工作台验收任务",
   );
   await expect(card.locator(".selection-hint")).toContainText("仅供回看");
+  await expect(pending.text).toHaveCount(0);
+  await expect(pending.message).not.toContainText(proposalPendingText.zh);
   await card.getByRole("button", { name: "查看提案", exact: true }).click();
   const history = page.getByRole("dialog", { name: "工作台验收任务" });
   await expect(history.getByText("历史提案 · 仅供回看")).toBeVisible();
@@ -764,6 +780,12 @@ test("reviews scope and the actual change artifacts before starting a new task",
   await scope.click();
   const open = page.getByRole("button", { name: "查看提案", exact: true });
   await expect(open).toBeVisible();
+  const reviewCard = page.locator(".question-card.goal-question").last();
+  const proposalId = await reviewCard.getAttribute("data-proposal-id");
+  expect(proposalId).toBeTruthy();
+  const card = page.locator(`.question-card.goal-question[data-proposal-id="${proposalId}"]`);
+  const pending = proposalReviewMessage(card);
+  await expect(pending.text).toHaveText(proposalPendingText.zh);
   expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks
     .some(task => task.originMainSessionId === session.id)).toBe(false);
   await composer.fill("继续讨论的草稿");
@@ -796,6 +818,9 @@ test("reviews scope and the actual change artifacts before starting a new task",
     return (await (await request.get("/api/tasks/" + task.id)).json()).todos
       .map((todo: { text: string }) => todo.text);
   }).toEqual(["核对已审计划的真实清单", "已完成的准备"]);
+  await expect(pending.text).toHaveCount(0);
+  await expect(pending.message).not.toContainText(proposalPendingText.zh);
+  await expect(card.locator(".selection-hint")).toHaveText("仅供回看");
 });
 
 for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
@@ -806,10 +831,40 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
     await page.getByRole("button", { name: "按此范围拟提案" }).click();
     await expect(page.getByRole("button", { name: "查看提案" })).toBeVisible();
+    const reviewCard = page.locator(".question-card.goal-question").last();
+    const proposalId = await reviewCard.getAttribute("data-proposal-id");
+    expect(proposalId).toBeTruthy();
+    const card = page.locator(`.question-card.goal-question[data-proposal-id="${proposalId}"]`);
+    const pending = proposalReviewMessage(card);
+    const expectPendingLayout = async (stage: "initial" | "reloaded") => {
+      await expect(pending.text).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      if (width !== 360) return;
+      const layout = await pending.message.evaluate((root) => {
+        const text = root.querySelector<HTMLElement>(":scope > .markdown");
+        const question = root.querySelector<HTMLElement>(".question-card.goal-question");
+        if (!text || !question) return null;
+        return {
+          overflow: text.scrollWidth > text.clientWidth || root.scrollWidth > root.clientWidth,
+          gap: question.getBoundingClientRect().top - text.getBoundingClientRect().bottom,
+        };
+      });
+      expect(layout).not.toBeNull();
+      expect(layout!.overflow).toBe(false);
+      expect(layout!.gap).toBeGreaterThanOrEqual(-1);
+      await testInfo.attach(`proposal-pending-layout-${language}-${stage}`, {
+        body: Buffer.from(JSON.stringify({ width, language, stage, ...layout })),
+        contentType: "application/json",
+      });
+    };
+    await expect(pending.text).toHaveText(proposalPendingText.zh);
+    await expectPendingLayout("initial");
     if (language === "en") {
       await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
       await page.reload();
       await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
+      await expect(pending.text).toHaveText(proposalPendingText.en);
+      await expectPendingLayout("reloaded");
     }
     const composer = page.getByRole("textbox", { name: language === "en" ? "Enter message" : "输入消息" });
     const open = page.getByRole("button", { name: language === "en" ? "View proposal" : "查看提案", exact: true });
@@ -860,6 +915,9 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
     const send = page.getByRole("button", { name: language === "en" ? "Send message" : "发送消息", exact: true });
     await composer.fill("暂不创建");
     await send.click();
+    await expect(card.locator(".selection-hint")).toHaveText(language === "en" ? "Read-only history" : "仅供回看");
+    await expect(pending.text).toHaveCount(0);
+    await expect(pending.message).not.toContainText(proposalPendingText[language]);
     await open.click();
     await expect(dialog.getByText(language === "en" ? "Past proposal · Read only" : "历史提案 · 仅供回看")).toBeVisible();
     await expect(dialog.locator(".proposal-footer")).toHaveCount(0);
