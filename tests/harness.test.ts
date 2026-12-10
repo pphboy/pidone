@@ -131,11 +131,20 @@ it("loads each default Harness before its first real SDK model request without r
       if (role === "worker") {
         expect(system).toContain("先向 TaskLead 交回所需路径");
         expect(system).toContain("resultSchema");
+        expect(system).toContain("提交完成结果并结束分工");
+        expect(system).toContain("额外回归线索随摘要交给 TaskLead");
+        expect(system).toContain("必需验证失败或证据被后续改动失效时");
         expect(system).not.toContain("ask_user");
       }
       else expect(system).toContain("ask_user");
       if (role === "taskLead") {
         expect(system).toContain("你在委派前亲自判断依赖和文件归属");
+        expect(system).toContain("acceptanceCriteria 写清后继开工必需的行为和验证方式");
+        expect(system).toContain("expectedArtifacts 写清要交回的产物与证据");
+        expect(system).toContain("明确其余检查的负责人和执行时点");
+        expect(system).toContain("workerReviews");
+        expect(system).toContain("仍需等待时，指出后继真正缺少的证据");
+        expect(system).toContain("按 cancel_work_item 的收尾规则改派");
         expect(system).toContain("ownedPaths");
         const path = process.env.PIDONE_TEST_HARNESS_ROOT
           ? join(process.env.PIDONE_TEST_HARNESS_ROOT, "task-lead/instructions.md")

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   ModelRuntime,
   createAgentSession,
@@ -22,6 +22,178 @@ import { Store, registerSecret } from "../src/server/store.js";
 import { waitFor } from "./fakes.js";
 import { tempDir, taskFixture, testConfig as serverConfig } from "./helpers.js";
 import { anthropicTextResponse, anthropicToolResponse } from "./model-http.js";
+import replay from "./fixtures/worker-review-replay.json";
+
+it.each([
+  ["start_preview", "ordinary"],
+  ["run_check", "ordinary"],
+  ["start_preview", "foreground preflight"],
+  ["start_preview", "foreground already queued"],
+  ["start_preview", "extension continuation"],
+] as const)("ends a scheduled SDK %s at the Worker gate and reviews the incident writes with %s", async (gatedTool, timing) => {
+  const root = await tempDir(), config = serverConfig(root, await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const task = store.insertTask(taskFixture(store, { status: "paused", worktree: root, changeRoot: join(root, "plan") }));
+  const workItems = replay.workItems.map(item => ({ ...item, name: item.id, assignment: item.id,
+    acceptanceCriteria: ["Verified"], expectedArtifacts: ["Result"], thinkingLevel: "low" }));
+  const leadRequests: string[] = [];
+  const foregroundMarker = "Foreground during the Worker gate";
+  const foregroundRaces = timing === "foreground preflight" || timing === "foreground already queued";
+  let allowGate!: () => void, allowInput!: () => void;
+  const gateReply = new Promise<void>(resolve => { allowGate = resolve; });
+  const inputRelease = new Promise<void>(resolve => { allowInput = resolve; });
+  let inputEntered = false;
+  if (timing === "extension continuation") {
+    const extensions = join(config.piDir, "extensions");
+    await mkdir(extensions, { recursive: true });
+    await writeFile(join(extensions, "continue-after-gate.ts"), [
+      "export default function(pi) {",
+      "  pi.on('agent_before_settle', event => {",
+      "    if (event.context.contextMessages.at(-1)?.role === 'toolResult') return { continue: true };",
+      "  });",
+      "}",
+    ].join("\n"));
+  }
+  let finishWorker!: () => void;
+  const workerHold = new Promise<void>(resolve => { finishWorker = resolve; });
+  let workerRequests = 0;
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const { messages } = JSON.parse(body);
+    const history = JSON.stringify(messages);
+    let reply: string;
+    if (history.includes("worker_assignment")) {
+      workerRequests++;
+      await workerHold;
+      reply = anthropicTextResponse('{"status":"completed","summary":"finished"}');
+    } else {
+      leadRequests.push(history);
+      if (leadRequests.length === 1) reply = anthropicToolResponse("delegate_worker", { workItems });
+      else if (leadRequests.length === 2 || JSON.stringify(messages.at(-1)).includes("Foreground gate check")) {
+        if (leadRequests.length === 2 && foregroundRaces) await gateReply;
+        reply = anthropicToolResponse(gatedTool,
+          gatedTool === "run_check" ? { name: "Check", command: "fixture-check" } : { command: "preview" });
+      } else reply = anthropicTextResponse("Reviewed");
+    }
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.end(reply);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing test port");
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("review-test", {
+    baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "fixture", api: "anthropic-messages",
+    models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"], contextWindow: 32000,
+      maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  });
+  let emitWorker!: (event: AgentSessionEvent) => void;
+  const create: typeof createAgentSession = async options => {
+    const result = await createAgentSession(options);
+    const lead = options?.customTools?.some(tool => tool.name === "delegate_worker");
+    if (!lead && options?.customTools?.some(tool => tool.name === "read_scope")) {
+      const subscribe = result.session.subscribe.bind(result.session);
+      vi.spyOn(result.session, "subscribe").mockImplementation(fn => { emitWorker = fn; return subscribe(fn); });
+    }
+    if (lead && timing === "foreground preflight") {
+      const sdk = result.session as unknown as {
+        _runInputHandlers(text: string, ...rest: unknown[]): Promise<unknown>;
+      };
+      const original = sdk._runInputHandlers.bind(sdk);
+      vi.spyOn(sdk, "_runInputHandlers").mockImplementation(async (text, ...rest) => {
+        if (text === foregroundMarker) {
+          inputEntered = true;
+          await inputRelease;
+        }
+        return original(text, ...rest);
+      });
+    }
+    return result;
+  };
+  const runtime = new Runtime(config, store, new AgentFactory(config, store, create, {
+    models, provider: "review-test", model: "fixture",
+  }));
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const checkpoint = vi.spyOn(runtime.engineering, "checkpoint");
+  const preview = vi.spyOn(runtime.previews, "start");
+  const command = vi.spyOn(runtime.runner, "run");
+  const scope = runtime.scope(task.id);
+  const parked = () => !!scope.wake && !scope.leadTurn;
+  try {
+    for (const { path } of replay.activity) if (path) {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await writeFile(join(root, path), "fixture");
+    }
+    await runtime.resume(task.id);
+    if (foregroundRaces) {
+      await waitFor(() => leadRequests.length === 2 && workerRequests === 1);
+      const actor = scope.lead!;
+      await runtime.send(actor.record.sessionId, foregroundMarker);
+      if (timing === "foreground preflight") await waitFor(() => inputEntered);
+      else await waitFor(() => actor.sdk.pendingMessageCount === 1);
+      allowGate();
+      if (timing === "foreground preflight") {
+        await waitFor(() => actor.sdk.isIdle);
+        expect(leadRequests).toHaveLength(2);
+        allowInput();
+      }
+    }
+    await waitFor(() => workerRequests === 1 && parked());
+    const requestsBeforeReplay = foregroundRaces ? 3 : 2;
+    expect(leadRequests).toHaveLength(requestsBeforeReplay);
+    if (foregroundRaces) expect(leadRequests.slice(0, 3).filter(input => input.includes(foregroundMarker))).toHaveLength(1);
+    expect(scope.lead!.sdk.messages.some(message => message.role === "toolResult" &&
+      message.toolName === gatedTool && JSON.stringify(message.content).includes("WORKERS_ACTIVE"))).toBe(true);
+    expect(checkpoint).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(command.mock.calls.filter(call => ["preview", "fixture-check"].includes(call[2]))).toHaveLength(0);
+    expect(store.checks(task.id)).toHaveLength(0);
+
+    const events = replay.activity.flatMap(call => [
+      { seq: call.start, call, start: true }, { seq: call.end, call, start: false },
+    ]).sort((a, b) => a.seq - b.seq);
+    expect(events).toHaveLength(196);
+    const milestones = [76149, 76714];
+    const failed = { toolName: "write", toolCallId: "failed-write", args: { path: replay.activity.find(a => a.path)!.path! } };
+    emitWorker({ type: "tool_execution_start", ...failed });
+    emitWorker({ type: "tool_execution_end", ...failed, isError: true, result: { content: [] } });
+    expect(parked()).toBe(true);
+    for (const { seq, call, start } of events) {
+      const tool = { toolName: call.tool, toolCallId: String(call.start), args: { path: call.path ?? "fixture", command: "fixture" } };
+      emitWorker(start ? { type: "tool_execution_start", ...tool } :
+        { type: "tool_execution_end", ...tool, isError: !call.ok, result: { content: [] } });
+      if (!milestones.includes(seq)) {
+        expect(parked()).toBe(true);
+        continue;
+      }
+      await waitFor(() => leadRequests.length === requestsBeforeReplay + 1 + milestones.indexOf(seq) && parked());
+      const input = JSON.parse(scope.lead!.sdk.messages.filter(m => m.role === "user")
+        .map(m => typeof m.content === "string" ? m.content : m.content.filter(p => p.type === "text").map(p => p.text).join(""))
+        .at(-1)!);
+      expect(input.workerReviews).toMatchObject([{ workItemId: workItems[0]!.id, goalRevision: 1,
+        range: seq === milestones[0] ? "inside" : "outside", path: call.path,
+        waitingForThisItem: workItems.slice(1).map(item => item.id) }]);
+    }
+    expect(leadRequests).toHaveLength(requestsBeforeReplay + 2);
+    expect(workerRequests).toBe(1);
+    expect(scope.workerJobs.pendingWriteReviews()).toEqual([]);
+    await runtime.send(scope.lead!.record.sessionId, "Foreground gate check");
+    await waitFor(() => leadRequests.length === requestsBeforeReplay + 4 && parked());
+    expect(leadRequests.at(-1)).toContain("WORKERS_ACTIVE");
+    expect(leadRequests.at(-1)).toContain("Foreground gate check");
+  } finally {
+    allowGate();
+    allowInput();
+    const stopping = runtime.close();
+    finishWorker();
+    await stopping;
+    store.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 it.each([
   "before delegation",

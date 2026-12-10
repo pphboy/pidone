@@ -7,12 +7,13 @@ import { MemoryService } from "./memory.js";
 import { memoryCreateSchema, memoryScopeSchema, memoryTypeSchema } from "../shared/memory.js";
 import { roleSchema } from "../shared/contracts.js";
 import { createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { aborted } from "node:util";
 import { realpath, rename } from "node:fs/promises";
 import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
-import { delegation, delegationInput, WorkerPool, workItemResultJsonSchema, type Delegation, type WorkItem } from "./worker-dispatch.js";
+import { delegation, delegationInput, WorkerPool, WorkersActive, workItemResultJsonSchema, type Delegation, type WorkItem } from "./worker-dispatch.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
 import { fileCandidates, readSkillMaterial, referencePrompt, roleSkillCatalog, skillCandidates } from "./chat-candidates.js";
@@ -212,6 +213,9 @@ export class Runtime {
   private taskConfirmations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private mutations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private conversations = new Map<string, Set<ConversationCall>>();
+  // A foreground submission can replace the conversation reservation while
+  // the scheduled SDK call is still handling its tools.
+  private scheduledLead = new AsyncLocalStorage<{ taskId: string; waitingForWorkers: boolean }>();
   private actorPreparations = new Map<string, Promise<void>>();
   private questionWaiters = new Map<string, QuestionWaiter>();
   private sessionQuestionWaiters = new Map<string, string>();
@@ -1861,6 +1865,16 @@ export class Runtime {
         wait.advanced = true;
       return result;
     };
+    const gateResult = (error: unknown) => {
+      if (error instanceof WorkersActive) {
+        const call = this.scheduledLead.getStore();
+        if (call?.taskId === taskId) call.waitingForWorkers = true;
+        return { ok: false, code: error.code, blockedBy: error.blockedBy, action: "wait_for_events" };
+      }
+      if (error instanceof AppError && error.code === "INTEGRATION_REQUIRED")
+        return { ok: false, code: error.code, reason: error.message, action: "integrate" };
+      throw error;
+    };
     const contextTools = [
       tool(
         "read_scope",
@@ -1946,7 +1960,7 @@ export class Runtime {
         "真实运行测试命令；自动提交当前工作快照并关联目标/代码版本",
         commandInput,
         (args, signal) =>
-          work(() => this.runCheck(taskId, args.name, args.command, signal), check => this.addsPassingEvidence(check)),
+          work(() => this.runCheck(taskId, args.name, args.command, signal), check => this.addsPassingEvidence(check)).catch(gateResult),
       ),
       tool(
         "integrate",
@@ -2029,7 +2043,7 @@ export class Runtime {
               ]),
             );
           });
-        }),
+        }).catch(gateResult),
       ),
       tool(
         "inspect_preview",
@@ -2108,6 +2122,10 @@ export class Runtime {
       role: "taskLead", taskId: task.id, sessionId: session.id, name: "TaskLead",
       cwd: scope.leadCwd,
       tools: this.leadTools(session.id, task.id),
+      endWorkerWaitTurn: () => {
+        const call = this.scheduledLead.getStore();
+        return call?.taskId === task.id && call.waitingForWorkers;
+      },
       persistConversation: true, preparedModel: slot.prepared,
       resources: slot.resources,
       onModelAvailability: this.modelAvailability(session.id, task.id, undefined, () => scope.leadSlot === slot && this.store.task(task.id).status !== "pausing"),
@@ -2161,10 +2179,12 @@ export class Runtime {
     signal.throwIfAborted();
     const text = typeof prompt === "string" ? prompt : prompt();
     if (text === undefined) return;
-    return this.runLeadTurn(scope, actor, text, { images, check: () => signal.throwIfAborted() });
+    return this.scheduledLead.run({ taskId: scope.taskId, waitingForWorkers: false }, () =>
+      this.runLeadTurn(scope, actor, text, { images, check: () => signal.throwIfAborted() }));
   }
   private canReviewWorkers(scope: Scope) {
-    return !scope.workerJobs.size || (scope.workerContinuation && !scope.mainWait && !scope.integrationBlock);
+    return !scope.workerJobs.size || (!scope.mainWait && !scope.integrationBlock &&
+      (scope.workerContinuation || scope.workerJobs.pendingWriteReviews().length > 0));
   }
   private async waitForTaskAdvance(scope: Scope, sessionId: string, signal: AbortSignal) {
     while (this.store.task(scope.taskId).status === "running") {
@@ -2229,7 +2249,9 @@ export class Runtime {
               // spend the worker continuation before reserving the model turn.
               if (!isCurrentRun() || this.questionWaiterFor(sessionId) || !this.canReviewWorkers(scope)) return;
               scope.workerContinuation = false;
-              return JSON.stringify({ event: "task_continue", scope: this.readScope(taskId) });
+              const workerReviews = scope.workerJobs.pendingWriteReviews(true);
+              return JSON.stringify({ event: "task_continue", scope: this.readScope(taskId),
+                ...(workerReviews.length ? { workerReviews } : {}) });
             };
           }
           if (!isCurrentRun()) break;
@@ -2372,7 +2394,7 @@ export class Runtime {
     thinkingLevel: ThinkingLevel,
     signal: AbortSignal,
     started: (id: string) => void,
-    work?: { item: WorkItem; prerequisites: { id: string; result?: string; workerId?: string }[] },
+    work?: { item: WorkItem; prerequisites: { id: string; result?: string; workerId?: string }[]; onWrite(path: string): void },
     preload?: { resources: RoleResources; materials: Awaited<ReturnType<typeof readSkillMaterial>>[] },
   ) {
     const { task, scope } = this.requireRunning(taskId);
@@ -2399,6 +2421,7 @@ export class Runtime {
         preparedModel,
         resources: preload?.resources ?? resources,
         implementationWorker: true,
+        onWorkerWrite: work?.onWrite,
         publicAssignment: selected.length ? JSON.stringify({ assignment, skills: selected }) : undefined,
         role: "worker",
         thinkingLevel,
