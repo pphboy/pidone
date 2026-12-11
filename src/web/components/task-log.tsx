@@ -876,7 +876,7 @@ export function TaskLog({
                               </div>
                             )}
                             {record.output && (
-                              <div className="log-output" title={record.output}>
+                              <div className="log-output">
                                 {outputPreview(record.output)}
                               </div>
                             )}

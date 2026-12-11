@@ -45,6 +45,25 @@ const readerText = (value: string) =>
 const logEventKey = (event: TaskEvent) =>
   event.data.activityId ?? `seq-${event.seq}`;
 
+// The command section's existing decision also selects a short reader title;
+// the original summary stays in that section once. Shell detection uses
+// recorded facts ("$ " action prefix or the tool name), never content guesses.
+const shellTools = new Set(["bash", "run_check", "powershell"]);
+// A Map keeps lookups to the listed names only; recorded names can be any string
+// (including inherited object keys) and must never select a missing catalog key.
+const toolTitleKeys = new Map<string, keyof typeof m.zh>([
+  ["read", "readerRead"],
+  ["write", "readerWrite"],
+  ["edit", "readerEdit"],
+  ["grep", "readerSearch"],
+  ["find", "readerFind"],
+  ["ls", "readerList"],
+  ["read_memory", "readerReadMemory"],
+  ["read_scope", "readerReadScope"],
+  ["publish_preview", "readerPublishPreview"],
+  ["delegate_worker", "readerDelegate"],
+]);
+
 export interface TaskTeamProps {
   task: TaskView;
   active: boolean;
@@ -495,7 +514,27 @@ export function TaskTeam({
       : selected?.pending
         ? t(w, "streaming")
         : t(w, "publicMessage");
-  const readerTitle = selected?.form === "step" ? summary : bodyLabel;
+  const commandShown =
+    selected?.form === "step" &&
+    (selected.kind === "tool" ||
+      selected.kind === "test" ||
+      summary.startsWith("$ "));
+  const commandTool =
+    selected?.form === "step" ? selected.event.data.toolName : undefined;
+  const toolTitleKey = commandTool ? toolTitleKeys.get(commandTool) : undefined;
+  const readerTitle =
+    selected?.form !== "step"
+      ? bodyLabel
+      : !commandShown
+        ? summary
+        : selected.kind === "test"
+          ? t(m, "readerTest")
+          : summary.startsWith("$ ") ||
+              (commandTool && shellTools.has(commandTool))
+            ? t(m, "readerCommand")
+            : toolTitleKey
+              ? t(m, toolTitleKey)
+              : t(m, "readerTool");
   const readerStatus =
     selected?.form === "step" ? selected?.status : undefined;
   const bodyText = selected && selected.form !== "step" ? selected.text : "";
@@ -598,7 +637,7 @@ export function TaskTeam({
               </dl>
               {selected.form === "step" ? (
                 <>
-                  {(selected.kind === "tool" || selected.kind === "test" || summary.startsWith("$ ")) && (
+                  {commandShown && (
                     <section className="task-team-reader-section">
                       <h3>{t(m, "command")}</h3>
                       <pre className="log-command" tabIndex={0}>{summary}</pre>

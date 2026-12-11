@@ -1,6 +1,112 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { test, expectBrowserZoom } from "./task-detail-zoom.fixture";
 import type { TaskView } from "../../src/shared/contracts";
+
+type MergedSetup = {
+  task: { id: string };
+  expected: { finalKey: string };
+};
+
+async function expectReaderWidthBound(reader: Locator) {
+  const metrics = await reader.evaluate((element) => {
+    const scroll = element.querySelector<HTMLElement>(".task-team-reader-scroll")!;
+    const doc = element.querySelector<HTMLElement>(".task-team-reader-document")!;
+    const bounds = scroll.getBoundingClientRect();
+    const overflow = [...doc.querySelectorAll<HTMLElement>("*")]
+      .filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.right > bounds.right + 1 || rect.left < bounds.left - 1;
+      })
+      .map((node) => `${node.tagName}.${String(node.className)}`);
+    return {
+      scroll: [scroll.scrollWidth, scroll.clientWidth] as const,
+      document: [doc.scrollWidth, doc.clientWidth] as const,
+      viewport: [document.documentElement.scrollWidth, innerWidth] as const,
+      overflow,
+    };
+  });
+  expect(metrics.scroll[0]).toBeLessThanOrEqual(metrics.scroll[1] + 1);
+  expect(metrics.document[0]).toBeLessThanOrEqual(metrics.document[1] + 1);
+  expect(metrics.viewport[0]).toBeLessThanOrEqual(metrics.viewport[1] + 1);
+  expect(metrics.overflow).toEqual([]);
+}
+
+test("compact Chat split reader keeps long command, identity and body inside its scroller", async ({ page, request }, info) => {
+  const setup = (await (
+    await request.post("/__test/live/merged")
+  ).json()) as MergedSetup;
+  const longCommand = `$ cd /home/p/Project/pi-work/.pidone/worktrees/T-very-long-${"a".repeat(150)} && grep -rn 'disabled' apps/ui-shared/controls.css | head -30; echo ${"z".repeat(240)}`;
+  const longId = `${setup.task.id}-W-${"b".repeat(260)}`;
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "tool",
+    summary: longCommand,
+    data: { activityId: "long-command", toolName: "bash", phase: "start", output: "first line\nsecond line" },
+  } });
+  await request.post(`/__test/live/${setup.task.id}/identity`, { data: {
+    id: longId,
+    name: "长 ID 成员",
+    role: "worker",
+    status: "running",
+    createdAt: "2026-01-01T00:00:00Z",
+    thinkingLevel: "high",
+  } });
+  await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "LONG-ID-RECORD", actorIndex: 0 } });
+  try {
+    await page.goto("/");
+    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+    await page.getByRole("button", { name: "与任务看板并排" }).click();
+    const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+    await expect(separator).toBeVisible();
+    await page.setViewportSize({ width: 960, height: 660 });
+    await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
+    const detail = page.getByRole("dialog", { name: "Task 详情" });
+    await detail.getByRole("tab", { name: "团队", exact: true }).click();
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    const title = reader.locator(".task-team-reader-document > header h2");
+    const sheet = page.locator(".task-details-sheet");
+    expect(await sheet.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(960);
+
+    const open = async (key: string) => {
+      const row = logs.locator(`.log-entry[data-key="${key}"]`);
+      await row.scrollIntoViewIfNeeded();
+      await row.locator(".task-team-log-open").click();
+      await expect(reader).toBeVisible();
+      await expect(logs).toBeVisible();
+    };
+    const back = async () => {
+      await reader.getByRole("button", { name: "返回团队日志" }).click();
+      await expect(reader).toHaveCount(0);
+    };
+
+    await open("long-command");
+    await expect(title).toHaveText("执行命令");
+    expect(await reader.locator(".log-command").evaluate((node) => node.textContent)).toBe(longCommand);
+    expect(await reader.evaluate((node, command) => (node as HTMLElement).innerText.split(command).length - 1, longCommand)).toBe(1);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await expectReaderWidthBound(reader);
+    await page.screenshot({ path: info.outputPath("execution-log-reader-chat-split.png") });
+    await back();
+
+    const idRow = logs.locator(".log-entry").filter({ hasText: "LONG-ID-RECORD" }).last();
+    await idRow.scrollIntoViewIfNeeded();
+    await idRow.locator(".task-team-log-open").click();
+    await expect(reader).toBeVisible();
+    await expect(title).toHaveText("工具调用");
+    await expect(reader.locator(".task-team-reader-meta code")).toHaveText(longId);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await expectReaderWidthBound(reader);
+    await back();
+
+    await open(setup.expected.finalKey);
+    await expect(title).toHaveText("公开消息");
+    await expect(reader.locator(".task-team-reader-warning")).toContainText("模型输出异常长");
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await expectReaderWidthBound(reader);
+  } finally {
+    await request.post("/__test/live/merged/cleanup");
+  }
+});
 
 test("split Chat retains detail tabs, keyboard navigation and close focus", async ({ page, request }) => {
   const setup = await (await request.post("/__test/live/large")).json();
