@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadSettings, saveMainThinkingLevel, saveTaskLeadThinkingLevel } from "../src/server/config.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { controlledFactory } from "./fakes.js";
@@ -50,7 +50,7 @@ it("validates TaskLead API selections without modifying Main, including unavaila
   const app = await buildServer(config, store, { logger: false, snapshot: () => runtime.snapshot() });
   registerRuntimeRoutes(app, runtime);
   const headers = { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" };
-  const request = (method: "GET" | "PUT", payload?: unknown) => app.inject({ method, url: "/api/tasklead/settings", payload: payload as never, headers });
+  const request = (method: "GET" | "PUT", payload?: unknown) => app.inject({ method, url: "/api/projects/P-000000000001/tasklead/settings", payload: payload as never, headers });
   try {
     expect((await request("GET")).json().thinkingLevel).toBe("high");
     for (const thinkingLevel of available) expect((await request("PUT", { thinkingLevel })).statusCode).toBe(200);

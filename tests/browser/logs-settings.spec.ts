@@ -15,7 +15,7 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"]) {
       }
       return route.continue();
     });
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.getByRole("button", { name: "设置", exact: true }).click();
     if (language === "en") {
       await page.getByRole("tab", { name: "语言" }).click();
@@ -61,7 +61,7 @@ test("logs empty and failure states", async ({ page }) => {
   let tailStatus = 200, exportStatus = 404, incomplete = false;
   await page.route("**/api/logs/tail", route => route.fulfill({ status: tailStatus, body: "", headers: incomplete ? { "X-Log-Capture-Incomplete": "1" } : {} }));
   await page.route("**/api/logs/export", route => route.fulfill({ status: exportStatus }));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "诊断", exact: true }).click();
   await page.getByRole("tab", { name: "服务日志", exact: true }).click();

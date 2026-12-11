@@ -4,8 +4,8 @@ import { taskFixture, tempDir, testConfig } from "./helpers.js";
 import { loadSettings } from "../src/server/config.js";
 import { controlledFactory } from "./fakes.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 
 it("derives current original cards independently from history and validates lifecycle", () => {
   const store = new Store(":memory:");
@@ -72,12 +72,12 @@ it("serves the project API with origin and cursor validation", async () => {
   try {
     const session = store.sessions()[0]!;
     const question = store.askQuestion(session.id, "question", { kind: "text" }, { type: "attention", taskId: null });
-    expect((await app.inject({ url: "/api/snapshot", headers })).json()).toMatchObject({ hasPendingMainActions: true, pendingMainActionIds: [question.id] });
-    const response = await app.inject({ url: "/api/message-center", headers });
+    expect((await app.inject({ url: "/api/projects/P-000000000001/snapshot", headers })).json()).toMatchObject({ hasPendingMainActions: true, pendingMainActionIds: [question.id] });
+    const response = await app.inject({ url: "/api/projects/P-000000000001/message-center", headers });
     expect(response.statusCode).toBe(200);
     expect(response.json().pending[0]).toMatchObject({ id: question.id, sessionId: session.id });
-    expect((await app.inject({ url: "/api/message-center?cursor=garbage", headers })).statusCode).toBe(400);
-    expect((await app.inject({ url: "/api/message-center?other=1", headers })).statusCode).toBe(400);
-    expect((await app.inject({ url: "/api/message-center", headers: { ...headers, origin: "https://untrusted.example" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/message-center?cursor=garbage", headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/message-center?other=1", headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/message-center", headers: { ...headers, origin: "https://untrusted.example" } })).statusCode).toBe(403);
   } finally { await runtime.close(); await app.close(); store.close(); }
 });

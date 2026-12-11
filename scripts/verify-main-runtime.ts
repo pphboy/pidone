@@ -7,10 +7,10 @@ import { createAgentSession } from "@earendil-works/pi-coding-agent";
 import { ccProfile } from "./cc-profile.js";
 import { prepareDemo } from "./prepare-demo.js";
 import { AgentFactory } from "../src/server/agents.js";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
 import { serverConfig, loadSettings } from "../src/server/config.js";
 import { freePort } from "../src/server/preview.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "../tests/project-server.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, now } from "../src/server/store.js";
 import { taskFixture } from "../tests/helpers.js";
@@ -174,7 +174,7 @@ async function say(name: string, content: string, allowProposal = false) {
   });
   console.log(`Checking ${name}`);
   try {
-    const response = await fetch(`${url}/api/sessions/${main.id}/messages`, {
+    const response = await fetch(`${url}/api/projects/P-000000000001/sessions/${main.id}/messages`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }),
     });
     assert.equal(response.status, 202, `Message rejected: ${await response.text()}`);

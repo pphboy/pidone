@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 // Drive the installed CLI through its normal HTTP → model → Bash tool path.
 // The loopback model captures the SDK tool result in its next request.
-export async function assertPackagedAgent(url, sessionId, runtime, openSpecVersion, openSpecShim) {
+export async function assertPackagedAgent(url, api, sessionId, runtime, openSpecVersion, openSpecShim) {
   let toolResult, missingResult, missingOpenSpecResult, nextOpenSpecResult, restoredOpenSpecResult;
   let fixtureError, scopeId, draft;
   let phase = "git";
@@ -100,11 +100,11 @@ export async function assertPackagedAgent(url, sessionId, runtime, openSpecVersi
     assert(result.ok, `POST ${path} returned ${result.status}: ${await result.text()}`);
   };
   try {
-    await post("/api/models", {
+    await post(api + "/models", {
       expectedRevision: 0, assignTo: "default", protocol: "openai", modelId: "fixture", apiKey: "local-test",
       baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
     });
-    const messages = "/api/sessions/" + sessionId + "/messages";
+    const messages = api + "/sessions/" + sessionId + "/messages";
     await post(messages, { content: "Run the packaged Git check." });
     const waitFor = async predicate => {
       const deadline = Date.now() + 30000;
@@ -134,7 +134,7 @@ export async function assertPackagedAgent(url, sessionId, runtime, openSpecVersi
     await post(messages, { content: "Prepare the scope for an OpenSpec draft check." });
     await waitFor(() => !!scopeId);
     assert(scopeId, "Packaged Agent did not return a scope card");
-    await post("/api/sessions/" + sessionId + "/answers", { questionId: scopeId, optionIds: ["propose"] });
+    await post(api + "/sessions/" + sessionId + "/answers", { questionId: scopeId, optionIds: ["propose"] });
     await waitFor(() => !!draft);
     assert(draft?.writeDirectory, "Packaged server did not prepare an OpenSpec draft");
     assert.match(await readFile(join(draft.writeDirectory, ".openspec.yaml"), "utf8"), /schema: spec-driven/);

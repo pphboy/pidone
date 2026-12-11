@@ -52,7 +52,7 @@ test("compact Chat split reader keeps long command, identity and body inside its
   } });
   await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "LONG-ID-RECORD", actorIndex: 0 } });
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     await page.getByRole("button", { name: "与任务看板并排" }).click();
     const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
@@ -110,7 +110,7 @@ test("compact Chat split reader keeps long command, identity and body inside its
 
 test("split Chat retains detail tabs, keyboard navigation and close focus", async ({ page, request }) => {
   const setup = await (await request.post("/__test/live/large")).json();
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
@@ -139,12 +139,12 @@ for (const long of [false, true]) test(`${long ? "long" : "short"} goal opens re
   const setup = await (await request.post("/__test/live/large")).json();
   const goal = long ? "长目标内容".repeat(70) : "简短目标";
   const todos = Array.from({ length: 5 }, (_, i) => ({ id: `todo-${i}`, text: `受控待办 ${i + 1}`, done: i < 2 }));
-  await page.route(`**/api/tasks/${setup.task.id}`, async route => {
+  await page.route(`**/api/projects/P-000000000001/tasks/${setup.task.id}`, async route => {
     const response = await route.fetch();
     const view = await response.json();
     await route.fulfill({ response, json: { ...view, confirmedGoal: goal, todos } });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   const text = detail.locator("#task-goal-text");
@@ -164,10 +164,10 @@ for (const long of [false, true]) test(`${long ? "long" : "short"} goal opens re
 
 test("compact detail keeps its filtered log and reading state across tabs and resize", async ({ page, request }, info) => {
   const setup = await (await request.post("/__test/live/large")).json();
-  const view = await (await request.get(`/api/tasks/${setup.task.id}`)).json() as TaskView;
+  const view = await (await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)).json() as TaskView;
   const realZoom = process.env.PIDONE_DETAIL_REAL_ZOOM === "1";
   if (!realZoom) await page.setViewportSize({ width: 960, height: 660 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expectBrowserZoom(page);
   const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
   await card.click();

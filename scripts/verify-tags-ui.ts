@@ -11,8 +11,8 @@ import { serverConfig, loadSettings } from "../src/server/config.js";
 import { AgentFactory } from "../src/server/agents.js";
 import { Store, now } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "../tests/project-server.js";
 import { taskFixture } from "../tests/helpers.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
@@ -153,7 +153,7 @@ try {
 
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  await page.goto(baseUrl);
+  await page.goto(baseUrl + '/projects/P-000000000001');
   const card = () => page.locator(`.task-card[data-task-id="${target.id}"]`);
   await expect(card()).toBeVisible();
   const tone = async () =>
@@ -242,7 +242,7 @@ try {
     .get(target.id);
   browser = await chromium.launch({ headless: true });
   const reopened = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  await reopened.goto(baseUrl);
+  await reopened.goto(baseUrl + '/projects/P-000000000001');
   const reopenedCard = reopened.locator(`.task-card[data-task-id="${target.id}"]`);
   await expect(reopenedCard).toBeVisible();
   await expect(reopenedCard.locator(".task-tag")).toHaveText([

@@ -14,7 +14,7 @@ const active = JSON.parse(await readFile(join(work, 'active/active.json'), 'utf8
 const child = spawn('pnpm', ['exec', 'tsx', 'tests/e2e-server.ts'], { env: { ...process.env, PIDONE_E2E_PORT: String(upstream), HOST: '127.0.0.1' }, stdio: 'inherit' });
 let baseline;
 for (let i = 0; i < 120; i++) {
-  try { const r = await fetch(`http://127.0.0.1:${upstream}/api/snapshot`); baseline = await r.json(); break; } catch { await new Promise(r => setTimeout(r, 250)); }
+  try { const r = await fetch(`http://127.0.0.1:${upstream}/api/projects/P-000000000001/snapshot`); baseline = await r.json(); break; } catch { await new Promise(r => setTimeout(r, 250)); }
 }
 if (!baseline) { child.kill(); throw new Error('Fixture server failed to start'); }
 const old = '/home/p/Project/pi-done/.pidone/4313-builds/820a580/dist/web';
@@ -26,24 +26,27 @@ const server = createServer(async (req, res) => {
   const cookies = Object.fromEntries((req.headers.cookie || '').split('; ').filter(Boolean).map(v => v.split('=')));
   const scene = ['active', 'history'].includes(url.searchParams.get('scene')) ? url.searchParams.get('scene') : cookies.scene || 'history';
   const build = ['old', 'new'].includes(url.searchParams.get('build')) ? url.searchParams.get('build') : cookies.build || 'new';
-  if (url.pathname === '/') res.setHeader('Set-Cookie', [`scene=${scene}; Path=/; SameSite=Lax`, `build=${build}; Path=/; SameSite=Lax`]);
+  const projectPage='/projects/P-000000000001', api='/api'+projectPage;
+  if (url.pathname === '/' || url.pathname === projectPage) res.setHeader('Set-Cookie', [`scene=${scene}; Path=/; SameSite=Lax`, `build=${build}; Path=/; SameSite=Lax`]);
+  // The historical build is immutable. Normalize its read-only fixture requests here only.
+  const path = build==='old' && url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/projects') ? api+url.pathname.slice(4) : url.pathname;
   const data = scene === 'active' ? active : history;
   const json = value => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
-  if (url.pathname === '/api/snapshot') return json({ ...baseline, project: '演进验证夹具', tasks: data.tasks.map(task), busySessionIds: [] });
-  if (url.pathname === '/api/evolution') return json(data.evolution);
-  const match = /^\/api\/tasks\/([^/]+)$/.exec(url.pathname);
+  if (path === api+'/snapshot') return json({ ...baseline, project: '演进验证夹具', tasks: data.tasks.map(task), busySessionIds: [] });
+  if (path === api+'/evolution') return json(data.evolution);
+  const match = /^\/api\/projects\/P-000000000001\/tasks\/([^/]+)$/.exec(path);
   if (match) { const found = data.tasks.find(t => t.id === decodeURIComponent(match[1])); if (!found) { res.writeHead(404); return res.end(); } return json({ ...task(found), todos: [], executions: [], events: [], checks: [] }); }
-  if (url.pathname.startsWith('/api/')) {
+  if (path===api || path.startsWith(api+'/')) {
     if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405); return res.end(); }
-    const proxy = request({ hostname: '127.0.0.1', port: upstream, path: req.url, method: req.method, headers: req.headers }, response => { res.writeHead(response.statusCode, response.headers); response.pipe(res); });
+    const proxy = request({ hostname: '127.0.0.1', port: upstream, path: path+url.search, method: req.method, headers: { ...req.headers, host: '127.0.0.1:'+upstream } }, response => { res.writeHead(response.statusCode, response.headers); response.pipe(res); });
     proxy.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); }); req.pipe(proxy); return;
   }
   const root = roots[build];
-  const file = resolve(root, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+  const file = resolve(root, '.' + (url.pathname === '/' || url.pathname === projectPage ? '/index.html' : url.pathname));
   if (!file.startsWith(root + '/')) { res.writeHead(403); return res.end(); }
   try { const contents = await readFile(file); res.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); res.end(contents); }
   catch { res.writeHead(404); res.end(); }
 });
-server.listen(port, host, () => console.log(`Controlled fixture: http://${host}:${port}/?scene=history&build=new (also scene=active, build=old)`));
+server.listen(port, host, () => console.log(`Controlled fixture: http://${host}:${port}/projects/P-000000000001?scene=history&build=new (also scene=active, build=old)`));
 const shutdown = async () => { server.close(); child.kill('SIGTERM'); await rm(work, { recursive: true, force: true }); process.exit(); };
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

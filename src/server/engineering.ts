@@ -12,6 +12,7 @@ import type { IntegrationRecord } from "./store.js";
 import { applyToBranch, CheckoutChanged, CheckoutRetainedPaths, LocalWorkConflict } from "./git-fast-forward.js";
 import { ActivityOutput } from "./activity.js";
 import type { ServerConfig } from "./config.js";
+import { verifyProjectRepository, requireOpenSpecConfig, type ProjectRepository, type ProjectGit } from "./repository.js";
 import type { Execution, ProposalPreview, ProposalPreviewFile, ProposalReview, Task, Todo } from "../shared/contracts.js";
 import { changeSnapshotLimits } from "../shared/change-reader.js";
 import { changeFileDigest, listChangeDirectory, readChangeEntry, type ChangeReaderOptions } from "./change-reader.js";
@@ -87,25 +88,11 @@ function sameGitPath(expected: string, reported: string) {
     : expected === reported;
 }
 
-async function requireOpenSpecConfig(root: string) {
-  const file = join(root, "openspec", "config.yaml");
-  try {
-    if ((await stat(file)).isFile()) {
-      await access(file, constants.R_OK);
-      return;
-    }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES" && code !== "EPERM")
-      throw error;
-  }
-  throw new AppError(400, "OPENSPEC_NOT_INITIALIZED",
-    `找不到可读的 OpenSpec 配置 ${file}，请核对后重试`);
-}
 
 export class CommandRunner {
   private active = new Map<string, Set<RunningCommand>>();
   constructor(private store: Store) {}
+  get hasActivity() { return this.active.size > 0; }
   private async track<T>(taskId: string, done: Promise<T>, stop: () => void) {
     const entry = { done, stop };
     const entries = this.active.get(taskId) ?? new Set<RunningCommand>();
@@ -346,12 +333,6 @@ type WorkflowSchema = {
   artifacts: { id: string; generates: string; instruction?: string }[];
   apply?: { tracks?: string | null };
 };
-type ProjectGit = (args: string[], allowedExitCode?: number, signal?: AbortSignal) => Promise<string>;
-interface ProjectRepository {
-  root: string;
-  env: NodeJS.ProcessEnv;
-  git: ProjectGit;
-}
 
 // OpenSpec 2 expresses conditional creation in the artifact instruction. Look
 // for an instruction about creating the design itself, not conditions on its contents.
@@ -452,58 +433,10 @@ export class Engineering {
     }
     return result.output;
   }
-  private async projectRepository(taskId: string, signal: AbortSignal): Promise<ProjectRepository> {
-    try {
-      const root = await realpath(this.config.project);
-      const marker = join(root, ".git");
-      const gitDir = await realpath(await this.git(taskId, root,
-        ["rev-parse", "--resolve-git-dir", marker], signal));
-      const backLink = join(gitDir, "gitdir");
-      const linkedMarker = gitDir !== marker && await exists(backLink)
-        ? await realpath(resolve(gitDir, (await readFile(backLink, "utf8")).trim()))
-        : undefined;
-      if (linkedMarker && linkedMarker !== marker)
-        throw new Error("Git 元数据未指回绑定项目的 .git 文件");
-      const env = { GIT_DIR: gitDir, GIT_WORK_TREE: root };
-      const git: ProjectGit = (args, allowedExitCode, commandSignal = signal) =>
-        this.git(taskId, root, args, commandSignal, env, allowedExitCode);
-
-      const discovery = await this.git(taskId, root,
-        ["rev-parse", "--show-toplevel", "--absolute-git-dir"], signal).catch((error: unknown) => {
-        signal.throwIfAborted();
-        if (!(error instanceof AppError) || error.code !== "GIT_FAILED") throw error;
-        return error;
-      });
-      let reportedRoot: string | undefined;
-      if (typeof discovery === "string") {
-        const [foundRoot, foundDir] = discovery.split("\n");
-        if (!foundDir || await realpath(foundDir) !== gitDir)
-          throw new Error("Git 返回的元数据与项目目录中的 .git 不一致");
-        if (foundRoot && await exists(foundRoot)) {
-          if (await realpath(foundRoot) === root) return { root, env, git };
-          throw new Error(`Git 工作目录指向另一个可用路径 ${foundRoot}`);
-        }
-        reportedRoot = foundRoot;
-      }
-
-      // Recover only a stale configured path with independent evidence of
-      // ownership. A linked worktree's Git metadata links back to its .git file.
-      const configuredRoot = await git(["config", "--get", "core.worktree"]).catch((error: unknown) => {
-        signal.throwIfAborted();
-        if (discovery instanceof AppError) throw discovery;
-        throw new Error(`无法核实 Git 报告的工作目录 ${reportedRoot ?? root}`, { cause: error });
-      });
-      const staleRoot = resolve(gitDir, configuredRoot);
-      if ((reportedRoot && resolve(reportedRoot) !== staleRoot) || await exists(staleRoot))
-        throw new Error(`无法确认 Git 工作目录 ${staleRoot} 已失效`);
-      if (gitDir !== marker && !linkedMarker)
-        throw new Error("Git 元数据未指回绑定项目的 .git 文件");
-      return { root, env, git };
-    } catch (error) {
-      signal.throwIfAborted();
-      throw new AppError(400, "PROJECT_ROOT",
-        `无法核对绑定项目 ${this.config.project} 的 Git 工作目录。请确认或修正 --project 指定的仓库根目录。\n${errorText(error)}`);
-    }
+  private projectRepository(taskId: string, signal: AbortSignal): Promise<ProjectRepository> {
+    return verifyProjectRepository(this.config.project,
+      (cwd, args, commandSignal, env, allowedExitCode) => this.git(taskId, cwd, args, commandSignal, env, allowedExitCode),
+      signal);
   }
   async cli(taskId: string, cwd: string, args: string[], signal?: AbortSignal, silent = false) {
     const result = await this.runner.exec(taskId, cwd, "openspec", args, {

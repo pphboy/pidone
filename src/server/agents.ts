@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { z } from "zod";
 import { mkdir, readFile, realpath } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { join, resolve, dirname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
@@ -31,7 +31,7 @@ import { ActivityOutput, readsPrototypeFile, sdkToolPath, toolAction, toolText }
 import { ExecutionMonitorCollector } from "./monitor.js";
 import { ProjectUsageCollector } from "./model-usage.js";
 import { OVERSIZED_TEXT_LENGTH, type Execution, type Role, type MainSettings, type TaskLeadSettings, type ThinkingLevel, type ReplyActivity, type ReplyActivityKind, type ReplySegment, type ReplyTool } from "../shared/contracts.js";
-import { exists } from "./engineering.js";
+import { exists, existingWithin, within } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
 import { resolveGitRuntime } from "./git-runtime.js";
 import { bundledOpenSpecBashPrefix, bundledOpenSpecPowerShellPrefix } from "./openspec-runtime.js";
@@ -403,6 +403,12 @@ export class AgentFactory {
     const uiSession = this.store.session(input.sessionId);
     const sessionDir = join(this.config.dataDir, "sessions");
     await mkdir(sessionDir, { recursive: true });
+    if (input.persistConversation && uiSession.sdkSessionFile && this.config.projectId) {
+      if (!isAbsolute(uiSession.sdkSessionFile)) throw new AppError(409, "SESSION_FILE_UNAVAILABLE", "会话文件不属于当前项目");
+      within(sessionDir, uiSession.sdkSessionFile);
+      if (await exists(uiSession.sdkSessionFile))
+        await existingWithin(sessionDir, uiSession.sdkSessionFile);
+    }
     const saved =
       input.persistConversation &&
       uiSession.sdkSessionFile &&
@@ -903,6 +909,7 @@ export class AgentFactory {
     }
     const unsubscribe = session.subscribe(onEvent);
     let abortRevision = 0;
+    let disposed = false;
     // Serialize only startup/preflight, not the lifetime of an SDK run. The
     // SDK itself queues subsequent prompts once preflight has started it.
     let starting: Promise<void> | undefined;
@@ -1102,6 +1109,7 @@ export class AgentFactory {
       },
       resumeQueuedInput: () => runLead(undefined),
       abort: async () => {
+        if (disposed) return;
         skillPrompts.clear();
         skillReadCalls.clear();
         abortRevision++;
@@ -1121,6 +1129,8 @@ export class AgentFactory {
         }
       },
       dispose: () => {
+        if (disposed) return;
+        disposed = true;
         transportActive = false;
         transportAbort.abort();
         abortRevision++;

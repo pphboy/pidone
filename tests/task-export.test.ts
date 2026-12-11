@@ -7,8 +7,8 @@ import { Runtime } from "../src/server/runtime.js";
 import { Store, hasRegisteredSecret } from "../src/server/store.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
 import { prepareAttachments, saveAttachmentFiles } from "../src/server/attachments.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { controlledFactory } from "./fakes.js";
 import { tempDir, taskFixture, testConfig } from "./helpers.js";
 import type { TaskView, Message, TaskMonitorView } from "../src/shared/contracts.js";
@@ -21,7 +21,7 @@ it("downloads independent task directories with attributed history and offline m
   const app = await buildServer(cfg, store, { logger: false, snapshot: () => runtime.snapshot() });
   registerRuntimeRoutes(app, runtime);
   const headers = { host: "localhost:4310", origin: "http://localhost:4310" };
-  const request = (taskIds: string[]) => app.inject({ method: "POST", url: "/api/tasks/export", headers, payload: { taskIds } });
+  const request = (taskIds: string[]) => app.inject({ method: "POST", url: "/api/projects/P-000000000001/tasks/export", headers, payload: { taskIds } });
   try {
     const root = join(project, "plan");
     await mkdir(root);
@@ -190,7 +190,7 @@ it("names task exports with the request's UTC second", async () => {
   registerRuntimeRoutes(app, runtime);
   const headers = { host: "localhost:4310", origin: "http://localhost:4310" };
   const task = store.insertTask(taskFixture(store));
-  const request = (taskIds: string[]) => app.inject({ method: "POST", url: "/api/tasks/export", headers, payload: { taskIds } });
+  const request = (taskIds: string[]) => app.inject({ method: "POST", url: "/api/projects/P-000000000001/tasks/export", headers, payload: { taskIds } });
   const disposition = (response: { headers: Record<string, unknown> }) => String(response.headers["content-disposition"]);
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-09T14:23:05Z") });
   try {

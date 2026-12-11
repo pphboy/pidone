@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Store } from "../src/server/store.js";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
 import { testConfig, taskFixture } from "../tests/helpers.js";
 
 const root = await mkdtemp(join(tmpdir(), "pidone-log-bench-"));
@@ -31,7 +31,7 @@ const base = `http://127.0.0.1:${port}`;
 const abort = new AbortController();
 try {
   await app.listen({ host: "127.0.0.1", port });
-  const response = await fetch(`${base}/api/events`, { signal: abort.signal });
+  const response = await fetch(`${base}/api/projects/P-000000000001/events`, { signal: abort.signal });
   if (!response.ok || !response.body) throw new Error(`SSE ${response.status}`);
   const reader = response.body.getReader();
   let buffer = "", deltas = 0, changes = 0;

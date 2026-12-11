@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+test.afterEach(async ({request})=>{ const response=await request.post("/__test/models/reset",{data:{}}); expect(response.ok()).toBeTruthy(); });
 
 const usage = { total: 1600, models: [
   { id: "a", modelId: "model-a", connection: "Anthropic · example", historical: false, usage: { total: 1200, cacheRead: 500, cacheWrite: 100, hitRate: 50 }, tasks: [{ id: "t", title: "Example task", usage: { total: 1000, cacheRead: 400, cacheWrite: 100, hitRate: 50 } }], main: { total: 200, cacheRead: 100, cacheWrite: 0, hitRate: 50 } },
@@ -9,8 +10,8 @@ for (const narrow of [false, true]) test(`usage expands inline and preserves dra
   await request.post("/__test/models/reset", { data: { unconfigured: true } });
   if (narrow) await page.setViewportSize({ width: 360, height: 720 });
   let reads = 0;
-  await page.route("**/api/model-usage", async route => { reads++; await route.fulfill({ json: usage }); });
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/model-usage", async route => { reads++; await route.fulfill({ json: usage }); });
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByLabel("API Key", { exact: true }).fill("temporary-key");
@@ -39,8 +40,8 @@ for (const narrow of [false, true]) test(`usage expands inline and preserves dra
 
 test("usage preserves scroll and expansion across views and categories", async ({ page }) => {
   const longUsage = { ...usage, models: [{ ...usage.models[0]!, tasks: Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, title: `Scrollable task ${i}`, usage: usage.models[0]!.tasks[0]!.usage })) }] };
-  await page.route("**/api/model-usage", route => route.fulfill({ json: longUsage }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/model-usage", route => route.fulfill({ json: longUsage }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("tab", { name: "用量", exact: true }).click();
@@ -57,9 +58,9 @@ test("usage preserves scroll and expansion across views and categories", async (
 });
 
 test("configuration read failure does not block recorded usage", async ({ page }) => {
-  await page.route("**/api/model-settings", route => route.fulfill({ status: 500, json: { message: "failed" } }));
-  await page.route("**/api/model-usage", route => route.fulfill({ json: usage }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/model-settings", route => route.fulfill({ status: 500, json: { message: "failed" } }));
+  await page.route("**/api/projects/P-000000000001/model-usage", route => route.fulfill({ json: usage }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await expect(dialog.getByRole("alert")).toBeVisible();
@@ -69,12 +70,12 @@ test("configuration read failure does not block recorded usage", async ({ page }
 
 test("usage error is independent and retry shows empty state", async ({ page }) => {
   let reads = 0;
-  await page.route("**/api/model-usage", async route => {
+  await page.route("**/api/projects/P-000000000001/model-usage", async route => {
     reads++;
     if (reads === 1) await route.fulfill({ status: 500, json: { message: "failed" } });
     else await route.fulfill({ json: { total: null, models: [] } });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("tab", { name: "用量", exact: true }).click();
@@ -88,8 +89,8 @@ test("usage error is independent and retry shows empty state", async ({ page }) 
 
 test("English narrow usage is accessible", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 720 });
-  await page.route("**/api/model-usage", route => route.fulfill({ json: usage }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/model-usage", route => route.fulfill({ json: usage }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "语言", exact: true }).click();
   await page.getByRole("combobox", { name: "语言" }).selectOption("en");

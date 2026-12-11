@@ -27,13 +27,13 @@ async function openMain(
   preserveStored = false,
 ) {
   const session = (await (
-    await request.post("/api/sessions", { data: { name } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { name } })
   ).json()) as ChatSession;
   await page.addInitScript(
     ({ id, preserveStored }) => {
-      if (preserveStored && localStorage.getItem("pidone-ui")) return;
+      if (preserveStored && localStorage.getItem("pidone-ui:P-000000000001")) return;
       localStorage.setItem(
-        "pidone-ui",
+        "pidone-ui:P-000000000001",
         JSON.stringify({
           state: {
             sessionId: id,
@@ -48,7 +48,7 @@ async function openMain(
     },
     { id: session.id, preserveStored },
   );
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   return session;
@@ -61,7 +61,7 @@ async function openStoredSession(
   await page.addInitScript(
     ({ id, height }) =>
       localStorage.setItem(
-        "pidone-ui",
+        "pidone-ui:P-000000000001",
         JSON.stringify({
           state: {
             sessionId: id,
@@ -75,7 +75,7 @@ async function openStoredSession(
       ),
     { id: session.id, height },
   );
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 }
@@ -131,7 +131,7 @@ async function sendQuestion(
   let pending: string | null = null;
   await expect
     .poll(async () => {
-      const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+      const snapshot = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
       pending =
         snapshot.sessions.find((row) => row.id === session.id)
           ?.pendingQuestionId ?? null;
@@ -145,7 +145,7 @@ async function sendQuestion(
 }
 
 test("Markdown pipe tables render during streaming and after history reload", async ({ page, request }) => {
-  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events");
+  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/projects/P-000000000001/events");
   const session = await openMain(page, request);
   const messages = `/__test/messages/${session.id}`;
   const prose = "输入 A | B";
@@ -202,7 +202,7 @@ test("message center returns to pending cards across sessions and retains histor
   await page.getByRole("textbox", { name: "输入消息" }).fill("第一会话未发送草稿");
   await choose(page, file("消息附件.txt"));
   await expect(page.getByText("消息附件.txt")).toBeVisible();
-  const second = (await (await request.post("/api/sessions", { data: { name: "消息中心第二会话" } })).json()) as ChatSession;
+  const second = (await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "消息中心第二会话" } })).json()) as ChatSession;
   await selectSession(page, second.id, "main");
   const secondId = await sendQuestion(page, request, second, "fixture:question:confirm");
   const bell = page.locator(".message-trigger");
@@ -249,7 +249,7 @@ test("mark read across Main sessions preserves cards and survives reload and rec
   const first = await openMain(page, request, "已读第一会话", true);
   const firstId = await sendQuestion(page, request, first);
   await page.getByRole("textbox", { name: "输入消息" }).fill("已读前的草稿");
-  const second = (await (await request.post("/api/sessions", { data: { name: "已读第二会话" } })).json()) as ChatSession;
+  const second = (await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "已读第二会话" } })).json()) as ChatSession;
   await selectSession(page, second.id, "main");
   const secondId = await sendQuestion(page, request, second, "fixture:question:confirm");
   const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
@@ -275,7 +275,7 @@ test("mark read across Main sessions preserves cards and survives reload and rec
   await expect(firstRow).not.toHaveAttribute("data-unread");
   await expect(secondRow).not.toHaveAttribute("data-unread");
   await expect(firstRow).toHaveAccessibleName(/待处理.*已读/);
-  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events" && response.status() === 200);
+  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/projects/P-000000000001/events" && response.status() === 200);
   await page.reload();
   await connected;
   await expect(bell.locator(".message-dot")).toHaveCount(0);
@@ -283,7 +283,7 @@ test("mark read across Main sessions preserves cards and survives reload and rec
   await expect(firstRow).not.toHaveAttribute("data-unread");
   await expect(secondRow).not.toHaveAttribute("data-unread");
   await request.post("/__test/evolution/connection", { data: { blocked: true } });
-  const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events" && response.status() === 200, { timeout: 30000 });
+  const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/projects/P-000000000001/events" && response.status() === 200, { timeout: 30000 });
   await request.post("/__test/evolution/connection", { data: { blocked: false } });
   await reconnected;
   await expect(bell.locator(".message-dot")).toHaveCount(0);
@@ -364,7 +364,7 @@ test("new pending card does not open hidden Chat", async ({ page, request }) => 
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { entered = resolve; });
-  await page.route(`**/api/sessions/${session.id}/messages`, async route => {
+  await page.route(`**/api/projects/P-000000000001/sessions/${session.id}/messages`, async route => {
     if (route.request().method() !== "POST") return route.continue();
     entered(); await gate; await route.continue();
   });
@@ -374,7 +374,7 @@ test("new pending card does not open hidden Chat", async ({ page, request }) => 
   const rail = page.getByRole("navigation", { name: "工作区导航" });
   await rail.getByRole("button", { name: "任务看板" }).click();
   release();
-  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.find(row => row.id === session.id)?.pendingQuestionId).toBeTruthy();
+  await expect.poll(async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).sessions.find(row => row.id === session.id)?.pendingQuestionId).toBeTruthy();
   await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
   await expect(page.locator("#message-center-panel")).toHaveCount(0);
   await rail.getByRole("button", { name: "Chat" }).click();
@@ -388,14 +388,14 @@ test("new pending card does not open hidden Chat", async ({ page, request }) => 
 test("superseded slow navigation cannot steal focus and live messages do not scroll away", async ({ page, request }) => {
   const first = await openMain(page, request, "慢定位第一会话");
   const firstId = await sendQuestion(page, request, first);
-  const second = (await (await request.post("/api/sessions", { data: { name: "慢定位第二会话" } })).json()) as ChatSession;
+  const second = (await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "慢定位第二会话" } })).json()) as ChatSession;
   await selectSession(page, second.id, "main");
   const secondId = await sendQuestion(page, request, second, "fixture:question:confirm");
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let entered!: () => void;
   const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
-  await page.route(`**/api/sessions/${first.id}/messages`, async route => { entered(); await gate; await route.continue(); });
+  await page.route(`**/api/projects/P-000000000001/sessions/${first.id}/messages`, async route => { entered(); await gate; await route.continue(); });
   const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
   await bell.click();
   await panel.locator(".message-group").first().getByRole("button").filter({ hasText: "这轮先完善哪一块" }).first().click();
@@ -573,7 +573,7 @@ test("a new question replaces the previous pending card and the old one cannot s
   await expect(firstCard.locator("textarea")).toHaveCount(0);
   const secondCard = page.locator(`.question-card[data-question-id="${second}"]`);
   await expect(secondCard.getByRole("textbox", { name: "你的回答" })).toBeVisible();
-  const rejected = await request.post(`/api/sessions/${session.id}/answers`, {
+  const rejected = await request.post(`/api/projects/P-000000000001/sessions/${session.id}/answers`, {
     data: { questionId: first, text: "回答旧问题" },
   });
   expect(rejected.status()).toBe(409);
@@ -584,7 +584,7 @@ test("confirm and action questions submit their named button directly without cr
   request,
 }) => {
   const session = await openMain(page, request);
-  const before = (await (await request.get("/api/snapshot")).json()).tasks.length;
+  const before = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()).tasks.length;
   const confirmId = await sendQuestion(page, request, session, "fixture:question:confirm");
   const confirmCard = page.locator(
     `.question-card[data-question-id="${confirmId}"]`,
@@ -592,7 +592,7 @@ test("confirm and action questions submit their named button directly without cr
   await confirmCard.getByRole("button", { name: "确认并创建", exact: true }).click();
   await expect(confirmCard).toHaveClass(/answered/);
   await expect(page.locator(".message.user").last()).toContainText("确认并创建");
-  expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
+  expect((await (await request.get("/api/projects/P-000000000001/snapshot")).json()).tasks.length).toBe(
     before,
   );
   const actionId = await sendQuestion(page, request, session, "fixture:question:action");
@@ -602,13 +602,13 @@ test("confirm and action questions submit their named button directly without cr
   await actionCard.getByRole("button", { name: "重试预览", exact: true }).click();
   await expect(actionCard).toHaveClass(/answered/);
   await expect(page.locator(".message.user").last()).toContainText("重试预览");
-  expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
+  expect((await (await request.get("/api/projects/P-000000000001/snapshot")).json()).tasks.length).toBe(
     before,
   );
 });
 
 test("pending proposal stays on the board until Chat is selected", async ({ page, request }) => {
-  const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  const snapshot = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
   const session = snapshot.sessions.find((row) => row.target === "main")!;
   await openStoredSession(page, session);
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板" }).click();
@@ -621,7 +621,7 @@ test("pending proposal stays on the board until Chat is selected", async ({ page
 
 test("a new goal preserves the narrow view and split when space returns", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  const snapshot = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
   const session = snapshot.sessions.find((row) => row.target === "main")!;
   await openStoredSession(page, session);
   await page.getByRole("button", { name: "与任务看板并排" }).click();
@@ -683,7 +683,7 @@ test("a rejected goal confirmation stays dialogue and invalidates the old card",
   request,
 }) => {
   await openMain(page, request);
-  const before = (await (await request.get("/api/snapshot")).json()).tasks.length;
+  const before = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()).tasks.length;
   await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   const card = page.locator(".question-card.goal-question").last();
@@ -711,7 +711,7 @@ test("a rejected goal confirmation stays dialogue and invalidates the old card",
   await history.getByRole("navigation").getByRole("button", { name: "proposal.md" }).click();
   await expect(history.getByText("历史提案 · 仅供回看")).toBeVisible();
   await expect(history.getByRole("button", { name: "创建并执行", exact: true })).toHaveCount(0);
-  expect((await (await request.get("/api/snapshot")).json()).tasks.length).toBe(
+  expect((await (await request.get("/api/projects/P-000000000001/snapshot")).json()).tasks.length).toBe(
     before,
   );
 });
@@ -753,18 +753,18 @@ test("question controls keep keyboard names and avoid horizontal overflow in doc
 
 test("bare confirmation remains dialogue instead of calling the execution confirmation endpoint", async ({ page, request }) => {
   const session = await openMain(page, request);
-  const before = await (await request.get("/api/snapshot")).json();
+  const before = await (await request.get("/api/projects/P-000000000001/snapshot")).json();
   const confirmations: string[] = [];
-  page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
+  page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/projects/P-000000000001/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
   await page.getByRole("textbox", { name: "输入消息" }).fill("讨论确认流程");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("button", { name: "查看提案", exact: true }).last()).toBeVisible();
   await page.getByRole("textbox", { name: "输入消息" }).fill("确认");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.locator(".message.user").last()).toContainText("确认");
-  await expect.poll(async () => (await (await request.get(`/api/sessions/${session.id}/messages`)).json()).filter((m: { role: string }) => m.role === "assistant").length).toBeGreaterThan(1);
+  await expect.poll(async () => (await (await request.get(`/api/projects/P-000000000001/sessions/${session.id}/messages`)).json()).filter((m: { role: string }) => m.role === "assistant").length).toBeGreaterThan(1);
   expect(confirmations).toEqual([]);
-  const after = await (await request.get("/api/snapshot")).json();
+  const after = await (await request.get("/api/projects/P-000000000001/snapshot")).json();
   expect(after.tasks.length).toBe(before.tasks.length);
 });
 
@@ -786,12 +786,12 @@ test("reviews scope and the actual change artifacts before starting a new task",
   const card = page.locator(`.question-card.goal-question[data-proposal-id="${proposalId}"]`);
   const pending = proposalReviewMessage(card);
   await expect(pending.text).toHaveText(proposalPendingText.zh);
-  expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks
+  expect(((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks
     .some(task => task.originMainSessionId === session.id)).toBe(false);
   await composer.fill("继续讨论的草稿");
   await page.locator(".message-trigger").click();
   const messagePanel = page.locator("#message-center-panel");
-  await messagePanel.getByRole("button").filter({ hasText: "已评审的计划" }).click();
+  await messagePanel.locator(".message-entry[data-unread=true]").filter({ hasText: "已评审的计划" }).click();
   await expect(open.locator("xpath=ancestor::*[@data-message-id][1]")).toBeFocused();
   await open.click();
   const dialog = page.getByRole("dialog", { name: "已评审的计划" });
@@ -812,10 +812,10 @@ test("reviews scope and the actual change artifacts before starting a new task",
   await open.click();
   await dialog.getByRole("button", { name: "创建并执行", exact: true }).click();
   await expect.poll(async () => {
-    const data = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+    const data = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
     const task = data.tasks.find(row => row.originMainSessionId === session.id);
     if (!task) return [];
-    return (await (await request.get("/api/tasks/" + task.id)).json()).todos
+    return (await (await request.get("/api/projects/P-000000000001/tasks/" + task.id)).json()).todos
       .map((todo: { text: string }) => todo.text);
   }).toEqual(["核对已审计划的真实清单", "已完成的准备"]);
   await expect(pending.text).toHaveCount(0);
@@ -870,7 +870,7 @@ for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {
     const open = page.getByRole("button", { name: language === "en" ? "View proposal" : "查看提案", exact: true });
     await composer.fill("draft remains");
     const confirmations: string[] = [];
-    page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
+    page.on("request", r => { if (r.method() === "POST" && r.url().endsWith(`/api/projects/P-000000000001/sessions/${session.id}/confirm`)) confirmations.push(r.url()); });
     await open.click();
     const dialog = page.getByRole("dialog", { name: "已评审的计划" });
     const directory = dialog.getByRole("navigation", { name: language === "en" ? "Change file directory" : "Change 文件目录" });
@@ -975,7 +975,7 @@ test("docked Chat uses the narrow reader and older proposals do not backfill fil
 
 test("proposal creation reports real workspace conflict and recovers after repair", async ({ page, request }) => {
   const session = await openMain(page, request);
-  await request.post(`/api/sessions/${session.id}/messages`, { data: { content: "修正日志排序" } });
+  await request.post(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { data: { content: "修正日志排序" } });
   const open = page.getByRole("button", { name: "查看提案", exact: true }).last();
   const card = page.locator(".question-card.goal-question").last();
   const proposalId = await card.getAttribute("data-proposal-id");
@@ -983,7 +983,7 @@ test("proposal creation reports real workspace conflict and recovers after repai
   expect((await request.post("/__test/proposal/workspace-conflict", { data: { proposalId, blocked: true } })).ok()).toBe(true);
   await open.click();
   const dialog = page.getByRole("dialog", { name: "工作台验收任务" });
-  const response = page.waitForResponse(r => r.url().endsWith(`/api/sessions/${session.id}/confirm`) && r.request().method() === "POST");
+  const response = page.waitForResponse(r => r.url().endsWith(`/api/projects/P-000000000001/sessions/${session.id}/confirm`) && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "创建并执行" }).click();
   const result = await response;
   expect(result.status()).toBe(409);
@@ -992,12 +992,12 @@ test("proposal creation reports real workspace conflict and recovers after repai
   await expect(dialog.getByRole("button", { name: "创建并执行" })).toBeEnabled();
   expect((await request.post("/__test/proposal/workspace-conflict", { data: { proposalId, blocked: false } })).ok()).toBe(true);
   await dialog.getByRole("button", { name: "创建并执行" }).click();
-  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.some(t => t.originMainSessionId === session.id)).toBe(true);
+  await expect.poll(async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.some(t => t.originMainSessionId === session.id)).toBe(true);
 });
 
 test("proposal creation locks in flight and displays the actual error before retry", async ({ page, request }) => {
   const session = await openMain(page, request);
-  await request.post(`/api/sessions/${session.id}/messages`, { data: { content: "修正日志排序" } });
+  await request.post(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { data: { content: "修正日志排序" } });
   const open = page.getByRole("button", { name: "查看提案", exact: true }).last();
   await open.click();
   const dialog = page.getByRole("dialog", { name: "工作台验收任务" });
@@ -1005,7 +1005,7 @@ test("proposal creation locks in flight and displays the actual error before ret
   const gate = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { entered = resolve; });
   let attempts = 0;
-  await page.route(`**/api/sessions/${session.id}/confirm`, async route => {
+  await page.route(`**/api/projects/P-000000000001/sessions/${session.id}/confirm`, async route => {
     attempts++; entered(); await gate;
     await route.fulfill({ status: 500, json: { message: "受控的具体创建失败原因" } });
   }, { times: 1 });
@@ -1019,16 +1019,16 @@ test("proposal creation locks in flight and displays the actual error before ret
   await expect(open).toBeEnabled();
   await open.click();
   await dialog.getByRole("button", { name: "创建并执行" }).click();
-  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.some(t => t.originMainSessionId === session.id)).toBe(true);
+  await expect.poll(async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.some(t => t.originMainSessionId === session.id)).toBe(true);
 });
 
 for (const status of ["paused", "completed"] as const) {
   test(`stops a new ${status} Task conversation without changing the Task`, async ({ page, request }) => {
     const setup = await (await request.post("/__test/chat/task", { data: { status } })).json();
-    await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({
+    await page.addInitScript((id) => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({
       state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0,
     })), setup.session.id);
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     await page.getByRole("textbox", { name: "输入消息" }).fill("fixture:conversation:slow");
     await page.getByRole("button", { name: "发送消息", exact: true }).click();
@@ -1037,7 +1037,7 @@ for (const status of ["paused", "completed"] as const) {
     await expect(page.getByRole("button", { name: "暂停任务", exact: true })).toHaveCount(0);
     await stop.click();
     await expect(stop).toHaveCount(0);
-    const task = await (await request.get(`/api/tasks/${setup.task.id}`)).json();
+    const task = await (await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)).json();
     expect(task.status).toBe(status);
     await expect(page.locator(".chat-error")).toHaveCount(0);
   });
@@ -1084,7 +1084,7 @@ for (const expanded of [false, true]) {
     await expect(input).toHaveJSProperty("textContent", "fixture:chat:中文选词");
     await input.dispatchEvent("compositionend", { data: "中文" });
     await input.press("Shift+Enter");
-    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id)).toBe("fixture:chat:中文选词\n");
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui:P-000000000001")!).state.drafts[id], session.id)).toBe("fixture:chat:中文选词\n");
     expect(sent).toHaveLength(0);
     await input.press("Enter");
     await expect(input).toHaveJSProperty("textContent", "");
@@ -1197,7 +1197,7 @@ test("file selection, clipboard, drop, removal and drafts work across Main and T
   await expect(page.locator(".draft-files")).not.toContainText("only-b.md");
   const { other } = await (await request.post("/__test/live/setup")).json();
   const taskSession = await (
-    await request.post("/api/sessions", { data: { taskId: other.id } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: other.id } })
   ).json();
   await selectSession(page, taskSession.id, "task");
   await expect(page.locator(".draft-file")).toHaveCount(0);
@@ -1229,7 +1229,7 @@ test("attachment-only messages retain history, original bytes and goal material 
     "notes.md",
   );
   expect(
-    (await (await request.get("/api/snapshot")).json()).sessions.find(
+    (await (await request.get("/api/projects/P-000000000001/snapshot")).json()).sessions.find(
       (row: ChatSession) => row.id === session.id,
     ).name,
   ).toBe("screen.png");
@@ -1375,7 +1375,7 @@ test("a rejected send stays with its origin and a delayed success preserves late
     release = resolve;
   });
   let reject = true;
-  await page.route(/\/api\/sessions\/[^/]+\/messages$/, async (route) => {
+  await page.route(/\/api\/projects\/P-000000000001\/sessions\/[^/]+\/messages$/, async (route) => {
     if (
       route.request().method() !== "POST" ||
       !route.request().url().includes(a.id)
@@ -1421,7 +1421,7 @@ test("an unconfirmed network result preserves the draft without automatic replay
 }) => {
   await openMain(page, request);
   let attempts = 0;
-  await page.route(/\/api\/sessions\/[^/]+\/messages$/, (route) => {
+  await page.route(/\/api\/projects\/P-000000000001\/sessions\/[^/]+\/messages$/, (route) => {
     if (route.request().method() !== "POST") return route.continue();
     attempts++;
     return route.abort("failed");
@@ -1441,7 +1441,7 @@ test("Main thinking preference is shared, durable, honest while running and hand
   page,
   request,
 }) => {
-  await request.post("/api/main/settings", { data: { thinkingLevel: "low" } });
+  await request.post("/api/projects/P-000000000001/main/settings", { data: { thinkingLevel: "low" } });
   await openMain(page, request);
   const setting = thinkingButton(page),
     menu = page.getByRole("menu", { name: "Main 思考强度", exact: true });
@@ -1479,7 +1479,7 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await page.keyboard.press("Escape");
   await expect(setting).toBeFocused();
   await page.getByRole("button", { name: "停止生成", exact: true }).click();
-  await page.route("**/api/main/settings", (route) =>
+  await page.route("**/api/projects/P-000000000001/main/settings", (route) =>
     route.request().method() === "POST"
       ? route.fulfill({ status: 500, json: { message: "思考强度未保存" } })
       : route.continue(),
@@ -1489,11 +1489,11 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await expect(page.getByRole("alert")).toContainText("未保存");
   await expect(setting).toHaveText("中");
   expect(
-    ((await (await request.get("/api/main/settings")).json()) as MainSettings)
+    ((await (await request.get("/api/projects/P-000000000001/main/settings")).json()) as MainSettings)
       .thinkingLevel,
   ).toBe("medium");
-  await page.unroute("**/api/main/settings");
-  await page.route("**/api/main/settings", (route) =>
+  await page.unroute("**/api/projects/P-000000000001/main/settings");
+  await page.route("**/api/projects/P-000000000001/main/settings", (route) =>
     route.fulfill({ status: 500, json: { message: "能力读取失败" } }),
   );
   await openSessions(page);
@@ -1501,8 +1501,8 @@ test("Main thinking preference is shared, durable, honest while running and hand
   await expect(page.locator(".settings-note")).toContainText("读取失败");
   await expect(setting).toBeDisabled();
   await expect(setting).toHaveText("中");
-  await page.unroute("**/api/main/settings");
-  await page.route("**/api/main/settings", (route) =>
+  await page.unroute("**/api/projects/P-000000000001/main/settings");
+  await page.route("**/api/projects/P-000000000001/main/settings", (route) =>
     route.fulfill({
       json: {
         thinkingLevel: "medium",
@@ -1526,7 +1526,7 @@ test("thinking menu protects pending writes and retains the confirmed value", as
   page,
   request,
 }) => {
-  await request.post("/api/main/settings", { data: { thinkingLevel: "low" } });
+  await request.post("/api/projects/P-000000000001/main/settings", { data: { thinkingLevel: "low" } });
   await openMain(page, request);
   const setting = thinkingButton(page),
     menu = page.getByRole("menu", { name: "Main 思考强度", exact: true });
@@ -1536,7 +1536,7 @@ test("thinking menu protects pending writes and retains the confirmed value", as
     release = resolve;
   });
   let writes = 0;
-  await page.route("**/api/main/settings", async (route) => {
+  await page.route("**/api/projects/P-000000000001/main/settings", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     writes++;
     await gate;
@@ -1562,8 +1562,8 @@ for (const protocol of ["openai", "anthropic"] as const) {
     await request.post("/__test/models/managed-thinking", { data: { enabled: true } });
     try {
       const fixture = await (await request.get("/__test/models/fixture")).json();
-      const settings = await (await request.get("/api/model-settings")).json();
-      const saved = await request.post("/api/models", { data: { ...fixture, protocol, baseUrl: fixture.baseUrl + (protocol === "openai" ? "/v1" : ""), modelId: `unknown-${protocol}`, expectedRevision: settings.revision } });
+      const settings = await (await request.get("/api/projects/P-000000000001/model-settings")).json();
+      const saved = await request.post("/api/projects/P-000000000001/models", { data: { ...fixture, protocol, baseUrl: fixture.baseUrl + (protocol === "openai" ? "/v1" : ""), modelId: `unknown-${protocol}`, expectedRevision: settings.revision } });
       expect(saved.ok()).toBe(true);
       await openMain(page, request);
       const setting = thinkingButton(page), menu = page.getByRole("menu", { name: "Main 思考强度", exact: true });
@@ -1576,7 +1576,7 @@ for (const protocol of ["openai", "anthropic"] as const) {
         for (const option of await options.all()) await expect(option).toBeEnabled();
         await options.nth(i).click();
         await expect(setting).toHaveText(labels[i]!);
-        expect((await (await request.get("/api/main/settings")).json()).thinkingLevel).toBe(levels[i]);
+        expect((await (await request.get("/api/projects/P-000000000001/main/settings")).json()).thinkingLevel).toBe(levels[i]);
         await page.reload();
         await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
         await expect(setting).toHaveText(labels[i]!);
@@ -1593,7 +1593,7 @@ test("seven thinking levels remain reachable without widening the narrow page", 
   request,
 }) => {
   await page.setViewportSize({ width: 360, height: 720 });
-  await page.route("**/api/main/settings", (route) =>
+  await page.route("**/api/projects/P-000000000001/main/settings", (route) =>
     route.fulfill({
       json: {
         thinkingLevel: "max",
@@ -1704,15 +1704,15 @@ test("session picker starts in the current category, searches and sorts real ses
 }) => {
   const tag = `picker-${Date.now()}`;
   const beta = (await (
-    await request.post("/api/sessions", { data: { name: `${tag} beta` } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { name: `${tag} beta` } })
   ).json()) as ChatSession;
   const gamma = (await (
-    await request.post("/api/sessions", { data: { name: `${tag} gamma` } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { name: `${tag} gamma` } })
   ).json()) as ChatSession;
   const alpha = await openMain(page, request, `${tag} alpha`);
   const { task } = await (await request.post("/__test/live/setup")).json();
   const taskSession = (await (
-    await request.post("/api/sessions", { data: { taskId: task.id } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: task.id } })
   ).json()) as ChatSession;
   await openSessions(page);
   await expect(sessionTab(page, "main")).toHaveAttribute(
@@ -1728,7 +1728,7 @@ test("session picker starts in the current category, searches and sorts real ses
     alpha.id,
   );
   await page.getByLabel("搜索会话").fill(tag.toUpperCase());
-  const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  const snapshot = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
   const expected = snapshot.sessions
     .filter((row) => [alpha.id, beta.id, gamma.id].includes(row.id))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -1772,8 +1772,8 @@ test("session picker distinguishes an empty category from no search results", as
   request,
 }) => {
   await openMain(page, request, "空分类会话");
-  const real = (await (await request.get("/api/snapshot")).json()) as Snapshot;
-  await page.route("**/api/snapshot", (route) =>
+  const real = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
+  await page.route("**/api/projects/P-000000000001/snapshot", (route) =>
     route.fulfill({
       json: {
         ...real,
@@ -1800,12 +1800,12 @@ test("session picker restores focus and keeps drafts, attachments and background
   const main = await openMain(page, request, "会话切换保留");
   const { task } = await (await request.post("/__test/live/setup")).json();
   const taskSession = (await (
-    await request.post("/api/sessions", { data: { taskId: task.id } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: task.id } })
   ).json()) as ChatSession;
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("Main 的待用草稿");
   await choose(page, [file("return-draft.md")]);
-  await request.post(`/api/sessions/${main.id}/messages`, {
+  await request.post(`/api/projects/P-000000000001/sessions/${main.id}/messages`, {
     data: { content: "fixture:chat:slow" },
   });
   await expect(
@@ -1831,7 +1831,7 @@ test("session picker restores focus and keeps drafts, attachments and background
   await expect(input).toBeFocused();
   await expect(input).toHaveJSProperty("textContent", "");
   expect(
-    ((await (await request.get("/api/snapshot")).json()) as Snapshot)
+    ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot)
       .busySessionIds,
   ).toContain(main.id);
   await openSessions(page);
@@ -1853,7 +1853,7 @@ test("closing the session list returns to the latest messages", async ({
   request,
 }) => {
   const session = (await (
-    await request.post("/api/sessions", { data: { name: "会话滚动位置" } })
+    await request.post("/api/projects/P-000000000001/sessions", { data: { name: "会话滚动位置" } })
   ).json()) as ChatSession;
   for (let index = 0; index < 16; index++)
     await request.post(`/__test/messages/${session.id}`, {
@@ -1888,7 +1888,7 @@ test("session picker scrolls independently and keeps long names usable at 360px"
   const tag = `narrow-${Date.now()}`,
     long = "需要完整保留的长会话名称".repeat(4);
   for (let index = 0; index < 20; index++)
-    await request.post("/api/sessions", {
+    await request.post("/api/projects/P-000000000001/sessions", {
       data: { name: `${tag} ${String(index).padStart(2, "0")} ${long}` },
     });
   await openMain(page, request, `${tag} current`);
@@ -2067,7 +2067,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "停止生成", exact: true }).click();
     const { task } = await (await request.post("/__test/live/setup")).json();
     const session = await (
-      await request.post("/api/sessions", { data: { taskId: task.id } })
+      await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: task.id } })
     ).json();
     await selectSession(page, session.id, "task");
     await expect(
@@ -2099,18 +2099,18 @@ for (const viewport of [
     await page.screenshot({
       path: info.outputPath(`chat-task-${viewport.width}.png`),
     });
-    await request.post(`/api/tasks/${task.id}/pause`);
-    await request.post(`/api/sessions/${main.id}/stop`);
+    await request.post(`/api/projects/P-000000000001/tasks/${task.id}/pause`);
+    await request.post(`/api/projects/P-000000000001/sessions/${main.id}/stop`);
     expect(errors).toEqual([]);
   });
 }
 
 test("session avatars resolve the corresponding lead and update with real execution records", async ({ page, request }) => {
   const main = await openMain(page, request);
-  const anotherMain = await (await request.post("/api/sessions", { data: { name: "头像会话 B" } })).json() as ChatSession;
+  const anotherMain = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "头像会话 B" } })).json() as ChatSession;
   const { task, other } = await (await request.post("/__test/live/setup")).json();
-  const taskSession = await (await request.post("/api/sessions", { data: { taskId: task.id } })).json() as ChatSession;
-  const otherSession = await (await request.post("/api/sessions", { data: { taskId: other.id } })).json() as ChatSession;
+  const taskSession = await (await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: task.id } })).json() as ChatSession;
+  const otherSession = await (await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: other.id } })).json() as ChatSession;
   await page.getByRole("textbox", { name: "输入消息" }).fill("Main 的独立草稿");
   const row = (id: string) => page.locator(`button[data-session-id="${id}"]`),
     header = page.locator(".deck-identity");
@@ -2169,10 +2169,10 @@ for (const target of ["main", "task"] as const) {
       identity = "Main";
     } else {
       const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
-      session = await (await request.post('/api/sessions', { data: { taskId: setup.task.id, name: '需要保持任务标题与操作分开的长会话名称'.repeat(5) } })).json() as ChatSession;
+      session = await (await request.post('/api/projects/P-000000000001/sessions', { data: { taskId: setup.task.id, name: '需要保持任务标题与操作分开的长会话名称'.repeat(5) } })).json() as ChatSession;
       identity = `TaskLead · ${setup.task.id.slice(0, 10)}`;
-      await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
-      await page.goto("/");
+      await page.addInitScript(id => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
+      await page.goto("/projects/P-000000000001");
       await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     }
     const checkHeader = async () => {
@@ -2196,11 +2196,11 @@ for (const target of ["main", "task"] as const) {
     try {
       for (const busy of [false, true]) {
         if (busy) {
-          await request.post(`/api/sessions/${session.id}/messages`, { data: { content: target === "main" ? "fixture:chat:slow" : "fixture:conversation:slow" } });
+          await request.post(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { data: { content: target === "main" ? "fixture:chat:slow" : "fixture:conversation:slow" } });
           started = true;
           await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
           await expect(page.locator('.deck-activity')).toHaveText('回复中');
-          if (target === 'main') session = ((await (await request.get('/api/snapshot')).json()) as Snapshot).sessions.find(row => row.id === session.id)!;
+          if (target === 'main') session = ((await (await request.get('/api/projects/P-000000000001/snapshot')).json()) as Snapshot).sessions.find(row => row.id === session.id)!;
         }
         for (const width of [1280, 768, 600, 360]) {
           await page.setViewportSize({ width, height: 720 });
@@ -2217,7 +2217,7 @@ for (const target of ["main", "task"] as const) {
         await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
         await checkHeader();
       }
-    } finally { if (started) await request.post(`/api/sessions/${session.id}/stop`); }
+    } finally { if (started) await request.post(`/api/projects/P-000000000001/sessions/${session.id}/stop`); }
   });
 }
 
@@ -2277,15 +2277,15 @@ for (const locale of ['zh', 'en'] as const) {
 
 test("minimum-width Task sidebar keeps reply status separate from its full identity", async ({ page, request }) => {
   const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
-  await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), setup.session.id);
-  await page.goto("/");
+  await page.addInitScript(id => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: true, height: 420, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), setup.session.id);
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   const divider = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
   await divider.focus(); for (let i = 0; i < 3; i++) await divider.press("ArrowLeft");
   await expect(divider).toHaveAttribute("aria-valuenow", "320");
   try {
-    await request.post(`/api/sessions/${setup.session.id}/messages`, { data: { content: "fixture:conversation:slow" } });
+    await request.post(`/api/projects/P-000000000001/sessions/${setup.session.id}/messages`, { data: { content: "fixture:conversation:slow" } });
     await expect(page.locator(".deck-activity")).toHaveText("回复中");
     const title = page.locator(".deck-context b");
     const identity = `TaskLead · ${setup.task.id.slice(0, 10)}`;
@@ -2296,8 +2296,8 @@ test("minimum-width Task sidebar keeps reply status separate from its full ident
     expect(text.y + text.height).toBeLessThanOrEqual(status.y + 1);
     expect(status.x + status.width).toBeLessThanOrEqual(controls.x);
     await expect(title).toHaveAttribute("title", setup.session.name);
-  } finally { await request.post(`/api/sessions/${setup.session.id}/stop`); }
-  expect((await (await request.get(`/api/tasks/${setup.task.id}`)).json()).status).toBe("paused");
+  } finally { await request.post(`/api/projects/P-000000000001/sessions/${setup.session.id}/stop`); }
+  expect((await (await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)).json()).status).toBe("paused");
 });
 
 test("board scroll remains local and reachable with a long task list", async ({ page, request }, info) => {
@@ -2339,7 +2339,7 @@ test("board scroll remains local and reachable with a long task list", async ({ 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
   await expect(input).toHaveJSProperty("innerText", "滚动保留草稿");
   await expect(page.getByRole("button", { name: "移除附件 scroll-reference.md" })).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui")!).state.sessionId)).toBe(session.id);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pidone-ui:P-000000000001")!).state.sessionId)).toBe(session.id);
   await page.screenshot({ path: info.outputPath("long-board.png") });
   const trigger = page.locator(".task-search-trigger");
   if (await trigger.isVisible()) await trigger.click();
@@ -2368,7 +2368,7 @@ test("placement and D1 toolbar operations do not stop an in-flight Main response
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible();
   expect(writes).toEqual([]);
-  expect((await (await request.get("/api/snapshot")).json()).busySessionIds).toContain(session.id);
+  expect((await (await request.get("/api/projects/P-000000000001/snapshot")).json()).busySessionIds).toContain(session.id);
   await input.fill("下一条草稿");
   await page.setViewportSize({ width: 360, height: 720 });
   await expect(input).toHaveJSProperty("textContent", "下一条草稿");
@@ -2383,7 +2383,7 @@ test("placement and D1 toolbar operations do not stop an in-flight Main response
 
 test("complete history retains read failure feedback and retry", async ({ page, request }) => {
   let fail = true;
-  await page.route(/\/api\/sessions\/[^/]+\/messages$/, route =>
+  await page.route(/\/api\/projects\/P-000000000001\/sessions\/[^/]+\/messages$/, route =>
     route.request().method() === "GET" && fail
       ? route.fulfill({ status: 500, json: { message: "受控读取失败" } })
       : route.continue(),
@@ -2401,7 +2401,7 @@ for (const target of ["main", "taskLead"] as const) {
     await page.setViewportSize({ width: 360, height: 800 });
     const prefix = `popup-${target === "main" ? "main" : "lead"}`;
     const createSkill = async (name: string, description: string) => {
-      const response = await request.post("/api/agent-resources/skills", { data: { name, description } });
+      const response = await request.post("/api/projects/P-000000000001/agent-resources/skills", { data: { name, description } });
       expect(response.ok()).toBeTruthy();
       return response.json();
     };
@@ -2411,7 +2411,7 @@ for (const target of ["main", "taskLead"] as const) {
     const other = await createSkill(`${prefix}-other-role`, "Other role description");
     const unselected = await createSkill(`${prefix}-unselected`, "Not selected description");
     for (const [skill, role] of [[first, target], [second, target], [other, target === "main" ? "taskLead" : "main"]] as const) {
-      const response = await request.post(`/api/agent-resources/roles/${role}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+      const response = await request.post(`/api/projects/P-000000000001/agent-resources/roles/${role}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
       expect(response.ok()).toBeTruthy();
     }
     let session: ChatSession;
@@ -2484,8 +2484,8 @@ test("Skill candidate search errors remain visible without menu chrome", async (
 
 test("inline file and Skill references survive reload and send together", async ({ page, request }) => {
   const session = await openMain(page, request, "Shortcut test", true);
-  const skill = await (await request.post("/api/agent-resources/skills", { data: { name: "shortcut-review", description: "Review the current change." } })).json();
-  await request.post("/api/agent-resources/roles/main/skills", { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+  const skill = await (await request.post("/api/projects/P-000000000001/agent-resources/skills", { data: { name: "shortcut-review", description: "Review the current change." } })).json();
+  await request.post("/api/projects/P-000000000001/agent-resources/roles/main/skills", { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("请看 ");
   await input.pressSequentially("@READ");
@@ -2505,7 +2505,7 @@ test("inline file and Skill references survive reload and send together", async 
   expect(body.references).toHaveLength(2);
   expect(body.attachments).toHaveLength(1);
   await expect(input).toHaveJSProperty("textContent", "");
-  const messages = await (await request.get(`/api/sessions/${session.id}/messages`)).json();
+  const messages = await (await request.get(`/api/projects/P-000000000001/sessions/${session.id}/messages`)).json();
   expect(messages.some((message: { content: string }) => message.content.includes("@README.md") && message.content.includes("$shortcut-review"))).toBe(true);
 });
 
@@ -2559,7 +2559,7 @@ test("reference drafts stay with their session through rejection and delayed acc
   let release!: () => void;
   let gate = new Promise<void>((resolve) => { release = resolve; });
   let reject = true;
-  await page.route(`**/api/sessions/${first.id}/messages`, async (route) => {
+  await page.route(`**/api/projects/P-000000000001/sessions/${first.id}/messages`, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     await gate;
     return reject ? route.fulfill({ status: 400, json: { message: "引用已失效" } }) : route.continue();
@@ -2624,23 +2624,23 @@ test("Tab completes new and Enter opens a new Main without sending", async ({ pa
   await input.fill("/ne");
   await input.press("Tab");
   await input.press("Enter");
-  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.filter((item) => item.target === "main").length).toBeGreaterThan(1);
+  await expect.poll(async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).sessions.filter((item) => item.target === "main").length).toBeGreaterThan(1);
   await expect(input).toHaveJSProperty("textContent", "");
-  expect(await (await request.get(`/api/sessions/${session.id}/messages`)).json()).toEqual([]);
+  expect(await (await request.get(`/api/projects/P-000000000001/sessions/${session.id}/messages`)).json()).toEqual([]);
 });
 
 for (const target of ["main", "taskLead"] as const) {
   test(`actual ${target} Chat delivers references and attachment to its Agent`, async ({ page, request }) => {
-    const skill = await (await request.post("/api/agent-resources/skills", { data: { name: `acceptance-${target === "main" ? "main" : "lead"}`, description: `Acceptance instruction for ${target}` } })).json();
-    await request.post(`/api/agent-resources/roles/${target}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
+    const skill = await (await request.post("/api/projects/P-000000000001/agent-resources/skills", { data: { name: `acceptance-${target === "main" ? "main" : "lead"}`, description: `Acceptance instruction for ${target}` } })).json();
+    await request.post(`/api/projects/P-000000000001/agent-resources/roles/${target}/skills`, { data: { skillId: skill.id, selected: true, expectedVersion: skill.selectionVersion } });
     let session: ChatSession;
     let taskId: string | null = null;
     if (target === "main") session = await openMain(page, request, "Reference acceptance");
     else {
       const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
       session = setup.session; taskId = setup.task.id;
-      await page.addInitScript((id) => { if (!localStorage.getItem("pidone-ui")) localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })); }, session.id);
-      await page.goto("/");
+      await page.addInitScript((id) => { if (!localStorage.getItem("pidone-ui:P-000000000001")) localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })); }, session.id);
+      await page.goto("/projects/P-000000000001");
       await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
     }
     const input = page.getByRole("textbox", { name: "输入消息" });
@@ -2676,7 +2676,7 @@ test("multiline typing preserves the caret and supports a reference on the next 
   await expect(page.getByRole("option", { name: /README.md/ }).first()).toBeVisible();
   await input.press("Enter");
   await expect(input.locator(".chat-reference")).toHaveCount(1);
-  const draft = await page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id);
+  const draft = await page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui:P-000000000001")!).state.drafts[id], session.id);
   expect(draft).toBe("first\nsecond @README.md");
 });
 
@@ -2738,10 +2738,10 @@ test("auto-growing narrow floating Main keeps scrolling and stop controls usable
 
 test("auto-growing Task sidebar reflows on resize and keeps narrow toolbar usable", async ({ page, request }) => {
   const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
-  await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({
+  await page.addInitScript(id => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({
     state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0,
   })), setup.session.id);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
@@ -2778,7 +2778,7 @@ test("auto-growing Task sidebar reflows on resize and keeps narrow toolbar usabl
 test("narrow running Task sidebar keeps pause usable with a long draft", async ({ page, request }) => {
   await page.setViewportSize({ width: 360, height: 720 });
   const { task } = await (await request.post("/__test/live/setup")).json();
-  const session = await (await request.post("/api/sessions", { data: { taskId: task.id } })).json();
+  const session = await (await request.post("/api/projects/P-000000000001/sessions", { data: { taskId: task.id } })).json();
   await openStoredSession(page, session);
   const input = page.getByRole("textbox", { name: "输入消息" });
   const draft = "正在执行的任务补充内容\n".repeat(100);
@@ -2795,7 +2795,7 @@ test("narrow running Task sidebar keeps pause usable with a long draft", async (
   await expect(input).toContainText("正在执行的任务补充内容");
   await expect(page.getByRole("button", { name: "移除附件 running-task.txt" })).toBeVisible();
   await pause.click();
-  await expect.poll(async () => (await (await request.get(`/api/tasks/${task.id}`)).json()).status).toBe("paused");
+  await expect.poll(async () => (await (await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)).json()).status).toBe("paused");
 });
 
 test("pasting multiline text leaves the caret after its final newline", async ({ page, request }) => {
@@ -2813,10 +2813,10 @@ test("pasting multiline text leaves the caret after its final newline", async ({
 
 test("candidate menu stays visible at the top of the viewport and scrolls its keyboard selection", async ({ page, request }) => {
   await page.setViewportSize({ width: 360, height: 720 });
-  const session = (await (await request.post("/api/sessions", { data: { name: "菜单位置" } })).json()) as ChatSession;
-  await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: false, height: 420, drafts: {}, offset: { x: 0, y: -1000 } }, version: 0 })), session.id);
+  const session = (await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "菜单位置" } })).json()) as ChatSession;
+  await page.addInitScript((id) => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: false, height: 420, drafts: {}, offset: { x: 0, y: -1000 } }, version: 0 })), session.id);
   await page.route("**/candidates?*", (route) => route.fulfill({ json: Array.from({ length: 15 }, (_, i) => ({ name: `file${i}`, path: `dir/file${i}`, workspace: "/tmp" })) }));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("@");
@@ -2836,7 +2836,7 @@ test("candidate menu stays visible at the top of the viewport and scrolls its ke
 
 test("new command keeps its draft after a failed creation", async ({ page, request }) => {
   await openMain(page, request);
-  await page.route("**/api/sessions", (route) => route.request().method() === "POST" ? route.fulfill({ status: 500, json: { message: "创建失败" } }) : route.continue());
+  await page.route("**/api/projects/P-000000000001/sessions", (route) => route.request().method() === "POST" ? route.fulfill({ status: 500, json: { message: "创建失败" } }) : route.continue());
   const input = page.getByRole("textbox", { name: "输入消息" });
   await input.fill("/new");
   await input.press("Enter");
@@ -2875,7 +2875,7 @@ test("a draft ending with a newline can continue after reload", async ({ page, r
     selection.removeAllRanges(); selection.addRange(range);
   });
   await input.pressSequentially("second");
-  await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui")!).state.drafts[id], session.id)).toBe("first\nsecond");
+  await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem("pidone-ui:P-000000000001")!).state.drafts[id], session.id)).toBe("first\nsecond");
 });
 
 test("directory preview renders local styles, scripts and images from a sandbox", async ({ page, request, browserName }) => {
@@ -2903,7 +2903,7 @@ test("directory preview reaches ready after a browser resize notification", asyn
   let releaseImage!: () => void;
   const imageGate = new Promise<void>((resolve) => { releaseImage = resolve; });
   await page.addInitScript(() => {
-    if (!location.pathname.startsWith("/api/prototypes/")) return;
+    if (!location.pathname.startsWith("/api/projects/P-000000000001/prototypes/")) return;
     addEventListener("error", (event) => {
       if (event.isTrusted && event.message === "ResizeObserver loop completed with undelivered notifications.")
         console.info("prototype resize notification received");
@@ -3188,7 +3188,7 @@ test("a single picture opens fitted to the viewport and missing previews report 
   });
   await expect(viewer.locator(".vp-panel")).toBeVisible();
   await expect(viewer.locator(".vp-choices")).toHaveCount(0);
-  await viewer.goto("/preview?session=S-missing&message=msg-dead");
+  await viewer.goto("/projects/P-000000000001/preview?session=S-missing&message=msg-dead");
   await expect(viewer.getByRole("status")).toContainText("此会话的预览不可用。");
 });
 
@@ -3230,7 +3230,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
         .evaluate((img) => (img as HTMLImageElement).naturalWidth),
     )
     .toBe(1);
-  await request.post("/api/sessions/" + session.id + "/messages", {
+  await request.post("/api/projects/P-000000000001/sessions/" + session.id + "/messages", {
     data: { content: "fixture:adopt-second" },
   });
   const goalCard = page
@@ -3239,7 +3239,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     .last();
   await goalCard.getByRole("button", { name: "查看提案" }).click();
   const review = page.getByRole("dialog", { name: "按第二版实施" });
-  await page.route("**/api/prototypes/reviews/**/info", route => route.fulfill({
+  await page.route("**/api/projects/P-000000000001/prototypes/reviews/**/info", route => route.fulfill({
     status: 409, json: { code: "PROPOSAL_CHANGED" },
   }), { times: 1 });
   await review.locator(".proposal-prototypes button").first().click();
@@ -3265,7 +3265,7 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     .poll(
       async () =>
         (
-          (await (await request.get("/api/snapshot")).json()) as Snapshot
+          (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot
         ).tasks.find((t) => t.originMainSessionId === session.id)
           ?.prototypes?.[0]?.path,
     )
@@ -3296,10 +3296,10 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
   await detail.getByRole("button", { name: "导出 ZIP" }).click();
   const dl = await downloading;
   const verifyLeadChat = async () => {
-    const openLead = viewer.waitForResponse(response => response.url().endsWith("/api/sessions") && response.request().method() === "POST");
+    const openLead = viewer.waitForResponse(response => response.url().endsWith("/api/projects/P-000000000001/sessions") && response.request().method() === "POST");
     await sheet.getByRole("button", { name: "与 TaskLead 对话" }).click();
     const openedLead = await (await openLead).json();
-    const taskId = ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(task => task.originMainSessionId === session.id)!.id;
+    const taskId = ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.find(task => task.originMainSessionId === session.id)!.id;
     expect(openedLead.taskId).toBe(taskId);
     await expect(sheet).toBeHidden();
   };
@@ -3346,17 +3346,17 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
 
 test("ordinary task details and confirmation make no prototype requests",async({page,request})=>{
   const resources:string[]=[];
-  page.on("request",req=>{if(req.url().includes("/api/prototypes/")) resources.push(req.url());});
+  page.on("request",req=>{if(req.url().includes("/api/projects/P-000000000001/prototypes/")) resources.push(req.url());});
   const session=await openMain(page,request);
-  await request.post("/api/sessions/"+session.id+"/messages",{data:{content:"修正日志排序"}});
+  await request.post("/api/projects/P-000000000001/sessions/"+session.id+"/messages",{data:{content:"修正日志排序"}});
   const card=page.locator(".goal-question").last();
   await expect(card).toBeVisible();
   await expect(card.locator(".prototype-list")).toHaveCount(0);
   await card.getByRole("button",{name:"查看提案"}).click();
   await page.getByRole("dialog").getByRole("button",{name:"创建并执行"}).click();
-  const task=async()=>((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find(t=>t.originMainSessionId===session.id);
+  const task=async()=>((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.find(t=>t.originMainSessionId===session.id);
   await expect.poll(async()=>(await task())?.id).toBeTruthy();
-  await page.goto("/?task="+(await task())!.id);
+  await page.goto("/projects/P-000000000001?task="+(await task())!.id);
   await expect(page.locator(".task-details-sheet h2").filter({hasText:"工作台验收任务"})).toBeVisible();
   await expect(page.locator(".task-details-sheet .prototype-list")).toHaveCount(0);
   expect(resources).toEqual([]);
@@ -3373,7 +3373,7 @@ test("opening an unrelated task with expanded history leaves offscreen prototype
   await question.getByRole("button", {name:"确认发送"}).click();
   await expect(page.locator(".vp-card").getByText("已调整的详情")).toBeVisible();
 
-  const send = (content: string) => request.post("/api/sessions/"+session.id+"/messages", {data:{content}});
+  const send = (content: string) => request.post("/api/projects/P-000000000001/sessions/"+session.id+"/messages", {data:{content}});
   await send("fixture:adopt-second");
   const selected = page.locator(".goal-question").filter({hasText:"按第二版实施"}).last();
   await expect(selected.getByRole("button",{name:"查看提案"})).toBeVisible();
@@ -3397,15 +3397,15 @@ test("opening an unrelated task with expanded history leaves offscreen prototype
   const ordinary = page.locator(".goal-question").filter({hasText:"工作台验收任务"}).last();
   await ordinary.getByRole("button",{name:"查看提案"}).click();
   await page.getByRole("dialog").getByRole("button",{name:"创建并执行"}).click();
-  const findTask = async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot)
+  const findTask = async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot)
     .tasks.find(t => t.originMainSessionId === session.id);
   await expect.poll(async () => (await findTask())?.id).toBeTruthy();
 
   const requests: string[] = [];
   page.on("request", req => {
-    if (/\/api\/(prototypes\/|sessions\/[^/]+\/previews\/)/.test(req.url())) requests.push(req.url());
+    if (/\/api\/projects\/P-000000000001\/(prototypes\/|sessions\/[^/]+\/previews\/)/.test(req.url())) requests.push(req.url());
   });
-  await page.goto("/?task="+(await findTask())!.id);
+  await page.goto("/projects/P-000000000001?task="+(await findTask())!.id);
   await expect(page.locator(".task-details-sheet h2").filter({hasText:"工作台验收任务"})).toBeVisible();
   const placeholder = page.locator(".messages .prototype-attachment").filter({hasText:"已调整的详情"}).first();
   await expect(placeholder).toHaveCount(1);

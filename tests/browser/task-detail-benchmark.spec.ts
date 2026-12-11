@@ -4,9 +4,9 @@ test("500 public events: warm task and team visibility", async ({ page, request 
   await page.setViewportSize({ width: 1440, height: 1000 });
   const setup = await (await request.post("/__test/live/large")).json();
   try {
-    const view = await (await request.get(`/api/tasks/${setup.task.id}`)).json();
+    const view = await (await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)).json();
     expect(view.events).toHaveLength(500);
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
     await expect(card.getByTestId("card-log")).toHaveAttribute("data-preview-key", `seq-${setup.expected.latestSeq}`);
     const samples: { task: number; team: number }[] = [];

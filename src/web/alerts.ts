@@ -26,8 +26,8 @@ export function alertSummary(content: string, limit = 180): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
 
-export function alertTitle(message: Message, sessionName: string): string {
-  return `PiDone · ${messageTypeLabel(message.type) ?? translate(getLocale(), chatMessages, "message")} · ${sessionName}`;
+export function alertTitle(message: Message, sessionName: string, project?: string): string {
+  return `PiDone${project ? " · " + project : ""} · ${messageTypeLabel(message.type) ?? translate(getLocale(), chatMessages, "message")} · ${sessionName}`;
 }
 
 // Decides which persisted Main messages deserve a browser alert. The instance
@@ -49,6 +49,7 @@ export class MessageAlerts {
     this.cursorReady = true;
     this.initialSeq = seq;
   }
+  resetCursor(seq: number) { this.initialSeq = seq; this.cursorReady = true; this.seen.clear(); }
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
   }

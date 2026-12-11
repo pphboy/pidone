@@ -1,24 +1,22 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 
-const taskIds: string[] = [];
-
-test.afterEach(async ({ request }) => {
-  for (const id of taskIds.splice(0)) {
-    expect((await request.post(`/api/tasks/${id}/delete`, { data: {} })).ok()).toBeTruthy();
+const createdTasks = new Set<string>();
+test.afterEach(async ({request}) => {
+  for (const id of createdTasks) {
+    const removed=await request.post("/api/projects/P-000000000001/tasks/"+id+"/delete");
+    expect(removed.ok()).toBeTruthy();
+    const purged=await request.post("/api/projects/P-000000000001/tasks/"+id+"/purge",{data:{confirmed:true}});
+    expect(purged.ok()).toBeTruthy();
   }
+  createdTasks.clear();
 });
-
 async function openChat(page: Page, request: APIRequestContext, target: "main" | "task") {
-  let session;
-  if (target === "main") {
-    session = await (await request.post("/api/sessions", { data: { name: "阅读列验证" } })).json();
-  } else {
-    const setup = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
-    taskIds.push(setup.task.id);
-    session = setup.session;
-  }
-  await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
-  await page.goto("/");
+  const session = target === "main"
+    ? await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "阅读列验证" } })).json()
+    : (await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json()).session;
+  if(session.taskId) createdTasks.add(session.taskId);
+  await page.addInitScript(id => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   return session;
@@ -51,7 +49,7 @@ for (const target of ["main", "task"] as const) {
     expect(Math.abs(userBox.x + userBox.width - composerBox.x - composerBox.width)).toBeLessThanOrEqual(1);
     await aligned(page, ".message.assistant:not(.streaming)");
     expect(await page.locator(".message.assistant .markdown").first().evaluate(el => getComputedStyle(el).textAlign)).toBe("left");
-    await request.post(`/api/sessions/${session.id}/messages`, { data: { content: "fixture:question:single" } });
+    await request.post(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { data: { content: "fixture:question:single" } });
     const card = page.locator(".question-card").last();
     await expect(card).toBeVisible();
     const c = (await page.locator(".composer").boundingBox())!, b = (await card.boundingBox())!;
@@ -101,7 +99,7 @@ for (const target of ["main", "task"] as const) {
   test(`${target} split resizing and viewport changes preserve draft attachment and generation`, async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const session = await openChat(page, request, target);
-    await request.post(`/api/sessions/${session.id}/messages`, { data: { content: target === "main" ? "fixture:chat:slow" : "fixture:conversation:slow" } });
+    await request.post(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { data: { content: target === "main" ? "fixture:chat:slow" : "fixture:conversation:slow" } });
     try {
       await expect(page.getByRole("button", { name: "停止生成" })).toBeVisible();
       const input = page.getByRole("textbox", { name: "输入消息" });
@@ -128,6 +126,6 @@ for (const target of ["main", "task"] as const) {
       await check();
       await page.setViewportSize({ width: 360, height: 720 }); await check();
       await page.setViewportSize({ width: 1440, height: 900 }); await check();
-    } finally { await request.post(`/api/sessions/${session.id}/stop`); }
+    } finally { await request.post(`/api/projects/P-000000000001/sessions/${session.id}/stop`); }
   });
 }

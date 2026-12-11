@@ -2,8 +2,8 @@ import { test, expect } from "@playwright/test";
 
 test("desktop navigation, split and real readonly project files preserve state", async ({ page }) => {
   let historyReads = 0;
-  page.on("request", req => { if (new URL(req.url()).pathname === "/api/evolution") historyReads++; });
-  await page.goto("/");
+  page.on("request", req => { if (new URL(req.url()).pathname === "/api/projects/P-000000000001/evolution") historyReads++; });
+  await page.goto("/projects/P-000000000001");
   const rail = page.getByRole("navigation", { name: "工作区导航" });
   const board = rail.getByRole("button", { name: "任务看板" });
   const chat = rail.getByRole("button", { name: "Chat" });
@@ -91,7 +91,7 @@ test("desktop navigation, split and real readonly project files preserve state",
 });
 
 test("reading position, delayed selection and pending chat content stay isolated", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const rail = page.getByRole("navigation", { name: "工作区导航" });
   const chat = rail.getByRole("button", { name: "Chat" });
   const files = rail.getByRole("button", { name: "项目文件" });
@@ -117,7 +117,7 @@ test("reading position, delayed selection and pending chat content stay isolated
   const gate = new Promise<void>(resolve => { release = resolve; });
   let finished!: () => void;
   const completed = new Promise<void>(resolve => { finished = resolve; });
-  await page.route("**/api/project/file?*", async route => {
+  await page.route("**/api/projects/P-000000000001/project/file?*", async route => {
     if (new URL(route.request().url()).searchParams.get("path") !== "preview-dir/sample.html") return route.continue();
     intercepted();
     await gate;
@@ -141,7 +141,7 @@ test("reading position, delayed selection and pending chat content stay isolated
 });
 
 test("file search opens unexpanded paths, keeps tree state and isolates chat in split view", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const rail = page.getByRole("navigation", { name: "工作区导航" });
   await rail.getByRole("button", { name: "Chat" }).click();
   const chat = page.getByRole("textbox", { name: "输入消息" });
@@ -187,13 +187,13 @@ test("search failure retries and stale responses cannot replace a newer query", 
   const waiting = new Promise<void>(resolve => { intercepted = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
   let failures = 0;
-  await page.route("**/api/project/search?*", async route => {
+  await page.route("**/api/projects/P-000000000001/project/search?*", async route => {
     const term = new URL(route.request().url()).searchParams.get("q");
     if (term === "old") { intercepted(); await gate; await route.fulfill({ json: { entries: [{ name: "old.txt", path: "old.txt" }], limited: false } }).catch(() => {}); return; }
     if (term === "retry" && failures++ === 0) { await route.fulfill({ status: 500, body: "failed" }); return; }
     await route.fulfill({ json: { entries: term === "retry" ? [{ name: "new.txt", path: "dir/new.txt" }] : [], limited: term === "retry" } });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "项目文件", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
   await search.fill("old");
@@ -215,13 +215,13 @@ test("cached results cannot be opened while refreshing or after failure, and lim
   let intercepted!: () => void;
   const waiting = new Promise<void>(resolve => { intercepted = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/project/search?*", async route => {
+  await page.route("**/api/projects/P-000000000001/project/search?*", async route => {
     const term = new URL(route.request().url()).searchParams.get("q");
     if (term === "cached" && count++ === 0) return route.fulfill({ json: { entries: [{ name: "sample.html", path: "preview-dir/sample.html" }], limited: false } });
     if (term === "cached") { intercepted(); await gate; return route.fulfill({ status: 500, body: "failed" }); }
     return route.fulfill({ json: { entries: [], limited: true } });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "项目文件", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
   await search.fill("cached");
@@ -241,7 +241,7 @@ test("cached results cannot be opened while refreshing or after failure, and lim
 
 test("narrow search returns to results and restores focus", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "项目文件", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索文件名或路径" });
   await search.fill("scroll-");
@@ -261,7 +261,7 @@ test("narrow search returns to results and restores focus", async ({ page }) => 
 
 test("English navigation exposes the evolution entry once", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const entry = page.getByRole("button", { name: "Task evolution", exact: true });
   await expect(entry).toHaveCount(1);
   await entry.focus();
@@ -275,7 +275,7 @@ test("English navigation exposes the evolution entry once", async ({ page }) => 
 
 test("360px uses single view and returns from reading to directory", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const rail = page.getByRole("navigation", { name: "工作区导航" });
   await expect(rail.getByRole("button", { name: "任务看板" })).toHaveAttribute("aria-current", "page");
   await rail.getByRole("button", { name: "任务演进" }).click();
@@ -301,7 +301,7 @@ test("360px uses single view and returns from reading to directory", async ({ pa
 test("English narrow file return is an accessible icon and restores focus", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "Project files", exact: true }).click();
   await page.getByRole("button", { name: "preview-dir" }).click();
   await page.getByRole("button", { name: "sample.html" }).click();
@@ -319,7 +319,7 @@ test("English narrow file return is an accessible icon and restores focus", asyn
 for (const layout of ["desktop", "narrow", "split"] as const) {
   test(`real Git ignored directory remains usable and distinct in ${layout}`, async ({ page }) => {
     await page.setViewportSize(layout === "narrow" ? { width: 360, height: 800 } : { width: 1440, height: 900 });
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const rail = page.getByRole("navigation", { name: "工作区导航" });
     await rail.getByRole("button", { name: "项目文件" }).click();
     if (layout === "split") {
@@ -385,7 +385,7 @@ for (const layout of ["desktop", "narrow", "split"] as const) {
 
 test("ignored directory exposes English accessible description", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "Project files", exact: true }).click();
   const ignored = page.getByRole("button", { name: "ignored-fixture", exact: true });
   await expect(ignored).toHaveAccessibleDescription("Git-ignored directory");

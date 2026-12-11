@@ -13,7 +13,7 @@ for (const scene of ['history', 'active']) for (const width of [1280, 360]) for 
     await page.addInitScript(s => { window.piPreview = { view: { scene: s }, setView() {} }; }, scene);
     await page.goto('file:///tmp/PiDone-tree-revision2.html');
   } else {
-    await page.goto(`${base}/?scene=${scene}&build=${version}`);
+    await page.goto(`${base}${version==="old"?"/":"/projects/P-000000000001"}?scene=${scene}&build=${version}`);
     await page.getByRole('button', { name: '任务演进', exact: true }).click();
     await page.locator('.tree-task').first().waitFor();
   }

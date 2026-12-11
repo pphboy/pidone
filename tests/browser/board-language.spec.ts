@@ -7,7 +7,7 @@ test("board and task details display both languages",  async ({ page, request })
   expect(response.ok()).toBeTruthy();
   const { task } = await response.json() as { task: { id: string; title: string } };
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await expect(page.getByRole("region", { name: "In progress" })).toBeVisible();
     const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
     await expect(card).toHaveAttribute("aria-label", `View task ${task.title}`);

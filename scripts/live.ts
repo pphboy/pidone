@@ -13,7 +13,7 @@ const read = <T>(path: string) =>
     if (!response.ok) throw new Error(`API ${response.status}`);
     return response.json() as Promise<T>;
   });
-const initial = await read<Snapshot>("/api/snapshot");
+const initial = await read<Snapshot>("/api/projects/P-000000000001/snapshot");
 if (initial.tasks.length)
   throw new Error(
     "真实验收需要空的独立验证实例，不能复用已有应用来冒充首次交付",
@@ -21,14 +21,14 @@ if (initial.tasks.length)
 const main = initial.sessions.find((s) => s.target === "main")!;
 const browser = await chromium.launch({ headless: true }),
   context = await browser.newContext({
-    viewport: { width: 1440, height: 1000 },
+    viewport: { width: 1440, height: 1000 }, locale: "zh-CN",
   }),
   page = await context.newPage();
 const failures: string[] = [];
 page.on("pageerror", (error) => failures.push(error.message));
 let task: TaskView | undefined;
 try {
-  await page.goto(url);
+  await page.goto(url + "/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).waitFor();
   await page.screenshot({
@@ -60,7 +60,7 @@ try {
   const start = Date.now();
   let last = "";
   while (Date.now() - start < 30 * 60_000) {
-    const snapshot = await read<Snapshot>("/api/snapshot");
+    const snapshot = await read<Snapshot>("/api/projects/P-000000000001/snapshot");
     const current = snapshot.tasks.find(
       (t) => t.originMainSessionId === main.id,
     );
@@ -75,14 +75,14 @@ try {
           `Task 尚未交付：${current.pauseReason ?? current.phase}`,
         );
       if (current.status === "completed") {
-        task = await read<TaskView>(`/api/tasks/${current.id}`);
+        task = await read<TaskView>(`/api/projects/P-000000000001/tasks/${current.id}`);
         break;
       }
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
   if (!task?.result) throw new Error("真实交付未在验收时间内完成");
-  const messages = await read<Message[]>(`/api/sessions/${main.id}/messages`);
+  const messages = await read<Message[]>(`/api/projects/P-000000000001/sessions/${main.id}/messages`);
   expect(
     messages.some(
       (m) => m.taskId === task!.id && m.delivery?.url === task!.result!.url,
@@ -158,12 +158,12 @@ try {
     }),
   );
 } catch (error) {
-  const snapshot = await read<Snapshot>("/api/snapshot");
+  const snapshot = await read<Snapshot>("/api/projects/P-000000000001/snapshot");
   const current = snapshot.tasks[0];
   if (current)
     await writeFile(
       join(folder, "unfinished-task.json"),
-      JSON.stringify(await read<TaskView>(`/api/tasks/${current.id}`), null, 2),
+      JSON.stringify(await read<TaskView>(`/api/projects/P-000000000001/tasks/${current.id}`), null, 2),
     );
   await page.screenshot({ path: join(folder, "failure.png"), fullPage: true });
   throw error;

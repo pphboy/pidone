@@ -3,12 +3,13 @@ import { PreviewFrame } from "./components/preview-frame";
 import { ChangeReader, type ChangeReaderHandle } from "./components/change-reader";
 import type { PrototypeReference } from "../shared/prototype";
 import { trashMessages } from "./i18n/trash-settings.messages";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
   QueryClientProvider,
   useQueryClient,
+  useQuery,
 } from "@tanstack/react-query";
 import {
   Check,
@@ -35,7 +36,11 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Sheet, cn } from "./components/ui";
-import { api, cacheSession, useEvents, useSnapshot, useTask } from "./api";
+import { api, serviceApi, cacheSession, useEvents, useSnapshot, useTask } from "./api";
+import { currentProjectId, isProjectPreview, isProjectHome, projectPage, projectStatusKey, projectsKey, serviceClient } from "./project-context";
+import type { ProjectSummary } from "../shared/projects";
+import { ProjectManagerContent, ProjectPreparationNotice, allowProjectNavigation, presentProjectError } from "./components/project-manager";
+import { projectMessages } from "./i18n/projects.messages";
 import { useUI } from "./state";
 import { registerMessageNavigation } from "./message-navigation";
 import type { Message } from "../shared/contracts";
@@ -73,7 +78,7 @@ import { presentError, presentRuntimeFact } from "./presentation";
 import "./styles.css";
 import "./workspace.css";
 
-const client = new QueryClient({
+const createProjectClient = () => new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
 const boardColumnIcons = { queued: Circle, active: LoaderCircle, completed: CircleCheck };
@@ -158,7 +163,7 @@ function TaskNotice() {
   );
 }
 
-function App() {
+function App({ project }: { project: ProjectSummary }) {
   const { locale, t } = useI18n();
   const snapshot = useSnapshot(),
     [search, setSearch] = useState(""),
@@ -228,17 +233,19 @@ function App() {
   const restoredSelection = useRef(false);
   if (snapshot.data && cursor.current === undefined)
     cursor.current = snapshot.data.lastSeq;
-  useEvents(cursor.current);
+  useEvents(cursor.current, project.runtimeId!);
   const data = snapshot.data;
   useEffect(() => {
     if (
       !restoredSelection.current &&
       data &&
       (!ui.sessionId || !data.sessions.some((s) => s.id === ui.sessionId))
-    )
+    ) {
+      if (chatLink && ui.sessionId === chatLink) ui.notify(t(projectMessages, "objectUnavailable"));
       ui.set({
         sessionId: data.sessions.find((s) => s.target === "main")?.id ?? null,
       });
+    }
     if (data) restoredSelection.current = true;
   }, [data?.sessions, ui.sessionId]);
   if (!data)
@@ -262,7 +269,7 @@ function App() {
   return (
     <div className={cn("workbench", "chat-docked", split && "workbench-split")}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
-      <WorkspaceHeader project={data.project} pendingIds={data.pendingMainActionIds} />
+      <WorkspaceHeader project={project.name} path={project.path} pendingIds={data.pendingMainActionIds} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
         {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder], ["memory", BookOpen] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
           <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName) return; ui.set(viewName === "chat" ? { view: viewName, split: false } : { view: viewName, lastWork: viewName }); }}><Icon size={19} aria-hidden="true" /></button>
@@ -272,6 +279,7 @@ function App() {
       <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} visible={view === "chat" || split} source={source} onSourceDone={(ok) => { sourceRef.current?.done(ok); sourceRef.current = null; setSource(null); }} /></div>
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} active={split} />
       <main className="task-area" hidden={view !== "board"}>
+        <ProjectPreparationNotice project={project} />
         <ModelSetupNotice />
         <TaskToolbar
           tasks={data.tasks}
@@ -808,25 +816,100 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
 // Resolve the viewer's conversation link after loading this tab's current
 // preferences, so a detached window never writes an older composer draft.
 const linkedTask = new URLSearchParams(location.search).get("task");
-if (location.pathname === "/" && linkedTask && /^T-[a-z0-9-]+$/i.test(linkedTask)) {
+if (currentProjectId && !isProjectPreview && linkedTask && /^T-[a-z0-9-]+$/i.test(linkedTask)) {
   useUI.getState().set({selectedTask:linkedTask});
   const url = new URL(location.href);
   url.searchParams.delete("task");
   history.replaceState(null, "", url);
 }
 const chatLink = new URLSearchParams(location.search).get("chat");
-if (location.pathname === "/" && chatLink && /^S-[a-zA-Z0-9-]+$/.test(chatLink)) {
+if (currentProjectId && !isProjectPreview && chatLink && /^S-[a-zA-Z0-9-]+$/.test(chatLink)) {
   useUI.getState().set({ sessionId: chatLink, view: "chat", split: false });
   const url = new URL(location.href);
   url.searchParams.delete("chat");
   history.replaceState(null, "", url);
 }
 
+// An explicit "Open" link can start a previously stopped project. Consume the
+// intent once; ordinary reloads and live-connection retries only read status.
+const explicitOpen = !!currentProjectId && new URLSearchParams(location.search).get("open") === "1";
+if (explicitOpen) {
+  const url = new URL(location.href); url.searchParams.delete("open"); history.replaceState(null, "", url);
+}
+
+function ProjectStatusPage({ project, loading, error, onStart }: {
+  project?: ProjectSummary; loading?: boolean; error?: unknown; onStart?: () => void;
+}) {
+  const { t,locale } = useI18n();
+  const bindingUnavailable = project?.status === "running" && project.error !== null;
+  const phase = loading ? "starting" : bindingUnavailable ? "failed" : project?.status ?? "failed";
+  const explanation = loading || phase === "starting" || phase === "unloaded" ? t(projectMessages,"startingHelp")
+    : phase === "stopping" ? t(projectMessages,"stoppingHelp")
+    : phase === "stopped" ? t(projectMessages,"stoppedHelp")
+    : bindingUnavailable ? t(projectMessages,"unavailableRunningHelp")
+    : currentProjectId ? t(projectMessages,"removedHelp") : t(projectMessages,"invalidLink");
+  return <div className="project-status-page">
+    <WorkspaceHeader project={project?.name ?? currentProjectId} path={project?.path} settings={false}/>
+    <main className="project-status-card">
+      <h1>{t(projectMessages,phase === "failed" ? "unavailable" : phase)}</h1>
+      <p>{explanation}</p>
+      {(project?.error || error != null) && <p className="project-error" role="alert">{error != null ? presentError(locale,error) : project ? presentProjectError(locale,project) : ""}</p>}
+      <div className="project-status-actions">
+        {onStart && !loading && phase!=="starting" && phase!=="stopping" && <Button size="default" variant="primary" onClick={onStart}>{t(projectMessages, phase==="failed"?"retry":"start")}</Button>}
+        <Button asChild size="default" variant="outline"><a href="/" onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&!allowProjectNavigation(t(projectMessages,"discardAttachments")))event.preventDefault()}}>{t(projectMessages,"home")}</a></Button>
+      </div>
+    </main>
+  </div>;
+}
+function RunningProject({ project }: { project: ProjectSummary }) {
+  const [client] = useState(createProjectClient);
+  useEffect(() => () => {
+    client.clear();
+    useUI.getState().set({ streams: {}, replyActivities: {}, pendingReplyMessages: {}, activeWorkers: null, chatErrors: {} });
+  }, [client]);
+  return <QueryClientProvider client={client}>{isProjectPreview ? <PreviewWindow /> : <ModelSettingsProvider><App project={project}/></ModelSettingsProvider>}</QueryClientProvider>;
+}
+function ProjectDocument() {
+  const id = currentProjectId!;
+  const status = useQuery({ queryKey:projectStatusKey,
+    queryFn:({signal})=>serviceApi<ProjectSummary>("/api/projects/"+id,undefined,{signal}),
+    refetchInterval:query=>query.state.data?.status==="running" && query.state.data.error===null ? false : 1500,
+    retry:false, refetchOnWindowFocus:true,
+  }, serviceClient);
+  const [opening,setOpening]=useState(false),[error,setError]=useState<unknown>(null);
+  const attempted = useRef(false);
+  const start=useCallback(async()=>{
+    setOpening(true);setError(null);
+    try {
+      const project = await serviceApi<ProjectSummary>("/api/projects/"+id+"/start",{});
+      serviceClient.setQueryData(projectStatusKey,project);
+      void serviceClient.invalidateQueries({queryKey:projectsKey});
+    } catch(value) {
+      setError(value);
+      void serviceClient.invalidateQueries({queryKey:projectStatusKey});
+    } finally {setOpening(false)}
+  },[id]);
+  useEffect(()=>{
+    if (!status.data || attempted.current) return;
+    attempted.current=true;
+    if(status.data.status==="unloaded" || (explicitOpen && ["stopped","failed","running"].includes(status.data.status))) void start();
+  },[status.data,start]);
+  useEffect(()=>{
+    if(status.data?.name) document.title="PiDone · "+status.data.name;
+  },[status.data?.name]);
+  if (status.data?.status==="running" && status.data.error===null && !status.isError)
+    return <RunningProject key={status.data.runtimeId} project={status.data}/>;
+  return <ProjectStatusPage project={status.data} loading={status.isPending || opening} error={error ?? status.error} onStart={status.data && !status.isError ? ()=>void start() : undefined}/>;
+}
+function Home() {
+  return <div className="project-home"><WorkspaceHeader project={null} settings={false}/><ProjectManagerContent/></div>;
+}
+
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <LanguageProvider>
-      <QueryClientProvider client={client}>
-        {location.pathname === "/preview" ? <PreviewWindow /> : <ModelSettingsProvider><App /></ModelSettingsProvider>}
+      <QueryClientProvider client={serviceClient}>
+        {currentProjectId ? <ProjectDocument/> : isProjectHome ? <Home/> : <ProjectStatusPage/>}
       </QueryClientProvider>
     </LanguageProvider>
   </React.StrictMode>,

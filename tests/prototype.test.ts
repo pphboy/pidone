@@ -10,8 +10,8 @@ import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
 import { tempDir, testConfig, reviewedProposalFixture, gitProject } from "./helpers.js";
 import type { Goal } from "../src/shared/contracts.js";
 import type { PrototypeReference } from "../src/shared/prototype.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 
 const goal = {
   title: "Goal",
@@ -127,7 +127,7 @@ it("publishes atomic edits, freezes reviewed versions and only exports authorize
     await rm(join(editing.writeDirectory, "other.txt"));
     await f.publish([a, b], card.messageId, true);
     expect(f.prepare("log").prototype.path).toMatch(/log-v2\/$/);
-    const url = "/api/prototypes/sessions/" + f.session + "/log-v1";
+    const url = "/api/projects/P-000000000001/prototypes/sessions/" + f.session + "/log-v1";
     const get = (path: string) =>
       f.app.inject({ url: path, headers: { host: "127.0.0.1:4310" } });
     expect((await get(url + "/source/style.css")).json().text).toContain(
@@ -182,7 +182,7 @@ it("admits opaque sandbox reads only for referenced prototype subresources", asy
     await mkdir(assets, { recursive: true });
     await writeFile(join(assets, "图 标.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     await f.publish([ref]);
-    const base = `/api/prototypes/sessions/${f.session}/sandbox-v1`;
+    const base = `/api/projects/P-000000000001/prototypes/sessions/${f.session}/sandbox-v1`;
     const headers = { host: "127.0.0.1:4310", origin: "null" };
 
     for (const [file, type] of [
@@ -524,7 +524,7 @@ it("starts from the goal card's attachment list and identifies a missing attachm
     const moved = join(f.config.dataDir, "unavailable-draft");
     await rename(original, moved);
     const confirm = () => f.app.inject({
-      method: "POST", url: "/api/sessions/" + f.session + "/confirm",
+      method: "POST", url: "/api/projects/P-000000000001/sessions/" + f.session + "/confirm",
       headers: {host: "127.0.0.1:4310"}, payload: {proposalId, action: "confirm"},
     });
     const failed = await confirm();
@@ -537,7 +537,7 @@ it("starts from the goal card's attachment list and identifies a missing attachm
     const style = join(original,"style.css");
     const reviewedStyle = await readFile(style);
     const reviewedGet = (suffix: string, origin = "http://127.0.0.1:4310") => f.app.inject({
-      method: "GET", url: `/api/prototypes/reviews/${f.session}/${proposalId}-0/${suffix}`,
+      method: "GET", url: `/api/projects/P-000000000001/prototypes/reviews/${f.session}/${proposalId}-0/${suffix}`,
       headers: {host: "127.0.0.1:4310", origin},
     });
     expect((await reviewedGet("files/style.css", "null")).body).toBe(reviewedStyle.toString());
@@ -568,7 +568,7 @@ it("keeps a superseded review bound to its original prototype after later adopti
     const later = await reviewedProposalFixture(f.runtime, f.session, {...goal, prototypes: [ref]});
     await f.runtime.confirm(f.session, later.proposalId);
     const read = (session: string, proposalId: string, slot = 0) => f.app.inject({
-      method: "GET", url: `/api/prototypes/reviews/${session}/${proposalId}-${slot}/source/style.css`,
+      method: "GET", url: `/api/projects/P-000000000001/prototypes/reviews/${session}/${proposalId}-${slot}/source/style.css`,
       headers: {host: "127.0.0.1:4310"},
     });
     expect((await read(f.session, later.proposalId)).json().text).toBe("button {color: green}");
@@ -584,7 +584,7 @@ it("rechecks a mixed card after workspace preparation and retries without starti
     const ref = await f.draft("log");
     await f.publish([ref]);
     const sent = await f.app.inject({
-      method: "POST", url: "/api/sessions/" + f.session + "/messages",
+      method: "POST", url: "/api/projects/P-000000000001/sessions/" + f.session + "/messages",
       headers: {host: "127.0.0.1:4310"},
       payload: {attachments: [{name: "requirements.txt", mimeType: "text/plain", data: Buffer.from("example").toString("base64")}]},
     });
@@ -712,7 +712,7 @@ it.each(["missing prototype", "missing text", "readable materials"] as const)(
       let materialName: string;
       if (scenario === "missing text") {
         const sent = await f.app.inject({
-          method: "POST", url: "/api/sessions/" + f.session + "/messages",
+          method: "POST", url: "/api/projects/P-000000000001/sessions/" + f.session + "/messages",
           headers: {host: "127.0.0.1:4310"},
           payload: {attachments: [{name: "requirements.txt", mimeType: "text/plain", data: Buffer.from("Read me").toString("base64")}]},
         });

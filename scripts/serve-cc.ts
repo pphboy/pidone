@@ -6,8 +6,8 @@ import { serverConfig, loadSettings } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
 import { AgentFactory } from "../src/server/agents.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "../tests/project-server.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
 initializeAgentProcessEnvironment();
@@ -44,5 +44,5 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 await app.listen({ host: config.host, port });
 store.markInterrupted();
 console.log(
-  `PiDone real SDK validation: http://127.0.0.1:${port} · ${profile.model}`,
+  `PiDone real SDK validation: http://127.0.0.1:${port}/projects/P-000000000001 · ${profile.model}`,
 );

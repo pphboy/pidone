@@ -1,3 +1,4 @@
+import { projectPage } from "../project-context";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink, Layers, Maximize2, X } from "lucide-react";
@@ -61,7 +62,7 @@ function PreviewDisplay({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [detached, expanded]);
-  const url = new URL("/preview", location.origin);
+  const url = new URL(projectPage() + "/preview", location.origin);
   url.search = new URLSearchParams({
     session: sessionId,
     message: messageId,
@@ -135,7 +136,7 @@ function PreviewDisplay({
             <strong>{preview.title}</strong>
             {choices}
             <p>{variant.description || variant.label}</p>
-            <a href={`/?chat=${encodeURIComponent(sessionId)}`}>
+            <a href={projectPage() + `?chat=${encodeURIComponent(sessionId)}`}>
               {t(m, "originalChat")}
             </a>
           </div>

@@ -129,7 +129,7 @@ async function expectRecordedDetail(detail: Locator, locale: Locale) {
 test("desktop keeps the same total readable on board, evolution and detail in both languages", async ({ page, request }) => {
   const f = await setup(request);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`/?chat=${f.session}`);
+  await page.goto(`/projects/P-000000000001?chat=${f.session}`);
   await page.getByRole("button", { name: "任务看板", exact: true }).click();
 
   const card = boardCard(page, f.timed);
@@ -255,7 +255,7 @@ test("desktop keeps the same total readable on board, evolution and detail in bo
 test("360px keeps the total readable and the board, evolution and detail unclipped in both languages", async ({ page, request }) => {
   const f = await setup(request);
   await page.setViewportSize({ width: 360, height: 720 });
-  await page.goto(`/?chat=${f.session}`);
+  await page.goto(`/projects/P-000000000001?chat=${f.session}`);
   await page.getByRole("button", { name: "任务看板", exact: true }).click();
   await expectNoDocumentOverflow(page, 360);
   await expect(page.locator(".board > .column")).toHaveCount(3);
@@ -375,7 +375,7 @@ test("360px keeps the total readable and the board, evolution and detail unclipp
 test("Chat split keeps the board, evolution and detail readable while seconds tick", async ({ page, request }) => {
   const f = await setup(request);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/?chat=${f.session}`);
+  await page.goto(`/projects/P-000000000001?chat=${f.session}`);
   await page.getByRole("button", { name: "与任务看板并排", exact: true }).click();
   const split = page.locator(".workbench.workbench-split");
   const chat = page.locator(".workspace-chat");

@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
     }
     window.EventSource = ControlledEvents;
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(page.getByTestId("active-workers")).toHaveAttribute("aria-label", "0 个 Worker 正在工作");
 });
 
@@ -65,6 +65,9 @@ test("reduced motion and responsive layout retain controls and total", async ({ 
   const capacities: number[] = [];
   for (const width of [1440, 900, 360]) {
     await page.setViewportSize({ width, height: 800 });
+    const workbench=page.locator(".workbench");
+    if(width>=970) await expect(workbench).toHaveClass(/workbench-split/);
+    else await expect(workbench).not.toHaveClass(/workbench-split/);
     await expect(crew).toHaveAttribute("aria-label", "100 个 Worker 正在工作");
     await expect(page.getByRole("button", { name: "任务演进" })).toBeVisible();
     const search = page.getByRole("searchbox", { name: "搜索任务" });
@@ -74,6 +77,9 @@ test("reduced motion and responsive layout retain controls and total", async ({ 
     const closeSearch = page.getByRole("button", { name: "收起搜索" });
     if (await closeSearch.isVisible()) await closeSearch.click();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Wait for the ResizeObserver-driven face layout after a viewport/split change.
+    await expect.poll(() => faces.count()).toBeGreaterThan(width>360?3:0);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     capacities.push(await faces.count());
     const rects = await page.locator(".task-toolbar").evaluate(el => {
       const toolbar = el.getBoundingClientRect();

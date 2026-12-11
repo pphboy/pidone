@@ -15,7 +15,7 @@ try {
       const context = await browser.newContext({ viewport: { width, height: 800 }, locale: 'zh-CN', reducedMotion: 'reduce' });
       try {
         const page = await context.newPage();
-        await page.goto(`${base}/?scene=${scene}&build=${version === 'reference' ? 'new' : version}`);
+        await page.goto(`${base}${version==="old"?"/":"/projects/P-000000000001"}?scene=${scene}&build=${version === 'reference' ? 'new' : version}`);
         await page.getByRole('button', { name: '任务演进', exact: true }).click();
         await page.locator('.tree-task').first().waitFor();
         if (version === 'reference') {

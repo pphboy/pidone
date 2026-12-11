@@ -14,18 +14,18 @@ for (const language of ["zh", "en"] as const) {
   for (const width of [1440, 360]) {
     test(`${language} ${width}: scope headers, actual migration conflict and controls`, async ({ page, request }) => {
       await reset(request);
-      const created = await request.post("/api/agent-resources/skills", { data: { name: "conflict-kit", description: "Global content." } });
+      const created = await request.post("/api/projects/P-000000000001/agent-resources/skills", { data: { name: "conflict-kit", description: "Global content." } });
       expect(created.ok()).toBeTruthy();
       const skill = await created.json() as { id: string };
-      expect((await request.post(`/api/agent-resources/skills/${skill.id}/files`, { data: { path: "references/notes.md", content: "example notes" } })).ok()).toBeTruthy();
+      expect((await request.post(`/api/projects/P-000000000001/agent-resources/skills/${skill.id}/files`, { data: { path: "references/notes.md", content: "example notes" } })).ok()).toBeTruthy();
       const seeded = await request.post("/__test/agent-resources/migration-conflict", { data: {} });
       const { legacy } = await seeded.json() as { legacy: string };
-      const library = await (await request.get("/api/agent-resources")).json();
+      const library = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
       const originalWarning = `Skill conflict-kit 与全局内容冲突，旧文件和选择保留在 ${legacy}`;
       expect(library.migrationWarnings).toContain(originalWarning);
       await page.setViewportSize({ width, height: width === 360 ? 720 : 1000 });
       await page.addInitScript((lang) => localStorage.setItem("pidone.language", lang), language);
-      await page.goto("/");
+      await page.goto("/projects/P-000000000001");
       await page.getByRole("button", { name: language === "zh" ? "设置" : "Settings", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: language === "zh" ? "设置" : "Settings", exact: true });
       const metrics = [];
@@ -88,6 +88,11 @@ for (const language of ["zh", "en"] as const) {
       await expect(projectInstructions).toBeFocused({ timeout: 3000 });
       await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
       await expect(dialog.locator(".ar-page-scope:visible")).toBeVisible();
+      const skillDirectory=dialog.getByRole("button",{name:"conflict-kit",exact:true});
+      if(await skillDirectory.getAttribute("aria-expanded")!=="true")await skillDirectory.click();
+      const referenceDirectory=dialog.getByRole("button",{name:"references",exact:true});
+      if(await referenceDirectory.getAttribute("aria-expanded")!=="true")await referenceDirectory.click();
+      await expect(dialog.locator(".ar-file-tree:visible")).toBeVisible();
       const fileIcons = await dialog.locator(".ar-file-tree svg").evaluateAll(nodes => nodes.flatMap(node => {
         const { width, height } = node.getBoundingClientRect();
         return width && height ? [width / height] : [];

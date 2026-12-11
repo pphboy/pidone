@@ -5,11 +5,13 @@ import { useUI } from "../state";
 import { Avatar, cn } from "./ui";
 import { ModelSettingsButton } from "./model-settings";
 import { MessageCenter } from "./message-center";
+import { ProjectSwitcher } from "./project-manager";
+import { projectMessages } from "../i18n/projects.messages";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
 import logo from "../assets/pidone-logo.png?no-inline";
 
-export function WorkspaceHeader({ project, pendingIds }: { project: string; pendingIds: string[] }) {
+export function WorkspaceHeader({ project, path, settings = true, pendingIds = [] }: { project: string | null; path?: string; settings?: boolean; pendingIds?: string[] }) {
   const { t } = useI18n();
   return (
     <header className="project-header">
@@ -17,10 +19,10 @@ export function WorkspaceHeader({ project, pendingIds }: { project: string; pend
         <div className="project-identity">
           <div className="brand"><img className="brand-logo" src={logo} alt="" /><span>PiDone</span></div>
           <span className="project-slash" aria-hidden="true">/</span>
-          <span className="current-project" title={t(m, "project", { project })}><Folder size={13} /><span>{project}</span></span>
+          {project ? <ProjectSwitcher name={project} path={path} /> : <span className="current-project"><Folder size={13} aria-hidden="true"/><span>{t(projectMessages,"title")}</span></span>}
           <span className="local-status" title={t(m, "localWorkbench")}><i /><span>{t(m, "local")}</span></span>
         </div>
-        <div className="project-header-actions"><MessageCenter pendingIds={pendingIds} /><ModelSettingsButton /></div>
+        {settings && <div className="project-header-actions"><MessageCenter pendingIds={pendingIds} /><ModelSettingsButton /></div>}
       </div>
     </header>
   );

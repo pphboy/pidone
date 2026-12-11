@@ -5,7 +5,7 @@ for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 720 });
     const responses: { url: string; status: number }[] = [];
     page.on("response", response => responses.push({ url: response.url(), status: response.status() }));
-    await page.goto("/", { waitUntil: "networkidle" });
+    await page.goto("/projects/P-000000000001", { waitUntil: "networkidle" });
     const logo = page.locator(".project-header .brand-logo");
     const brand = page.locator(".project-header .brand span");
     const project = page.locator(".project-header .current-project");

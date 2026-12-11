@@ -18,7 +18,7 @@ export function projectPathSegments(path: string) {
   return segments;
 }
 export async function projectProtectedPaths(config: ServerConfig, worktrees: string[]) {
-  const paths = [config.dataDir, config.piDir, config.globalModelSettingsFile, config.globalMemoryFile, config.globalSkillsDir, config.settingsFile, ...worktrees].filter((p): p is string => !!p);
+  const paths = [config.appRoot, config.dataDir, config.piDir, config.globalModelSettingsFile, config.globalMemoryFile, config.globalSkillsDir, config.settingsFile, ...worktrees].filter((p): p is string => !!p);
   return (await Promise.all(paths.map(async path => [resolve(path), await realpath(path).catch(() => resolve(path))]))).flat();
 }
 

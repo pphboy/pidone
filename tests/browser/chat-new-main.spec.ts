@@ -1,5 +1,8 @@
 import { test, expect, type APIRequestContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { ChatSession, Snapshot, Task } from "../../src/shared/contracts.js";
+import { trackChatFixtureTasks } from "./chat-task.fixture";
+
+const trackChatTask = trackChatFixtureTasks();
 
 const input = (page: Page) => page.locator("#chat-draft");
 const newMainButton = (page: Page) => page.locator(".deck-controls .new-main-button");
@@ -23,7 +26,7 @@ async function choose(
 }
 
 async function createMain(request: APIRequestContext, name?: string) {
-  const response = await request.post("/api/sessions", { data: name ? { name } : {} });
+  const response = await request.post("/api/projects/P-000000000001/sessions", { data: name ? { name } : {} });
   expect(response.ok()).toBe(true);
   return (await response.json()) as ChatSession;
 }
@@ -48,7 +51,7 @@ async function openStored(
     });
   await page.addInitScript((id) => {
     localStorage.setItem(
-      "pidone-ui",
+      "pidone-ui:P-000000000001",
       JSON.stringify({
         state: {
           sessionId: id,
@@ -61,7 +64,7 @@ async function openStored(
       }),
     );
   }, session.id);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page
     .getByRole("navigation")
     .getByRole("button", { name: "Chat", exact: true })
@@ -71,7 +74,7 @@ async function openStored(
 
 async function currentSessionId(page: Page) {
   return await page.evaluate(() => {
-    const raw = localStorage.getItem("pidone-ui");
+    const raw = localStorage.getItem("pidone-ui:P-000000000001");
     return raw
       ? (JSON.parse(raw) as { state: { sessionId: string | null } }).state.sessionId
       : null;
@@ -86,11 +89,11 @@ async function waitForNewSession(page: Page, previous: string) {
 }
 
 async function snapshot(request: APIRequestContext) {
-  return (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  return (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
 }
 
 async function messagesOf(request: APIRequestContext, sessionId: string) {
-  const response = await request.get(`/api/sessions/${sessionId}/messages`);
+  const response = await request.get(`/api/projects/P-000000000001/sessions/${sessionId}/messages`);
   expect(response.ok()).toBe(true);
   return (await response.json()) as unknown[];
 }
@@ -369,7 +372,7 @@ test("header icon opens a blank Main and preserves source draft, references, att
   await choose(page, [file("保留附件.txt")]);
   await expect(page.locator(".draft-file")).toContainText("保留附件.txt");
 
-  const started = await request.post(`/api/sessions/${original.id}/messages`, {
+  const started = await request.post(`/api/projects/P-000000000001/sessions/${original.id}/messages`, {
     data: { content: "fixture:chat:slow" },
   });
   expect(started.ok()).toBe(true);
@@ -387,7 +390,7 @@ test("header icon opens a blank Main and preserves source draft, references, att
     expect(writes.filter((path) => /\/sessions\/[^/]+\/messages$/.test(path))).toEqual(
       [],
     );
-    expect(writes.filter((path) => path.startsWith("/api/tasks"))).toEqual([]);
+    expect(writes.filter((path) => path.startsWith("/api/projects/P-000000000001/tasks"))).toEqual([]);
 
     await selectFromList(page, original.id);
     await expect(editor).toContainText("原会话草稿");
@@ -396,7 +399,7 @@ test("header icon opens a blank Main and preserves source draft, references, att
     await expect(stopButton(page)).toBeVisible();
     await page.screenshot({ path: info.outputPath("new-main-preserves-source.png") });
   } finally {
-    await request.post(`/api/sessions/${original.id}/stop`);
+    await request.post(`/api/projects/P-000000000001/sessions/${original.id}/stop`);
   }
 });
 
@@ -407,11 +410,12 @@ test("header icon keyboard activation and the shortcut both create from Task Cha
   const setup = (await (
     await request.post("/__test/chat/task", { data: { status: "paused" } })
   ).json()) as { task: Task; session: ChatSession };
+  trackChatTask(setup.task.id);
   await openStored(page, setup.session);
   const editor = input(page);
   await editor.fill("Task 原草稿");
   const before = {
-    task: (await (await request.get(`/api/tasks/${setup.task.id}`)).json()) as Task,
+    task: (await (await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)).json()) as Task,
     messages: await messagesOf(request, setup.session.id),
     tasks: (await snapshot(request)).tasks.map((task) => task.id),
   };
@@ -440,7 +444,7 @@ test("header icon keyboard activation and the shortcut both create from Task Cha
   await assertBlankMain(page, request, secondId);
 
   const afterTask = (await (
-    await request.get(`/api/tasks/${setup.task.id}`)
+    await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)
   ).json()) as Task;
   expect(afterTask).toMatchObject({
     id: before.task.id,
@@ -459,7 +463,7 @@ test("header icon keyboard activation and the shortcut both create from Task Cha
   expect(writes.filter((path) => /\/sessions\/[^/]+\/messages$/.test(path))).toEqual(
     [],
   );
-  expect(writes.filter((path) => path.startsWith("/api/tasks"))).toEqual([]);
+  expect(writes.filter((path) => path.startsWith("/api/projects/P-000000000001/tasks"))).toEqual([]);
 });
 
 test("shortcut from split Chat keeps 320px width and the focused right-hand view", async ({
@@ -648,6 +652,7 @@ test("the new Main header control shares the ghost styling of Split and the sess
   const setup = (await (
     await request.post("/__test/chat/task", { data: { status: "paused" } })
   ).json()) as { task: Task; session: ChatSession };
+  trackChatTask(setup.task.id);
   await openStored(page, setup.session);
   await expect(page.locator(".deck-recipient")).toHaveText(
     `TaskLead · ${setup.task.id.slice(0, 10)}`,
@@ -722,7 +727,7 @@ test("a delayed failure keeps one request in flight and the source draft, then a
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(/\/api\/sessions$/, async (route) => {
+  await page.route(/\/api\/projects\/P-000000000001\/sessions$/, async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     await gate;
     return route.fulfill({
@@ -738,7 +743,7 @@ test("a delayed failure keeps one request in flight and the source draft, then a
   await openSessions(page);
   await expect(listCreateButton(page)).toBeDisabled();
   await page.keyboard.press("Control+Alt+n");
-  expect(writes.filter((path) => path === "/api/sessions")).toHaveLength(1);
+  expect(writes.filter((path) => path === "/api/projects/P-000000000001/sessions")).toHaveLength(1);
 
   release();
   await expect(page.getByRole("alert")).toContainText("受控创建失败");
@@ -748,16 +753,16 @@ test("a delayed failure keeps one request in flight and the source draft, then a
   await expect(newMainButton(page)).toBeEnabled();
   await expect(listCreateButton(page)).toBeEnabled();
   await page.getByRole("button", { name: "关闭会话列表", exact: true }).click();
-  await page.unroute(/\/api\/sessions$/);
+  await page.unroute(/\/api\/projects\/P-000000000001\/sessions$/);
 
   await newMainButton(page).click();
   const createdId = await waitForNewSession(page, original.id);
   await assertBlankMain(page, request, createdId);
-  expect(writes.filter((path) => path === "/api/sessions")).toHaveLength(2);
+  expect(writes.filter((path) => path === "/api/projects/P-000000000001/sessions")).toHaveLength(2);
   expect(writes.filter((path) => /\/sessions\/[^/]+\/messages$/.test(path))).toEqual(
     [],
   );
-  expect(writes.filter((path) => path.startsWith("/api/tasks"))).toEqual([]);
+  expect(writes.filter((path) => path.startsWith("/api/projects/P-000000000001/tasks"))).toEqual([]);
 });
 
 test("hidden Chat and blocking modals neither create nor intercept the shortcut", async ({
@@ -768,7 +773,7 @@ test("hidden Chat and blocking modals neither create nor intercept the shortcut"
   await openStored(page, original);
   await input(page).fill("隐藏时保留的草稿");
   const writes = trackWrites(page);
-  const sessions = () => writes.filter((path) => path === "/api/sessions");
+  const sessions = () => writes.filter((path) => path === "/api/projects/P-000000000001/sessions");
 
   await page
     .getByRole("navigation")
@@ -833,7 +838,7 @@ test("IME, AltGraph, key repeat and dead keys do not create while normal search 
   await openStored(page, original);
   const editor = input(page);
   const writes = trackWrites(page);
-  const sessions = () => writes.filter((path) => path === "/api/sessions");
+  const sessions = () => writes.filter((path) => path === "/api/projects/P-000000000001/sessions");
 
   await editor.focus();
   await page.evaluate(() =>
@@ -1000,7 +1005,7 @@ test("macOS simulation uses Meta+Alt+N and rejects the Windows/Linux combination
     "New Main conversation · ⌘ + ⌥ + N",
   );
   const writes = trackWrites(page);
-  const sessions = () => writes.filter((path) => path === "/api/sessions");
+  const sessions = () => writes.filter((path) => path === "/api/projects/P-000000000001/sessions");
 
   await installShortcutProbe(page);
   await page.keyboard.press("Control+Alt+n");
@@ -1064,9 +1069,9 @@ test("the session-list plus and Main /new remain usable without sending or creat
   const listId = await waitForNewSession(page, original.id);
   await assertBlankMain(page, request, listId);
 
-  expect(writes.filter((path) => path === "/api/sessions")).toHaveLength(2);
+  expect(writes.filter((path) => path === "/api/projects/P-000000000001/sessions")).toHaveLength(2);
   expect(writes.filter((path) => /\/sessions\/[^/]+\/messages$/.test(path))).toEqual(
     [],
   );
-  expect(writes.filter((path) => path.startsWith("/api/tasks"))).toEqual([]);
+  expect(writes.filter((path) => path.startsWith("/api/projects/P-000000000001/tasks"))).toEqual([]);
 });

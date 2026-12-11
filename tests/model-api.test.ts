@@ -2,11 +2,11 @@ import { expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { join } from "node:path";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
 import { loadSettings } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { testModelConnection } from "../src/server/model-test.js";
 import { projectModelUsage } from "../src/server/model-usage.js";
 import { controlledFactory } from "./fakes.js";
@@ -27,25 +27,25 @@ async function appFixture() {
 it("validates local model APIs, redacts reads, and rejects stale or invalid mutations", async () => {
   const { app, runtime, store } = await appFixture();
   try {
-    expect((await app.inject({ url: "/api/model-settings", headers })).statusCode).toBe(200);
-    for (const url of ["/api/models", "/api/model-settings", "/api/models/test"])
+    expect((await app.inject({ url: "/api/projects/P-000000000001/model-settings", headers })).statusCode).toBe(200);
+    for (const url of ["/api/projects/P-000000000001/models", "/api/projects/P-000000000001/model-settings", "/api/projects/P-000000000001/models/test"])
       expect((await app.inject({ method: "POST", url, headers: { ...headers, origin: "https://untrusted.example" }, payload: {} })).statusCode).toBe(403);
-    expect((await app.inject({ url: "/api/model-settings?path=/tmp/other", headers })).statusCode).toBe(400);
-    expect((await app.inject({ method: "POST", url: "/api/models", headers, payload: { ...input, expectedRevision: 0, path: "/tmp/other" } })).statusCode).toBe(400);
-    const created = await app.inject({ method: "POST", url: "/api/models", headers, payload: { ...input, expectedRevision: 0 } });
+    expect((await app.inject({ url: "/api/projects/P-000000000001/model-settings?path=/tmp/other", headers })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models", headers, payload: { ...input, expectedRevision: 0, path: "/tmp/other" } })).statusCode).toBe(400);
+    const created = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models", headers, payload: { ...input, expectedRevision: 0 } });
     expect(created.statusCode).toBe(200);
     expect(created.body).not.toContain(input.apiKey);
     const saved = created.json();
     expect(saved.models[0].hasApiKey).toBe(true);
     expect(store.eventList().at(-1)?.data.modelSettings).toBe(true);
-    const update = await app.inject({ method: "POST", url: "/api/models", headers, payload: { id: saved.defaultModelId, expectedRevision: 1, protocol: "openai", baseUrl: "https://other.example.test/v1", modelId: "new-name" } });
+    const update = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models", headers, payload: { id: saved.defaultModelId, expectedRevision: 1, protocol: "openai", baseUrl: "https://other.example.test/v1", modelId: "new-name" } });
     expect(update.statusCode).toBe(200);
-    const stale = await app.inject({ method: "POST", url: "/api/model-settings", headers, payload: { expectedRevision: 1, roles: { worker: saved.defaultModelId } } });
+    const stale = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/model-settings", headers, payload: { expectedRevision: 1, roles: { worker: saved.defaultModelId } } });
     expect(stale.statusCode).toBe(409);
-    const invalid = await app.inject({ method: "POST", url: "/api/model-settings", headers, payload: { expectedRevision: 2, roles: { worker: "absent" } } });
+    const invalid = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/model-settings", headers, payload: { expectedRevision: 2, roles: { worker: "absent" } } });
     expect(invalid.statusCode).toBe(400);
     expect(runtime.factory.modelSettingsStore.read().models[0]!.apiKey).toBe(input.apiKey);
-    const read = await app.inject({ url: "/api/model-settings", headers });
+    const read = await app.inject({ url: "/api/projects/P-000000000001/model-settings", headers });
     expect(read.body).not.toContain(input.apiKey); expect(read.json().revision).toBe(2);
   } finally { await app.close(); }
 });
@@ -66,18 +66,18 @@ it("tests a draft through real HTTP without changing settings or creating work, 
   try {
     const previous = runtime.factory.modelSettingsStore.public();
     const before = { events: store.eventList().length, sessions: store.sessions().length, tasks: store.listTasks().length, executions: store.executions().length };
-    let result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    let result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: draft });
     expect(result.statusCode).toBe(200); expect(result.json().success).toBe(true); expect(count).toBe(1);
     expect(runtime.factory.modelSettingsStore.public()).toEqual(previous);
     expect({ events: store.eventList().length, sessions: store.sessions().length, tasks: store.listTasks().length, executions: store.executions().length }).toEqual(before);
     expect(controlled.inputs).toEqual([]);
     expect(projectModelUsage(store, null)).toEqual({ total: null, models: [] });
     const saved = runtime.factory.modelSettingsStore.save({ ...draft, expectedRevision: 0 });
-    result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: { id: saved.defaultModelId, protocol: draft.protocol, baseUrl: draft.baseUrl, modelId: draft.modelId } });
+    result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: { id: saved.defaultModelId, protocol: draft.protocol, baseUrl: draft.baseUrl, modelId: draft.modelId } });
     expect(result.statusCode).toBe(200); expect(seenKeys.at(-1)).toBe(input.apiKey);
     for (const failing of ["auth", "model"] as const) {
       mode = failing; const calls = count;
-      result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+      result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: draft });
       expect(result.statusCode).toBe(502); expect(result.json().code).toBe(failing === "auth" ? "MODEL_TEST_AUTH" : "MODEL_TEST_MODEL");
       expect(result.body).not.toContain(input.apiKey); expect(count).toBe(calls + 1);
     }
@@ -85,7 +85,7 @@ it("tests a draft through real HTTP without changing settings or creating work, 
     expect(runtime.factory.modelSettingsStore.public()).toEqual(saved);
     expect(JSON.stringify(store.eventList())).not.toContain(input.apiKey);
     expect(errors).not.toHaveBeenCalled();
-    const invalid = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: { ...draft, baseUrl: "invalid" } });
+    const invalid = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: { ...draft, baseUrl: "invalid" } });
     expect(invalid.statusCode).toBe(400);
   } finally {
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await app.close();
@@ -177,7 +177,7 @@ it("passes the server-selected transport fetch to the Test route once and maps i
       transportCalls.push({ input: request, init });
       return new Response(success(), { headers: { "content-type": "text/event-stream" } });
     }) as typeof fetch);
-    let result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    let result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: draft });
     expect(result.statusCode).toBe(200); expect(result.json().success).toBe(true);
     expect(transport).toHaveBeenCalledTimes(1);
     expect(transport).toHaveBeenCalledWith(expect.objectContaining({ protocol: draft.protocol, baseUrl: draft.baseUrl, modelId: draft.modelId, apiKey: draft.apiKey }));
@@ -191,13 +191,13 @@ it("passes the server-selected transport fetch to the Test route once and maps i
       JSON.stringify({ error: { type: "overloaded_error", message: `undici UND_ERR_CONNECT_TIMEOUT ${input.apiKey}` } }),
       { status: 503, headers: { "content-type": "application/json" } },
     )) as typeof fetch);
-    result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: draft });
     expect(result.statusCode).toBe(502); expect(result.json().code).toBe("MODEL_TEST_FAILED");
     expect(result.body).toContain("UND_ERR_CONNECT_TIMEOUT");
     expect(result.body).not.toContain(input.apiKey);
 
     transport.mockReturnValue((async () => { throw Object.assign(new Error(`fetch failed ${input.apiKey}`), { code: "UND_ERR_CONNECT_TIMEOUT" }); }) as typeof fetch);
-    result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: draft });
+    result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: draft });
     expect(result.statusCode).toBe(502); expect(result.json().code).toBe("MODEL_TEST_CONNECT");
     expect(result.body).not.toContain(input.apiKey);
     expect(upstream).toBe(0);

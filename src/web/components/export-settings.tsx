@@ -1,3 +1,4 @@
+import { projectApiPath } from "../project-context";
 import { useRef, useState } from "react";
 import { Download, Search, X } from "lucide-react";
 import { exportMessages as m } from "../i18n/export.messages";
@@ -26,7 +27,7 @@ export function ExportSettings() {
     setPending(true);
     setError(null);
     try {
-      const response = await fetch("/api/tasks/export", { method: "POST", headers: { "Content-Type": "application/json" },
+      const response = await fetch(projectApiPath("/api/tasks/export"), { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ taskIds: [...selected] }) });
       if (!response.ok) {
         const body = await response.json();

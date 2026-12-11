@@ -6,7 +6,7 @@ test("detects preferences, persists overrides and preserves a draft", async ({ p
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "languages", { configurable: true, get: () => ["fr-FR", "zh-TW", "en-US"] });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   const draft = page.getByRole("textbox", { name: "输入消息", exact: true });
@@ -32,7 +32,7 @@ test("detects preferences, persists overrides and preserves a draft", async ({ p
 
 test("keeps the draft while switching and supports narrow keyboard navigation", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 720 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
   const draft = page.getByRole("textbox", { name: "Enter message" });
   await draft.fill("unsent draft");
@@ -55,7 +55,7 @@ test("reports blocked storage without preventing a switch", async ({ page }) => 
   await page.addInitScript(() => {
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("Blocked", "SecurityError"); } });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "Language" }).click();
   await expect(page.getByRole("status").filter({ hasText: "could not be saved" })).toBeVisible();
@@ -65,6 +65,6 @@ test("reports blocked storage without preventing a switch", async ({ page }) => 
 
 test("falls back to English for unsupported browser languages", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "languages", { configurable: true, get: () => ["fr-FR", "de-DE"] }));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
 });

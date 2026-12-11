@@ -4,13 +4,13 @@ for (const width of [1440, 360]) for (const locale of ["zh-CN", "en"]) {
   test(`mark read icon keyboard and tooltip ${locale} ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.addInitScript(language => localStorage.setItem("pidone.language", language), locale);
-    await page.route("**/api/snapshot", async route => {
+    await page.route("**/api/projects/P-000000000001/snapshot", async route => {
       const response = await route.fetch();
       const snapshot = await response.json();
       snapshot.pendingMainActionIds = ["controlled-pending"];
       await route.fulfill({ response, json: snapshot });
     });
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const bell = page.locator(".message-trigger");
     await expect(bell.locator(".message-dot")).toHaveCount(1);
     await bell.click();
@@ -50,16 +50,16 @@ for (const width of [1440, 360]) for (const locale of ["zh-CN", "en"]) {
     await page.setViewportSize({ width, height: 800 });
     await page.addInitScript(language => {
       localStorage.setItem("pidone.language", language);
-      if (!localStorage.getItem("pidone-message-read-v1")) localStorage.setItem("pidone-message-read-v1", JSON.stringify(["read"]));
+      if (!localStorage.getItem("pidone-message-read-v1:P-000000000001")) localStorage.setItem("pidone-message-read-v1:P-000000000001", JSON.stringify(["read"]));
     }, locale);
-    await page.route("**/api/snapshot", async route => {
+    await page.route("**/api/projects/P-000000000001/snapshot", async route => {
       const response = await route.fetch(), snapshot = await response.json();
       snapshot.pendingMainActionIds = ["read", "unread"];
       await route.fulfill({ response, json: snapshot });
     });
     const item = (id: string, summary: string, pending: boolean, kind = "question") => ({ id, summary, pending, kind, sessionId: "missing", sessionName: "Main", createdAt: "2026-01-01T00:00:00Z" });
-    await page.route("**/api/message-center**", route => route.fulfill({ json: { pending: [item("unread", "未读问题", true), item("read", "已读提案", true, "proposal"), item("stale", "快照外问题", true)], history: [item("history", "历史交付", false, "completion")], nextCursor: null } }));
-    await page.goto("/");
+    await page.route("**/api/projects/P-000000000001/message-center**", route => route.fulfill({ json: { pending: [item("unread", "未读问题", true), item("read", "已读提案", true, "proposal"), item("stale", "快照外问题", true)], history: [item("history", "历史交付", false, "completion")], nextCursor: null } }));
+    await page.goto("/projects/P-000000000001");
     const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
     await bell.click();
     const unread = panel.getByRole("button", { name: /未读问题/ }), read = panel.getByRole("button", { name: /已读提案/ });
@@ -91,17 +91,17 @@ test("read storage failure stays on this page and is reported locally", async ({
   await page.addInitScript(() => {
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) {
-      if (key === "pidone-message-read-v1") throw new DOMException("Blocked", "SecurityError");
+      if (key === "pidone-message-read-v1:P-000000000001") throw new DOMException("Blocked", "SecurityError");
       return original.call(this, key, value);
     };
   });
-  await page.route("**/api/snapshot", async route => {
+  await page.route("**/api/projects/P-000000000001/snapshot", async route => {
     const response = await route.fetch();
     const snapshot = await response.json();
     snapshot.pendingMainActionIds = ["controlled-pending"];
     await route.fulfill({ response, json: snapshot });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const bell = page.locator(".message-trigger"), panel = page.locator("#message-center-panel");
   await expect(bell.locator(".message-dot")).toHaveCount(1);
   await bell.click();
@@ -116,11 +116,11 @@ for (const width of [1440, 360]) {
   test(`message center retry, pending priority and keyboard dismissal at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     let fail = true;
-    await page.route("**/api/message-center**", async route => {
+    await page.route("**/api/projects/P-000000000001/message-center**", async route => {
       if (fail) return route.fulfill({ status: 500, body: "error" });
       return route.fulfill({ json: { pending: [{ id: "p", sessionId: "missing", sessionName: "Main", createdAt: "2026-01-01T00:00:00Z", kind: "question", summary: "待回答问题", pending: true }], history: [{ id: "h", sessionId: "missing", sessionName: "Main", createdAt: "2026-01-01T00:00:00Z", kind: "completion", summary: "交付完成", pending: false }], nextCursor: null } });
     });
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const bell = page.getByRole("button", { name: /^消息/ });
     await bell.click();
     await expect(page.getByText("消息暂时无法加载")).toBeVisible();
@@ -141,10 +141,10 @@ for (const width of [1440, 360]) {
 
 test("notification failure stays local and cached list refetch can be retried", async ({ page }) => {
   let fail = false;
-  await page.route("**/api/message-center**", route => fail
+  await page.route("**/api/projects/P-000000000001/message-center**", route => fail
     ? route.fulfill({ status: 500, body: "error" })
     : route.fulfill({ json: { pending: [], history: [{ id: "h", sessionId: "missing", sessionName: "Main", createdAt: "2026-01-01T00:00:00Z", kind: "completion", summary: "已缓存的交付", pending: false }], nextCursor: null } }));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const bell = page.locator(".message-trigger");
   const panel = page.locator("#message-center-panel");
   await bell.click();
@@ -167,19 +167,19 @@ test("notification failure stays local and cached list refetch can be retried", 
 
 
 test("SSE reconnect reconciles loaded history pages", async ({ page, request }) => {
-  const snapshot = await (await request.get("/api/snapshot")).json();
+  const snapshot = await (await request.get("/api/projects/P-000000000001/snapshot")).json();
   const session = snapshot.sessions.find((s: { target: string }) => s.target === "main");
   let updated = false, fetches = 0;
   const item = (id: string, summary: string, pending: boolean) => ({ id, sessionId: session.id, sessionName: "Main", createdAt: "2026-01-01T00:00:00Z", kind: "attention", summary, pending });
-  await page.route("**/api/message-center**", route => {
+  await page.route("**/api/projects/P-000000000001/message-center**", route => {
     fetches++;
     const cursor = new URL(route.request().url()).searchParams.get("cursor");
     return route.fulfill({ json: cursor
       ? { pending: [], history: [item("old", "更早的消息", false)], nextCursor: null }
       : { pending: updated ? [] : [item("p", "断线期间变化", true)], history: updated ? [item("p", "断线期间变化", false)] : [], nextCursor: "next" } });
   });
-  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events");
-  await page.goto("/");
+  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/projects/P-000000000001/events");
+  await page.goto("/projects/P-000000000001");
   await connected;
   await page.locator(".message-trigger").click();
   const panel = page.locator("#message-center-panel");
@@ -188,7 +188,7 @@ test("SSE reconnect reconciles loaded history pages", async ({ page, request }) 
   await request.post("/__test/evolution/connection", { data: { blocked: true } });
   updated = true;
   const before = fetches;
-  const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events" && response.status() === 200, { timeout: 30000 });
+  const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/projects/P-000000000001/events" && response.status() === 200, { timeout: 30000 });
   await request.post("/__test/evolution/connection", { data: { blocked: false } });
   await reconnected;
   await expect.poll(() => fetches).toBeGreaterThanOrEqual(before + 2);
@@ -198,19 +198,19 @@ test("SSE reconnect reconciles loaded history pages", async ({ page, request }) 
 });
 
 test("live invalidation refetches loaded history pages and removes pending duplicates", async ({ page, request }) => {
-  const snapshot = await (await request.get("/api/snapshot")).json();
+  const snapshot = await (await request.get("/api/projects/P-000000000001/snapshot")).json();
   const session = snapshot.sessions.find((s: { target: string }) => s.target === "main");
   let updated = false, fetches = 0;
   const item = (id: string, summary: string, pending: boolean) => ({ id, sessionId: session.id, sessionName: "Main", createdAt: "2026-01-01T00:00:00Z", kind: "attention", summary, pending });
-  await page.route("**/api/message-center**", route => {
+  await page.route("**/api/projects/P-000000000001/message-center**", route => {
     fetches++;
     const cursor = new URL(route.request().url()).searchParams.get("cursor");
     return route.fulfill({ json: cursor
       ? { pending: [], history: [item("old", "更早的消息", false)], nextCursor: null }
       : { pending: updated ? [] : [item("p", "状态变化的消息", true)], history: updated ? [item("p", "状态变化的消息", false)] : [], nextCursor: "next" } });
   });
-  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/events");
-  await page.goto("/");
+  const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/projects/P-000000000001/events");
+  await page.goto("/projects/P-000000000001");
   await connected;
   await page.locator(".message-trigger").click();
   const panel = page.locator("#message-center-panel");

@@ -24,6 +24,7 @@ import type {
 } from "../shared/contracts";
 import { useUI } from "./state";
 import { mergeChatHistory } from "./chat-history";
+import { projectApiPath, refreshProjectStatus } from "./project-context";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
 import { receiveEvolutionWorkerOutput, setEvolutionConnected, type EvolutionWorkerOutput } from "./evolution-activity";
 import { setTaskElapsedConnected } from "./task-elapsed";
@@ -43,7 +44,7 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export async function api<T>(path: string, body?: unknown, options: { signal?: AbortSignal; method?: "POST" | "PUT" } = {}): Promise<T> {
+export async function serviceApi<T>(path: string, body?: unknown, options: { signal?: AbortSignal; method?: "POST" | "PUT" } = {}): Promise<T> {
   const response = await fetch(
     path,
     body === undefined
@@ -55,10 +56,17 @@ export async function api<T>(path: string, body?: unknown, options: { signal?: A
           signal: options.signal,
         },
   );
-  const value = await response.json();
+  const value = response.status === 204 ? undefined : await response.json();
   if (!response.ok)
     throw new ApiError(response.status, value.message ?? "", value.code);
   return value as T;
+}
+export async function api<T>(path: string, body?: unknown, options: { signal?: AbortSignal; method?: "POST" | "PUT" } = {}): Promise<T> {
+  try { return await serviceApi<T>(projectApiPath(path), body, options); }
+  catch (error) {
+    if (error instanceof ApiError && ["PROJECT_NOT_RUNNING", "PROJECT_REMOVED", "PROJECT_NOT_FOUND"].includes(error.code ?? "")) refreshProjectStatus();
+    throw error;
+  }
 }
 export const useSnapshot = () =>
   useQuery({
@@ -415,12 +423,12 @@ export function cacheSession(query: QueryClient, session: ChatSession) {
       : current,
   );
 }
-export function useEvents(after: number | undefined) {
+export function useEvents(after: number | undefined, runtimeId: string) {
   const query = useQueryClient();
   useEffect(() => {
     if (after === undefined) return;
-    setAlertCursor(after);
-    const events = new EventSource(`/api/events?after=${after}`);
+    setAlertCursor(after, runtimeId);
+    const events = new EventSource(projectApiPath(`/api/events?after=${after}&runtimeId=${encodeURIComponent(runtimeId)}`));
     let closed = false;
     let openGeneration = 0;
     const setElapsedConnected = (connected: boolean) => {
@@ -434,6 +442,7 @@ export function useEvents(after: number | undefined) {
     });
     events.onerror = () => {
       openGeneration++;
+      refreshProjectStatus();
       setEvolutionConnected(false);
       setElapsedConnected(false);
       const state = useUI.getState();
@@ -474,6 +483,7 @@ export function useEvents(after: number | undefined) {
       handleAlertEvent(
         event,
         query.getQueryData<Snapshot>(["snapshot"])?.sessions ?? [],
+        query.getQueryData<Snapshot>(["snapshot"])?.project,
       );
       if (event.sessionId && chatMessage && !event.data.logOnly) {
         cacheAcceptedMessage(query, chatMessage);
@@ -550,5 +560,5 @@ export function useEvents(after: number | undefined) {
       setTaskElapsedConnected(false);
       useUI.getState().set({ activeWorkers: null });
     };
-  }, [after === undefined, query]);
+  }, [after === undefined, query, runtimeId]);
 }

@@ -18,7 +18,7 @@ test("completed board folds delivery history without hiding filtered tasks", asy
   const toggle = () => page.getByRole("button", { name: "展开更早的 1 条" });
   const stats = page.locator(".task-counts b");
 
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(done.locator(".task-card")).toHaveCount(5);
   expect(await ids()).toEqual(tasks.slice(0, 5).reverse().map(task => task.id));
   await expect(toggle()).toHaveCount(0);

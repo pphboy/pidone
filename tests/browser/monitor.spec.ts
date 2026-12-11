@@ -69,17 +69,17 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   request,
 }) => {
   const { task } = await setup(request, "full");
-  const before = (await (await request.get("/api/snapshot")).json()) as {
+  const before = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as {
     sessions: unknown[];
     tasks: unknown[];
   };
   let monitorPageRequests = 0;
   const resourceRequests: string[] = [];
   page.on("request", (request) => {
-    if (request.method() === "GET" && /\/api\/tasks\/[^/]+\/(memory|skill-usage)$/.test(new URL(request.url()).pathname)) resourceRequests.push(request.url());
+    if (request.method() === "GET" && /\/api\/projects\/P-000000000001\/tasks\/[^/]+\/(memory|skill-usage)$/.test(new URL(request.url()).pathname)) resourceRequests.push(request.url());
     if (
       request.method() === "GET" &&
-      request.url().includes(`/api/tasks/${task.id}/monitor`)
+      request.url().includes(`/api/projects/P-000000000001/tasks/${task.id}/monitor`)
     )
       monitorPageRequests++;
   });
@@ -87,7 +87,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   await request.post(`/__test/live/${task.id}/logs`, {
     data: { count: 40, label: "monitor-reading" },
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
   await expect(card).toBeVisible();
   await expect(card).not.toContainText("缓存");
@@ -172,7 +172,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   // A numeric-only notification is hidden and does not enter the original log.
   await request.post(`/__test/monitor/${task.id}/usage`, {
     data: {
-      executionId: (await (await request.get(`/api/tasks/${task.id}/monitor`)).json())
+      executionId: (await (await request.get(`/api/projects/P-000000000001/tasks/${task.id}/monitor`)).json())
         .executions[0].id,
       input: 200_000,
       output: 60_000,
@@ -229,7 +229,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   // Updates refresh values without collapsing secondary detail.
   await request.post(`/__test/monitor/${task.id}/usage`, {
     data: {
-      executionId: (await (await request.get(`/api/tasks/${task.id}/monitor`)).json())
+      executionId: (await (await request.get(`/api/projects/P-000000000001/tasks/${task.id}/monitor`)).json())
         .executions[0].id,
       input: 300_000,
       output: 60_000,
@@ -257,7 +257,7 @@ test("opens the grouped ledger only from the final detail entry and keeps the or
   const afterCloseRequests = monitorPageRequests;
   await page.waitForTimeout(400);
   expect(monitorPageRequests).toBe(afterCloseRequests);
-  const after = (await (await request.get("/api/snapshot")).json()) as {
+  const after = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as {
     sessions: unknown[];
     tasks: unknown[];
   };
@@ -281,7 +281,7 @@ test("shows one compact task-level state for missing usage and honest zeros or p
   ] as const;
   for (const [state, title] of states) {
     const { task } = await setup(request, state);
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await openTask(page, task.id);
     const monitor = await openMonitor(page);
     await expect(monitor.locator(".task-monitor-empty h2")).toHaveText(title);
@@ -306,7 +306,7 @@ test("shows one compact task-level state for missing usage and honest zeros or p
   }
 
   const zero = await setup(request, "zero");
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openTask(page, zero.task.id);
   const zeroMonitor = await openMonitor(page);
   await expectToken(zeroMonitor.locator(".task-monitor-task"), "150", "150");
@@ -317,7 +317,7 @@ test("shows one compact task-level state for missing usage and honest zeros or p
   );
 
   const partial = await setup(request, "partial");
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openTask(page, partial.task.id);
   const partialMonitor = await openMonitor(page);
   await expect(partialMonitor.locator(".task-monitor-coverage-note")).toContainText(
@@ -339,7 +339,7 @@ test("shows one compact task-level state for missing usage and honest zeros or p
   await expect(partialMonitor.getByText("恢复")).toHaveCount(0);
 
   const incomplete = await setup(request, "incomplete");
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openTask(page, incomplete.task.id);
   const incompleteMonitor = await openMonitor(page);
   const note = incompleteMonitor.locator(".task-monitor-coverage-note");
@@ -365,7 +365,7 @@ test("shows real SDK usage persisted in the workbench and updates the open ledge
     task: { id: string; title: string };
     executionId: string;
   };
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const detail = await openTask(page, created.task.id);
   const monitor = await openMonitor(page);
   const summary = monitor.locator(".task-monitor-task");
@@ -383,7 +383,7 @@ test("shows real SDK usage persisted in the workbench and updates the open ledge
   );
   await expect(monitor).toBeVisible();
   const stored = (await (
-    await request.get(`/api/tasks/${created.task.id}/monitor`)
+    await request.get(`/api/projects/P-000000000001/tasks/${created.task.id}/monitor`)
   ).json()) as {
     usage: { total: number };
     executions: { id: string }[];
@@ -408,7 +408,7 @@ test("stays readable on a 360px viewport without horizontal overflow", async ({
 }) => {
   const { task } = await setup(request, "full");
   await page.setViewportSize({ width: 360, height: 720 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const detail = await openTask(page, task.id);
   const monitor = await openMonitor(page);
   await expect(monitor).toBeVisible();
@@ -454,7 +454,7 @@ for (const width of [1280, 360]) {
   test(`keeps the drawer open on immediate monitor Escape and aligns both titles at ${width}px`, async ({ page, request }) => {
     const { task } = await setup(request, "full");
     await page.setViewportSize({ width, height: 720 });
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
     const detail = await openTask(page, task.id);
     await detail.getByRole("tab", { name: "团队" }).click();
@@ -498,7 +498,7 @@ for (const width of [1280, 360]) {
 test("monitor is usable in English", async ({ page, request }) => {
   const { task } = await setup(request, "partial");
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
   await page.getByRole("tab", { name: "Team" }).click();
   await page.getByRole("button", { name: "Run details" }).click();
@@ -517,7 +517,7 @@ test("monitor is usable in English", async ({ page, request }) => {
 for (const width of [1280, 360]) test(`keyboard tabs keep a fixed dialog width at ${width}px`, async ({ page, request }) => {
   const { task } = await setup(request, "not_started");
   await page.setViewportSize({ width, height: 720 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openTask(page, task.id);
   const monitor = await openMonitor(page);
   const usage = monitor.getByRole("tab", { name: "Token 用量" });
@@ -544,10 +544,10 @@ for (const width of [1280, 360]) test(`keyboard tabs keep a fixed dialog width a
 });
 
 for (const failed of ["memory", "skill-usage"]) test(`resource failure is isolated: ${failed}`, async ({ page, request }) => {
-  const session = await (await request.post("/api/sessions", { data: { name: `isolation ${Date.now()}` } })).json();
+  const session = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: `isolation ${Date.now()}` } })).json();
   const fixture = await (await request.post("/__test/memory/setup", { data: { sessionId: session.id } })).json();
-  await page.route(`**/api/tasks/${fixture.task.id}/${failed}`, route => route.fulfill({ status: 500, body: "failure" }));
-  await page.goto("/");
+  await page.route(`**/api/projects/P-000000000001/tasks/${fixture.task.id}/${failed}`, route => route.fulfill({ status: 500, body: "failure" }));
+  await page.goto("/projects/P-000000000001");
   await openTask(page, fixture.task.id);
   const monitor = await openMonitor(page);
   await monitor.getByRole("tab", { name: "使用的资料" }).click();
@@ -566,10 +566,10 @@ test("shows persisted SDK skill evidence after refresh, scoped to its task", asy
   const response = await request.post("/__test/monitor/skill-evidence");
   expect(response.ok()).toBe(true);
   const { task, other, skill } = await response.json();
-  const recorded = await (await request.get(`/api/tasks/${task.id}/skill-usage`)).json();
+  const recorded = await (await request.get(`/api/projects/P-000000000001/tasks/${task.id}/skill-usage`)).json();
   expect(recorded.records.map((r: { source: string }) => r.source).sort()).toEqual(["delegation", "prompt", "read"]);
-  expect((await (await request.get(`/api/tasks/${other.id}/skill-usage`)).json()).records).toEqual([]);
-  await page.goto("/");
+  expect((await (await request.get(`/api/projects/P-000000000001/tasks/${other.id}/skill-usage`)).json()).records).toEqual([]);
+  await page.goto("/projects/P-000000000001");
   await openTask(page, task.id);
   let monitor = await openMonitor(page);
   await monitor.getByRole("tab", { name: "使用的资料" }).click();
