@@ -138,7 +138,7 @@ async function assertApp(runtime) {
   await new Promise(resolve => socket.close(resolve));
   // Start from the project directory, outside the relocated installation.
   const child = spawn(process.execPath, [join(stage, "dist/server/cli.js"), "serve",
-    "--project", project, "--data-dir", join(base, "data"), "--port", String(port)],
+    "--port", String(port)],
     { cwd: project, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const closed = once(child, "close");
   let logs = "";
@@ -151,15 +151,22 @@ async function assertApp(runtime) {
       if (await fetch(url + "/api/health").then(r => r.ok).catch(() => false)) break;
       await delay(100);
     }
-    const response = await fetch(url + "/api/sessions", { method: "POST",
+    const register = await fetch(url + "/api/projects", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ path: project }) });
+    assert.equal(register.status, 201);
+    const registered = await register.json();
+    const api = "/api/projects/" + registered.id;
+    const started = await fetch(url + api + "/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(started.status, 200);
+    const response = await fetch(url + api + "/sessions", { method: "POST",
       headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(response.status, 201);
     const session = await response.json();
-    const result = await fetch(url + "/api/sessions/" + session.id + "/candidates?kind=file&q=common");
+    const result = await fetch(url + api + "/sessions/" + session.id + "/candidates?kind=file&q=common");
     assert.equal(result.status, 200, logs);
     assert.deepEqual((await result.json()).map(file => file.path), ["common.txt"]);
     const openSpecShim = join(stage, "node_modules/.bin/openspec");
-    await assertPackagedAgent(url, session.id, runtime, packageJson.dependencies["@fission-ai/openspec"], openSpecShim);
+    await assertPackagedAgent(url, api, session.id, runtime, packageJson.dependencies["@fission-ai/openspec"], openSpecShim);
   } finally {
     child.kill();
     await closed;

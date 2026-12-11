@@ -55,7 +55,7 @@ PIDONE_E2E_HTTPS_PORT=4411 pnpm exec playwright test tests/browser/z-chat.spec.t
 
 ### 任务演进非空视觉取证
 
-先 `pnpm build`，再运行 `PIDONE_EVOLUTION_PREVIEW=1 PORT=4497 pnpm exec tsx tests/e2e-server.ts`。这会在独立临时 Git 仓库启动时创建真实分支及汇回、两个有轨执行任务、无轨执行和静态任务；不是用户数据。服务仅允许本机 Host/Origin，且测试服务只绑定 loopback；它包含强权限测试接口，不得作为生产服务或向不可信用户开放。打开 `http://127.0.0.1:4497/`，看板点击「任务演进」。启动日志或 `GET /__test/evolution/preview` 返回本次随机 ID；打开演进后，在本机执行 `curl -X POST -H 'Content-Type: application/json' -d '{"text":"受控公开进展"}' http://127.0.0.1:4497/__test/evolution/<active ID>/output`，对应卡显示新日志并轻跳。事件经测试夹具的 Store → 现有 SSE，不是 SDK 或真实模型输出；关闭再打开不会补播。完成后停止服务。
+先 `pnpm build`，再运行 `PIDONE_EVOLUTION_PREVIEW=1 PORT=4497 pnpm exec tsx tests/e2e-server.ts`。这会在独立临时 Git 仓库启动时创建真实分支及汇回、两个有轨执行任务、无轨执行和静态任务；不是用户数据。服务仅允许本机 Host/Origin，且测试服务只绑定 loopback；它包含强权限测试接口，不得作为生产服务或向不可信用户开放。打开 `http://127.0.0.1:4497/projects/P-000000000001`，看板点击「任务演进」。启动日志或 `GET /__test/evolution/preview` 返回本次随机 ID；打开演进后，在本机执行 `curl -X POST -H 'Content-Type: application/json' -d '{"text":"受控公开进展"}' http://127.0.0.1:4497/__test/evolution/<active ID>/output`，对应卡显示新日志并轻跳。事件经测试夹具的 Store → 现有 SSE，不是 SDK 或真实模型输出；关闭再打开不会补播。完成后停止服务。
 
 `scripts/evolution-evidence.mjs` 在该服务上生成 1280×800 和 360×800 原型 log 版／实装截图、实际浏览器 WebM 录屏及标注实际采集区间的截图；需要本机 `/tmp/pidone-tree-worker.prototype.html`。默认保存到 `/tmp/pidone-evolution-evidence/`，支持 `EVIDENCE_URL`、`EVIDENCE_DIR` 和 `EVIDENCE_LABEL`。桌面 overview 缩小两次以容纳两条执行轨、汇回与无轨任务；小比例文字较小，另看初始视野、输出截图及录屏。截图间隔包含请求、轮询与截图开销，`frame-timing.json` 的时间不是动画开始时间；不能仅凭这些帧断言单次跳动，须查看录屏并结合浏览器测试。受控输出不代表真实 Agent 工作。
 
@@ -193,7 +193,7 @@ pnpm exec playwright test tests/browser/model-settings.spec.ts --grep 'confirmed
 
 对已真实交付、但验收收尾中断的目录，可运行 `pnpm exec tsx scripts/verify-harness.ts <验收目录>` 复核完成通知、完成卡片和恢复后的 Harness。它只接受已完成的原 Task，在临时端口检查同一交付版本，不重跑 Task、不覆盖原交付入口；报告区分临时复核入口并保留上次失败原因。验收中的澄清通过正式回答接口提交，页面标题按 `document.title` 校验。
 
-也可设置 `PIDONE_TEST_MODEL_ID` 为已保存连接的 ID（可从本机 `GET /api/model-settings` 查看），三个角色会在本次验收中共用该连接。脚本以只读方式读取选定连接，并在进程内使用凭据。默认沿用 ccProfile。两种方式均需 Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
+也可设置 `PIDONE_TEST_MODEL_ID` 为已保存连接的 ID（可从所属项目 `GET /api/projects/<ProjectID>/model-settings` 查看），三个角色会在本次验收中共用该连接。脚本以只读方式读取选定连接，并在进程内使用凭据。默认沿用 ccProfile。两种方式均需 Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
 
 ### 执行中对话与单项改派
 
@@ -232,6 +232,21 @@ PIDONE_LIVE_URL=http://127.0.0.1:4320 pnpm test:live-logs
 真实验收从 Web UI 确认目标，先在首页观察 Worker 自动出现，再打开详情确认 SDK 工具仍未结束时已有输出，并保存 `.pidone/log-acceptance/` 中的证据。该检查不使用固定生成模板，也不把受控事件测试当作真实 Agent 证据。
 
 启动器会准备所选空验证项目；在第一个终端运行前同样需要已有 ccProfile、Chromium 和最新前端构建。`.demo/live-logs` 或 `.pidone/live-logs` 已有 Task 时，改用新的独立目录，并让第二个终端的 `PIDONE_LIVE_URL` 与服务端口一致。
+
+### 多项目运行隔离
+
+```sh
+pnpm exec vitest run tests/project-registry.test.ts tests/multi-project-runtime.test.ts tests/project-service.test.ts
+pnpm build
+pnpm exec playwright test tests/browser/multi-project.spec.ts
+pnpm exec tsx scripts/verify-multi-project.ts
+```
+
+前两类用例使用独立 Git 仓库及临时应用根，受控 SDK 验证并行执行、请求与事件归属、启停门禁和浏览器 Tab 隔离。真实 SDK 脚本只读选择用户已保存的 Main/默认连接（可用 `PIDONE_TEST_MODEL_ID` 指定），为两个测试 Git 仓库发起实际读取唯一标记的 Main 调用，确认各自读取和保存的 SDK session；不创建正式 Task、不修改日常项目或全局模型配置，临时模型凭据在检查结束后移除。截图和证据位于 `.pidone/multi-project-acceptance/`；真实调用证明项目归属，不替代 Task 正式交付行为验收。
+
+本次多项目变更（Node 24.2.0、pnpm 10.29.2、生产构建）的实际证据：`pnpm typecheck`、`pnpm build`、`pnpm test`（52 文件/450 项）通过。Chromium 全部 256 项在最终构建的三个独立服务夹具运行（其他规格 145、workbench 26、z-chat 85），均通过；受控 HTTPS 入口的 Chromium/Firefox 原型专项共 14 项通过。真实 SDK 使用本机已保存的 Main 连接 `gpt-6.2-sol`，两个独立项目均实际读取自己的唯一标记，SDK session 存放在所属项目数据目录，无跨项目标记或 Task 创建。独立 HOME、非 Git cwd 的构建产物 CLI 启动、登记和快照检查通过。证据为 `.pidone/multi-project-acceptance/` 下的测试日志、`real-sdk.json`、浏览器截图及 `compiled-serve.log`。
+
+本机一次性迁移记录（2026-12-11）：两个旧服务正常停服后分别备份并迁入受管项目目录，保留 79 个 Task 管理记录（78 个正常看板、1 个回收记录）、177 个会话记录、167 个 SDK session 文件、48 个已接受附件及 79 个原 Worktree 路径。实际新服务通过两个独立 Tab、SDK 历史文件读取、SQLite 记录数、附件和原型目录可读性验证；运行任务按中断状态保留，不自动恢复。第一轮复制遇到旧报告目录中的临时 IPC socket，已回退原服务，修正后演练并重新迁移；5 个非普通临时文件留在原位置，不作为持久资料迁入。旧数据和 unit 文件保留作为回退备份；实际 HTTPS 入口的项目列表、原型文档及获准沙箱子资源可读，其他 `Origin: null` 项目请求仍被拒绝。旧四个 systemd 用户单元均停止与禁用，统一 PiDone 服务及原 HTTPS 地址启用。映射与本机证明见 `.pidone/multi-project-acceptance/migration-mapping.json`、`actual-migration-verification.json`、`actual-https-verification.json` 及用户数据根中的迁移备份；这不是可供普通用户调用的迁移功能。
 
 ## 大日志详情打开基准
 

@@ -1,9 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { evolutionQueryOptions, refreshEvolution } from "../src/web/api.js";
 import type { TaskEvent } from "../src/shared/contracts.js";
 
 it("loads only when enabled, refreshes task facts, and ignores streamed tool activity", async () => {
+  vi.stubGlobal("location",{pathname:"/projects/P-000000000001"});
+  const {evolutionQueryOptions,refreshEvolution}=await import("../src/web/api.js");
   const query = new QueryClient();
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
     new Response(JSON.stringify({ projectTipId: null, updates: [], tasks: [] })),
@@ -19,6 +20,7 @@ it("loads only when enabled, refreshes task facts, and ignores streamed tool act
     observer.setOptions(evolutionQueryOptions(true));
     await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/api/projects/P-000000000001/evolution");
     refreshEvolution(query, event);
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
@@ -34,5 +36,5 @@ it("loads only when enabled, refreshes task facts, and ignores streamed tool act
     observer.setOptions(evolutionQueryOptions(false));
     refreshEvolution(query, { ...event, kind: "delivery", data: { result: {} } });
     expect(fetcher).toHaveBeenCalledTimes(3);
-  } finally { stop(); query.clear(); fetcher.mockRestore(); }
+  } finally { stop(); query.clear(); fetcher.mockRestore(); vi.unstubAllGlobals(); }
 });

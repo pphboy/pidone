@@ -8,8 +8,8 @@ for (const width of [1440, 360, 390]) {
     try {
       await page.setViewportSize({ width, height: 800 });
       const prototypeRequests: string[] = [];
-      page.on("request", req => { if (req.url().includes("/api/prototypes/")) prototypeRequests.push(req.url()); });
-      await page.goto("/");
+      page.on("request", req => { if (req.url().includes("/api/projects/P-000000000001/prototypes/")) prototypeRequests.push(req.url()); });
+      await page.goto("/projects/P-000000000001");
       const detail = page.getByRole("dialog", { name: "Task 详情" });
       const body = detail.locator("[data-change-reader-body]");
       const reader = detail.locator("[data-change-reader]");

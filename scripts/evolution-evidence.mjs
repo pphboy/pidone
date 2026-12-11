@@ -14,7 +14,7 @@ for (const width of [1280, 360]) {
   const response = await page.request.get(`${base}/__test/evolution/preview`);
   if (!response.ok()) throw new Error('Start server with PIDONE_EVOLUTION_PREVIEW=1');
   const fixture = await response.json();
-  await page.goto(base);
+  await page.goto(base + '/projects/P-000000000001');
   await page.getByRole('button', { name: '任务演进', exact: true }).click();
   const card = page.locator(`.tree-task[data-task-id="${fixture.active}"]`);
   await card.waitFor({ state: 'attached' });

@@ -179,13 +179,13 @@ test("frozen history opens with both latest sibling badges inside the 360px canv
   const fixture = JSON.parse(readFileSync("tests/fixtures/evolution-tree/history-820a580.json", "utf8"));
   await page.setViewportSize({ width: 360, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.route("**/api/snapshot", async route => {
+  await page.route("**/api/projects/P-000000000001/snapshot", async route => {
     const response = await route.fetch();
     const snapshot = await response.json();
     await route.fulfill({ response, json: { ...snapshot, tasks: fixture.tasks, busySessionIds: [] } });
   });
-  await page.route("**/api/evolution", route => route.fulfill({ json: fixture.evolution }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/evolution", route => route.fulfill({ json: fixture.evolution }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const canvas = page.locator(".evolution-canvas");
   for (const title of ["按原型 A 统一设置弹窗控件与轻导航", "按原型第 3 版修正任务演进整张图"]) {
@@ -205,7 +205,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     expect(response.ok()).toBeTruthy();
     const fixture: Fixture = await response.json();
     await page.setViewportSize(viewport);
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await armFirstVisibleFrame(page);
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
     const sheet = page.locator(".workspace-evolution");
@@ -229,7 +229,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     expect(response.ok()).toBeTruthy();
     const fixture: Fixture = await response.json();
     await page.setViewportSize(viewport);
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await armFirstVisibleFrame(page);
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
     const canvas = page.locator(".evolution-canvas");
@@ -252,13 +252,13 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     let reads = 0;
-    await page.route("**/api/evolution", async route => {
+    await page.route("**/api/projects/P-000000000001/evolution", async route => {
       reads++;
       const response = await route.fetch();
       await gate;
       await route.fulfill({ response });
     });
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await expect(page.locator(`.task-card[data-task-id="${fixture.active}"]`)).toBeVisible();
     expect(reads).toBe(0);
     const trigger = page.getByRole("button", { name: "任务演进", exact: true });
@@ -304,11 +304,11 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 800 
 
 test("first confirmed branch and integration grow once without replay", async ({ page, request }) => {
   const f = await setup(request);
-  const graph: EvolutionView = await (await request.get("/api/evolution")).json();
+  const graph: EvolutionView = await (await request.get("/api/projects/P-000000000001/evolution")).json();
   const row = graph.tasks.find(task => task.taskId === f.fresh)!;
   const node = (id: string, parentIds: string[], project = false) => ({ id, parentIds, project, createdAt: "2026-11-10T00:00:00Z" });
-  await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/evolution", route => route.fulfill({ json: graph }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution");
   await expect(sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`)).toBeAttached();
@@ -334,11 +334,11 @@ test("first confirmed branch and integration grow once without replay", async ({
 
 test("confirmed integration grows with a later unmerged tip and never replays after compression or motion changes", async ({ page, request }) => {
   const f = await setup(request);
-  const graph: EvolutionView = await (await request.get("/api/evolution")).json();
+  const graph: EvolutionView = await (await request.get("/api/projects/P-000000000001/evolution")).json();
   const row = graph.tasks.find(task => task.taskId === f.fresh)!;
   const node = (id: string, parentIds: string[], project = false) => ({ id, parentIds, project, createdAt: "2026-11-10T00:00:00Z" });
-  await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/evolution", route => route.fulfill({ json: graph }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution");
   await expect(sheet.locator(`.tree-task[data-task-id="${f.fresh}"]`)).toBeAttached();
@@ -363,7 +363,7 @@ test("confirmed integration grows with a later unmerged tip and never replays af
 
 test("background history refresh retains the existing view", async ({ page, request }) => {
   const fixture = await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution");
   const canvas = sheet.locator(".evolution-canvas");
@@ -380,7 +380,7 @@ test("background history refresh retains the existing view", async ({ page, requ
   let release!: () => void, requested!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { requested = resolve; });
-  await page.route("**/api/evolution", async route => {
+  await page.route("**/api/projects/P-000000000001/evolution", async route => {
     const response = await route.fetch();
     requested();
     await gate;
@@ -401,7 +401,7 @@ test("background history refresh retains the existing view", async ({ page, requ
 test("split chat opens on work and keeps the card anchor while the divider moves", async ({ page, request }) => {
   await setup(request);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   await expect(page.locator(".evolution-canvas")).toBeVisible();
   await page.getByRole("button", { name: "Chat", exact: true }).click();
@@ -451,7 +451,7 @@ test("split chat opens on work and keeps the card anchor while the divider moves
 
 test("reopen frames cached history while the refresh request is still pending", async ({ page, request }) => {
   await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const trigger = page.getByRole("button", { name: "任务演进", exact: true });
   await trigger.click();
   const sheet = page.locator(".workspace-evolution");
@@ -466,7 +466,7 @@ test("reopen frames cached history while the refresh request is still pending", 
   await expect(canvas).toBeHidden();
   let release!: () => void, requested = false, finished = false;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/evolution", async route => {
+  await page.route("**/api/projects/P-000000000001/evolution", async route => {
     const response = await route.fetch();
     requested = true;
     await gate;
@@ -491,7 +491,7 @@ test("reopen frames cached history while the refresh request is still pending", 
 
 test("back to latest explicitly reframes the same work endpoint", async ({ page, request }) => {
   await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution");
   const canvas = sheet.locator(".evolution-canvas");
@@ -514,7 +514,7 @@ test("back to latest explicitly reframes the same work endpoint", async ({ page,
 
 test("pan and zoom keep work cables glued to their cards", async ({ page, request }) => {
   await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution");
   const canvas = sheet.locator(".evolution-canvas");
@@ -536,7 +536,7 @@ test("pan and zoom keep work cables glued to their cards", async ({ page, reques
 
 test("toolbar and wheel share zoom limits and keep the toolbar zoom centered", async ({ page, request }) => {
   await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const canvas = page.locator(".evolution-canvas");
   const world = page.locator(".evolution-world");
@@ -561,11 +561,11 @@ test("toolbar and wheel share zoom limits and keep the toolbar zoom centered", a
 
 test("shared tree reads a real repository, hides engineering metadata and reuses board details", async ({ page, request }, testInfo) => {
   const fixture = await setup(request);
-  const graph: EvolutionView = await (await request.get("/api/evolution")).json();
+  const graph: EvolutionView = await (await request.get("/api/projects/P-000000000001/evolution")).json();
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   let graphReads = 0;
-  page.on("request", req => { if (new URL(req.url()).pathname === "/api/evolution") graphReads++; });
-  await page.goto("/");
+  page.on("request", req => { if (new URL(req.url()).pathname === "/api/projects/P-000000000001/evolution") graphReads++; });
+  await page.goto("/projects/P-000000000001");
   const boardCard = page.locator(`.task-card[data-task-id="${fixture.active}"]`);
   await expect(boardCard).toBeVisible();
   expect(graphReads).toBe(0);
@@ -711,7 +711,7 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
     const response = await request.post("/__test/evolution/single");
     expect(response.ok(), await response.text()).toBeTruthy();
     const fixture = await response.json();
-    await page.setViewportSize(viewport); await page.goto("/");
+    await page.setViewportSize(viewport); await page.goto("/projects/P-000000000001");
     const trigger = page.getByRole("button", { name: "任务演进", exact: true });
     await trigger.click();
     const sheet = page.locator(".workspace-evolution");
@@ -733,7 +733,7 @@ for (const viewport of [{width:1280,height:720},{width:360,height:800}]) {
   });
   test(`canvas and shared details remain accessible at ${viewport.width}px`, async ({ page, request }, testInfo) => {
     const fixture = await setup(request);
-    await page.setViewportSize(viewport); await page.goto("/");
+    await page.setViewportSize(viewport); await page.goto("/projects/P-000000000001");
     await page.getByRole("button", { name: "任务演进", exact: true }).click();
     const sheet = page.locator(".workspace-evolution");
     const card = sheet.locator(`.tree-task[data-task-id="${fixture.paused}"]`);
@@ -779,8 +779,8 @@ test("parallel merged lanes do not cross cards on the way back to the project", 
     { taskId: fixture.a, baseId: "base", tipId: "outer", integrationId: "mergeOuter", updateIds: ["outer"], historyUnavailable: false },
     { taskId: fixture.b, baseId: "p14", tipId: "inner", integrationId: "mergeInner", updateIds: ["inner"], historyUnavailable: false },
   ] };
-  await page.route("**/api/evolution", route => route.fulfill({ json: graph }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/evolution", route => route.fulfill({ json: graph }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   await expect(page.locator(".evolution-world .tree-task")).toHaveCount(7);
   await page.getByRole("button", { name: "适应画布" }).click();
@@ -801,8 +801,8 @@ test("parallel merged lanes do not cross cards on the way back to the project", 
 
 test("history failure leaves a usable standalone canvas without invented rails", async ({ page, request }) => {
   const f = await setup(request);
-  await page.route("**/api/evolution", route => route.fulfill({ status: 503, json: { message: "unavailable" } }));
-  await page.goto("/");
+  await page.route("**/api/projects/P-000000000001/evolution", route => route.fulfill({ status: 503, json: { message: "unavailable" } }));
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution"), canvas = sheet.locator(".evolution-canvas");
   await expect(sheet.getByRole("alert")).toBeVisible();
@@ -831,8 +831,8 @@ test("history failure leaves a usable standalone canvas without invented rails",
 
 test("failed history keeps task entries and empty projects never show demonstration data", async ({ page, request }) => {
   const fixture = await setup(request);
-  await page.route("**/api/evolution", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ message: "unavailable" }) }));
-  await page.goto("/"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
+  await page.route("**/api/projects/P-000000000001/evolution", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ message: "unavailable" }) }));
+  await page.goto("/projects/P-000000000001"); await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sheet = page.locator(".workspace-evolution");
   await expect(sheet.getByRole("alert")).toContainText("暂时无法读取");
   await expect(sheet.locator(".evolution-update")).toHaveCount(0);
@@ -840,7 +840,7 @@ test("failed history keeps task entries and empty projects never show demonstrat
   await expect(page.locator(".task-details-sheet")).toBeVisible();
   await page.keyboard.press("Escape"); await expect(sheet).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.route("**/api/snapshot", async route => {
+  await page.route("**/api/projects/P-000000000001/snapshot", async route => {
     const response = await route.fetch(); const value = await response.json();
     await route.fulfill({ json: { ...value, tasks: [] } });
   });

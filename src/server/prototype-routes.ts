@@ -2,23 +2,25 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { basename, extname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { isPrototypeAddress, isPrototypeSubresource, prototypePath, reviewedPrototypeAddress } from "../shared/prototype.js";
-import type { Runtime } from "./runtime.js";
 import { fingerprint, prototypeTypes } from "./prototype-files.js";
+import { projectRuntime, projectApiPrefix } from "./project-request.js";
+import { projectIdSchema } from "../shared/projects.js";
 import { AppError } from "./store.js";
 
-type Params = { owner: string; id: string; name: string; "*": string };
-const route = "/api/prototypes/:owner/:id/:name";
+type Params = { projectId: string; owner: string; id: string; name: string; "*": string };
+const route = "/prototypes/:owner/:id/:name";
 const filesRoute = route + "/files/*";
 const missing = () =>
   new AppError(404, "PROTOTYPE_UNAVAILABLE", "原型目录或文件不可用");
 
 export function isSandboxedPrototypeRead(request: FastifyRequest): boolean {
   if (
-    request.routeOptions.url !== filesRoute ||
+    request.routeOptions.url !== projectApiPrefix + filesRoute ||
     (request.method !== "GET" && request.method !== "HEAD")
   ) return false;
-  const { owner, id, name, "*": file } = request.params as Params;
+  const { projectId, owner, id, name, "*": file } = request.params as Params;
   return (
+    projectIdSchema.safeParse(projectId).success &&
     isPrototypeAddress(owner, id, name) &&
     isPrototypeSubresource(file)
   );
@@ -26,9 +28,9 @@ export function isSandboxedPrototypeRead(request: FastifyRequest): boolean {
 
 export function registerPrototypeRoutes(
   app: FastifyInstance,
-  runtime: Runtime,
 ) {
   function reference(req: FastifyRequest<{ Params: Params }>) {
+    const runtime = projectRuntime(req);
     const { owner, id, name } = req.params;
     const path = prototypePath.parse(`${owner}/${id}/attachments/${name}/`);
     const ref =
@@ -39,6 +41,7 @@ export function registerPrototypeRoutes(
     throw missing();
   }
   function readPrototype(req: FastifyRequest<{ Params: Params }>) {
+    const runtime = projectRuntime(req);
     const { owner, id, name } = req.params;
     if (owner === "reviews") {
       const review = reviewedPrototypeAddress(owner, id, name);
@@ -56,6 +59,7 @@ export function registerPrototypeRoutes(
   }
 
   app.get<{ Params: Params }>(route + "/info", (req, reply) => {
+    const runtime = projectRuntime(req);
     const { files } = readPrototype(req);
     return reply.header("Cache-Control", "no-store").send({
       ...(req.params.owner === "tasks" &&
@@ -76,6 +80,7 @@ export function registerPrototypeRoutes(
       .send({ text: file.bytes.toString("utf8") });
   });
   app.get<{ Params: Params }>(route + "/archive", (req, reply) => {
+    const runtime = projectRuntime(req);
     const { ref, files } = readPrototype(req);
     return reply
       .type("application/zip")

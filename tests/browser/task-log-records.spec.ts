@@ -22,7 +22,7 @@ type MergedSetup = {
 };
 
 async function openDetail(page: Page, id: string, name = "Task 详情") {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.locator(`.task-card[data-task-id="${id}"]`).click();
   return page.getByRole("dialog", { name });
 }
@@ -414,7 +414,7 @@ test("cards keep one line and never call a narration a public message", async ({
     await request.post("/__test/live/merged")
   ).json()) as MergedSetup;
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const card = page
       .locator(`.task-card[data-task-id="${setup.task.id}"]`)
       .locator("[data-testid=card-log]");

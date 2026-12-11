@@ -1,3 +1,4 @@
+import { currentProjectId } from "./project-context";
 import { create } from "zustand";
 import type {
   ChatSession,
@@ -159,14 +160,16 @@ async function prepareAudio(): Promise<SoundStatus> {
   }
 }
 
+let alertProject: string | undefined;
+let alertRuntimeId: string | undefined;
 function deliverAlert(message: Message, sessionName: string) {
   const state = useAlertState.getState();
   if (!state.enabled) return;
   if (state.notification === "granted" && typeof Notification !== "undefined") {
     try {
-      const notification = new Notification(alertTitle(message, sessionName), {
+      const notification = new Notification(alertTitle(message, sessionName, alertProject), {
         body: alertSummary(message.content, 180),
-        tag: message.id,
+        tag: currentProjectId ? currentProjectId + ":" + message.id : message.id,
         silent: true,
       });
       liveNotifications.add(notification);
@@ -199,11 +202,13 @@ export const messageAlerts = new MessageAlerts(({ message, sessionName }) =>
 // the UI and actual delivery agree from the first event.
 messageAlerts.setEnabled(restored.enabled);
 
-export function setAlertCursor(seq: number) {
-  messageAlerts.setInitialCursor(seq);
+export function setAlertCursor(seq: number, runtimeId: string) {
+  if (alertRuntimeId !== runtimeId) { alertRuntimeId = runtimeId; messageAlerts.resetCursor(seq); }
+  else messageAlerts.setInitialCursor(seq);
 }
 
-export function handleAlertEvent(event: TaskEvent, sessions: ChatSession[]) {
+export function handleAlertEvent(event: TaskEvent, sessions: ChatSession[], project?: string) {
+  alertProject = project;
   messageAlerts.handle(
     event,
     sessions.find((session) => session.id === event.sessionId),

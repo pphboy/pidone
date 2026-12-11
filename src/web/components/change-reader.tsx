@@ -139,7 +139,7 @@ function fileRequestUrl(
   url.searchParams.set("path", path);
   if (source !== "proposal" && version)
     url.searchParams.set("version", version);
-  return url.toString();
+  return url.pathname + url.search;
 }
 
 function DirectoryTree({

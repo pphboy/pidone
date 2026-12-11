@@ -1,9 +1,12 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+import { trackChatFixtureTasks } from "./chat-task.fixture";
+
+const trackChatTask = trackChatFixtureTasks();
 
 for (const late of [false, true]) {
   test(`Main follow-ups retain their input position during streaming and reload (late C: ${late})`, async ({ page, request }) => {
     const { id } = await (await request.post("/__test/chat/order")).json();
-    const other = await (await request.post("/api/sessions", { data: { name: "另一讨论" } })).json();
+    const other = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "另一讨论" } })).json();
     await open(page, id);
     if (late) await page.getByRole("button", { name: "与任务看板并排" }).click();
     const a = `order-case:${id}`, b = "change-B", c = "change-C";
@@ -58,14 +61,14 @@ test("a split credential is redacted during streaming, on reconnect and in saved
     await request.post(`/__test/chat/order/${id}/finish`);
   }
   await expect.poll(async () => {
-    const rows = await (await request.get(`/api/sessions/${id}/messages`)).json();
+    const rows = await (await request.get(`/api/projects/P-000000000001/sessions/${id}/messages`)).json();
     return rows.filter((row: { role: string }) => row.role === "assistant").map((row: { content: string }) => row.content);
   }).toEqual([expected]);
 });
 
 async function open(page: Page, sessionId: string) {
-  await page.addInitScript((id) => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), sessionId);
-  await page.goto("/");
+  await page.addInitScript((id) => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), sessionId);
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 }
@@ -80,7 +83,7 @@ async function event(request: APIRequestContext, id: string, kind: string, tool?
 }
 
 test("Main activity follows SDK events, preserves scroll and terminal history", async ({ page, request }, testInfo) => {
-  const session = await (await request.post("/api/sessions", { data: { name: "执行动态验收" } })).json();
+  const session = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "执行动态验收" } })).json();
   await open(page, session.id);
   await start(page, request, session.id);
   const row = page.locator('.reply-activity[data-status="running"]');
@@ -128,7 +131,7 @@ test("Main activity follows SDK events, preserves scroll and terminal history", 
 });
 
 test("503 uses the same activity row and retains bilingual evidence", async ({ page, request }, testInfo) => {
-  const session = await (await request.post("/api/sessions", { data: { name: "503 fixture" } })).json();
+  const session = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "503 fixture" } })).json();
   await open(page, session.id);
   await start(page, request, session.id);
   const row = page.locator('.reply-activity[data-status="running"]');
@@ -151,8 +154,9 @@ test("503 uses the same activity row and retains bilingual evidence", async ({ p
 
 test("narrow TaskLead failure remains isolated from Main and can be reopened", async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 740 });
-  const main = await (await request.post("/api/sessions", { data: { name: "隔离 Main" } })).json();
+  const main = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "隔离 Main" } })).json();
   const { session } = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
+  trackChatTask(session.taskId);
   await open(page, session.id);
   await start(page, request, session.id);
   const row = page.locator('.reply-activity[data-status="running"]');

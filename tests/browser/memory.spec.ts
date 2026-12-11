@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 for (const narrow of [false, true]) test(`memory editing and filters (${narrow ? "narrow" : "desktop"})`, async ({ page }) => {
   if (narrow) await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
   await page.getByRole("button", { name: "新建记忆" }).click();
   await page.getByLabel("标题", { exact: true }).fill(`预览 ${narrow ? "mobile" : "desktop"}`);
@@ -28,11 +28,11 @@ for (const narrow of [false, true]) test(`memory editing and filters (${narrow ?
 for (const narrow of [false, true]) for (const en of [false, true]) test(`proposal decisions and historical snapshot (${narrow ? "narrow" : "desktop"}, ${en ? "en" : "zh"})`, async ({ page, request }) => {
   if (narrow) await page.setViewportSize({ width: 360, height: 800 });
   if (en) await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  const session = await (await request.post("/api/sessions", { data: { name: `记忆提案 ${Date.now()}` } })).json();
-  const other = await (await request.post("/api/sessions", { data: { name: `其他会话 ${Date.now()}` } })).json();
+  const session = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: `记忆提案 ${Date.now()}` } })).json();
+  const other = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: `其他会话 ${Date.now()}` } })).json();
   const setup = await (await request.post("/__test/memory/setup", { data: { sessionId: session.id } })).json();
-  await page.addInitScript(id => localStorage.setItem("pidone-ui", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
-  await page.goto("/");
+  await page.addInitScript(id => localStorage.setItem("pidone-ui:P-000000000001", JSON.stringify({ state: { sessionId: id, expanded: true, height: 520, drafts: {}, offset: { x: 0, y: 0 } }, version: 0 })), session.id);
+  await page.goto("/projects/P-000000000001");
   const rail = page.getByRole("navigation", { name: en ? "Workspace navigation" : "工作区导航" });
   await rail.getByRole("button", { name: "Chat" }).click();
   const proposal = page.getByRole("region", { name: en ? "Memory change proposal" : "记忆修改提案" });
@@ -55,12 +55,12 @@ for (const narrow of [false, true]) for (const en of [false, true]) test(`propos
   await expect(proposal).toContainText("提案修改后的正文");
   await proposal.getByRole("button", { name: en ? "Reject" : "拒绝" }).click();
   await expect(proposal).toHaveCount(0);
-  expect((await (await request.get(`/api/memory/${setup.entry.id}`)).json()).content).toBe("读取时的历史正文");
+  expect((await (await request.get(`/api/projects/P-000000000001/memory/${setup.entry.id}`)).json()).content).toBe("读取时的历史正文");
   expect((await request.post("/__test/memory/propose", { data: { sessionId: session.id, id: setup.entry.id } })).ok()).toBeTruthy();
   await expect(proposal).toContainText("确认后的当前正文");
   await proposal.getByRole("button", { name: en ? "Confirm change" : "确认修改" }).click();
   await expect(proposal).toHaveCount(0);
-  expect((await (await request.get(`/api/memory/${setup.entry.id}`)).json()).content).toBe("确认后的当前正文");
+  expect((await (await request.get(`/api/projects/P-000000000001/memory/${setup.entry.id}`)).json()).content).toBe("确认后的当前正文");
 
   await rail.getByRole("button", { name: en ? "Task board" : "任务看板" }).click();
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
@@ -80,7 +80,7 @@ for (const narrow of [false, true]) for (const en of [false, true]) test(`propos
 
 for (const narrow of [false, true]) test(`toolbar stays fixed and preserves failed drafts (${narrow ? "360px" : "desktop"})`, async ({ page }) => {
   if (narrow) await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
   const buttons = ["新建记忆", "保存", "删除"].map(name => page.getByRole("button", { name, exact: true }));
   const positions = async () => Promise.all(buttons.map(async b => { const box = await b.boundingBox(); if (!box) throw new Error("toolbar button missing"); return box; }));
@@ -102,12 +102,12 @@ for (const narrow of [false, true]) test(`toolbar stays fixed and preserves fail
   const after = await positions();
   for (let i = 0; i < 3; i++) { expect(after[i]!.x).toBe(initial[i]!.x); expect(after[i]!.y).toBe(initial[i]!.y); }
   await page.getByRole("textbox", { name: "正文" }).fill("draft retained");
-  await page.route("**/api/memory", route => route.request().method() === "POST" ? route.fulfill({ status: 500, body: "failure" }) : route.continue());
+  await page.route("**/api/projects/P-000000000001/memory", route => route.request().method() === "POST" ? route.fulfill({ status: 500, body: "failure" }) : route.continue());
   await buttons[1]!.click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "正文" })).toHaveText("draft retained");
   await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("未保存");
-  await page.unroute("**/api/memory");
+  await page.unroute("**/api/projects/P-000000000001/memory");
   if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
   await page.getByRole("searchbox", { name: "搜索标题或正文" }).fill("filter");
   await page.getByLabel("类型", { exact: true }).first().selectOption("preference");
@@ -128,7 +128,7 @@ for (const narrow of [false, true]) test(`toolbar stays fixed and preserves fail
 
 
 test("saving locks the draft until the request completes", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
   await page.getByRole("button", { name: "新建记忆" }).click();
   const title = page.getByLabel("标题", { exact: true });
@@ -139,7 +139,7 @@ test("saving locks the draft until the request completes", async ({ page }) => {
   const waiting = new Promise<void>(resolve => { release = resolve; });
   let started!: () => void;
   const requested = new Promise<void>(resolve => { started = resolve; });
-  await page.route("**/api/memory", async route => {
+  await page.route("**/api/projects/P-000000000001/memory", async route => {
     if (route.request().method() !== "POST") return route.continue();
     started(); await waiting; await route.continue();
   });

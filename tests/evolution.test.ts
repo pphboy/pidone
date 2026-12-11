@@ -4,8 +4,8 @@ import { CommandRunner } from "../src/server/engineering.js";
 import { readEvolution } from "../src/server/evolution.js";
 import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { exec, gitProject, taskFixture, tempDir, testConfig as serverConfig } from "./helpers.js";
 import { evolutionFixture } from "./evolution-fixture.js";
 
@@ -132,21 +132,21 @@ it("serves empty and partial graphs with local access and no arbitrary revision 
   registerRuntimeRoutes(app, runtime);
   const headers = { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" };
   try {
-    expect((await app.inject({ url: "/api/evolution", headers })).json()).toEqual({ projectTipId: null, updates: [], tasks: [] });
+    expect((await app.inject({ url: "/api/projects/P-000000000001/evolution", headers })).json()).toEqual({ projectTipId: null, updates: [], tasks: [] });
     const sha = (await exec("git", ["rev-parse", "HEAD"], { cwd: project })).stdout.trim();
     const task = store.insertTask(taskFixture(store, { baseSha: sha, status: "paused" }));
     const seq = store.lastSeq;
-    const response = await app.inject({ url: "/api/evolution", headers });
+    const response = await app.inject({ url: "/api/projects/P-000000000001/evolution", headers });
     expect(response.statusCode).toBe(200);
     expect(response.json().tasks[0].taskId).toBe(task.id);
     expect(response.json().tasks[0].updateIds).toEqual([]);
     expect(store.lastSeq).toBe(seq);
-    expect((await app.inject({ url: "/api/evolution?revision=HEAD", headers })).statusCode).toBe(400);
-    expect((await app.inject({ url: "/api/evolution", headers: { ...headers, origin: "https://untrusted.example" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/evolution?revision=HEAD", headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/evolution", headers: { ...headers, origin: "https://untrusted.example" } })).statusCode).toBe(403);
     store.insertTask(taskFixture(store, { baseSha: "0".repeat(40) }));
-    expect((await app.inject({ url: "/api/evolution", headers })).json().tasks.some((row: { historyUnavailable: boolean }) => row.historyUnavailable)).toBe(true);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/evolution", headers })).json().tasks.some((row: { historyUnavailable: boolean }) => row.historyUnavailable)).toBe(true);
     vi.spyOn(runtime.runner, "exec").mockResolvedValue({ command: "git", exitCode: 0, output: "incomplete", truncated: true });
-    expect((await app.inject({ url: "/api/evolution", headers })).statusCode).toBe(409);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/evolution", headers })).statusCode).toBe(409);
   } finally { await app.close(); await runtime.close(); store.close(); }
 });
 

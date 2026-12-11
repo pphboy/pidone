@@ -36,7 +36,7 @@ async function deleteFirst(page: Page, task: Task) {
 
 test("task details are the only delete entry and keep the card until the server confirms", async ({ page, request }) => {
   const { first } = await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(card(page, first)).toBeVisible();
   expect(await page.locator(".task-card [aria-label*='删除']").count()).toBe(0);
   await card(page, first).getByRole("button", { name: "复制任务 ID" }).click();
@@ -59,7 +59,7 @@ test("task details are the only delete entry and keep the card until the server 
 
 test("finishing a deletion does not close a task the user opened later", async ({ page, request }) => {
   const { first, other } = await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await request.post("/__test/trash/hold", { data: { taskId: first.id } });
   await card(page, first).click();
   await detail(page).getByRole("button", { name: /删除任务/ }).click();
@@ -74,9 +74,9 @@ test("finishing a deletion does not close a task the user opened later", async (
 
 test("deleting the current task chat returns to Main without mixing drafts", async ({ page, request }) => {
   const { first, session } = await setup(request);
-  const snapshot = (await (await request.get("/api/snapshot")).json()) as Snapshot;
+  const snapshot = (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot;
   const main = snapshot.sessions.find((row) => row.target === "main")!;
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   const input = page.getByRole("textbox", { name: "输入消息" });
@@ -89,7 +89,7 @@ test("deleting the current task chat returns to Main without mixing drafts", asy
   await deleteFirst(page, first);
   await expect(input).toHaveJSProperty("textContent", "Main 草稿");
   const drafts = await page.evaluate(() => {
-    const raw = JSON.parse(localStorage.getItem("pidone-ui")!);
+    const raw = JSON.parse(localStorage.getItem("pidone-ui:P-000000000001")!);
     return raw.state.drafts as Record<string, string>;
   });
   expect(drafts[session.id]).toBe("任务草稿");
@@ -101,8 +101,8 @@ test("deleting the current task chat returns to Main without mixing drafts", asy
 
 test("settings recycle bin inspects, copies, restores and confirms permanent deletion", async ({ page, request }) => {
   const { first } = await setup(request);
-  await request.post(`/api/tasks/${first.id}/delete`, { data: {} });
-  await page.goto("/");
+  await request.post(`/api/projects/P-000000000001/tasks/${first.id}/delete`, { data: {} });
+  await page.goto("/projects/P-000000000001");
   await openTrash(page);
   const row = page.locator(".trash-row", { hasText: first.title });
   await expect(row).toBeVisible();
@@ -145,7 +145,7 @@ test("settings recycle bin inspects, copies, restores and confirms permanent del
   await deleted.getByRole("button", { name: "永久删除", exact: true }).click();
   await expect(deleted).toHaveCount(0);
   await expect(page.locator(".task-notice")).toContainText("永久删除");
-  expect((await request.get(`/api/tasks/${first.id}`)).status()).toBe(404);
+  expect((await request.get(`/api/projects/P-000000000001/tasks/${first.id}`)).status()).toBe(404);
 });
 
 test("a failed delete keeps the task and details, shows the real reason and rechecks facts", async ({ page, request }) => {
@@ -155,11 +155,11 @@ test("a failed delete keeps the task and details, shows the real reason and rech
     snapshots = 0;
   page.on("request", (req) => {
     const path = new URL(req.url()).pathname;
-    if (req.method() === "POST" && path === `/api/tasks/${first.id}/delete`) deletes++;
-    if (req.method() === "GET" && path === `/api/tasks/${first.id}`) taskReads++;
-    if (req.method() === "GET" && path === "/api/snapshot") snapshots++;
+    if (req.method() === "POST" && path === `/api/projects/P-000000000001/tasks/${first.id}/delete`) deletes++;
+    if (req.method() === "GET" && path === `/api/projects/P-000000000001/tasks/${first.id}`) taskReads++;
+    if (req.method() === "GET" && path === "/api/projects/P-000000000001/snapshot") snapshots++;
   });
-  await page.route(`**/api/tasks/${first.id}/delete`, async (route) => {
+  await page.route(`**/api/projects/P-000000000001/tasks/${first.id}/delete`, async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     await route.fulfill({
       status: 409,
@@ -169,7 +169,7 @@ test("a failed delete keeps the task and details, shows the real reason and rech
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(card(page, first)).toBeVisible();
   await card(page, first).click();
   const sheet = detail(page);
@@ -194,11 +194,11 @@ test("a failed delete keeps the task and details, shows the real reason and rech
 
 test("the recycle bin reads independently of model configuration and keeps a model draft", async ({ page, request }) => {
   const { first } = await setup(request);
-  await request.post(`/api/tasks/${first.id}/delete`, { data: {} });
-  await page.route("**/api/model-settings", (route) =>
+  await request.post(`/api/projects/P-000000000001/tasks/${first.id}/delete`, { data: {} });
+  await page.route("**/api/projects/P-000000000001/model-settings", (route) =>
     route.fulfill({ status: 503, json: { message: "模型配置暂不可读" } }),
   );
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openSettings(page);
   await page.getByRole("tab", { name: "回收站", exact: true }).click();
   await expect(page.locator(".trash-row", { hasText: first.title })).toBeVisible();
@@ -209,8 +209,8 @@ test("the recycle bin reads independently of model configuration and keeps a mod
 
 test("settings recycle bin keeps drafts and layout on desktop and narrow screens", async ({ page, request }) => {
   const { first } = await setup(request);
-  await request.post(`/api/tasks/${first.id}/delete`, { data: {} });
-  await page.goto("/");
+  await request.post(`/api/projects/P-000000000001/tasks/${first.id}/delete`, { data: {} });
+  await page.goto("/projects/P-000000000001");
   await openSettings(page);
   const add = page.getByRole("button", { name: /添加模型/ });
   if (await add.count()) await add.first().click();

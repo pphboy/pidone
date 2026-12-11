@@ -338,92 +338,97 @@ export class Store {
   ) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.raw = new Database(path);
-    this.raw.pragma("journal_mode = WAL");
-    this.raw.pragma("foreign_keys = ON");
-    this.raw.exec(`
-      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT, implementationStarted INTEGER, elapsed TEXT);
-      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
-      CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
-      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, thinkingLevel TEXT, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
-      CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS execution_monitor_snapshots (executionId TEXT PRIMARY KEY, taskId TEXT NOT NULL, sessionId TEXT NOT NULL, baselineEntryId TEXT, latestEntryId TEXT, startedAt TEXT NOT NULL, sampledAt TEXT NOT NULL, finishedAt TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cacheRead INTEGER NOT NULL DEFAULT 0, cacheWrite INTEGER NOT NULL DEFAULT 0, reasoning INTEGER, sources INTEGER NOT NULL DEFAULT 0, compactions INTEGER NOT NULL DEFAULT 0, contextTokens INTEGER, contextWindow INTEGER, contextSampledAt TEXT, incomplete INTEGER NOT NULL DEFAULT 0);
-      CREATE INDEX IF NOT EXISTS task_monitor_snapshots ON execution_monitor_snapshots(taskId);
-      CREATE TABLE IF NOT EXISTS project_model_usage (sessionId TEXT NOT NULL, entryId TEXT NOT NULL, executionId TEXT NOT NULL, taskId TEXT, identity TEXT NOT NULL, provider TEXT NOT NULL, modelId TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cacheRead INTEGER NOT NULL, cacheWrite INTEGER NOT NULL, PRIMARY KEY(sessionId, entryId));
-      CREATE INDEX IF NOT EXISTS project_usage_task ON project_model_usage(taskId);
-      CREATE TABLE IF NOT EXISTS skill_usage_collection (taskId TEXT PRIMARY KEY);
-      CREATE TABLE IF NOT EXISTS skill_usage (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, eventKey TEXT NOT NULL, skillId TEXT NOT NULL, skillName TEXT NOT NULL, source TEXT NOT NULL, memberId TEXT NOT NULL, memberName TEXT NOT NULL, role TEXT NOT NULL, usedAt TEXT NOT NULL, UNIQUE(taskId,eventKey,skillId));
-      CREATE INDEX IF NOT EXISTS skill_usage_task ON skill_usage(taskId, usedAt);
-    `);
-    const messageColumns = this.raw
-      .prepare("PRAGMA table_info(messages)")
-      .all() as { name: string }[];
-    if (!messageColumns.some((column) => column.name === "type"))
+    try {
+      this.raw.pragma("journal_mode = WAL");
+      this.raw.pragma("foreign_keys = ON");
+      this.raw.exec(`
+        CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, confirmedGoal TEXT NOT NULL, criteria TEXT NOT NULL, attachmentIds TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', originMainSessionId TEXT NOT NULL, relatedTaskId TEXT, goalRevision INTEGER NOT NULL, status TEXT NOT NULL, phase TEXT NOT NULL, pauseReason TEXT, worktree TEXT, changeName TEXT NOT NULL, changeRoot TEXT, baseSha TEXT, baseBranch TEXT, commitSha TEXT, mergeSha TEXT, artifacts TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT, implementationStarted INTEGER, elapsed TEXT);
+        CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+        CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
+        CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, thinkingLevel TEXT, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT, sessionId TEXT, actorId TEXT, role TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, model TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS task_events ON events(taskId, seq);
+        CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS execution_monitor_snapshots (executionId TEXT PRIMARY KEY, taskId TEXT NOT NULL, sessionId TEXT NOT NULL, baselineEntryId TEXT, latestEntryId TEXT, startedAt TEXT NOT NULL, sampledAt TEXT NOT NULL, finishedAt TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cacheRead INTEGER NOT NULL DEFAULT 0, cacheWrite INTEGER NOT NULL DEFAULT 0, reasoning INTEGER, sources INTEGER NOT NULL DEFAULT 0, compactions INTEGER NOT NULL DEFAULT 0, contextTokens INTEGER, contextWindow INTEGER, contextSampledAt TEXT, incomplete INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS task_monitor_snapshots ON execution_monitor_snapshots(taskId);
+        CREATE TABLE IF NOT EXISTS project_model_usage (sessionId TEXT NOT NULL, entryId TEXT NOT NULL, executionId TEXT NOT NULL, taskId TEXT, identity TEXT NOT NULL, provider TEXT NOT NULL, modelId TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cacheRead INTEGER NOT NULL, cacheWrite INTEGER NOT NULL, PRIMARY KEY(sessionId, entryId));
+        CREATE INDEX IF NOT EXISTS project_usage_task ON project_model_usage(taskId);
+        CREATE TABLE IF NOT EXISTS skill_usage_collection (taskId TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS skill_usage (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, eventKey TEXT NOT NULL, skillId TEXT NOT NULL, skillName TEXT NOT NULL, source TEXT NOT NULL, memberId TEXT NOT NULL, memberName TEXT NOT NULL, role TEXT NOT NULL, usedAt TEXT NOT NULL, UNIQUE(taskId,eventKey,skillId));
+        CREATE INDEX IF NOT EXISTS skill_usage_task ON skill_usage(taskId, usedAt);
+      `);
+      const messageColumns = this.raw
+        .prepare("PRAGMA table_info(messages)")
+        .all() as { name: string }[];
+      if (!messageColumns.some((column) => column.name === "type"))
+        this.raw.exec(
+          "ALTER TABLE messages ADD COLUMN type TEXT NOT NULL DEFAULT 'normal'",
+        );
+      if (!messageColumns.some((column) => column.name === "question"))
+        this.raw.exec("ALTER TABLE messages ADD COLUMN question TEXT");
+      if (!messageColumns.some((column) => column.name === "replyToQuestionId"))
+        this.raw.exec("ALTER TABLE messages ADD COLUMN replyToQuestionId TEXT");
+      if (!messageColumns.some((column) => column.name === "preview"))
+        this.raw.exec("ALTER TABLE messages ADD COLUMN preview TEXT");
+      if (!messageColumns.some((column) => column.name === "replyActivity"))
+        this.raw.exec("ALTER TABLE messages ADD COLUMN replyActivity TEXT");
       this.raw.exec(
-        "ALTER TABLE messages ADD COLUMN type TEXT NOT NULL DEFAULT 'normal'",
+        "CREATE TABLE IF NOT EXISTS visual_previews (messageId TEXT PRIMARY KEY REFERENCES messages(id), variants TEXT NOT NULL)",
       );
-    if (!messageColumns.some((column) => column.name === "question"))
-      this.raw.exec("ALTER TABLE messages ADD COLUMN question TEXT");
-    if (!messageColumns.some((column) => column.name === "replyToQuestionId"))
-      this.raw.exec("ALTER TABLE messages ADD COLUMN replyToQuestionId TEXT");
-    if (!messageColumns.some((column) => column.name === "preview"))
-      this.raw.exec("ALTER TABLE messages ADD COLUMN preview TEXT");
-    if (!messageColumns.some((column) => column.name === "replyActivity"))
-      this.raw.exec("ALTER TABLE messages ADD COLUMN replyActivity TEXT");
-    this.raw.exec(
-      "CREATE TABLE IF NOT EXISTS visual_previews (messageId TEXT PRIMARY KEY REFERENCES messages(id), variants TEXT NOT NULL)",
-    );
-    const sessionColumns = this.raw.pragma("table_info(sessions)") as {
-      name: string;
-    }[];
-    if (!sessionColumns.some((column) => column.name === "pendingQuestionId"))
-      this.raw.exec("ALTER TABLE sessions ADD COLUMN pendingQuestionId TEXT");
-    this.raw.exec(
-      "CREATE UNIQUE INDEX IF NOT EXISTS message_answer ON messages(replyToQuestionId) WHERE replyToQuestionId IS NOT NULL",
-    );
-    this.raw.exec(
-      "CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id), name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS attachment_message ON attachments(messageId)",
-    );
-    const columns = this.raw.pragma("table_info(tasks)") as { name: string }[];
-    if (!columns.some((column) => column.name === "prototypes"))
+      const sessionColumns = this.raw.pragma("table_info(sessions)") as {
+        name: string;
+      }[];
+      if (!sessionColumns.some((column) => column.name === "pendingQuestionId"))
+        this.raw.exec("ALTER TABLE sessions ADD COLUMN pendingQuestionId TEXT");
       this.raw.exec(
-        "ALTER TABLE tasks ADD COLUMN prototypes TEXT NOT NULL DEFAULT '[]'",
+        "CREATE UNIQUE INDEX IF NOT EXISTS message_answer ON messages(replyToQuestionId) WHERE replyToQuestionId IS NOT NULL",
       );
-    if (!columns.some((column) => column.name === "attachmentIds"))
       this.raw.exec(
-        "ALTER TABLE tasks ADD COLUMN attachmentIds TEXT NOT NULL DEFAULT '[]'",
+        "CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, messageId TEXT NOT NULL REFERENCES messages(id), name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS attachment_message ON attachments(messageId)",
       );
-    if (!columns.some((column) => column.name === "tags"))
-      this.raw.exec(
-        "ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
-      );
-    if (!columns.some((column) => column.name === "deletedAt"))
-      this.raw.exec("ALTER TABLE tasks ADD COLUMN deletedAt TEXT");
-    if (!columns.some(column => column.name === "implementationStarted"))
-      this.raw.transaction(() => {
-        this.raw.exec("ALTER TABLE tasks ADD COLUMN implementationStarted INTEGER");
-        this.raw.exec("UPDATE tasks SET implementationStarted = 1 WHERE mergeSha IS NOT NULL");
-      })();
-    if (!columns.some((column) => column.name === "elapsed"))
-      this.raw.exec("ALTER TABLE tasks ADD COLUMN elapsed TEXT");
-    const executionColumns = this.raw.pragma("table_info(executions)") as {
-      name: string;
-    }[];
-    if (!executionColumns.some((column) => column.name === "thinkingLevel"))
-      this.raw.exec("ALTER TABLE executions ADD COLUMN thinkingLevel TEXT");
-    if (!messageColumns.some(column => column.name === "anchorUserMessageId") || this.raw.pragma("user_version", { simple: true }) === 0) {
-      this.raw.transaction(() => {
-        const hasAnchor = (this.raw.pragma("table_info(messages)") as { name: string }[]).some(column => column.name === "anchorUserMessageId");
-        const version = this.raw.pragma("user_version", { simple: true });
-        if (hasAnchor && version !== 0) return;
-        if (!hasAnchor) this.raw.exec("ALTER TABLE messages ADD COLUMN anchorUserMessageId TEXT");
-        if (path !== ":memory:") recoverLegacyChatOrder(this.raw, path, hasAnchor);
-        if (version === 0) this.raw.pragma("user_version = 1");
-      }).immediate();
+      const columns = this.raw.pragma("table_info(tasks)") as { name: string }[];
+      if (!columns.some((column) => column.name === "prototypes"))
+        this.raw.exec(
+          "ALTER TABLE tasks ADD COLUMN prototypes TEXT NOT NULL DEFAULT '[]'",
+        );
+      if (!columns.some((column) => column.name === "attachmentIds"))
+        this.raw.exec(
+          "ALTER TABLE tasks ADD COLUMN attachmentIds TEXT NOT NULL DEFAULT '[]'",
+        );
+      if (!columns.some((column) => column.name === "tags"))
+        this.raw.exec(
+          "ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+        );
+      if (!columns.some((column) => column.name === "deletedAt"))
+        this.raw.exec("ALTER TABLE tasks ADD COLUMN deletedAt TEXT");
+      if (!columns.some(column => column.name === "implementationStarted"))
+        this.raw.transaction(() => {
+          this.raw.exec("ALTER TABLE tasks ADD COLUMN implementationStarted INTEGER");
+          this.raw.exec("UPDATE tasks SET implementationStarted = 1 WHERE mergeSha IS NOT NULL");
+        })();
+      if (!columns.some((column) => column.name === "elapsed"))
+        this.raw.exec("ALTER TABLE tasks ADD COLUMN elapsed TEXT");
+      const executionColumns = this.raw.pragma("table_info(executions)") as {
+        name: string;
+      }[];
+      if (!executionColumns.some((column) => column.name === "thinkingLevel"))
+        this.raw.exec("ALTER TABLE executions ADD COLUMN thinkingLevel TEXT");
+      if (!messageColumns.some(column => column.name === "anchorUserMessageId") || this.raw.pragma("user_version", { simple: true }) === 0) {
+        this.raw.transaction(() => {
+          const hasAnchor = (this.raw.pragma("table_info(messages)") as { name: string }[]).some(column => column.name === "anchorUserMessageId");
+          const version = this.raw.pragma("user_version", { simple: true });
+          if (hasAnchor && version !== 0) return;
+          if (!hasAnchor) this.raw.exec("ALTER TABLE messages ADD COLUMN anchorUserMessageId TEXT");
+          if (path !== ":memory:") recoverLegacyChatOrder(this.raw, path, hasAnchor);
+          if (version === 0) this.raw.pragma("user_version = 1");
+        }).immediate();
+      }
+      this.db = drizzle(this.raw);
+    } catch (error) {
+      this.raw.close();
+      throw error;
     }
-    this.db = drizzle(this.raw);
   }
   close() {
     this.elapsedAnchors.clear();
@@ -1866,12 +1871,12 @@ export class Store {
     for (const event of pending) this.publish(event);
     return task;
   }
-  private interruptTask(task: Task) {
+  private interruptTask(task: Task, reason: string) {
     const interrupted: Task = {
       ...task,
       status: "paused",
       phase: "执行已中断",
-      pauseReason: "Server 曾退出；请检查工作区后通过 Main 继续",
+      pauseReason: reason,
       elapsed: this.stopElapsed(task.id, task.elapsed, "freeze"),
       updatedAt: now(),
     };
@@ -1888,10 +1893,10 @@ export class Store {
     this.publish(event!);
     return interrupted;
   }
-  markInterrupted() {
+  markInterrupted(reason = "Server 曾退出；请检查工作区后通过 Main 继续") {
     for (const task of this.listTasks())
       if (["running", "pausing", "queued"].includes(task.status))
-        this.interruptTask(task);
+        this.interruptTask(task, reason);
     for (const run of this.executions())
       if (run.status === "running")
         this.putExecution({ ...run, status: "paused", updatedAt: now() });

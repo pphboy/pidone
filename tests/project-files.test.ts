@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Runtime } from "../src/server/runtime.js";
 import { searchProjectFiles } from "../src/server/project-files.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { loadSettings } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
 import { controlledFactory } from "./fakes.js";
@@ -59,8 +59,8 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
   const runtime = new Runtime(config, store, controlled.factory);
   const app = await buildServer(config, store, { logger: false });
   registerRuntimeRoutes(app, runtime);
-  const call = (endpoint: string, path = "") => app.inject({ url: `/api/project/${endpoint}?path=${encodeURIComponent(path)}`, headers: { host: "127.0.0.1:4310" } });
-  const search = (q: string) => app.inject({ url: `/api/project/search?q=${encodeURIComponent(q)}`, headers: { host: "127.0.0.1:4310" } });
+  const call = (endpoint: string, path = "") => app.inject({ url: `/api/projects/P-000000000001/project/${endpoint}?path=${encodeURIComponent(path)}`, headers: { host: "127.0.0.1:4310" } });
+  const search = (q: string) => app.inject({ url: `/api/projects/P-000000000001/project/search?q=${encodeURIComponent(q)}`, headers: { host: "127.0.0.1:4310" } });
   try {
     expect((await search("  ")).json()).toEqual({ entries: [], limited: false });
     expect((await search("IGNORED/TRACK")).json()).toEqual({ entries: [{ name: "tracked.txt", path: "ignored/tracked.txt" }], limited: false });
@@ -75,8 +75,8 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
     expect(privateMarker.limited).toBe(false);
     expect(privateMarker.entries.map((e: { path: string }) => e.path)).toEqual(["search-private-marker.txt"]);
     expect((await search("x".repeat(257))).statusCode).toBe(400);
-    expect((await app.inject({ url: "/api/project/search?q=hello", headers: { host: "evil.test" } })).statusCode).toBe(403);
-    expect((await app.inject({ url: "/api/project/search?q=hello", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/project/search?q=hello", headers: { host: "evil.test" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/project/search?q=hello", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
     const entries = (await call("files")).json().entries;
     expect(entries.map((e: { name: string }) => e.name)).toEqual(expect.arrayContaining(["hello.txt", "empty", "ignored"]));
     expect(entries.find((e: { name: string }) => e.name === "ignored")).toEqual({ name: "ignored", path: "ignored", kind: "directory", gitIgnored: true });
@@ -108,8 +108,8 @@ it("browses only the bound project with tracked-aware ignores and bounded safe t
     for (const path of ["binary", "invalid"]) expect((await call("file", path)).json().code).toBe("PROJECT_FILE_UNSUPPORTED");
     expect((await call("file", "large")).json().code).toBe("PROJECT_FILE_TOO_LARGE");
     expect((await call("file", "missing")).json().code).toBe("PROJECT_FILE_NOT_FOUND");
-    expect((await app.inject({ url: "/api/project/files", headers: { host: "evil.test" } })).statusCode).toBe(403);
-    expect((await app.inject({ url: "/api/project/files", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/project/files", headers: { host: "evil.test" } })).statusCode).toBe(403);
+    expect((await app.inject({ url: "/api/projects/P-000000000001/project/files", headers: { host: "127.0.0.1:4310", origin: "http://evil.test" } })).statusCode).toBe(403);
   } finally { await runtime.close(); await app.close(); store.close(); }
 });
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createServer } from "node:net";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
 import { Store, now } from "../src/server/store.js";
 import type { Execution } from "../src/shared/contracts.js";
 import { taskFixture, tempDir, testConfig as serverConfig } from "./helpers.js";
@@ -70,7 +70,7 @@ it("sends an authoritative initial snapshot on every SSE connection, without rep
     store.event({ taskId: task.id, actorId: worker.id, role: "worker", kind: "message", summary: "output", data: { phase: "update", output: "old" } });
     for (let i = 0; i < 2; i++) {
       const controller = new AbortController();
-      const response = await fetch(`${address}/api/events?after=0`, { signal: controller.signal });
+      const response = await fetch(`${address}/api/projects/P-000000000001/events?after=0`, { signal: controller.signal });
       const reader = response.body!.getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       expect(first).toContain('event: active-workers\ndata: {"workers":[{"id":"W-live","name":"Coder"}]}');

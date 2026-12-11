@@ -19,17 +19,24 @@ export class MemoryService {
     if (projectFile === globalFile) throw new Error("Memory databases must be separate");
     for (const file of [projectFile, globalFile]) if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
     this.project = new Database(projectFile);
-    this.global = new Database(globalFile);
-    for (const db of [this.project, this.global]) {
-      db.pragma("journal_mode = WAL");
-      db.exec(`CREATE TABLE IF NOT EXISTS memory_entries (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, version INTEGER NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
-        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(id UNINDEXED, title, content);
-        CREATE TRIGGER IF NOT EXISTS memory_insert AFTER INSERT ON memory_entries BEGIN INSERT INTO memory_fts(id,title,content) VALUES(new.id,new.title,new.content); END;
-        CREATE TRIGGER IF NOT EXISTS memory_update AFTER UPDATE ON memory_entries BEGIN DELETE FROM memory_fts WHERE id=old.id; INSERT INTO memory_fts(id,title,content) VALUES(new.id,new.title,new.content); END;
-        CREATE TRIGGER IF NOT EXISTS memory_delete AFTER DELETE ON memory_entries BEGIN DELETE FROM memory_fts WHERE id=old.id; END;`);
+    try { this.global = new Database(globalFile); }
+    catch (error) { this.project.close(); throw error; }
+    try {
+      for (const db of [this.project, this.global]) {
+        db.pragma("journal_mode = WAL");
+        db.exec(`CREATE TABLE IF NOT EXISTS memory_entries (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, version INTEGER NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+          CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(id UNINDEXED, title, content);
+          CREATE TRIGGER IF NOT EXISTS memory_insert AFTER INSERT ON memory_entries BEGIN INSERT INTO memory_fts(id,title,content) VALUES(new.id,new.title,new.content); END;
+          CREATE TRIGGER IF NOT EXISTS memory_update AFTER UPDATE ON memory_entries BEGIN DELETE FROM memory_fts WHERE id=old.id; INSERT INTO memory_fts(id,title,content) VALUES(new.id,new.title,new.content); END;
+          CREATE TRIGGER IF NOT EXISTS memory_delete AFTER DELETE ON memory_entries BEGIN DELETE FROM memory_fts WHERE id=old.id; END;`);
+      }
+      this.project.exec(`CREATE TABLE IF NOT EXISTS memory_snapshots (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, sessionId TEXT NOT NULL, callId TEXT NOT NULL, entry TEXT NOT NULL, readAt TEXT NOT NULL, UNIQUE(sessionId, callId));
+        CREATE TABLE IF NOT EXISTS memory_proposals (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, operation TEXT NOT NULL, beforeEntry TEXT, afterEntry TEXT, expiresAt TEXT NOT NULL, status TEXT NOT NULL);`);
+    } catch (error) {
+      this.project.close();
+      this.global.close();
+      throw error;
     }
-    this.project.exec(`CREATE TABLE IF NOT EXISTS memory_snapshots (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, sessionId TEXT NOT NULL, callId TEXT NOT NULL, entry TEXT NOT NULL, readAt TEXT NOT NULL, UNIQUE(sessionId, callId));
-      CREATE TABLE IF NOT EXISTS memory_proposals (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, operation TEXT NOT NULL, beforeEntry TEXT, afterEntry TEXT, expiresAt TEXT NOT NULL, status TEXT NOT NULL);`);
   }
   close() { this.project.close(); this.global.close(); }
   private db(scope: MemoryEntry["scope"]) { return scope === "project" ? this.project : this.global; }

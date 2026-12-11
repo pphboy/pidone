@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
 async function openTeam(page: Page, id: string) {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.locator(`.task-card[data-task-id="${id}"]`).click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   await detail.getByRole("tab", { name: "团队", exact: true }).click();
@@ -283,6 +283,7 @@ test("reads the complete public command and output with filtered siblings", asyn
     const logs = detail.getByRole("log", { name: "Task 执行日志" });
     const filter = detail.getByLabel("筛选执行成员");
     await filter.selectOption(`${task.id}-W-0`);
+    expect((await request.post(`/__test/live/${task.id}/second`)).ok()).toBeTruthy();
     await expect(logs.getByText(/live-second/).last()).toBeVisible();
     await request.post(`/__test/live/${task.id}/release`);
     const outputRow = logs.locator(".log-entry").filter({ hasText: "命令退出 0" }).last();
@@ -512,7 +513,7 @@ test("sustained matching logs yield to one wheel or keyboard scroll and keep the
 test("an inspected record and reader survive the 500-event window in one bounded old view", async ({ page, request }) => {
   const setup = await (await request.post("/__test/live/large")).json();
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
     const detail = page.getByRole("dialog", { name: "Task 详情" });
     await detail.getByRole("tab", { name: "团队", exact: true }).click();
@@ -593,7 +594,7 @@ test("switching filters leaves the old window and targets the new live tail", as
   const setup = await (await request.post("/__test/live/large")).json();
   const sibling = (await (await request.post("/__test/live/setup")).json()).task;
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
     const detail = page.getByRole("dialog", { name: "Task 详情" });
     await detail.getByRole("tab", { name: "团队", exact: true }).click();
@@ -653,7 +654,7 @@ test("switching filters leaves the old window and targets the new live tail", as
 test("a member-filtered review keeps its anchor through live window trims and bounded eviction", async ({ page, request }) => {
   const setup = await (await request.post("/__test/live/large")).json();
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
     const detail = page.getByRole("dialog", { name: "Task 详情" });
     await detail.getByRole("tab", { name: "团队", exact: true }).click();
@@ -916,7 +917,7 @@ test.describe("narrow team log", () => {
   test("a narrow reader keeps its old record, body scroll and return focus", async ({ page, request }) => {
     const setup = await (await request.post("/__test/live/large")).json();
     try {
-      await page.goto("/");
+      await page.goto("/projects/P-000000000001");
       await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
       const detail = page.getByRole("dialog", { name: "Task 详情" });
       await detail.getByRole("tab", { name: "团队", exact: true }).click();

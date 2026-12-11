@@ -4,12 +4,12 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { join } from "node:path";
 import { ServiceLogs } from "../src/server/logs.js";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
 import { Store } from "../src/server/store.js";
 import { tempDir, testConfig } from "./helpers.js";
 import { loadSettings } from "../src/server/config.js";
 import { Runtime } from "../src/server/runtime.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { controlledFactory } from "./fakes.js";
 
 async function collect(stream: AsyncIterable<Buffer>) {
@@ -207,13 +207,13 @@ it("does not log a saved key during model save and failing connection", async ()
   const headers = { host: "127.0.0.1:4310" };
   const model = { protocol: "anthropic", baseUrl: `http://127.0.0.1:${address.port}`, modelId: "test", apiKey: "private-log-test-key" };
   try {
-    const saved = await app.inject({ method: "POST", url: "/api/models", headers, payload: { ...model, expectedRevision: 0 } });
+    const saved = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models", headers, payload: { ...model, expectedRevision: 0 } });
     expect(saved.statusCode).toBe(200);
-    const result = await app.inject({ method: "POST", url: "/api/models/test", headers, payload: { id: saved.json().defaultModelId, protocol: model.protocol, baseUrl: model.baseUrl, modelId: model.modelId } });
+    const result = await app.inject({ method: "POST", url: "/api/projects/P-000000000001/models/test", headers, payload: { id: saved.json().defaultModelId, protocol: model.protocol, baseUrl: model.baseUrl, modelId: model.modelId } });
     expect(result.statusCode).toBe(502);
     expect(result.body).not.toContain(model.apiKey);
     const captured = await logs.tail();
-    expect(captured).toContain("/api/models");
+    expect(captured).toContain("/api/projects/P-000000000001/models");
     expect(captured).not.toContain(model.apiKey);
   } finally {
     upstream.closeAllConnections(); await new Promise<void>(resolve => upstream.close(() => resolve()));

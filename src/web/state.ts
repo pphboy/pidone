@@ -1,3 +1,4 @@
+import { currentProjectId } from "./project-context";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ActiveWorkersEvent, ChatReference, Message, ReplyActivity } from "../shared/contracts";
@@ -132,16 +133,16 @@ export const useUI = create<UIState>()(
         }),
     }),
     {
-      name: "pidone-ui",
+      name: `pidone-ui:${currentProjectId ?? "none"}`,
       storage: createJSONStorage(() => ({
-        getItem: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
-        setItem: (key, value) => { try { localStorage.setItem(key, value); } catch { /* Keep the current page usable. */ } },
-        removeItem: (key) => { try { localStorage.removeItem(key); } catch { /* Storage is optional. */ } },
+        getItem: (key) => { if (!currentProjectId) return null; try { return localStorage.getItem(key); } catch { return null; } },
+        setItem: (key, value) => { if (!currentProjectId) return; try { localStorage.setItem(key, value); } catch { /* Keep the current page usable. */ } },
+        removeItem: (key) => { if (!currentProjectId) return; try { localStorage.removeItem(key); } catch { /* Storage is optional. */ } },
       })),
       merge: (persisted, current) => {
         const saved = persisted as (Partial<UIState> & { splitWork?: unknown; standaloneChat?: unknown }) | undefined;
         const work = saved?.splitWork;
-        const validWork = work === "board" || work === "evolution" || work === "files" ? work : null;
+        const validWork = work === "board" || work === "evolution" || work === "files" || work === "memory" ? work : null;
         return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : saved?.standaloneChat === true ? { view: "chat" as const } : {}) };
       },
       partialize: (state) => ({

@@ -49,6 +49,9 @@ export type Settings = z.infer<typeof schema>;
 export interface ServerConfig {
   project: string;
   dataDir: string;
+  /** The managed application root for registered projects. */
+  appRoot?: string;
+  projectId?: string;
   port: number;
   host: "127.0.0.1";
   settingsFile: string;
@@ -56,6 +59,35 @@ export interface ServerConfig {
   globalModelSettingsFile: string;
   globalMemoryFile?: string;
   globalSkillsDir?: string;
+}
+export interface ServiceConfig {
+  readonly root: string;
+  readonly port: number;
+  readonly host: "127.0.0.1";
+  readonly piDir: string;
+}
+export function serviceConfig(
+  port: number,
+  root = join(homedir(), ".pidone"),
+  piDir = join(homedir(), ".pi", "agent"),
+): ServiceConfig {
+  return { root: resolve(root), port, host: "127.0.0.1", piDir: resolve(piDir) };
+}
+export function projectConfig(
+  service: ServiceConfig,
+  project: { id: string; root: string },
+): ServerConfig {
+  if (!/^P-[a-f0-9]{12}$/.test(project.id))
+    throw new AppError(400, "PROJECT_ID", "项目标识无效");
+  const dataDir = join(service.root, "projects", project.id);
+  return {
+    project: project.root, projectId: project.id, appRoot: service.root,
+    dataDir, port: service.port, host: service.host,
+    settingsFile: join(dataDir, "config.json"), piDir: service.piDir,
+    globalModelSettingsFile: join(service.root, "model-settings.sqlite"),
+    globalMemoryFile: join(service.root, "memory.sqlite"),
+    globalSkillsDir: join(service.root, "agent-resources"),
+  };
 }
 export function serverConfig(
   project: string,

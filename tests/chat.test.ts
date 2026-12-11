@@ -5,8 +5,8 @@ import { createServer, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
@@ -79,10 +79,10 @@ it("honors a Task pause while a workbench goal confirmation checks its models", 
     const session = task.originMainSessionId;
     const proposal = f.runtime.proposal(session, { title: "New", goal: "Revised goal", criteria: ["Works"] },
       { taskId: task.id, baseRevision: 1 });
-    const confirm = async () => f.request("POST", `/api/sessions/${session}/confirm`, { proposalId: proposal.proposalId, action: "confirm" });
+    const confirm = async () => f.request("POST", `/api/projects/P-000000000001/sessions/${session}/confirm`, { proposalId: proposal.proposalId, action: "confirm" });
     const pending = confirm();
     await checking;
-    expect((await f.request("POST", `/api/tasks/${task.id}/pause`, {})).statusCode).toBe(202);
+    expect((await f.request("POST", `/api/projects/P-000000000001/tasks/${task.id}/pause`, {})).statusCode).toBe(202);
     await waitFor(() => f.store.task(task.id).status === "paused");
     const cancelled = await pending;
     expect(cancelled.statusCode).toBe(409);
@@ -313,7 +313,7 @@ it("validates references before recording and delivers multiple skills with atta
       const start = content.indexOf(`$${skill.name}`);
       return { kind: "skill", start, end: start + skill.name.length + 1, id: skill.id, name: skill.name };
     })];
-    const url = `/api/sessions/${session.id}/messages`;
+    const url = `/api/projects/P-000000000001/sessions/${session.id}/messages`;
     const invalid = await f.request("POST", url, { content, references: [{ ...file, workspace: f.config.dataDir }], attachments: [text("draft.txt", "x")] });
     expect(invalid.statusCode).toBe(400);
     expect(f.store.messages(session.id)).toEqual([]);
@@ -356,7 +356,7 @@ it.each(["main", "taskLead"] as const)("delivers references during an active %s 
     await f.runtime.send(session.id, "hold");
     await waitFor(() => f.controlled.runs.length === 1);
     const content = "@queued.txt $queued-skill";
-    const response = await f.request("POST", `/api/sessions/${session.id}/messages`, {
+    const response = await f.request("POST", `/api/projects/P-000000000001/sessions/${session.id}/messages`, {
       content, attachments: [text("queued-attachment.txt", "data")], references: [
         { kind: "file", start: 0, end: 11, path: "queued.txt", workspace: f.config.project },
         { kind: "skill", start: 12, end: content.length, id: skill.id, name: skill.name },
@@ -380,7 +380,7 @@ it("keeps a reference-bearing confirmation as dialogue", async () => {
     const proposalId = f.store.session(session.id).pendingProposal!.id;
     await writeFile(join(f.config.project, "note.txt"), "detail");
     const content = "确认并执行 @note.txt";
-    const response = await f.request("POST", `/api/sessions/${session.id}/messages`, { content, references: [
+    const response = await f.request("POST", `/api/projects/P-000000000001/sessions/${session.id}/messages`, { content, references: [
       { kind: "file", start: 6, end: content.length, path: "note.txt", workspace: f.config.project },
     ] });
     expect(response.statusCode).toBe(202);
@@ -408,7 +408,7 @@ it("rejects a workspace switch while a TaskLead still uses the previous director
     const candidates = await f.runtime.chatCandidates(session.id, "file", "old");
     expect(candidates).toMatchObject([{ path: "old.txt", workspace: f.config.project }]);
     const content = "@old.txt";
-    const rejected = await f.request("POST", `/api/sessions/${session.id}/messages`, { content, references: [
+    const rejected = await f.request("POST", `/api/projects/P-000000000001/sessions/${session.id}/messages`, { content, references: [
       { kind: "file", start: 0, end: content.length, path: "old.txt", workspace: f.config.project },
     ] });
     expect(rejected.statusCode).toBe(400);
@@ -424,7 +424,7 @@ it("accepts bounded files above the old body limit, sends actual image content a
     const source = "const reference = '中文';\n".repeat(8000);
     const response = await f.request(
       "POST",
-      `/api/sessions/${session.id}/messages`,
+      `/api/projects/P-000000000001/sessions/${session.id}/messages`,
       {
         content: "参考这些材料",
         attachments: [
@@ -451,7 +451,7 @@ it("accepts bounded files above the old body limit, sends actual image content a
         "utf8",
       ),
     ).toBe(source);
-    const url = `/api/sessions/${session.id}/attachments/${files[2].id}`;
+    const url = `/api/projects/P-000000000001/sessions/${session.id}/attachments/${files[2].id}`;
     const download = await f.request("GET", url);
     expect(download.statusCode).toBe(200);
     expect(download.headers["content-type"]).toContain("text/plain");
@@ -463,7 +463,7 @@ it("accepts bounded files above the old body limit, sends actual image content a
       (
         await f.request(
           "GET",
-          `/api/sessions/${other.id}/attachments/${files[0].id}`,
+          `/api/projects/P-000000000001/sessions/${other.id}/attachments/${files[0].id}`,
         )
       ).statusCode,
     ).toBe(404);
@@ -476,7 +476,7 @@ it("accepts bounded files above the old body limit, sends actual image content a
       ).statusCode,
     ).toBe(403);
     expect(
-      (await f.request("GET", `/api/sessions/${other.id}/messages`)).json(),
+      (await f.request("GET", `/api/projects/P-000000000001/sessions/${other.id}/messages`)).json(),
     ).toEqual([]);
   } finally {
     await f.close();
@@ -498,21 +498,21 @@ it("rejects unsupported images and invalid files before recording a message or s
     );
     const response = await f.request(
       "POST",
-      `/api/sessions/${session.id}/messages`,
+      `/api/projects/P-000000000001/sessions/${session.id}/messages`,
       { attachments: [image] },
     );
     expect(response.statusCode).toBe(400);
     expect(response.json().message).toContain("不支持图片");
     expect(
       (
-        await f.request("POST", `/api/sessions/${session.id}/messages`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${session.id}/messages`, {
           attachments: [text("bad.ts", "\0binary")],
         })
       ).statusCode,
     ).toBe(400);
     expect(
       (
-        await f.request("POST", `/api/sessions/${session.id}/messages`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${session.id}/messages`, {
           content: "  ",
         })
       ).statusCode,
@@ -525,7 +525,7 @@ it("rejects unsupported images and invalid files before recording a message or s
     vi.mocked(f.controlled.factory.resolveModel).mockRejectedValueOnce(
       new Error("private-sdk-credential-diagnostic"),
     );
-    const settings = await f.request("GET", "/api/main/settings");
+    const settings = await f.request("GET", "/api/projects/P-000000000001/main/settings");
     expect(settings.statusCode).toBe(200);
     expect(settings.body).not.toContain("private-sdk-credential-diagnostic");
     expect(settings.json().reason).toContain("检查服务端配置");
@@ -554,7 +554,7 @@ it("accepts one validated question answer and never routes its text through goal
   try {
     const a = f.store.sessions()[0]!,
       b = f.store.createSession("Other Main");
-    await f.request("POST", `/api/sessions/${a.id}/messages`, { content: "ask" });
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, { content: "ask" });
     await waitFor(() => !!f.store.session(a.id).pendingQuestionId);
     const question = f.store
       .messages(a.id)
@@ -572,7 +572,7 @@ it("accepts one validated question answer and never routes its text through goal
     ).toBe("main");
     expect(
       (
-        await f.request("POST", `/api/sessions/${b.id}/answers`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${b.id}/answers`, {
           questionId: question.id,
           optionIds: ["focus"],
         })
@@ -580,7 +580,7 @@ it("accepts one validated question answer and never routes its text through goal
     ).toBe(404);
     expect(
       (
-        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/answers`, {
           questionId: question.id,
           optionIds: ["missing"],
         })
@@ -588,14 +588,14 @@ it("accepts one validated question answer and never routes its text through goal
     ).toBe("INVALID_OPTION");
     expect(
       (
-        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/answers`, {
           questionId: question.id,
         })
       ).json().code,
     ).toBe("EMPTY_ANSWER");
     expect(
       (
-        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/answers`, {
           questionId: question.id,
           optionIds: ["focus", "style"],
         })
@@ -603,7 +603,7 @@ it("accepts one validated question answer and never routes its text through goal
     ).toBe(400);
     const accepted = await f.request(
       "POST",
-      `/api/sessions/${a.id}/answers`,
+      `/api/projects/P-000000000001/sessions/${a.id}/answers`,
       {
         questionId: question.id,
         optionIds: ["focus"],
@@ -627,7 +627,7 @@ it("accepts one validated question answer and never routes its text through goal
     expect(answeredRun.text).toContain("补充说明");
     expect(
       (
-        await f.request("POST", `/api/sessions/${a.id}/answers`, {
+        await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/answers`, {
           questionId: question.id,
           optionIds: ["focus"],
         })
@@ -645,7 +645,7 @@ it("accepts one validated question answer and never routes its text through goal
       criteria: ["Works"],
     });
     const proposalId = f.store.session(a.id).pendingProposal!.id;
-    await f.request("POST", `/api/sessions/${a.id}/messages`, { content: "ask" });
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, { content: "ask" });
     await waitFor(
       () =>
         !!f.store.session(a.id).pendingQuestionId &&
@@ -660,7 +660,7 @@ it("accepts one validated question answer and never routes its text through goal
     const before = f.store.listTasks().length;
     const rejected = await f.request(
       "POST",
-      `/api/sessions/${a.id}/answers`,
+      `/api/projects/P-000000000001/sessions/${a.id}/answers`,
       { questionId: second.id, text: "确认目标并执行" },
     );
     expect(rejected.statusCode).toBe(202);
@@ -680,7 +680,7 @@ it("rejects material submission while the task is pausing without starting anoth
     const session = f.store.createSession("Pausing task", task.id);
     const response = await f.request(
       "POST",
-      `/api/sessions/${session.id}/messages`,
+      `/api/projects/P-000000000001/sessions/${session.id}/messages`,
       { content: "New material", attachments: [image] },
     );
     expect(response.statusCode).toBe(409);
@@ -701,7 +701,7 @@ it("removes newly written files when the message transaction fails", async () =>
     );
     const response = await f.request(
       "POST",
-      `/api/sessions/${session.id}/messages`,
+      `/api/projects/P-000000000001/sessions/${session.id}/messages`,
       { attachments: [text("not-accepted.md", "must not leave files")] },
     );
     expect(response.statusCode).toBe(500);
@@ -726,27 +726,27 @@ it("shares Main settings, preserves the running and queued level, and uses updat
     const a = f.store.sessions()[0]!,
       b = f.store.createSession("B");
     expect(
-      (await f.request("GET", "/api/main/settings")).json().thinkingLevel,
+      (await f.request("GET", "/api/projects/P-000000000001/main/settings")).json().thinkingLevel,
     ).toBe("low");
     expect(f.controlled.inputs).toHaveLength(0);
-    await f.request("POST", `/api/sessions/${a.id}/messages`, {
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, {
       content: "hold",
     });
     await waitFor(() => f.controlled.runs.length === 1);
-    await f.request("POST", `/api/sessions/${a.id}/messages`, {
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, {
       attachments: [image],
     });
     const before = await readFile(f.config.settingsFile, "utf8");
     expect(
-      (await f.request("POST", "/api/main/settings", { thinkingLevel: "max" }))
+      (await f.request("POST", "/api/projects/P-000000000001/main/settings", { thinkingLevel: "max" }))
         .statusCode,
     ).toBe(400);
     expect(await readFile(f.config.settingsFile, "utf8")).toBe(before);
     expect(
-      (await f.request("POST", "/api/main/settings", { thinkingLevel: "high" }))
+      (await f.request("POST", "/api/projects/P-000000000001/main/settings", { thinkingLevel: "high" }))
         .statusCode,
     ).toBe(200);
-    await f.request("POST", `/api/sessions/${b.id}/messages`, {
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${b.id}/messages`, {
       content: "independent",
     });
     await waitFor(() =>
@@ -768,7 +768,7 @@ it("shares Main settings, preserves the running and queued level, and uses updat
     expect(queued.images).toHaveLength(1);
     expect(queued.thinkingLevel).toBe("low");
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(a.id));
-    await f.request("POST", `/api/sessions/${a.id}/messages`, {
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, {
       content: "next",
     });
     await waitFor(() => f.controlled.runs.some((run) => run.text === "next"));
@@ -794,7 +794,7 @@ it.skipIf(process.getuid?.() === 0)(
     try {
       const before = await readFile(f.config.settingsFile, "utf8");
       await chmod(f.config.dataDir, 0o500);
-      const response = await f.request("POST", "/api/main/settings", {
+      const response = await f.request("POST", "/api/projects/P-000000000001/main/settings", {
         thinkingLevel: "high",
       });
       expect(response.statusCode).toBe(500);
@@ -849,7 +849,7 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
     );
     const a = f.store.sessions()[0]!,
       b = f.store.createSession("B");
-    const sent = await f.request("POST", `/api/sessions/${a.id}/messages`, {
+    const sent = await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, {
       attachments: [text("reference.ts", "original reference")],
     });
     expect(sent.statusCode).toBe(202);
@@ -865,7 +865,7 @@ it("preserves attachment-only names and confirmation inputs, and makes selected 
     await reviewedProposalFixture(f.runtime, a.id, goal);
     const proposal = f.store.session(a.id).pendingProposal!;
     expect(proposal.attachments?.[0]?.name).toBe("reference.ts");
-    await f.request("POST", `/api/sessions/${a.id}/messages`, {
+    await f.request("POST", `/api/projects/P-000000000001/sessions/${a.id}/messages`, {
       content: "确认",
       attachments: [text("new.md", "new material")],
     });
@@ -954,7 +954,7 @@ it("scopes Main previews and their questions to the originating message and sess
     await waitFor(() => !!f.store.session(a.id).pendingQuestionId);
     questionId = f.store.session(a.id).pendingQuestionId!;
     const path = (session: string) =>
-      `/api/sessions/${session}/previews/${messageId}`;
+      `/api/projects/P-000000000001/sessions/${session}/previews/${messageId}`;
     expect((await f.request("GET", path(a.id))).json().variants).toEqual(
       variants,
     );
@@ -985,7 +985,7 @@ it("scopes Main previews and their questions to the originating message and sess
     expect(f.store.listTasks()).toHaveLength(0);
     expect(
       JSON.stringify(f.store.eventList()) +
-        (await f.request("GET", `/api/sessions/${a.id}/messages`)).body,
+        (await f.request("GET", `/api/projects/P-000000000001/sessions/${a.id}/messages`)).body,
     ).not.toContain("unique visual body");
     const renamed = { ...input, messageId, title: "任务详情" };
     await f.store.publishPreview(a.id, renamed);

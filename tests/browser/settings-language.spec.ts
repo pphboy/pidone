@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test.use({ locale: "en-US" });
 
 test("settings switch language without losing a model draft", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const add = page.getByRole("button", { name: "Add model", exact: true });
   if (await add.count()) await add.first().click();
@@ -23,14 +23,14 @@ test("settings switch language without losing a model draft", async ({ page }) =
 });
 
 test("an existing model failure follows the selected language and retains its diagnostic", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const add = page.getByRole("button", { name: "Add model", exact: true });
   if (await add.count()) await add.first().click();
   await page.getByRole("textbox", { name: "API address" }).fill("https://draft.example");
   await page.getByLabel("API Key", { exact: true }).fill("test-key");
   await page.getByRole("textbox", { name: "Model ID" }).fill("draft-model");
-  await page.route("**/api/models", route => route.fulfill({ status: 503, json: { code: "MODEL_SETTINGS_UNAVAILABLE", message: "original diagnostic" } }));
+  await page.route("**/api/projects/P-000000000001/models", route => route.fulfill({ status: 503, json: { code: "MODEL_SETTINGS_UNAVAILABLE", message: "original diagnostic" } }));
   await page.getByRole("button", { name: /Save (default )?model/i }).click();
   await expect(page.getByRole("alert")).toContainText("Could not read or save model settings");
   await expect(page.getByRole("alert")).toContainText("original diagnostic");

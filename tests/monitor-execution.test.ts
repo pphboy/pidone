@@ -6,9 +6,9 @@ import {
   ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
 import { loadSettings } from "../src/server/config.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { Runtime } from "../src/server/runtime.js";
 import { buildMonitorView } from "../src/server/monitor.js";
 import { Store } from "../src/server/store.js";
@@ -211,7 +211,7 @@ it("persists real SDK-reported usage, exposes it before the task completes, and 
       () => (f.store.monitorSnapshot(lead.record.id)?.sources ?? 0) >= 1,
       10_000,
     );
-    const response = await f.request(`/api/tasks/${value.id}/monitor`);
+    const response = await f.request(`/api/projects/P-000000000001/tasks/${value.id}/monitor`);
     expect(response.statusCode).toBe(200);
     const mid = response.json() as TaskMonitorView;
     expect(mid.usage?.inputTotal).toBeGreaterThan(0);

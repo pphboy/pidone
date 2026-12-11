@@ -17,8 +17,8 @@ import { serverConfig, loadSettings } from "../src/server/config.js";
 import { AgentFactory } from "../src/server/agents.js";
 import { Store } from "../src/server/store.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "../tests/project-server.js";
 import { freePort } from "../src/server/preview.js";
 import type { Execution } from "../src/shared/contracts.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
@@ -127,7 +127,7 @@ async function say(text: string) {
   const questionId = store.session(main.id).pendingQuestionId;
   const question = questionId && store.messages(main.id).find(message => message.id === questionId)?.question;
   const isClarification = !!questionId && !!question && question.purpose !== "task-scope";
-  const response = await fetch(`http://127.0.0.1:${config.port}/api/sessions/${main.id}/${isClarification ? "answers" : "messages"}`, {
+  const response = await fetch(`http://127.0.0.1:${config.port}/api/projects/P-000000000001/sessions/${main.id}/${isClarification ? "answers" : "messages"}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(isClarification ? { questionId, optionIds: [], text } : { content: text }),
   });
@@ -193,7 +193,7 @@ async function verifyCompletion(taskId: string, applicationUrl?: string) {
   await expect(page.getByText("由 Worker 协作完成", { exact: true })).toBeVisible();
   await page.screenshot({ path: join(folder, "application.png"), fullPage: true });
   const workbench = await browser.newPage({ locale: "zh-CN" });
-  await workbench.goto(`http://127.0.0.1:${config.port}`);
+  await workbench.goto(`http://127.0.0.1:${config.port}/projects/P-000000000001`);
   await workbench.getByRole("navigation", { name: "工作区导航" })
     .getByRole("button", { name: "任务看板", exact: true }).click();
   await expect(workbench.getByRole("region", { name: "已完成", exact: true })

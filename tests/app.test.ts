@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import Database from "better-sqlite3";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
 import { Store, now } from "../src/server/store.js";
 import type { TaskEvent } from "../src/shared/contracts.js";
@@ -13,8 +13,9 @@ import { previewHttpsProxy } from "../scripts/https-preview-proxy.js";
 
 it("masks legacy and live execution results on the SSE wire before any model request", async () => {
   const root = await tempDir(), config = serverConfig(root, root, 4310), store = new Store(":memory:");
+  const session = store.createSession("Replay fixture");
   const key = "offline-cold-replay-key";
-  const record = { id: "M-cold", role: "main" as const, status: "completed" as const, sessionId: "S-cold",
+  const record = { id: "M-cold", role: "main" as const, status: "completed" as const, sessionId: session.id,
     taskId: null, name: "Main", model: "test", assignment: "work", result: `before ${key} after`,
     thinkingLevel: null, createdAt: now(), updatedAt: now() };
   store.putExecution(record);
@@ -30,7 +31,7 @@ it("masks legacy and live execution results on the SSE wire before any model req
   saved.close();
   const app = await buildServer(config, store, { logger: false });
   const address = await app.listen({ port: 0, host: "127.0.0.1" });
-  const req = request(address + "/api/events?after=0", {
+  const req = request(address + "/api/projects/P-000000000001/events?after=0", {
     headers: { host: `127.0.0.1:${config.port}` }, signal: AbortSignal.timeout(5000),
   });
   let stream: IncomingMessage | undefined;
@@ -65,11 +66,11 @@ it("serves actual empty state and rejects untrusted browser origins and invalid 
     200,
   );
   expect(
-    (await app.inject({ url: "/api/snapshot", headers })).json().tasks,
+    (await app.inject({ url: "/api/projects/P-000000000001/snapshot", headers })).json().tasks,
   ).toEqual([]);
   for (const origin of ["https://untrusted.example", "null"]) {
     const response = await app.inject({
-      url: "/api/snapshot",
+      url: "/api/projects/P-000000000001/snapshot",
       headers: { ...headers, origin },
     });
     expect(response.statusCode).toBe(403);
@@ -84,7 +85,7 @@ it("serves actual empty state and rejects untrusted browser origins and invalid 
     ).statusCode,
   ).toBe(403);
   expect(
-    (await app.inject({ url: "/api/events?after=invalid", headers }))
+    (await app.inject({ url: "/api/projects/P-000000000001/events?after=invalid", headers }))
       .statusCode,
   ).toBe(400);
   await app.close();
@@ -122,7 +123,7 @@ it("preserves the sandbox origin at the HTTPS entry and scopes admission to prot
       });
     }
 
-    const base = "/api/prototypes/sessions/S-test/demo-v1/files/";
+    const base = "/api/projects/P-000000000001/prototypes/sessions/S-test/demo-v1/files/";
     const image = base + `assets/${encodeURIComponent("图 标.png")}?reload=1`;
     expect(await get(image, "null")).toEqual({
       status: 200,

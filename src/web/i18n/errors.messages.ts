@@ -2,6 +2,12 @@ import { defineMessages } from "./index";
 
 // Codes identify product-owned explanations; the original response is always retained.
 export const errorMessages = defineMessages({
+  PROJECT_ID: "项目标识无效。", PROJECT_EXISTS: "该仓库已登记。", PROJECT_REMOVED: "项目已移除登记。",
+  PROJECT_NOT_FOUND: "项目不存在。", PROJECT_NOT_RUNNING: "项目 Runtime 未启动或不可用。", PROJECT_TRANSITION: "项目正在改变运行状态。",
+  PROJECT_STOP_CONFIRMATION_REQUIRED: "项目有活动执行，需要确认停止。", PROJECT_DATA_UNAVAILABLE: "项目运行数据目录不可用。",
+  PROJECT_ROOT: "无法核验 Git 仓库根目录。", PROJECT_BINDING_CHANGED: "项目仓库归属已变化。",
+  DIRECTORY_ABSOLUTE: "请输入本机绝对目录路径。", DIRECTORY_UNAVAILABLE: "目录不可用。", DIRECTORY_PROTECTED: "不能选择受保护的应用或 Git 目录。",
+  SESSION_FILE_UNAVAILABLE: "会话文件不属于当前项目。",
   TASK_NOT_FOUND: "找不到此任务。", SESSION_NOT_FOUND: "找不到此会话。",
   ATTACHMENT_UNAVAILABLE: "附件不可读取，请重新附上。",
   ATTACHMENT_NOT_FOUND: "找不到此附件。", PROPOSAL_CHANGED: "目标摘要已变化，请刷新后确认。",
@@ -25,6 +31,12 @@ export const errorMessages = defineMessages({
   WORKTREE_PREPARE_FAILED: "无法准备任务工作区。", WORKSPACE_NOT_READY: "工作区尚未就绪。",
   CANNOT_RESUME: "任务当前无法继续。", CONFIRMATION_REQUIRED: "此操作需要确认。",
 }, {
+  PROJECT_ID: "Invalid project identifier.", PROJECT_EXISTS: "This repository is already registered.", PROJECT_REMOVED: "Project registration was removed.",
+  PROJECT_NOT_FOUND: "Project not found.", PROJECT_NOT_RUNNING: "Project runtime is stopped or unavailable.", PROJECT_TRANSITION: "Project runtime is changing state.",
+  PROJECT_STOP_CONFIRMATION_REQUIRED: "Confirm stopping the project's active execution.", PROJECT_DATA_UNAVAILABLE: "Project data directory is unavailable.",
+  PROJECT_ROOT: "Could not verify the Git repository root.", PROJECT_BINDING_CHANGED: "Project repository binding has changed.",
+  DIRECTORY_ABSOLUTE: "Enter an absolute local directory path.", DIRECTORY_UNAVAILABLE: "Directory unavailable.", DIRECTORY_PROTECTED: "Cannot select a protected application or Git directory.",
+  SESSION_FILE_UNAVAILABLE: "Session file does not belong to this project.",
   TASK_NOT_FOUND: "Task not found.", SESSION_NOT_FOUND: "Session not found.",
   ATTACHMENT_UNAVAILABLE: "Attachment unavailable. Please attach it again.",
   ATTACHMENT_NOT_FOUND: "Attachment not found.", PROPOSAL_CHANGED: "The goal summary changed. Refresh before confirming.",

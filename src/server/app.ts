@@ -1,30 +1,28 @@
 import Fastify, { LogController } from "fastify";
 import staticPlugin from "@fastify/static";
 import { z, ZodError } from "zod";
-import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exists } from "./engineering.js";
-import { AppError, Store } from "./store.js";
-import { ModelSettingsStore } from "./model-settings.js";
-import type { ServerConfig } from "./config.js";
-import type { Snapshot } from "../shared/contracts.js";
+import { AppError } from "./store.js";
+import type { ServiceConfig } from "./config.js";
 import type { ServiceLogs } from "./logs.js";
 import { isSandboxedPrototypeRead } from "./prototype-routes.js";
+import { registerRuntimeRoutes } from "./routes.js";
+import { bindProjectRequests, projectRuntime, projectLease, projectApiPrefix } from "./project-request.js";
+import type { ProjectAccess } from "./project-runtime.js";
+import { listProjectDirectories } from "./project-directories.js";
+import { projectAddSchema, projectDirectorySchema, projectIdSchema, projectStopSchema } from "../shared/projects.js";
 import { diagnosticAttachment } from "./diagnostic-download.js";
 
 export async function buildServer(
-  config: ServerConfig,
-  store: Store,
+  config: ServiceConfig,
+  projects: ProjectAccess,
   options: {
-    snapshot?: () => Snapshot;
     onClose?: () => Promise<void>;
     logger?: boolean;
     logs?: ServiceLogs;
   } = {},
 ) {
-  // Replay may be the first request after restart, before any model is resolved.
-  const models = new ModelSettingsStore(config.globalModelSettingsFile);
-  store.useSavedExecutionSecrets(() => models.registerSavedSecrets());
   const app = Fastify({
     logger:
       options.logger === false
@@ -117,88 +115,117 @@ export async function buildServer(
       return reply.send(options.logs.stream(snapshot));
     },
   });
-  app.get("/api/health", async () => ({
-    ok: true,
-    project: basename(config.project),
-  }));
-  app.get(
-    "/api/snapshot",
-    async () =>
-      options.snapshot?.() ?? {
-        project: basename(config.project),
-        sessions: store.visibleSessions(),
-        tasks: store.listTasks(),
-        busySessionIds: store
-          .executions()
-          .filter((e) => e.status === "running")
-          .map((e) => e.sessionId),
-        lastSeq: store.lastSeq,
-      },
-  );
-  const streams = new Set<() => void>();
-  app.get("/api/events", async (request, reply) => {
-    const query = z
-      .object({ after: z.string().regex(/^\d+$/).optional() })
-      .parse(request.query);
-    const after = Number(
-      query.after ?? request.headers["last-event-id"] ?? "0",
-    );
-    if (!Number.isSafeInteger(after) || after < 0)
-      throw new AppError(400, "INVALID_CURSOR", "事件游标无效");
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-    let last = after;
-    const sendActiveWorkers = (event: import("../shared/contracts.js").ActiveWorkersEvent) =>
-      res.write(`event: active-workers\ndata: ${JSON.stringify(event)}\n\n`);
-    const offActiveWorkers = store.onActiveWorkers(sendActiveWorkers);
-    sendActiveWorkers({ workers: store.currentActiveWorkers() });
-    const off = store.onEvent((event) => {
-      if (event.seq > last) {
+  app.get("/api/health", async () => ({ ok: true }));
+  const id = (request: { params: unknown }) => projectIdSchema.parse((request.params as { projectId?: string }).projectId);
+  app.get("/api/projects", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return projects.list();
+  });
+  app.get("/api/project-directories", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { path } = z.object({ path: projectDirectorySchema.optional() }).strict().parse(request.query);
+    return listProjectDirectories(config, path);
+  });
+  app.post("/api/projects", async (request, reply) => reply.code(201).send(await projects.add(projectAddSchema.parse(request.body).path)));
+  app.get("/api/projects/:projectId", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return projects.get(id(request));
+  });
+  app.post("/api/projects/:projectId/start", async request => {
+    const projectId = id(request);
+    z.object({}).strict().parse(request.body ?? {});
+    await projects.start(projectId);
+    return projects.get(projectId);
+  });
+  app.post("/api/projects/:projectId/stop", async request => {
+    const projectId = id(request);
+    await projects.stop(projectId, projectStopSchema.parse(request.body ?? {}).confirmed);
+    return projects.get(projectId);
+  });
+  app.post("/api/projects/:projectId/remove", async (request, reply) => {
+    z.object({ confirmed: z.literal(true) }).strict().parse(request.body);
+    projects.remove(id(request));
+    return reply.code(204).send();
+  });
+  await app.register(async scoped => {
+    bindProjectRequests(scoped, projects);
+    scoped.get("/snapshot", async request => projectRuntime(request).snapshot());
+    scoped.get("/events", async (request, reply) => {
+      const lease = projectLease(request);
+      const store = lease.runtime.store;
+      const query = z
+        .object({
+          after: z.string().regex(/^\d+$/).optional(),
+          runtimeId: z.string().min(1).max(128).optional(),
+        })
+        .parse(request.query);
+      // Reconnecting the browser's previous subscription must not attach its
+      // old document state to a newly started instance of the same project.
+      if (query.runtimeId !== undefined && query.runtimeId !== lease.runtimeId)
+        throw new AppError(409, "PROJECT_NOT_RUNNING", "项目 Runtime 实例已变化，请重新读取状态");
+      const after = Number(
+        query.after ?? request.headers["last-event-id"] ?? "0",
+      );
+      if (!Number.isSafeInteger(after) || after < 0)
+        throw new AppError(400, "INVALID_CURSOR", "事件游标无效");
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+      let last = after;
+      const sendActiveWorkers = (event: import("../shared/contracts.js").ActiveWorkersEvent) =>
+        res.write(`event: active-workers\ndata: ${JSON.stringify(event)}\n\n`);
+      const offActiveWorkers = store.onActiveWorkers(sendActiveWorkers);
+      sendActiveWorkers({ workers: store.currentActiveWorkers() });
+      const off = store.onEvent((event) => {
+        if (event.seq > last) {
+          last = event.seq;
+          res.write(
+            `id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`,
+          );
+          // This transient event is deliberately absent from the replay below.
+          const output = store.publicWorkerOutput(event);
+          if (output) res.write(`event: worker-output\ndata: ${JSON.stringify(output)}\n\n`);
+        }
+      });
+      const offDelta = store.onDelta((event) =>
+        res.write(`event: delta\ndata: ${JSON.stringify(event)}\n\n`),
+      );
+      const sendReplyActivity = (event: import("../shared/contracts.js").ReplyActivity) =>
+        res.write(`event: reply_activity\ndata: ${JSON.stringify(event)}\n\n`);
+      const offReplyActivity = store.onReplyActivity(sendReplyActivity);
+      for (const event of store.currentReplyActivities()) {
+        sendReplyActivity(event);
+        const live = store.currentChatText(event.sessionId);
+        if (live) res.write(`event: delta\ndata: ${JSON.stringify(live)}\n\n`);
+      }
+      for (const event of store.eventList(undefined, after)) {
         last = event.seq;
         res.write(
           `id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`,
         );
-        // This transient event is deliberately absent from the replay below.
-        const output = store.publicWorkerOutput(event);
-        if (output) res.write(`event: worker-output\ndata: ${JSON.stringify(output)}\n\n`);
       }
+      const heartbeat = setInterval(() => res.write(": keepalive\n\n"), 15_000);
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(heartbeat);
+        off();
+        offDelta();
+        offReplyActivity();
+        offActiveWorkers();
+        res.end();
+      };
+      projectLease(request).onStop(close);
+      reply.raw.once("close", close);
     });
-    const offDelta = store.onDelta((event) =>
-      res.write(`event: delta\ndata: ${JSON.stringify(event)}\n\n`),
-    );
-    const sendReplyActivity = (event: import("../shared/contracts.js").ReplyActivity) =>
-      res.write(`event: reply_activity\ndata: ${JSON.stringify(event)}\n\n`);
-    const offReplyActivity = store.onReplyActivity(sendReplyActivity);
-    for (const event of store.currentReplyActivities()) {
-      sendReplyActivity(event);
-      const live = store.currentChatText(event.sessionId);
-      if (live) res.write(`event: delta\ndata: ${JSON.stringify(live)}\n\n`);
-    }
-    for (const event of store.eventList(undefined, after)) {
-      last = event.seq;
-      res.write(
-        `id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`,
-      );
-    }
-    const heartbeat = setInterval(() => res.write(": keepalive\n\n"), 15_000);
-    const close = () => {
-      clearInterval(heartbeat);
-      off();
-      offDelta();
-      offReplyActivity();
-      offActiveWorkers();
-      streams.delete(close);
-      res.end();
-    };
-    streams.add(close);
-    request.raw.on("close", close);
-  });
+    registerRuntimeRoutes(scoped, projects);
+  }, { prefix: projectApiPrefix });
   const webRoot = fileURLToPath(new URL("../../dist/web/", import.meta.url));
   if (await exists(webRoot + "index.html")) {
     await app.register(staticPlugin, { root: webRoot });
@@ -215,7 +242,7 @@ export async function buildServer(
         .send("请先执行 pnpm build，随后启动 PiDone。"),
     );
   app.addHook("preClose", async () => {
-    for (const close of [...streams]) close();
+    await projects.close();
   });
   app.addHook("onClose", async () => {
     await options.onClose?.();

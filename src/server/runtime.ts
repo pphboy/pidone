@@ -84,7 +84,7 @@ function deliveryBlock(error: unknown, step: string): IntegrationBlocked {
     if (error.code === "CHECK_REQUIRED")
       return new IntegrationBlocked(error.code, errorText(error), "验证当前任务提交，再继续整合");
     if (error.code === "PROJECT_ROOT")
-      return new IntegrationBlocked(error.code, errorText(error), "核对 --project 指向的 Git 仓库根目录后继续");
+      return new IntegrationBlocked(error.code, errorText(error), "核对项目登记的 Git 仓库根目录后继续");
     if (error.code === "TODOS_UNFINISHED" || error.code === "PLAN_NOT_READY")
       return new IntegrationBlocked(error.code, errorText(error), "核对任务计划和检查项，完成后验证当前提交");
   }
@@ -214,6 +214,8 @@ export class Runtime {
   readonly engineering: Engineering;
   readonly previews: Previews;
   private closed = false;
+  private closing?: Promise<void>;
+  private detachedOperations = new Set<Promise<unknown>>();
   private taskConfirmations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private mutations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private conversations = new Map<string, Set<ConversationCall>>();
@@ -235,20 +237,22 @@ export class Runtime {
     this.memory = new MemoryService(join(config.dataDir, "memory.sqlite"), config.globalMemoryFile ?? join(homedir(), ".pidone", "memory.sqlite"));
     this.factory.memory = this.memory;
     this.prototypeFiles = new PrototypeFiles(config.dataDir);
-    store.recoverPrototypeMoves(this.prototypeFiles);
-    this.runner = new CommandRunner(store);
-    this.engineering = new Engineering(config, store, this.runner);
-    this.previews = new Previews(store, config.dataDir);
-    this.elapsedCheckpoint = setInterval(() => {
-      try {
-        this.store.checkpointElapsed();
-      } catch {
-        // Timing persistence is independent from execution, logs and clients.
-      }
-    }, ELAPSED_CHECKPOINT_INTERVAL_MS);
-    this.elapsedCheckpoint.unref?.();
-    if (!store.sessions().some((s) => s.target === "main"))
-      store.createSession("Main · 新的讨论");
+    try {
+      store.recoverPrototypeMoves(this.prototypeFiles);
+      this.runner = new CommandRunner(store);
+      this.engineering = new Engineering(config, store, this.runner);
+      this.previews = new Previews(store, config.dataDir);
+      if (!store.sessions().some((s) => s.target === "main"))
+        store.createSession("Main · 新的讨论");
+      this.elapsedCheckpoint = setInterval(() => {
+        try {
+          this.store.checkpointElapsed();
+        } catch {
+          // Timing persistence is independent from execution, logs and clients.
+        }
+      }, ELAPSED_CHECKPOINT_INTERVAL_MS);
+      this.elapsedCheckpoint.unref?.();
+    } catch (error) { this.memory.close(); throw error; }
   }
   snapshot(): Snapshot {
     const pendingMainActionIds = this.store.pendingMainActions().map(item => item.id);
@@ -269,6 +273,21 @@ export class Runtime {
       ],
       lastSeq: this.store.lastSeq,
     };
+  }
+  get hasActivity() {
+    return this.taskConfirmations.size > 0 || this.mutations.size > 0 ||
+      this.conversations.size > 0 || this.actorPreparations.size > 0 ||
+      this.removals.size > 0 || this.detachedOperations.size > 0 ||
+      this.runner.hasActivity || this.previews.hasActivity ||
+      [...this.taskLayer.scopes.values()].some(scope => !!scope.job || !!scope.leadPromise || scope.workerJobs.size > 0) ||
+      this.store.listTasks().some(task => ["queued", "running", "pausing"].includes(task.status));
+  }
+  /** HTTP controls which acknowledge acceptance before their operation has ended. */
+  trackOperation<T>(operation: Promise<T>): Promise<T> {
+    this.detachedOperations.add(operation);
+    const remove = () => this.detachedOperations.delete(operation);
+    void operation.then(remove, remove);
+    return operation;
   }
   scope(taskId: string): Scope {
     this.store.task(taskId);
@@ -3329,7 +3348,7 @@ export class Runtime {
       mergeSha: null,
     });
   }
-  async close() {
+  private beginClosing() {
     this.closed = true;
     // Stop the timer source at the shutdown boundary; cleanup time is not run time.
     clearInterval(this.elapsedCheckpoint);
@@ -3342,32 +3361,49 @@ export class Runtime {
       scope.stopping = true;
       scope.controller.abort();
     }
-    const actors = [...this.mainLayer.agents.values()].map(async (slot) => {
-      const actor = slot.promise ? await slot.promise.catch(() => null) : slot.actor;
-      if (actor) {
-        await actor.abort();
-        actor.dispose();
-      }
-    });
-    for (const scope of this.taskLayer.scopes.values())
-      actors.push(
-        (async () => {
-          await Promise.all([
-            scope.lead?.abort(),
-            this.runner.abort(scope.taskId),
-          ]);
-          await scope.job;
-          await scope.workerJobs.drain();
-          scope.lead?.dispose();
-        })(),
-      );
-    await Promise.all(actors);
+    for (const calls of this.conversations.values())
+      for (const call of calls) call.cancelled = true;
+  }
+  private async abortOwnedActors() {
+    const actors = new Set<Actor>();
+    for (const slot of this.mainLayer.agents.values()) {
+      const actor = slot.actor ?? await slot.promise?.catch(() => undefined);
+      if (actor) actors.add(actor);
+    }
+    for (const scope of this.taskLayer.scopes.values()) {
+      const lead = scope.lead ?? await scope.leadPromise?.catch(() => undefined);
+      if (lead) actors.add(lead);
+      // WorkerPool receives the aborted scope signal and owns cancellation
+      // and disposal of its jobs; do not issue a second concurrent abort.
+    }
+    await Promise.all([...actors].map(actor => actor.abort()));
+    return actors;
+  }
+  close(waitForRequests: Promise<void> = Promise.resolve()) {
+    if (this.closing) return this.closing;
+    this.beginClosing();
+    return this.closing = this.finishClosing(waitForRequests);
+  }
+  private async finishClosing(waitForRequests: Promise<void>) {
+    // Abort accepted work before waiting on HTTP handlers: confirmation and
+    // tool requests may themselves be waiting for the cancelled work.
+    const actors = await this.abortOwnedActors();
+    await this.runner.close();
+    await waitForRequests;
+    this.beginClosing();
+    await Promise.allSettled([...this.actorPreparations.values()]);
+    for (const actor of await this.abortOwnedActors()) actors.add(actor);
+    await Promise.allSettled([...this.taskLayer.scopes.values()].map(scope => scope.job));
+    await Promise.allSettled([...this.taskLayer.scopes.values()].map(scope => scope.workerJobs.drain()));
     await Promise.all([...this.conversations.values()].flatMap((calls) =>
       [...calls].map((call) => call.done),
     ));
     await Promise.allSettled([...this.mutations.values()].map(mutation => mutation.done));
     await Promise.allSettled([...this.taskConfirmations.values()].map(confirmation => confirmation.done));
     await Promise.allSettled([...this.actorPreparations.values()]);
+    await Promise.allSettled([...this.removals.values()].map(removal => removal.job));
+    await Promise.allSettled([...this.detachedOperations]);
+    for (const actor of actors) actor.dispose();
     // A late-started job must not leave an unconfirmed tail after shutdown.
     this.store.freezeElapsed();
     await this.runner.close();

@@ -1,15 +1,17 @@
 import { dirname, join } from "node:path";
 import { exec, tempDir, gitProject, taskFixture, writeFixturePlan, reviewedProposalFixture, previewTestTls, testConfig as serverConfig } from "./helpers.js";
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, rename } from "node:fs/promises";
 import { createAgentSession, ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { controlledFactory, invoke } from "./fakes.js";
 import { Store, now, registerSecret } from "../src/server/store.js";
-import { loadSettings } from "../src/server/config.js";
+import { loadSettings, serviceConfig } from "../src/server/config.js";
+import { prepareServiceRoot, ProjectRegistry } from "../src/server/project-registry.js";
+import { ProjectRuntimeManager } from "../src/server/project-runtime.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
 import { ServiceLogs } from "../src/server/logs.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import type { Execution, MessageType, Proposal, TaskEvent } from "../src/shared/contracts.js";
 import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
 import { evolutionFixture, singleEvolutionFixture } from "./evolution-fixture.js";
@@ -892,9 +894,27 @@ async function writeProposalReaderExtras(directory: string) {
 const logs = new ServiceLogs(data);
 await logs.init();
 logs.append(Buffer.from("browser fixture old output\n"));
+// Actual independent registered projects use the production lifecycle manager
+// inside the same test HTTP server. The established seeded fixture stays intact.
+const multiConfig = prepareServiceRoot(serviceConfig(port, join(data, "multi-project-app"), config.piDir));
+const multiRegistry = new ProjectRegistry(multiConfig);
+const multiProjects = new ProjectRuntimeManager(multiConfig, multiRegistry, (cfg, projectStore) => {
+  const controlled = controlledFactory(cfg, projectStore, async (input, text, signal) => {
+    if (input.role === "main") return cfg.project;
+    if (input.role === "taskLead") {
+      await writeFixturePlan(projectStore.task(input.taskId!).changeRoot!);
+      await invoke(input, "delegate_worker", { name: "Coder", assignment: "Wait for cancellation", thinkingLevel: "low" }, signal);
+      return "stopped";
+    }
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    return "stopped";
+  });
+  return new Runtime(cfg, projectStore, controlled.factory);
+});
 const app = await buildServer(config, store, {
   logger: false,
   logs,
+  additionalProjects: multiProjects,
   snapshot: () => runtime.snapshot(),
   onClose: async () => {
     modelServer.closeAllConnections();
@@ -904,6 +924,7 @@ const app = await buildServer(config, store, {
     await runtime.close();
     managedThinkingFactory.modelSettingsStore.close();
     store.close();
+    multiRegistry.close();
   },
 });
 registerRuntimeRoutes(app, runtime);
@@ -915,6 +936,37 @@ app.post<{ Body: { proposalId: string; blocked: boolean } }>("/__test/proposal/w
   else await rm(path, { recursive: true, force: true });
   return { ok: true };
 });
+app.post("/__test/multi-project/repositories", async () => {
+  const root = await tempDir();
+  const paths = [join(root,"first","same"),join(root,"second","same")];
+  for (const path of paths) {
+    await mkdir(join(path,".."), {recursive:true});
+    await rename(await gitProject(), path);
+  }
+  const unprepared = join(root,"unprepared"); await mkdir(unprepared);
+  await exec("git", ["init","--initial-branch=main"], {cwd:unprepared});
+  return { paths, unprepared, invalid:root };
+});
+app.post<{Body:{projectId:string;title:string}}>("/__test/multi-project/task", async ({body})=>{
+  const runtime = await multiProjects.start(body.projectId);
+  const session = runtime.store.sessions().find(s=>s.target==="main")!;
+  await reviewedProposalFixture(runtime, session.id,{title:body.title,goal:"Fixture task",criteria:["Fixture"]});
+  await runtime.confirm(session.id,runtime.store.session(session.id).pendingProposal!.id);
+  const task = runtime.store.listTasks().at(-1)!;
+  return {task,session};
+});
+app.post<{Body:{projectId:string;sessionId:string;content:string}}>("/__test/multi-project/notify", async ({body})=>{
+  const runtime=await multiProjects.start(body.projectId);
+  const message=runtime.store.message(body.sessionId,"assistant",body.content,{type:"attention"},{role:"main"});
+  return message;
+});
+app.post<{Body:{projectId:string;sessionId:string}}>("/__test/multi-project/session", async ({body})=>{
+  const runtime=await multiProjects.start(body.projectId);
+  const existing=runtime.store.sessions().find(s=>s.target==="main")!;
+  runtime.store.raw.prepare("UPDATE sessions SET id=? WHERE id=?").run(body.sessionId,existing.id);
+  return runtime.store.session(body.sessionId);
+});
+
 // Seed durable memory facts through the same service used by production routes.
 app.post<{ Body: { sessionId: string } }>("/__test/memory/setup", async ({ body }) => {
   const session = store.session(body.sessionId);
@@ -1019,7 +1071,7 @@ app.post<{ Body: ModelSave }>("/__test/models/external", async (request) => {
 let evolutionEventsBlocked = false;
 const evolutionEventSockets = new Set<import("node:net").Socket>();
 app.addHook("onRequest", (request, reply, done) => {
-  if (request.url.startsWith("/api/events?")) {
+  if (request.url.startsWith("/api/projects/P-000000000001/events?")) {
     if (evolutionEventsBlocked) { void reply.code(503).send(); return; }
     const socket = request.raw.socket;
     evolutionEventSockets.add(socket);
@@ -2344,14 +2396,19 @@ app.post<{ Params: { id: string } }>(
       task.worktree!,
       process.execPath,
       [
-        "-e",
-        "const fs=require('node:fs');console.log('live-first');setTimeout(()=>console.log('live-second'),250);let t=setInterval(()=>{if(fs.existsSync('finish-command'))clearInterval(t)},30)",
+        "--no-warnings", "-e",
+        "const fs=require('node:fs');console.log('live-first');let emitted=false;let t=setInterval(()=>{if(!emitted&&fs.existsSync('second-command')){emitted=true;console.log('live-second')}if(fs.existsSync('finish-command'))clearInterval(t)},30)",
       ],
       { actor },
     );
     return { accepted: true };
   },
 );
+app.post<{ Params: { id: string } }>("/__test/live/:id/second",async request=>{
+  const task=store.task(request.params.id);
+  await writeFile(join(task.worktree!,"second-command"),"");
+  return {accepted:true};
+});
 app.post<{ Params: { id: string } }>(
   "/__test/live/:id/release",
   async (request) => {

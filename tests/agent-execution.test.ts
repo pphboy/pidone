@@ -6,8 +6,8 @@ import { readFile } from "node:fs/promises";
 import { createAgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AgentFactory } from "../src/server/agents.js";
 import { loadSettings } from "../src/server/config.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { ProjectUsageCollector, projectModelUsage } from "../src/server/model-usage.js";
@@ -139,7 +139,7 @@ it("retains real Main file/command tools when the controlled provider explicitly
   const f = await fixture();
   try {
     const session = f.store.sessions()[0]!;
-    expect((await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary" })).statusCode).toBe(202);
+    expect((await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary" })).statusCode).toBe(202);
     await waitFor(() => f.store.messages(session.id).some((message) => message.content === "Executed actual tools."), 15_000);
     expect(await readFile(join(f.config.project, "ordinary.txt"), "utf8")).toBe("actual SDK file operation");
     expect(f.store.eventList().some((event) => event.data.toolName === "bash" && event.data.output?.includes("actual SDK file operation"))).toBe(true);
@@ -152,12 +152,12 @@ it("attributes usage after Runtime rebuilds Main for a changed model without rec
   const f = await fixture();
   try {
     const session = f.store.sessions()[0]!;
-    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:first" });
+    await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary:first" });
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
     const before = projectModelUsage(f.store, null);
     expect(before.total).toBe(6);
     f.factory.modelSettingsStore.save({ protocol: "anthropic", baseUrl: f.providerUrl, apiKey: "offline", modelId: "second", expectedRevision: 0 });
-    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:second" });
+    await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary:second" });
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
     const after = projectModelUsage(f.store, null);
     expect(after.total).toBe(12);
@@ -172,7 +172,7 @@ it("keeps the Runtime responsive if project usage sampling fails", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     const session = f.store.sessions()[0]!;
-    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary" });
+    await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary" });
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
     expect(f.store.messages(session.id).some(message => message.content === "Executed actual tools.")).toBe(true);
     expect(log).toHaveBeenCalled();
@@ -187,18 +187,18 @@ it.each([false, true])("cancels initialization without executing old work and ac
   f.factory.createActor = async (input) => { await gate; return create(input); };
   try {
     const session = f.store.sessions()[0]!;
-    await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:cancelled" });
+    await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary:cancelled" });
     expect(f.runtime.snapshot().busySessionIds).toContain(session.id);
-    expect((await f.request(`/api/sessions/${session.id}/stop`)).statusCode).toBe(202);
+    expect((await f.request(`/api/projects/P-000000000001/sessions/${session.id}/stop`)).statusCode).toBe(202);
     if (submitBeforeReady)
-      await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:next" });
+      await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary:next" });
     release();
     if (!submitBeforeReady) {
       await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
       expect(await exists(join(f.config.project, "ordinary.txt"))).toBe(false);
       expect(f.prompts).toEqual([]);
       expect(f.store.messages(session.id).some((message) => message.role === "assistant")).toBe(false);
-      await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary:next" });
+      await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary:next" });
     }
     await waitFor(() => f.store.messages(session.id).some((message) => message.content === "Executed actual tools."), 15_000);
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id));
@@ -216,14 +216,14 @@ it("queries the current delivery and checks its entry from another Main with old
       status: "running", originMainSessionId: a.id, worktree: f.config.project,
     }));
     f.store.message(a.id, "assistant", "Private conversation A note");
-    await f.request(`/api/sessions/${b.id}/messages`, { content: `fixture:latest:${task.id}` });
+    await f.request(`/api/projects/P-000000000001/sessions/${b.id}/messages`, { content: `fixture:latest:${task.id}` });
     await waitFor(() => f.store.messages(b.id).some((message) => message.content === "Current status: running; url: none"), 15_000);
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(b.id));
     f.store.completeTask(task.id, {
       summary: "Controlled fixture delivery", url: f.entryUrl, commitSha: "fixture", mergeSha: "fixture",
       checks: [], deliveredAt: new Date().toISOString(), previewStatus: "running",
     });
-    await f.request(`/api/sessions/${b.id}/messages`, { content: `fixture:latest:${task.id}` });
+    await f.request(`/api/projects/P-000000000001/sessions/${b.id}/messages`, { content: `fixture:latest:${task.id}` });
     await waitFor(() => f.store.messages(b.id).some((message) => message.content === `Current status: completed; url: ${f.entryUrl}`), 15_000);
     expect(f.entryChecks()).toBe(1);
     expect(f.store.eventList().some((event) => event.sessionId === b.id && event.data.output?.includes("ENTRY_STATUS=200"))).toBe(true);
@@ -242,19 +242,19 @@ it.each(["main", "paused", "failed", "completed"] as const)("executes and stops 
     }));
     const session = task ? f.store.createSession("Existing task", task.id) : f.store.sessions()[0]!;
     if (task) {
-      await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:ordinary" });
+      await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:ordinary" });
       await waitFor(() => f.store.messages(session.id).some((message) => message.content === "Executed actual tools."), 15_000);
       expect(await readFile(join(f.config.project, "ordinary.txt"), "utf8")).toBe("actual SDK file operation");
       await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id));
     }
-    expect((await f.request(`/api/sessions/${session.id}/messages`, { content: "fixture:slow" })).statusCode).toBe(202);
+    expect((await f.request(`/api/projects/P-000000000001/sessions/${session.id}/messages`, { content: "fixture:slow" })).statusCode).toBe(202);
     let heartbeat = "";
     await waitFor(() => f.store.eventList(task?.id).some((event) => event.data.toolName === "bash" && event.data.phase === "start"), 15_000);
     for (let i = 0; i < 200 && !(await exists(join(f.config.project, "heartbeat"))); i++)
       await new Promise((resolve) => setTimeout(resolve, 10));
     expect(await exists(join(f.config.project, "heartbeat"))).toBe(true);
     expect(f.runtime.snapshot().busySessionIds).toContain(session.id);
-    expect((await f.request(`/api/sessions/${session.id}/stop`)).statusCode).toBe(202);
+    expect((await f.request(`/api/projects/P-000000000001/sessions/${session.id}/stop`)).statusCode).toBe(202);
     await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session.id), 15_000);
     heartbeat = await readFile(join(f.config.project, "heartbeat"), "utf8");
     await new Promise((resolve) => setTimeout(resolve, 80));

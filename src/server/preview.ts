@@ -35,6 +35,10 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export class Previews {
   private entries = new Map<string, Preview>();
   private browsers = new Set<Browser>();
+  get hasActivity() {
+    return this.browsers.size > 0 || [...this.entries.values()].some(entry =>
+      entry.child.pid && entry.child.exitCode === null && entry.child.signalCode === null);
+  }
   constructor(
     private store: Store,
     private dataDir: string,
@@ -87,7 +91,10 @@ export class Previews {
     child.stderr?.on("data", (value) => {
       entry.output = (entry.output + value.toString()).slice(-32_000);
     });
+    let exitedOnce = false;
     const exited = () => {
+      if (exitedOnce) return;
+      exitedOnce = true;
       entry.ready = false;
       close();
       this.store.event({
@@ -283,7 +290,8 @@ export class Previews {
   }
   async stop(taskId: string) {
     const entry = this.entries.get(taskId);
-    if (!entry || entry.stopped) return;
+    if (!entry) return;
+    if (entry.stopped) { await entry.closed; return; }
     entry.stopped = true;
     entry.ready = false;
     if (

@@ -14,10 +14,10 @@ async function read<T>(path: string): Promise<T> {
   if (!response.ok) throw new Error(`API ${response.status}`);
   return response.json() as Promise<T>;
 }
-const initial = await read<Snapshot>("/api/snapshot");
+const initial = await read<Snapshot>("/api/projects/P-000000000001/snapshot");
 if (initial.tasks.length) throw new Error("真实日志验收需要新的空验证实例");
 const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: "zh-CN" });
 const errors: string[] = [];
 page.on("pageerror", (error) => errors.push(error.message));
 let navigations = 0;
@@ -25,7 +25,7 @@ page.on("framenavigated", (frame) => {
   if (frame === page.mainFrame()) navigations++;
 });
 try {
-  await page.goto(url);
+  await page.goto(url + "/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page
     .getByRole("textbox", { name: "输入消息" })
@@ -46,7 +46,7 @@ try {
   await expect
     .poll(
       async () => {
-        taskId = (await read<Snapshot>("/api/snapshot")).tasks[0]?.id ?? "";
+        taskId = (await read<Snapshot>("/api/projects/P-000000000001/snapshot")).tasks[0]?.id ?? "";
         return taskId;
       },
       { timeout: 120_000 },
@@ -61,7 +61,7 @@ try {
     path: join(folder, "01-home-workers.png"),
     fullPage: true,
   });
-  const home = await read<TaskView>(`/api/tasks/${taskId}`);
+  const home = await read<TaskView>(`/api/projects/P-000000000001/tasks/${taskId}`);
   const workers = home.executions.filter(
     (execution) => execution.role === "worker",
   );
@@ -84,7 +84,7 @@ try {
   const started = Date.now();
   let current: TaskView = home;
   while (Date.now() - started < 10 * 60_000 && observed.size < 2) {
-    current = await read<TaskView>(`/api/tasks/${taskId}`);
+    current = await read<TaskView>(`/api/projects/P-000000000001/tasks/${taskId}`);
     for (const event of current.events) {
       if (
         event.data.phase !== "update" ||

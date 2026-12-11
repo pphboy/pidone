@@ -3,8 +3,8 @@ import { mkdir, open, readdir, readFile, writeFile, rm, rename, symlink } from "
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, registerSecret } from "../src/server/store.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
 import { changeReaderLimits, type ChangeFile } from "../src/shared/change-reader.js";
@@ -126,13 +126,13 @@ it("fixes a proposal preview to its published bytes without widening install or 
     expect(await exists(join(snapshot, `${previewSecret}.md`))).toBe(false);
 
     const routeDirectory = await app.inject({
-      url: `/api/sessions/${main.id}/proposals/${published.proposalId}/change`, headers,
+      url: `/api/projects/P-000000000001/sessions/${main.id}/proposals/${published.proposalId}/change`, headers,
     });
     expect(routeDirectory.statusCode).toBe(200);
     expect(routeDirectory.headers["cache-control"]).toBe("no-store");
     expect(routeDirectory.json()).toEqual(directory);
     const routeFile = await app.inject({
-      url: `/api/sessions/${main.id}/proposals/${published.proposalId}/file?path=tasks.md`, headers,
+      url: `/api/projects/P-000000000001/sessions/${main.id}/proposals/${published.proposalId}/file?path=tasks.md`, headers,
     });
     expect(routeFile.statusCode).toBe(200);
     expect(routeFile.headers["cache-control"]).toBe("no-store");
@@ -143,17 +143,17 @@ it("fixes a proposal preview to its published bytes without widening install or 
     await expect(runtime.readProposalFile(other.id, published.proposalId, "tasks.md"))
       .rejects.toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
     const wrongDirectory = await app.inject({
-      url: `/api/sessions/${other.id}/proposals/${published.proposalId}/change`, headers,
+      url: `/api/projects/P-000000000001/sessions/${other.id}/proposals/${published.proposalId}/change`, headers,
     });
     expect(wrongDirectory.statusCode).toBe(404);
     expect(wrongDirectory.json()).toMatchObject({ code: "PROPOSAL_NOT_FOUND" });
     const wrongFile = await app.inject({
-      url: `/api/sessions/${other.id}/proposals/${published.proposalId}/file?path=tasks.md`, headers,
+      url: `/api/projects/P-000000000001/sessions/${other.id}/proposals/${published.proposalId}/file?path=tasks.md`, headers,
     });
     expect(wrongFile.statusCode).toBe(404);
     expect(wrongFile.json()).toMatchObject({ code: "PROPOSAL_FILE_NOT_FOUND" });
     const missing = await app.inject({
-      url: `/api/sessions/${main.id}/proposals/${published.proposalId}/file?path=missing.md`, headers,
+      url: `/api/projects/P-000000000001/sessions/${main.id}/proposals/${published.proposalId}/file?path=missing.md`, headers,
     });
     expect(missing.statusCode).toBe(404);
 

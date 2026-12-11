@@ -86,7 +86,7 @@ describe("project model usage", () => {
     // Raw API shapes: OpenAI prompt_tokens includes cached_tokens; Anthropic
     // input_tokens excludes cache_read_input_tokens and cache_creation_input_tokens.
     // See platform.openai.com/docs/api-reference/chat/object and
-    // platform.claude.com/docs/en/api/messages. Fixtures below represent the
+    // platform.claude.com/docs/en/api/projects/P-000000000001/messages. Fixtures below represent the
     // corresponding pi-ai normalized values, not a live SDK conversion.
     const openaiRaw = { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 80 } };
     const anthropicRaw = { input_tokens: 800, output_tokens: 30, cache_read_input_tokens: 100, cache_creation_input_tokens: 100 };

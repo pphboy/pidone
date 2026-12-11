@@ -3,8 +3,8 @@ import { mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises"
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { loadSettings } from "../src/server/config.js";
 import { Store, registerSecret } from "../src/server/store.js";
 import {
@@ -45,9 +45,9 @@ async function setup() {
   }));
   const host = "127.0.0.1:4311";
   const directory = (id = task.id, headers: Record<string, string> = {}) =>
-    app.inject({ url: `/api/tasks/${id}/change`, headers: { host, ...headers } });
+    app.inject({ url: `/api/projects/P-000000000001/tasks/${id}/change`, headers: { host, ...headers } });
   const file = (path: string, version: string, id = task.id) => app.inject({
-    url: `/api/tasks/${id}/change/file?${new URLSearchParams({ path, version })}`,
+    url: `/api/projects/P-000000000001/tasks/${id}/change/file?${new URLSearchParams({ path, version })}`,
     headers: { host },
   });
   return {
@@ -223,10 +223,10 @@ it("lists and reads a real Task Change without Git or OpenSpec commands", async 
     expect((await f.directory(noSource.id)).json().code).toBe("CHANGE_SOURCE_UNAVAILABLE");
 
     expect((await f.app.inject({
-      url: `/api/tasks/${f.task.id}/change`, headers: { host: "evil.test" },
+      url: `/api/projects/P-000000000001/tasks/${f.task.id}/change`, headers: { host: "evil.test" },
     })).statusCode).toBe(403);
     expect((await f.app.inject({
-      url: `/api/tasks/${f.task.id}/change`,
+      url: `/api/projects/P-000000000001/tasks/${f.task.id}/change`,
       headers: { host: "127.0.0.1:4311", origin: "http://evil.test" },
     })).statusCode).toBe(403);
   } finally {

@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 
 test("downloads only the tasks checked across searches by title, ID and tag", async ({ page, request }) => {
   const { five, upper, lower, suffix, total } = await (await request.post("/__test/tags/setup", { data: {} })).json();
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "诊断", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "任务执行记录" });
@@ -64,12 +64,12 @@ test("downloads only the tasks checked across searches by title, ID and tag", as
   await expect(choices).toHaveCount(total);
   await expect(panel.getByText("已选 2 个任务", { exact: true })).toBeVisible();
 
-  await page.route("**/api/tasks/export", route => route.fulfill({ status: 409, json: { message: "Task 已移入回收站" } }), { times: 1 });
+  await page.route("**/api/projects/P-000000000001/tasks/export", route => route.fulfill({ status: 409, json: { message: "Task 已移入回收站" } }), { times: 1 });
   await downloadButton.click();
   await expect(page.getByRole("alert")).toContainText("回收站");
   const downloaded = page.waitForEvent("download");
   const zipResponse = page.waitForResponse(response =>
-    response.url().endsWith("/api/tasks/export") && response.request().method() === "POST");
+    response.url().endsWith("/api/projects/P-000000000001/tasks/export") && response.request().method() === "POST");
   await downloadButton.click();
   const file = await downloaded;
   const zipDisposition = (await zipResponse).headers()["content-disposition"];

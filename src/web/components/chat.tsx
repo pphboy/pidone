@@ -1,3 +1,4 @@
+import { projectApiPath } from "../project-context";
 import React, { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { workspaceMessages } from "../i18n/workspace.messages";
 import { currentChatReply, orderChatHistory } from "../chat-history";
@@ -76,7 +77,7 @@ const sizeLabel = (bytes: number, locale: string) =>
       ? `${Math.ceil(bytes / 1024).toLocaleString(locale)} KiB`
       : `${(bytes / 1024 / 1024).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MiB`;
 const fileUrl = (file: Attachment) =>
-  `/api/sessions/${file.sessionId}/attachments/${file.id}`;
+  projectApiPath(`/api/sessions/${file.sessionId}/attachments/${file.id}`);
 type PopoverPosition = {
   left: number;
   top?: number;

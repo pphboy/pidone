@@ -1,3 +1,4 @@
+import { projectApiPath, projectPage } from "../project-context";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { PrototypeReference, PrototypeInfo } from "../../shared/prototype";
@@ -117,7 +118,7 @@ export function PrototypeAttachment({
   async function download() {
     setExporting(true);
     try {
-      const res = await fetch(base + "/archive");
+      const res = await fetch(projectApiPath(base + "/archive"));
       if (!res.ok) throw new Error();
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement("a");
@@ -132,7 +133,7 @@ export function PrototypeAttachment({
       setExporting(false);
     }
   }
-  const url = base + "/files/index.html?reload=" + epoch;
+  const url = projectApiPath(base + "/files/index.html?reload=" + epoch);
   if (compact) return (
     <section className="prototype-compact" aria-label={item.title}>
       {!available ? <div className="prototype-compact-status" role="status">
@@ -189,7 +190,7 @@ export function PrototypeAttachment({
           {detail ? <Download size={16} /> : t(messages, "download")}
         </button>
         {linkTask && info.data?.taskId && (
-          <a href={"/?task=" + id}>{t(messages, "task")}</a>
+          <a href={projectPage() + "?task=" + id}>{t(messages, "task")}</a>
         )}
       </div>
       {!available && (

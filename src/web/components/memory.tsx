@@ -1,3 +1,4 @@
+import { projectApiPath } from "../project-context";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -17,7 +18,7 @@ const scopes = ["project", "global"] as const;
 const roles: Role[] = ["main", "taskLead", "worker"];
 const label = (s: string) => ({ main: "Main", taskLead: "TaskLead", worker: "Worker" } as Record<string, string>)[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
 async function write(path: string, method: string, body: unknown) {
-  const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const response = await fetch(projectApiPath(path), { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error(String(response.status));
   return response.status === 204 ? null : response.json();
 }

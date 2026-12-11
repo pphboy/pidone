@@ -3,7 +3,7 @@ import { isPrototypeAddress, isPrototypeSubresource } from "../src/shared/protot
 
 function isSandboxedPrototypeRead(method?: string, url?: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false;
-  const match = /^\/api\/prototypes\/([^/]+)\/([^/]+)\/([^/]+)\/files\/(.+)$/.exec(
+  const match = /^\/api\/projects\/P-[a-f0-9]{12}\/prototypes\/([^/]+)\/([^/]+)\/([^/]+)\/files\/(.+)$/.exec(
     url?.split("?", 1)[0] ?? "",
   );
   if (!match) return false;

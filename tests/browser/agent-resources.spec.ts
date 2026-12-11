@@ -8,7 +8,7 @@ async function reset(request: APIRequestContext) {
   await request.post("/__test/models/reset", { data: {} });
 }
 async function openSettings(page: Page) {
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   return page.getByRole("dialog", { name: "设置", exact: true });
 }
@@ -18,12 +18,12 @@ async function evidence(page: Page, name: string) {
   await page.screenshot({ path: join(directory, `${name}.png`), fullPage: true });
 }
 async function createSkill(request: APIRequestContext, name: string, description = "Test skill.") {
-  const response = await request.post("/api/agent-resources/skills", { data: { name, description } });
+  const response = await request.post("/api/projects/P-000000000001/agent-resources/skills", { data: { name, description } });
   expect(response.ok()).toBe(true);
   return await response.json() as { id: string; selectionVersion: number };
 }
 async function addFile(request: APIRequestContext, id: string, path: string, content: string) {
-  const response = await request.post(`/api/agent-resources/skills/${id}/files`, { data: { path, content } });
+  const response = await request.post(`/api/projects/P-000000000001/agent-resources/skills/${id}/files`, { data: { path, content } });
   expect(response.ok()).toBe(true);
   return await response.json() as { version: string };
 }
@@ -80,7 +80,7 @@ test("imports a complete Skill folder and keeps new resources unassigned", async
   await dialog.getByRole("button", { name: "打开 references/nested/checklist.md", exact: true }).click();
   await expect(dialog.getByText("Nested checklist", { exact: true })).toBeVisible();
 
-  const library = await (await request.get("/api/agent-resources")).json();
+  const library = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
   expect(library.skills).toHaveLength(1);
   expect(library.skills[0].roles).toEqual([]);
   expect(library.skills[0].sourceDirectory).toBe("imported-kit");
@@ -94,7 +94,7 @@ test("imports a complete Skill folder and keeps new resources unassigned", async
   await dialog.getByRole("textbox", { name: "Skill 描述", exact: true }).fill("Created through the library.");
   await dialog.getByRole("button", { name: "创建", exact: true }).click();
   await expect(dialog.getByRole("button", { name: /created-kit/ }).first()).toBeVisible();
-  const after = await (await request.get("/api/agent-resources")).json();
+  const after = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
   expect(after.skills.map((skill: { name: string; roles: string[] }) => [skill.name, skill.roles]))
     .toEqual([["created-kit", []], ["imported-kit", []]]);
   await evidence(page, "skills-import");
@@ -126,14 +126,14 @@ test("keeps per-file drafts, saves one file and rejects a stale save", async ({ 
   await expect(second).toHaveValue("draft two");
 
   // A successful save elsewhere makes the remaining draft stale.
-  const file = await (await request.get(`/api/agent-resources/skills/${skill.id}/file?path=${encodeURIComponent("references/two.md")}`)).json();
-  await request.post(`/api/agent-resources/skills/${skill.id}/file`, {
+  const file = await (await request.get(`/api/projects/P-000000000001/agent-resources/skills/${skill.id}/file?path=${encodeURIComponent("references/two.md")}`)).json();
+  await request.post(`/api/projects/P-000000000001/agent-resources/skills/${skill.id}/file`, {
     data: { path: "references/two.md", content: "newer value", expectedVersion: file.version },
   });
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog.locator(".ar-editor-error")).toContainText("更新");
   await expect(second).toHaveValue("draft two");
-  expect((await (await request.get(`/api/agent-resources/skills/${skill.id}/file?path=${encodeURIComponent("references/two.md")}`)).json()).content)
+  expect((await (await request.get(`/api/projects/P-000000000001/agent-resources/skills/${skill.id}/file?path=${encodeURIComponent("references/two.md")}`)).json()).content)
     .toBe("newer value");
 
   await dialog.getByRole("button", { name: "操作文件 references/two.md", exact: true }).click();
@@ -204,7 +204,7 @@ test("configures role selections and instructions, then deletes with explicit im
   // Unselecting only removes the reference, never the project directory.
   const selectedSkill = dialog.getByRole("button", { name: "shared-kit", exact: true });
   await selectedSkill.click();
-  const updateUrl = "**/api/agent-resources/roles/worker/skills";
+  const updateUrl = "**/api/projects/P-000000000001/agent-resources/roles/worker/skills";
   let releaseUpdate!: () => void;
   const pendingUpdate = new Promise<void>((resolve) => { releaseUpdate = resolve; });
   await page.route(updateUrl, async (route) => {
@@ -223,7 +223,7 @@ test("configures role selections and instructions, then deletes with explicit im
   }
   await expect(selectedSkill).toHaveCount(0);
   await expect(chooseWorkerSkills).toBeFocused();
-  expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
+  expect((await (await request.get("/api/projects/P-000000000001/agent-resources")).json()).skills).toHaveLength(2);
   await dialog.getByRole("button", { name: "为 Worker 选择 Skills", exact: true }).click();
   const reselected = page.getByRole("dialog", { name: /Worker · Skills/ });
   await reselected.getByRole("checkbox", { name: "Worker 选择 shared-kit", exact: true }).check();
@@ -237,7 +237,7 @@ test("configures role selections and instructions, then deletes with explicit im
   await instruction.getByRole("button", { name: "保存", exact: true }).click();
   await expect(instruction.getByText("WORKER_RULE", { exact: true })).toBeVisible();
   await instruction.getByRole("button", { name: "关闭", exact: true }).click();
-  const roles = await (await request.get("/api/agent-resources")).json();
+  const roles = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
   expect(roles.roles.find((role: { role: string }) => role.role === "worker").instruction).toBe("WORKER_RULE");
   expect(roles.roles.find((role: { role: string }) => role.role === "main").instruction).toBe("");
 
@@ -248,13 +248,13 @@ test("configures role selections and instructions, then deletes with explicit im
   const confirm = page.getByRole("dialog", { name: /删除 Skill「shared-kit」/ });
   await expect(confirm.getByText(/Worker/)).toBeVisible();
   await confirm.getByRole("button", { name: "取消", exact: true }).click();
-  expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
+  expect((await (await request.get("/api/projects/P-000000000001/agent-resources")).json()).skills).toHaveLength(2);
 
   await dialog.getByRole("button", { name: `操作 Skill shared-kit`, exact: true }).click();
   await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
   await confirm.getByRole("button", { name: "删除 Skill", exact: true }).click();
   await expect(dialog.getByText("shared-kit 已删除", { exact: true })).toBeVisible();
-  const after = await (await request.get("/api/agent-resources")).json();
+  const after = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
   expect(after.skills.map((skill: { name: string }) => skill.name)).toEqual(["other-kit"]);
   expect(after.roles.every((role: { skillIds: string[] }) => role.skillIds.length === 0)).toBe(true);
   await expect(dialog.locator(".ar-directory-name").filter({ hasText: "other-kit" })).toBeVisible();
@@ -303,7 +303,7 @@ test("keeps Skills usable at 360px with directory return and keyboard menus", as
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "取消", exact: true }).click();
   await expect(confirm).toBeHidden();
-  expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(1);
+  expect((await (await request.get("/api/projects/P-000000000001/agent-resources")).json()).skills).toHaveLength(1);
   await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Main", exact: true })).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "TaskLead", exact: true })).toBeVisible();
@@ -337,12 +337,12 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await folderConfirm.getByRole("button", { name: "删除目录", exact: true }).click();
   await expect(dialog.getByText("references/nested 已删除", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "打开 SKILL.md", exact: true })).toHaveAttribute("aria-pressed", "true");
-  const files = await (await request.get("/api/agent-resources")).json();
+  const files = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
   expect(files.skills[0].fileCount).toBe(1);
 
   // A failed delete stays visible and is never retried automatically.
   let attempts = 0;
-  await page.route("**/api/agent-resources/skills/*/delete-skill", async (route) => {
+  await page.route("**/api/projects/P-000000000001/agent-resources/skills/*/delete-skill", async (route) => {
     attempts += 1;
     await route.fulfill({ status: 500, json: { code: "INTERNAL_ERROR", message: "模拟删除失败" } });
   });
@@ -353,8 +353,8 @@ test("deletes files and folders, keeps failures explicit and continues after an 
   await expect(dialog.locator(".ar-editor-error")).toContainText("模拟删除失败");
   await page.waitForTimeout(500);
   expect(attempts).toBe(1);
-  expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(1);
-  await page.unroute("**/api/agent-resources/skills/*/delete-skill");
+  expect((await (await request.get("/api/projects/P-000000000001/agent-resources")).json()).skills).toHaveLength(1);
+  await page.unroute("**/api/projects/P-000000000001/agent-resources/skills/*/delete-skill");
 
   await dialog.getByRole("button", { name: "操作 Skill delete-kit", exact: true }).click();
   await page.getByRole("menuitem", { name: "删除 Skill", exact: true }).click();
@@ -369,7 +369,7 @@ test("deletes files and folders, keeps failures explicit and continues after an 
 test("localizes Skills and Agent controls in English without losing drafts", async ({ page, request }) => {
   await createSkill(request, "english-kit", "Original description");
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
@@ -392,7 +392,7 @@ test("localizes Skills and Agent controls in English without losing drafts", asy
   await expect(dialog).toBeVisible();
   await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
   await expect(draft).toHaveValue("Untranslated draft");
-  await page.route("**/api/agent-resources/skills/*/file", async (route) => {
+  await page.route("**/api/projects/P-000000000001/agent-resources/skills/*/file", async (route) => {
     if (route.request().method() === "POST")
       await route.fulfill({ status: 500, json: { message: "raw diagnostic" } });
     else await route.continue();
@@ -429,11 +429,11 @@ for (const width of [1280, 360]) {
     if (width === 360) await dialog.getByRole("button", { name: "打开 references/notes.md" }).click();
     await expect(draft).toHaveValue("unsaved");
     if (width === 360) await dialog.getByRole("button", { name: "返回 Skill 目录" }).click();
-    await page.route("**/api/agent-resources/import", route => route.fulfill({ status: 500, json: { message: "import failed diagnostic" } }));
+    await page.route("**/api/projects/P-000000000001/agent-resources/import", route => route.fulfill({ status: 500, json: { message: "import failed diagnostic" } }));
     await dialog.getByLabel("Skill 目录选择器").setInputFiles(source.root);
     await expect(dialog.locator(".ar-import-error")).toContainText("import failed diagnostic");
     await expect(dialog.getByText("imported-kit 已导入，未分配给角色。" )).toHaveCount(0);
-    expect((await (await request.get("/api/agent-resources")).json()).skills).toHaveLength(2);
+    expect((await (await request.get("/api/projects/P-000000000001/agent-resources")).json()).skills).toHaveLength(2);
   });
 
   test(`role selection reads inline and returns at ${width}px`, async ({ page, request }) => {
@@ -496,7 +496,7 @@ for (const width of [1280, 360]) {
     await dialog.getByRole("tab", { name: "Agent", exact: true }).click();
     await dialog.getByRole("button", { name: "为 Worker 选择 Skills" }).click();
     const selection = page.getByRole("dialog", { name: /Worker · Skills/ });
-    await page.route(`**/api/agent-resources/skills/${skill.id}/file?**`, route => route.fulfill({ status: 500, json: { message: "read failed" } }));
+    await page.route(`**/api/projects/P-000000000001/agent-resources/skills/${skill.id}/file?**`, route => route.fulfill({ status: 500, json: { message: "read failed" } }));
     const view = selection.getByRole("button", { name: "查看 missing-kit" });
     await view.click();
     await expect(selection.getByRole("alert")).toContainText("read failed");
@@ -514,7 +514,7 @@ for (const width of [1280, 360]) {
       await addFile(request, skill.id, "examples/demo.md", "demo");
       await page.setViewportSize({ width, height: 720 });
       if (language === "en") await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-      await page.goto("/");
+      await page.goto("/projects/P-000000000001");
       await page.getByRole("button", { name: language === "zh" ? "设置" : "Settings", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: language === "zh" ? "设置" : "Settings", exact: true });
       await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
@@ -531,9 +531,11 @@ for (const width of [1280, 360]) {
       await dialog.getByRole("button", { name: language === "zh" ? "编辑" : "Edit", exact: true }).click();
       const editor = dialog.locator("textarea.ar-body-input");
       await editor.fill("unsaved draft");
-      if (width === 360) await dialog.getByRole("button", { name: language === "zh" ? "返回 Skill 目录" : "Back to Skill directory" }).click();
-      await folder.focus();
-      await page.keyboard.press("Enter");
+      if (width === 360) {
+        await dialog.getByRole("button", { name: language === "zh" ? "返回 Skill 目录" : "Back to Skill directory" }).click();
+        await expect(skillRow).toBeFocused();
+      }
+      await folder.press("Enter");
       await expect(folder).toHaveAttribute("aria-expanded", "false");
       await expect(openFile).toHaveCount(0);
       await folder.click();

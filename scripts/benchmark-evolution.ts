@@ -9,8 +9,8 @@ import { Store, now } from "../src/server/store.js";
 import { CommandRunner } from "../src/server/engineering.js";
 import { readEvolution } from "../src/server/evolution.js";
 import { Runtime } from "../src/server/runtime.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "../tests/project-server.js";
 import { loadSettings } from "../src/server/config.js";
 import { chromium } from "playwright";
 
@@ -99,8 +99,8 @@ try {
         // tsx may emit this helper inside serialized evaluate callbacks.
         await page.addInitScript("globalThis.__name = (value) => value");
         let evolutionCount = 0;
-        page.on("request", request => { if (request.url().endsWith("/api/evolution")) evolutionCount++; });
-        await page.goto(`http://127.0.0.1:${port}`);
+        page.on("request", request => { if (request.url().endsWith("/api/projects/P-000000000001/evolution")) evolutionCount++; });
+        await page.goto(`http://127.0.0.1:${port}/projects/P-000000000001`);
         const button = page.getByRole("button", { name: "任务演进", exact: true });
         await button.waitFor();
         await page.evaluate(({ expected, tip }) => {
@@ -120,7 +120,7 @@ try {
         await button.click();
         const timings = await page.evaluate(async () => {
           const rendered = await (window as unknown as { graphPaint: Promise<number> }).graphPaint;
-          const request = performance.getEntriesByType("resource").find(entry => entry.name.endsWith("/api/evolution")) as PerformanceResourceTiming | undefined;
+          const request = performance.getEntriesByType("resource").find(entry => entry.name.endsWith("/api/projects/P-000000000001/evolution")) as PerformanceResourceTiming | undefined;
           if (!request) throw new Error("No evolution request");
           return { click: performance.getEntriesByName("evolution-click")[0]!.startTime, requestStart: request.startTime, responseEnd: request.responseEnd, rendered };
         });
@@ -156,7 +156,7 @@ try {
           const response = await fetch("/__bench/notify", { method: "POST" });
           if (!response.ok) throw new Error(`Notify failed: ${response.status}`);
           const paint = await rendered;
-          const entry = performance.getEntriesByType("resource").find(item => item.name.endsWith("/api/evolution")) as PerformanceResourceTiming | undefined;
+          const entry = performance.getEntriesByType("resource").find(item => item.name.endsWith("/api/projects/P-000000000001/evolution")) as PerformanceResourceTiming | undefined;
           if (!entry) throw new Error("No SSE-triggered evolution request");
           return { start, request: entry.startTime, end: entry.responseEnd, paint };
         }, tip);
@@ -165,7 +165,7 @@ try {
           // Real store events and existing SSE, 12 concurrent workers at 20 lines/s for 3s.
           // rAF samples while exercising the actual canvas pointer and wheel handlers.
           let requests = 0, evolutionRequests = 0;
-          const onRequest = (request: import("playwright").Request) => { if (request.url().includes("/api/")) requests++; if (request.url().endsWith("/api/evolution")) evolutionRequests++; };
+          const onRequest = (request: import("playwright").Request) => { if (request.url().includes("/api/projects/P-000000000001/")) requests++; if (request.url().endsWith("/api/projects/P-000000000001/evolution")) evolutionRequests++; };
           page.on("request", onRequest);
           outputGitCalls = 0;
           await page.evaluate(() => {

@@ -36,7 +36,7 @@ async function seconds(locator: Locator): Promise<number> {
 }
 
 async function serverTask(request: APIRequestContext, id: string): Promise<TaskView> {
-  const response = await request.get(`/api/tasks/${id}`);
+  const response = await request.get(`/api/projects/P-000000000001/tasks/${id}`);
   expect(response.ok(), await response.text()).toBeTruthy();
   return response.json() as Promise<TaskView>;
 }
@@ -53,7 +53,7 @@ function countApiReads(page: Page) {
   const state = { count: 0, paths: [] as string[] };
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/events") {
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/projects/P-000000000001/events") {
       state.count++;
       state.paths.push(url.pathname);
     }
@@ -101,7 +101,7 @@ test("preparing tasks tick on the board, evolution sign and shared detail withou
   await watchEventSource(page);
   // Use the fixture Task Chat so the existing Main-chat memory-proposal poll
   // does not add unrelated background reads to the tick measurement.
-  await page.goto(`/?chat=${f.session}`);
+  await page.goto(`/projects/P-000000000001?chat=${f.session}`);
   const apiReads = countApiReads(page);
   await page.getByRole("button", { name: "任务看板", exact: true }).click();
   const card = boardCard(page, f.timed);
@@ -169,7 +169,7 @@ test("preparing tasks tick on the board, evolution sign and shared detail withou
 test("pausing stops immediately, queue keeps the total, resume continues, refresh and SSE reconnect read server facts", async ({ page, request }) => {
   const f = await setup(request);
   await watchEventSource(page);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect.poll(() => eventSourceReady(page)).toBe(true);
 
   const card = boardCard(page, f.timed);
@@ -241,7 +241,7 @@ test("pausing stops immediately, queue keeps the total, resume continues, refres
 
 test("failed and completed tasks keep their settled totals", async ({ page, request }) => {
   const f = await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
 
   const failedCard = boardCard(page, f.failed);
   const failedElapsed = readout(failedCard);
@@ -282,7 +282,7 @@ test("failed and completed tasks keep their settled totals", async ({ page, requ
 
 test("historical and never-started tasks stay empty and the detail distinguishes their reasons", async ({ page, request }) => {
   const f = await setup(request);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
 
   const legacyCard = boardCard(page, f.legacy);
   await expect(legacyCard).toBeVisible();

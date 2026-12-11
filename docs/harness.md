@@ -4,6 +4,8 @@
 
 Agent 的默认工作方法在 Pi package 内维护。Main 直接完成明确要求的项目运行操作，对新实施需求先探索范围，再编写供用户评审的 OpenSpec 工件。TaskLead 核对 Main 交接的计划，组织 AgentTeam 并复核成果；Workers 按计划实现、测试和修复。各角色使用同一 Pi SDK 底座，均具备文件读取、编辑、创建和命令执行能力，Task 协作工具在此基础上追加。SDK 基础提示、Pi 用户配置、项目通用指令、extensions 和提示模板继续保留。
 
+每个打开的项目有独立的 Main Layer、Task Layer、SDK 会话、角色配置及工作区上下文。项目之间共享既有用户级模型配置、全局 Skills 与 Global 记忆，不跨项目复用 Actor、Task Scope 或项目级资料；关闭某项目的 Runtime 不改变其他项目的执行。
+
 ## 按需记忆
 
 Runtime 为三个角色提供 `search_memory` 和 `read_memory`；搜索默认当前角色组，仅 Main 可显式指定其他组。TaskLead 和全部 Worker 各自只读取对应角色组，Worker 共用一组。Main 可用 `propose_memory` 提出新增、修改或删除；当前 Main 会话中的用户明确确认后服务端执行，拒绝、过期、重复或版本冲突均不写入。TaskLead 和 Worker 不注册记忆写工具。Task 会话中成功接收的正文记录为只读快照，搜索和 Main 读取不记录。角色约束仅适用于记忆服务，不限制原生文件和命令工具，也不是操作系统沙箱。
@@ -204,7 +206,7 @@ Main 与 TaskLead 各自拥有会话绑定的 `ask_user`；Worker 没有此工�
 
 工具返回 `{ questionId, sessionId, kind, awaitingAnswer: true }`，问题本身保存为当前 Agent 会话中的 assistant 消息。默认 Main 问题使用 `attention`，TaskLead 问题留在 Task 会话并使用 `normal`。同一会话同时最多一个可提交问题；新问题替换旧问题的待提交指针，旧记录和已有回答仍可读。
 
-回答通过 `POST /api/sessions/:id/answers` 提交，正文为 `{ questionId, optionIds?, text? }`。服务端按问题类型校验选项归属和数量，并把可读答案保存为一条关联 `replyToQuestionId` 的 user 消息；同一问题最多一条回答，重复、跨会话、失效或空答案返回明确 4xx。问题、答案和关联关系随历史查询、实时事件和正常重启保持一致。Agent 随后收到上文表中的 `question_answer` 事实，其中包含问题标识、原问题正文和回答正文。
+回答通过 `POST /api/projects/<ProjectID>/sessions/:id/answers` 提交，正文为 `{ questionId, optionIds?, text? }`。服务端按问题类型校验选项归属和数量，并把可读答案保存为一条关联 `replyToQuestionId` 的 user 消息；同一问题最多一条回答，重复、跨会话、失效或空答案返回明确 4xx。问题、答案和关联关系随历史查询、实时事件和正常重启保持一致。Agent 随后收到上文表中的 `question_answer` 事实，其中包含问题标识、原问题正文和回答正文。
 
 回答保存后界面立即显示已回答；活动 TaskLead 或目标更新回合持有的 waiter 则保留到执行方消费答案后才释放。提前到达的回答同样只交接一次，新问题不会丢弃已有回答；尚有待交接的回答时不能完成 Task。暂停、失败及关闭仍清理该执行方的等待，历史记录保持可读，不自动重发或恢复任务。
 

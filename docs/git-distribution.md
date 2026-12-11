@@ -18,7 +18,7 @@ pnpm package:git-sources
 
 任意构建机均可通过 `pnpm git:prepare <target> --archive-only` 仅准备、校验并返回发行包缓存路径。Windows 上准备 Linux 目标时，脚本返回经过校验且保留 POSIX 元数据的 Linux 压缩包，可将它移入 Linux 原生打包机的缓存。
 
-Linux 用保留权限和符号链接的 tar 解开 .tar.gz 包，Windows 用资源管理器或 PowerShell `Expand-Archive` 解开 .zip 包，在 `pidone/` 中运行 `node dist/server/cli.js serve --project <项目根目录>`。Windows 应用包只含普通文件与目录。宿主需要 Node 24 和可执行的 OpenSpec 2 CLI，开发项目和第三方工具有各自的依赖。
+Linux 用保留权限和符号链接的 tar 解开 .tar.gz 包，Windows 用资源管理器或 PowerShell `Expand-Archive` 解开 .zip 包，在 `pidone/` 中运行 `node dist/server/cli.js serve`，然后从浏览器项目控制面板添加或打开仓库。Windows 应用包只含普通文件与目录。宿主需要 Node 24（OpenSpec CLI 随包提供），开发项目和第三方工具有各自的依赖。
 
 每次 PiDone 启动 Git、创建工程子进程或分派 Agent 工具前，都会检查已验证目录项的文件标识、时间戳、类型、权限和大小。发现变化后，重新对照锁定清单校验内容。若内置 helper 缺失或已被替换，该次调用会报错；恢复原文件后可重试。
 

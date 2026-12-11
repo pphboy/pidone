@@ -155,7 +155,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   await installAlertFixture(page);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openReminders(page);
   await expect(
     page.getByRole("switch", { name: "任务提醒", exact: true }),
@@ -163,7 +163,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   expect((await readFixture(page)).permissionRequests).toBe(0);
   await page.keyboard.press("Escape");
   const initial = (await (
-    await request.get("/api/snapshot")
+    await request.get("/api/projects/P-000000000001/snapshot")
   ).json()) as Snapshot;
   const a = initial.sessions.find((session) => session.target === "main")!;
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
@@ -174,7 +174,7 @@ test("alerts once for typed Main messages and returns to the source conversation
   await expect(textbox).toHaveJSProperty("textContent", "");
   await textbox.fill("B 草稿");
   const current = (await (
-    await request.get("/api/snapshot")
+    await request.get("/api/projects/P-000000000001/snapshot")
   ).json()) as Snapshot;
   const b = current.sessions.filter((session) => session.target === "main").at(-1)!;
   expect(b.id).not.toBe(a.id);
@@ -290,10 +290,10 @@ test("keeps sound working when notification permission is denied", async ({
   request,
 }) => {
   await installAlertFixture(page, { permission: "denied", soundFails: false });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openReminders(page);
   const session = ((await (
-    await request.get("/api/snapshot")
+    await request.get("/api/projects/P-000000000001/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
   await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
@@ -315,10 +315,10 @@ test("keeps notifications working when sound is unavailable", async ({
   request,
 }) => {
   await installAlertFixture(page, { permission: "granted", soundFails: true });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openReminders(page);
   const session = ((await (
-    await request.get("/api/snapshot")
+    await request.get("/api/projects/P-000000000001/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
   await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
@@ -335,9 +335,9 @@ test("unified settings keep a model draft while reminders change independently",
   await request.post("/__test/models/reset", { data: {} });
   try {
     const model = await (await request.get("/__test/models/fixture")).json();
-    const current = await (await request.get("/api/model-settings")).json();
-    expect((await request.post("/api/models", { data: { ...model, expectedRevision: current.revision } })).ok()).toBe(true);
-    await page.goto("/");
+    const current = await (await request.get("/api/projects/P-000000000001/model-settings")).json();
+    expect((await request.post("/api/projects/P-000000000001/models", { data: { ...model, expectedRevision: current.revision } })).ok()).toBe(true);
+    await page.goto("/projects/P-000000000001");
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
     const before = await dialog.boundingBox();
@@ -351,7 +351,7 @@ test("unified settings keep a model draft while reminders change independently",
     await page.getByLabel("模型 ID", { exact: true }).fill("retained-draft-model");
     await page.getByRole("button", { name: "测试连接", exact: true }).click();
     await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
-    const settings = await (await request.get("/api/model-settings")).json();
+    const settings = await (await request.get("/api/projects/P-000000000001/model-settings")).json();
     const writes: string[] = [];
     page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
     await navigation.getByRole("tab", { name: "模型", exact: true }).focus();
@@ -364,7 +364,7 @@ test("unified settings keep a model draft while reminders change independently",
     await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
     await expect(page.locator(".notification-summary")).toHaveText("已开启");
     expect(await dialog.boundingBox()).toEqual(before);
-    expect(await (await request.get("/api/model-settings")).json()).toEqual(settings);
+    expect(await (await request.get("/api/projects/P-000000000001/model-settings")).json()).toEqual(settings);
     expect(writes).toEqual([]);
     await expect(page.getByText("模型表单已保留。", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "返回模型表单", exact: true })).toHaveCount(0);
@@ -393,7 +393,7 @@ test("unified settings keep a model draft while reminders change independently",
 
 test("notification preparation survives closing settings without repeating permission or sound", async ({ page }) => {
   await installAlertFixture(page, { permission: "default", soundFails: false, deferPermission: true });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openReminders(page);
   const toggle = page.getByRole("switch", { name: "任务提醒", exact: true });
   await toggle.click();
@@ -413,10 +413,10 @@ test("notification preparation survives closing settings without repeating permi
 
 test("notification recovery works despite a model read failure and fits desktop and mobile", async ({ page }, info) => {
   await installAlertFixture(page, { permission: "denied", soundFails: true });
-  await page.route("**/api/model-settings", route => route.fulfill({ status: 503, json: { message: "模型配置暂不可读" } }));
+  await page.route("**/api/projects/P-000000000001/model-settings", route => route.fulfill({ status: 503, json: { message: "模型配置暂不可读" } }));
   const writes: string[] = [];
   page.on("request", r => { if (r.method() === "POST") writes.push(r.url()); });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(page.locator(".notification-summary")).toHaveText("暂不可用");
@@ -463,7 +463,7 @@ test("notification recovery works despite a model read failure and fits desktop 
 
 test("existing browser authorization alone does not enable reminders", async ({ page }) => {
   await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
-  await page.goto("/"); await openReminders(page);
+  await page.goto("/projects/P-000000000001"); await openReminders(page);
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   await expect(page.getByText("浏览器已允许通知，开启提醒后生效。", { exact: true })).toBeVisible();
   expect((await readFixture(page)).permissionRequests).toBe(0);
@@ -481,7 +481,7 @@ test("existing browser authorization alone does not enable reminders", async ({ 
 
 test("unsupported reminder capabilities offer no futile retry", async ({ page }) => {
   await installAlertFixture(page, { permission: "default", soundFails: false, unsupported: true });
-  await page.goto("/"); await openReminders(page);
+  await page.goto("/projects/P-000000000001"); await openReminders(page);
   await page.getByRole("switch", { name: "任务提醒", exact: true }).click();
   await expect(page.locator(".notification-summary")).toHaveText("暂不可用");
   await expect(page.locator(".notification-channel-state")).toHaveText(["不支持", "不支持"]);
@@ -493,7 +493,7 @@ test("unsupported reminder capabilities offer no futile retry", async ({ page })
 test("reminder preference stays in this browser and origin", async ({ page, browser }) => {
   const fixture = { permission: "granted" as const, soundFails: false, audioState: "running" as const };
   await installAlertFixture(page, fixture);
-  await page.goto("/"); await openReminders(page);
+  await page.goto("/projects/P-000000000001"); await openReminders(page);
   await expect(page.locator(".notification-summary")).toHaveText("关闭");
   await alertsSwitch(page).click();
   await expect(page.locator(".notification-summary")).toHaveText("已开启");
@@ -510,7 +510,7 @@ test("reminder preference stays in this browser and origin", async ({ page, brow
 
   const sameOrigin = await page.context().newPage();
   await installAlertFixture(sameOrigin, fixture);
-  await sameOrigin.goto("/"); await openReminders(sameOrigin);
+  await sameOrigin.goto("/projects/P-000000000001"); await openReminders(sameOrigin);
   await expect(sameOrigin.locator(".notification-summary")).toHaveText("已开启");
   expect((await readFixture(sameOrigin)).beeps).toBe(0);
 
@@ -518,7 +518,7 @@ test("reminder preference stays in this browser and origin", async ({ page, brow
   try {
     const other = await otherContext.newPage();
     await installAlertFixture(other, fixture);
-    await other.goto("/"); await openReminders(other);
+    await other.goto("/projects/P-000000000001"); await openReminders(other);
     await expect(other.locator(".notification-summary")).toHaveText("关闭");
   } finally {
     await otherContext.close();
@@ -527,7 +527,7 @@ test("reminder preference stays in this browser and origin", async ({ page, brow
   const port = new URL(page.url()).port;
   const otherOrigin = await page.context().newPage();
   await installAlertFixture(otherOrigin, fixture);
-  await otherOrigin.goto(`http://localhost:${port}/`);
+  await otherOrigin.goto(`http://localhost:${port}/projects/P-000000000001`);
   await openReminders(otherOrigin);
   await expect(otherOrigin.locator(".notification-summary")).toHaveText("关闭");
   expect(await otherOrigin.evaluate(() => localStorage.getItem("pidone-alerts"))).toBeNull();
@@ -544,14 +544,14 @@ test("reminder preference stays in this browser and origin", async ({ page, brow
 
   const disabledPage = await page.context().newPage();
   await installAlertFixture(disabledPage, fixture);
-  await disabledPage.goto("/"); await openReminders(disabledPage);
+  await disabledPage.goto("/projects/P-000000000001"); await openReminders(disabledPage);
   await expect(disabledPage.locator(".notification-summary")).toHaveText("关闭");
   await expect(alertsSwitch(disabledPage)).toHaveAttribute("aria-checked", "false");
 });
 
 test("a restored reminder alerts only for new Main messages", async ({ page, request }) => {
   await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await storePreference(page, enabledRecord);
   await page.reload(); await openReminders(page);
   await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
@@ -561,7 +561,7 @@ test("a restored reminder alerts only for new Main messages", async ({ page, req
   await page.keyboard.press("Escape");
 
   const session = ((await (
-    await request.get("/api/snapshot")
+    await request.get("/api/projects/P-000000000001/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
   const attention = (await (
     await request.post(`/__test/messages/${session.id}`, {
@@ -608,7 +608,7 @@ test("a restored reminder alerts only for new Main messages", async ({ page, req
 
 test("restoring a saved reminder leaves gesture-bound sound pending", async ({ page, request }, info) => {
   await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "suspended" });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await storePreference(page, enabledRecord);
   await page.reload(); await openReminders(page);
   await expect(alertsSwitch(page)).toHaveAttribute("aria-checked", "true");
@@ -624,7 +624,7 @@ test("restoring a saved reminder leaves gesture-bound sound pending", async ({ p
   expect(runtime.contexts).toBe(1);
 
   const session = ((await (
-    await request.get("/api/snapshot")
+    await request.get("/api/projects/P-000000000001/snapshot")
   ).json()) as Snapshot).sessions.find((row) => row.target === "main")!;
   await page.keyboard.press("Escape");
   await request.post(`/__test/messages/${session.id}`, {
@@ -664,7 +664,7 @@ test("restoring a saved reminder leaves gesture-bound sound pending", async ({ p
 
 test("invalid or missing reminder records fall back to off", async ({ page }) => {
   await installAlertFixture(page, { permission: "granted", soundFails: false, audioState: "running" });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const invalid = [
     "not json",
     "{}",
@@ -703,7 +703,7 @@ test("a blocked preference read keeps the page usable", async ({ page }) => {
       return original.call(this, key);
     };
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话", exact: true }).click();
@@ -733,7 +733,7 @@ test("a failed reminder save stays on the current page", async ({ page }, info) 
       return original.call(this, key, value);
     };
   });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话", exact: true }).click();
@@ -771,12 +771,12 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const initialTaskIds = ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.map((task) => task.id).sort();
-  await page.goto("/");
+  const initialTaskIds = ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.map((task) => task.id).sort();
+  await page.goto("/projects/P-000000000001");
   await expect(
     page.getByRole("heading", { name: "任务看板", exact: true }),
   ).toBeVisible();
-  expect(((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.map((task) => task.id).sort()).toEqual(initialTaskIds);
+  expect(((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.map((task) => task.id).sort()).toEqual(initialTaskIds);
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("textbox", { name: "输入消息" }).fill("工作台验收任务");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
@@ -785,12 +785,12 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await expect
     .poll(
       async () =>
-        ((await (await request.get("/api/snapshot")).json()) as Snapshot)
+        ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot)
           .tasks.find((task) => !initialTaskIds.includes(task.id))?.status,
     )
     .toBe("running");
   const snapshot = (await (
-      await request.get("/api/snapshot")
+      await request.get("/api/projects/P-000000000001/snapshot")
     ).json()) as Snapshot,
     task = snapshot.tasks.find((task) => !initialTaskIds.includes(task.id))!,
     a = task.originMainSessionId;
@@ -799,7 +799,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
       async () =>
         (
           (await (
-            await request.get(`/api/tasks/${task.id}`)
+            await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
           ).json()) as TaskView
         ).executions.filter((e) => e.role === "worker").length,
     )
@@ -811,7 +811,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   ).toBeVisible();
   await page.getByRole("button", { name: "停止生成", exact: true }).click();
   expect(
-    ((await (await request.get("/api/snapshot")).json()) as Snapshot).tasks.find((item) => item.id === task.id)
+    ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.find((item) => item.id === task.id)
       ?.status,
   ).toBe("running");
   await page.getByRole("textbox", { name: "输入消息" }).fill("A 未发送的草稿");
@@ -819,7 +819,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await page.locator(".session-picker").getByRole("button", { name: "新建 Main 会话" }).click();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "");
   const b = (
-    (await (await request.get("/api/snapshot")).json()) as Snapshot
+    (await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot
   ).sessions.filter((s) => s.target === "main").at(-1)!;
   expect(b.id).not.toBe(a);
   await page.getByRole("textbox", { name: "输入消息" }).fill("只讨论B");
@@ -845,7 +845,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
       async () =>
         (
           (await (
-            await request.get(`/api/tasks/${task.id}`)
+            await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
           ).json()) as TaskView
         ).status,
     )
@@ -853,7 +853,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveJSProperty("textContent", "A 未发送的草稿");
   await expect(page.getByText(/Task 已暂停，原因是用户请求/)).toBeVisible();
   const paused = (await (
-    await request.get(`/api/tasks/${task.id}`)
+    await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
   ).json()) as TaskView;
   expect(
     paused.executions
@@ -863,7 +863,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
   if (!(await page.locator(`button[data-session-id="${b.id}"]`).isVisible()))
     await page.getByRole("button", { name: "会话列表", exact: true }).click();
   await page.locator(`button[data-session-id="${b.id}"]`).click();
-  await request.post(`/api/sessions/${a}/messages`, {
+  await request.post(`/api/projects/P-000000000001/sessions/${a}/messages`, {
     data: { content: "fixture:deliver" },
   });
   await expect
@@ -871,7 +871,7 @@ test("workbench routes real commands, stops the right unit and shows origin-scop
       async () =>
         (
           (await (
-            await request.get(`/api/tasks/${task.id}`)
+            await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
           ).json()) as TaskView
         ).status,
     )
@@ -912,7 +912,7 @@ for (const viewport of [
     });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const card = page.locator(`[data-task-id="${task.id}"]`),
       otherCard = page.locator(`[data-task-id="${other.id}"]`);
     await expect(card.getByText("等待团队就绪")).toBeVisible();
@@ -945,7 +945,7 @@ for (const viewport of [
       data: { count: 45, label: "initial-log" },
     });
     const initial = (await (
-      await request.get(`/api/tasks/${task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
     ).json()) as TaskView;
     const initialSeq = initial.events.at(-1)!.seq;
     await expect(card.getByTestId("card-log")).toHaveAttribute(
@@ -1059,7 +1059,7 @@ for (const viewport of [
     await assertBottom();
 
     const withActions = (await (
-      await request.get(`/api/tasks/${task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
     ).json()) as TaskView;
     const leadEvent = withActions.events.findLast((event) =>
       event.summary.includes("lead-action"),
@@ -1088,7 +1088,7 @@ for (const viewport of [
         .locator(".log-text"),
     ).toHaveText("latest-log-2");
     const latest = (await (
-      await request.get(`/api/tasks/${task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
     ).json()) as TaskView;
     await expect(card.locator(".card-log b")).toHaveText("Updated Developer");
     await expect(card.getByTestId("card-log")).toHaveAttribute(
@@ -1109,12 +1109,13 @@ for (const viewport of [
     await expect(
       logs.locator(".log-output").filter({ hasText: /^live-first\s*$/ }),
     ).toBeVisible();
+    expect((await request.post(`/__test/live/${task.id}/second`)).ok()).toBeTruthy();
     await expect(card.locator(".card-log-text")).toHaveText("live-second");
     await expect(
       logs.locator(".log-output").filter({ hasText: /^live-second\s*$/ }),
     ).toBeVisible();
     const running = (await (
-      await request.get(`/api/tasks/${task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
     ).json()) as TaskView;
     const second = running.events.findLast((event) =>
       event.data.output?.includes("live-second"),
@@ -1166,7 +1167,7 @@ for (const viewport of [
     await page.waitForTimeout(500);
     await expect(card.locator(".card-log-text")).toHaveText("live-second");
     const finished = (await (
-      await request.get(`/api/tasks/${task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
     ).json()) as TaskView;
     const endEvent = finished.events.find(
       (event) =>
@@ -1205,13 +1206,13 @@ for (const viewport of [
     const pausedPreviewKey = await card
       .getByTestId("card-log")
       .getAttribute("data-preview-key");
-    await request.post(`/api/tasks/${task.id}/pause`, { data: {} });
+    await request.post(`/api/projects/P-000000000001/tasks/${task.id}/pause`, { data: {} });
     await expect
       .poll(
         async () =>
           (
             (await (
-              await request.get(`/api/tasks/${task.id}`)
+              await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)
             ).json()) as TaskView
           ).status,
       )
@@ -1380,7 +1381,7 @@ test("large cached task details retain bounded and filterable logs", async ({
     // Fixture facts come back through the formal task query, not test-only
     // counters: the bounded window, its total output and actor ownership.
     const view = (await (
-      await request.get(`/api/tasks/${setup.task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)
     ).json()) as TaskView;
     expect(view.events).toHaveLength(setup.expected.logCount);
     expect(
@@ -1404,7 +1405,7 @@ test("large cached task details retain bounded and filterable logs", async ({
     expect(view.events[250]!.summary).toContain(setup.expected.markers.middle);
     expect(view.events.at(-1)!.summary).toContain(setup.expected.markers.latest);
 
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
     await expect(card).toBeVisible();
     // Warm-cache boundary: the card's own TaskView request has completed, so
@@ -1534,7 +1535,7 @@ test("virtualized log keeps keyboard focus and announcements across range change
     };
   };
   try {
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
     await expect(card).toBeVisible();
     await expect(card.getByTestId("card-log")).toHaveAttribute(
@@ -1572,7 +1573,7 @@ test("virtualized log keeps keyboard focus and announcements across range change
     await expect(logs.locator(".log-command")).toHaveCount(0);
 
     const view = (await (
-      await request.get(`/api/tasks/${setup.task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)
     ).json()) as TaskView;
     const earliestEvent = view.events.find(
       (event) => event.seq === setup.expected.earliestSeq,
@@ -1639,7 +1640,7 @@ test("virtualized log keeps keyboard focus and announcements across range change
     // When the focused record leaves the 500-event window, focus returns to
     // the log container instead of falling to the page.
     const beforeEviction = (await (
-      await request.get(`/api/tasks/${setup.task.id}`)
+      await request.get(`/api/projects/P-000000000001/tasks/${setup.task.id}`)
     ).json()) as TaskView;
     const jump = page.getByRole("button", { name: "跳到最新记录" });
     if (await jump.isVisible()) await jump.click();
@@ -1700,11 +1701,11 @@ test("cached details stay responsive while refreshes are slow and missing reads 
     releaseDelayed = resolve;
   });
   let slowRequests = 0;
-  await page.route(`**/api/tasks/${delayed.task.id}`, async (route) => {
+  await page.route(`**/api/projects/P-000000000001/tasks/${delayed.task.id}`, async (route) => {
     await delayedGate;
     await route.continue();
   });
-  await page.route(`**/api/tasks/${failed.task.id}`, (route) =>
+  await page.route(`**/api/projects/P-000000000001/tasks/${failed.task.id}`, (route) =>
     route.fulfill({
       status: 503,
       contentType: "application/json",
@@ -1718,7 +1719,7 @@ test("cached details stay responsive while refreshes are slow and missing reads 
 
   // A task without cached data keeps the real loading feedback and is filled
   // with the requested task once its own read completes.
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(card(delayed.task)).toBeVisible();
   await card(delayed.task).click();
   await expect(detail.getByText("正在读取 Task…")).toBeVisible();
@@ -1738,11 +1739,11 @@ test("cached details stay responsive while refreshes are slow and missing reads 
   // Warm the cached TaskView, then make the next background refresh slow.
   // Opening still shows the cached task header and never waits for it.
   const warm = page.waitForResponse((response) =>
-    response.url().endsWith(`/api/tasks/${cached.task.id}`),
+    response.url().endsWith(`/api/projects/P-000000000001/tasks/${cached.task.id}`),
   );
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await warm;
-  await page.route(`**/api/tasks/${cached.task.id}`, async (route) => {
+  await page.route(`**/api/projects/P-000000000001/tasks/${cached.task.id}`, async (route) => {
     slowRequests++;
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     await route.continue();
@@ -1760,7 +1761,7 @@ test("cached details stay responsive while refreshes are slow and missing reads 
 test("compact header keeps search contextual and reminder details passive", async ({ page, request }, info) => {
   await installAlertFixture(page);
   const { task } = await (await request.post("/__test/chat/task", { data: { status: "paused" } })).json();
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("任务看板");
   await expect(page.locator(".title-row, .eyebrow")).toHaveCount(0);
   const statusIcons = page.locator(".column-head svg.status-dot");
@@ -1823,7 +1824,7 @@ test("compact header keeps search contextual and reminder details passive", asyn
 test("compact cards retain long titles, real members and live log previews", async ({ page, request }, info) => {
   const { task, other } = await (await request.post("/__test/live/setup")).json();
   const title = "紧凑看板应完整展示这个较长的任务标题，同时保留真实执行记录、成员归属和检查项进度";
-  for (const pattern of ["**/api/snapshot", `**/api/tasks/${task.id}`]) {
+  for (const pattern of ["**/api/projects/P-000000000001/snapshot", `**/api/projects/P-000000000001/tasks/${task.id}`]) {
     await page.route(pattern, async route => {
       const response = await route.fetch();
       const value = await response.json();
@@ -1834,7 +1835,7 @@ test("compact cards retain long titles, real members and live log previews", asy
   }
   await request.post(`/__test/live/${task.id}/members`, { data: { count: 6 } });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
   await expect(card.getByRole("heading")).toHaveText(title);
   await expect(card.getByText("+3", { exact: true })).toBeVisible();
@@ -1845,7 +1846,7 @@ test("compact cards retain long titles, real members and live log previews", asy
   await expect(card.getByTestId("card-log")).toContainText("Developer 1");
   const height = (await card.boundingBox())!.height;
   await request.post(`/__test/live/${task.id}/logs`, { data: { count: 31, label: "compact-long-log" } });
-  const latest = (await (await request.get(`/api/tasks/${task.id}`)).json()) as TaskView;
+  const latest = (await (await request.get(`/api/projects/P-000000000001/tasks/${task.id}`)).json()) as TaskView;
   await expect(card.getByTestId("card-log")).toHaveAttribute("data-preview-key", `seq-${latest.events.at(-1)!.seq}`);
   await expect(card.locator(".card-log-text")).toHaveText("实际输出示例");
   expect((await card.boundingBox())!.height).toBe(height);
@@ -1913,7 +1914,7 @@ const toneOf = (className: string | null) =>
 test("task tags keep stable colors, collapse and read-only surfaces", async ({ page, request }, info) => {
   const setup: TagSetup = await setupTags(request),
     name = (tag: string) => `${tag}${setup.suffix}`;
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   const five = page.locator(`.task-card[data-task-id="${setup.five.id}"]`),
     tags = five.locator(".task-tags");
   await expect(tags.locator(".task-tag")).toHaveCount(2);
@@ -1990,13 +1991,13 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   // later tests do not inherit a pending Main confirmation.
   await legacyProposal.getByRole("button", { name: "暂不创建任务" }).click();
   await expect(legacyProposal.getByRole("button", { name: "暂不创建任务" })).toBeDisabled();
-  await expect.poll(async () => ((await (await request.get("/api/snapshot")).json()) as Snapshot).sessions.some(session => session.pendingProposal?.id === legacy.id)).toBe(false);
+  await expect.poll(async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).sessions.some(session => session.pendingProposal?.id === legacy.id)).toBe(false);
 });
 
 test("tag filtering composes with text search and clears independently", async ({ page, request }) => {
   const setup: TagSetup = await setupTags(request),
     name = (tag: string) => `${tag}${setup.suffix}`;
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索任务" }),
     card = (task: Task) =>
@@ -2094,7 +2095,7 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
     { width: 1280, height: 720 },
   ]) {
     await page.setViewportSize(viewport);
-    await page.goto("/");
+    await page.goto("/projects/P-000000000001");
     await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
     await expect(five().locator(".task-tags .task-tag")).toHaveCount(2);
     await expect(five().getByTestId("card-log")).toBeVisible();
@@ -2108,7 +2109,7 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
   }
 
   await page.setViewportSize({ width: 360, height: 720 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   const trigger = page.getByRole("button", {
       name: "展开任务搜索",
@@ -2142,7 +2143,7 @@ test("tag cards hold their hierarchy at desktop, narrow and left-chat layouts", 
   await page.screenshot({ path: info.outputPath("tag-card-360.png") });
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "与任务看板并排", exact: true }).click();
   await expect(page.locator(".workbench.workbench-split")).toBeVisible();
@@ -2168,7 +2169,7 @@ test("keeps planning in waiting and moves only on implementation and verified de
   const stage = async (value: string) => {
     expect((await request.post(`/__test/plan/${task.id}/stage`, {data:{stage:value}})).ok()).toBe(true);
   };
-  await page.goto("/");
+  await page.goto("/projects/P-000000000001");
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "任务看板", exact: true }).click();
   await expect(cardIn("待开始")).toContainText("制定计划中");
   await checkStatus("待开始", "待开始");

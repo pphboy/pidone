@@ -6,10 +6,10 @@ for (const locale of ["zh-CN", "en-US"]) {
       expect((await request.post("/__test/models/reset", { data: {} })).ok()).toBe(true);
       const model = await (await request.get("/__test/models/fixture")).json();
       model.modelId = "fixture-model-with-a-long-name-to-exercise-select-alignment";
-      const settings = await (await request.get("/api/model-settings")).json();
-      expect((await request.post("/api/models", { data: { ...model, expectedRevision: settings.revision } })).ok()).toBe(true);
+      const settings = await (await request.get("/api/projects/P-000000000001/model-settings")).json();
+      expect((await request.post("/api/projects/P-000000000001/models", { data: { ...model, expectedRevision: settings.revision } })).ok()).toBe(true);
       await page.setViewportSize({ width, height: 720 });
-      await page.goto("/");
+      await page.goto("/projects/P-000000000001");
       // Set the browser preference before opening settings, without relying on saved state.
       if (locale === "en-US") {
         await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -127,8 +127,8 @@ for (const locale of ["zh-CN", "en-US"]) {
       }
       await expect(dialog.getByRole("heading", { name: locale === "en-US" ? "Diagnostics" : "诊断", exact: true })).toBeVisible();
       await expect(dialog.getByText(locale === "en-US"
-        ? "View service logs or export task execution records for this project."
-        : "查看当前项目的服务日志，或导出任务执行记录。", { exact: true })).toBeVisible();
+        ? "View PiDone process logs or export task execution records for this project."
+        : "查看 PiDone 进程服务日志，或导出当前项目任务执行记录。", { exact: true })).toBeVisible();
       const taskTab = dialog.getByRole("tab", { name: locale === "en-US" ? "Task execution records" : "任务执行记录", exact: true });
       const logTab = dialog.getByRole("tab", { name: locale === "en-US" ? "Service logs" : "服务日志", exact: true });
       await expect(taskTab).toHaveAttribute("aria-selected", "true");

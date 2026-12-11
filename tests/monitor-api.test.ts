@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { AgentFactory } from "../src/server/agents.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "./project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, newId, now } from "../src/server/store.js";
 import { taskFixture, tempDir, testConfig } from "./helpers.js";
@@ -41,7 +41,7 @@ async function fixture() {
   };
 }
 
-describe("GET /api/tasks/:id/monitor", () => {
+describe("GET /api/projects/P-000000000001/tasks/:id/monitor", () => {
   it("returns an unrecorded state without inventing zero usage", async () => {
     const f = await fixture();
     try {
@@ -61,7 +61,7 @@ describe("GET /api/tasks/:id/monitor", () => {
         createdAt: now(),
         updatedAt: now(),
       });
-      const response = await f.get(`/api/tasks/${task.id}/monitor`);
+      const response = await f.get(`/api/projects/P-000000000001/tasks/${task.id}/monitor`);
       expect(response.statusCode).toBe(200);
       const body = response.json() as TaskMonitorView;
       expect(body.state).toBe("unrecorded");
@@ -125,7 +125,7 @@ describe("GET /api/tasks/:id/monitor", () => {
         sessions = f.store.sessions().length,
         seq = f.store.lastSeq,
         checks = f.store.checks(task.id).length;
-      const response = await f.get(`/api/tasks/${task.id}/monitor`);
+      const response = await f.get(`/api/projects/P-000000000001/tasks/${task.id}/monitor`);
       expect(response.statusCode).toBe(200);
       const body = response.json() as TaskMonitorView;
       expect(body.usage?.total).toBe(36);
@@ -144,10 +144,10 @@ describe("GET /api/tasks/:id/monitor", () => {
   it("reports missing targets and storage failures without returning fake statistics", async () => {
     const f = await fixture();
     try {
-      const missing = await f.get("/api/tasks/T-missing/monitor");
+      const missing = await f.get("/api/projects/P-000000000001/tasks/T-missing/monitor");
       expect(missing.statusCode).toBe(404);
       expect(missing.json()).toMatchObject({ code: "TASK_NOT_FOUND" });
-      expect((await f.get("/api/tasks/T-missing/monitor", {
+      expect((await f.get("/api/projects/P-000000000001/tasks/T-missing/monitor", {
         host: "example.com",
       })).statusCode).toBe(403);
 
@@ -155,7 +155,7 @@ describe("GET /api/tasks/:id/monitor", () => {
       f.store.monitorData = () => {
         throw new Error("database unavailable");
       };
-      const failed = await f.get(`/api/tasks/${task.id}/monitor`);
+      const failed = await f.get(`/api/projects/P-000000000001/tasks/${task.id}/monitor`);
       expect(failed.statusCode).toBe(500);
       expect(failed.json()).toMatchObject({ code: "INTERNAL_ERROR" });
       expect(JSON.stringify(failed.json())).not.toContain("usage");

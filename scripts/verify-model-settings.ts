@@ -11,8 +11,8 @@ import { serverConfig, loadSettings } from "../src/server/config.js";
 import { AgentFactory, type Actor } from "../src/server/agents.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store, errorText } from "../src/server/store.js";
-import { buildServer } from "../src/server/app.js";
-import { registerRuntimeRoutes } from "../src/server/routes.js";
+import { buildFixtureServer as buildServer } from "../tests/project-server.js";
+import { attachFixtureRuntime as registerRuntimeRoutes } from "../tests/project-server.js";
 import type { ModelSettings } from "../src/shared/model-settings.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 
@@ -81,13 +81,13 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 page.setDefaultTimeout(90_000);
 const origin = `http://127.0.0.1:${config.port}`;
-const readSettings = async () => await (await page.request.get(origin + "/api/model-settings")).json() as ModelSettings;
+const readSettings = async () => await (await page.request.get(origin + "/api/projects/P-000000000001/model-settings")).json() as ModelSettings;
 const idle = async (sessionId: string) => {
   await expect.poll(() => runtime.snapshot().busySessionIds.includes(sessionId), { timeout: 120_000 }).toBe(false);
 };
 const direct = new Set<Actor>();
 try {
-  await page.goto(origin);
+  await page.goto(origin + '/projects/P-000000000001');
   await page.getByRole("button", { name: "配置模型", exact: true }).click();
   await page.getByRole("combobox", { name: "接口类型", exact: true }).selectOption("anthropic");
   await page.getByRole("textbox", { name: "API 地址", exact: true }).fill(source.baseUrl);
@@ -174,7 +174,7 @@ try {
   other.dispose(); direct.delete(other);
   checks.actualImagePayload = requests.some((request) => request.stage === "main-image" && request.image && request.status === 200);
   checks.actualThinkingPayload = requests.some((request) => request.stage === "worker" && request.thinking && request.status === 200);
-  checks.savedKeysNeverReturned = !(await (await page.request.get(origin + "/api/model-settings")).text()).includes(key);
+  checks.savedKeysNeverReturned = !(await (await page.request.get(origin + "/api/projects/P-000000000001/model-settings")).text()).includes(key);
   checks.noEngineeringTasksCreated = store.listTasks().length === 0 && peerStore.listTasks().length === 0;
   report.model = source.id; report.protocol = "anthropic";
   report.limitations = ["Live calls used one already configured upstream model; separate connection IDs exercised role overrides. Both managed interface adapters are covered by local HTTP protocol tests."];
