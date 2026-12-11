@@ -825,14 +825,6 @@ svg.lucide {
   width: 28px;
   height: 28px;
 }
-.deck-controls .new-main-button {
-  color: var(--aw-accent);
-  background: var(--aw-selected);
-}
-.deck-controls .new-main-button:hover {
-  color: var(--aw-ink);
-  background: var(--aw-hover);
-}
 .composer {
   position: relative;
   border: 1px solid var(--aw-line);

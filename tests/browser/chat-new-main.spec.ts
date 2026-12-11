@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { ChatSession, Snapshot, Task } from "../../src/shared/contracts.js";
 
 const input = (page: Page) => page.locator("#chat-draft");
@@ -123,6 +123,164 @@ function trackWrites(page: Page) {
 
 async function openSessions(page: Page) {
   await page.getByRole("button", { name: "会话列表", exact: true }).click();
+}
+
+async function controlStyle(control: Locator) {
+  return control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    return {
+      color: style.color,
+      backgroundColor: style.backgroundColor,
+      borderColor: style.borderColor,
+      borderWidth: style.borderWidth,
+      borderRadius: style.borderRadius,
+      outlineStyle: style.outlineStyle,
+      width: box.width,
+      height: box.height,
+      top: box.top,
+      bottom: box.bottom,
+    };
+  });
+}
+
+type ControlStyle = Awaited<ReturnType<typeof controlStyle>>;
+
+const containerStyle = (style: ControlStyle) => ({
+  color: style.color,
+  backgroundColor: style.backgroundColor,
+  borderColor: style.borderColor,
+  borderWidth: style.borderWidth,
+  borderRadius: style.borderRadius,
+  outlineStyle: style.outlineStyle,
+  width: style.width,
+  height: style.height,
+});
+
+async function iconStyle(control: Locator) {
+  return control.locator("svg.lucide").evaluate((element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    return {
+      color: style.color,
+      stroke: style.stroke,
+      fill: style.fill,
+      width: box.width,
+      height: box.height,
+      widthAttribute: element.getAttribute("width"),
+      heightAttribute: element.getAttribute("height"),
+      classes: element.getAttribute("class") ?? "",
+    };
+  });
+}
+
+/**
+ * Wait for the CSS background transition to settle by watching the computed
+ * style, without a fixed sleep.
+ */
+async function settledControlStyle(control: Locator) {
+  let sample = "";
+  await expect
+    .poll(
+      async () => {
+        const style = await controlStyle(control);
+        const current = `${style.color}|${style.backgroundColor}`;
+        const settled = current === sample;
+        sample = current;
+        return settled;
+      },
+      { intervals: [100, 150, 200] },
+    )
+    .toBe(true);
+  return controlStyle(control);
+}
+
+/**
+ * The new Main control must reuse the ghost styling of the visible header
+ * controls: transparent default, identical icon color, shape and hit area,
+ * matching hover feedback, and a clean restore once the pointer leaves.
+ */
+async function expectSharedGhostStyling(
+  page: Page,
+  button: Locator,
+  references: Locator[],
+  info: TestInfo,
+  screenshot: string,
+  hoverScreenshot?: string,
+) {
+  // Park the pointer away from the header and make sure no keyboard focus keeps
+  // the control in its hover/focus presentation.
+  await page.mouse.move(1, 1);
+  await expect(button).not.toBeFocused();
+
+  const base = await controlStyle(button);
+  const icon = await iconStyle(button);
+  expect(base.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  expect(base.outlineStyle).toBe("none");
+  expect(base.width).toBeGreaterThanOrEqual(26);
+  expect(base.height).toBeGreaterThanOrEqual(26);
+  // Keep the original SquarePen glyph at 16px and inherit the shared icon color.
+  expect(icon.classes).toContain("lucide-square-pen");
+  expect(icon.widthAttribute).toBe("16");
+  expect(icon.heightAttribute).toBe("16");
+  expect(icon.width).toBeCloseTo(16, 1);
+  expect(icon.height).toBeCloseTo(16, 1);
+  expect(icon.fill).toBe("none");
+
+  for (const reference of references) {
+    const expected = await controlStyle(reference);
+    expect(containerStyle(base)).toEqual(containerStyle(expected));
+    expect(base.top).toBeCloseTo(expected.top, 1);
+    expect(base.bottom).toBeCloseTo(expected.bottom, 1);
+    const referenceIcon = await iconStyle(reference);
+    expect(icon.color).toBe(expected.color);
+    expect(icon.stroke).toBe(expected.color);
+    expect(referenceIcon.color).toBe(expected.color);
+    expect(referenceIcon.stroke).toBe(expected.color);
+  }
+
+  await page.screenshot({ path: info.outputPath(screenshot) });
+
+  for (const reference of references) {
+    await reference.hover();
+    const hovered = await settledControlStyle(reference);
+    expect(hovered.backgroundColor).not.toBe(base.backgroundColor);
+    expect(hovered.color).not.toBe(base.color);
+    await button.hover();
+    await expect
+      .poll(async () => {
+        const style = await controlStyle(button);
+        return { color: style.color, backgroundColor: style.backgroundColor };
+      })
+      .toEqual({ color: hovered.color, backgroundColor: hovered.backgroundColor });
+    expect((await iconStyle(button)).color).toBe(hovered.color);
+  }
+  if (hoverScreenshot) await page.screenshot({ path: info.outputPath(hoverScreenshot) });
+
+  // Moving the pointer away without focus restores the transparent default.
+  await page.mouse.move(1, 1);
+  await expect
+    .poll(async () => {
+      const style = await controlStyle(button);
+      return {
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        outlineStyle: style.outlineStyle,
+      };
+    })
+    .toEqual({
+      color: base.color,
+      backgroundColor: base.backgroundColor,
+      outlineStyle: base.outlineStyle,
+    });
+  await expect(button).not.toBeFocused();
+}
+
+/** The long identity must stay clear of the header controls in narrow layouts. */
+async function expectIdentityClearOf(page: Page, control: Locator) {
+  const identity = (await page.locator(".deck-identity").boundingBox())!;
+  const box = (await control.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(identity.x + identity.width - 0.5);
 }
 
 async function selectFromList(
@@ -466,6 +624,88 @@ test("360px standalone Chat keeps the entry reachable, hints visible and the lon
   await page.keyboard.press("Space");
   const createdId = await waitForNewSession(page, original.id);
   await assertBlankMain(page, request, createdId);
+});
+
+test("the new Main header control shares the ghost styling of Split and the session list on desktop for Main and Task Chat", async ({
+  page,
+  request,
+}, info) => {
+  const original = await createMain(request, "共享顶栏的 Main 会话");
+  await openStored(page, original);
+  const controls = [
+    page.locator(".deck-controls .split-toggle"),
+    page.locator(".deck-controls .session-list-toggle"),
+  ];
+  await expectSharedGhostStyling(
+    page,
+    newMainButton(page),
+    controls,
+    info,
+    "new-main-ghost-desktop.png",
+    "new-main-ghost-desktop-hover.png",
+  );
+
+  const setup = (await (
+    await request.post("/__test/chat/task", { data: { status: "paused" } })
+  ).json()) as { task: Task; session: ChatSession };
+  await openStored(page, setup.session);
+  await expect(page.locator(".deck-recipient")).toHaveText(
+    `TaskLead · ${setup.task.id.slice(0, 10)}`,
+  );
+  await expectSharedGhostStyling(
+    page,
+    newMainButton(page),
+    controls,
+    info,
+    "new-main-ghost-task-desktop.png",
+  );
+});
+
+test("the new Main header control keeps the shared ghost styling in a 320px split", async ({
+  page,
+  request,
+}, info) => {
+  const name = "并排原会话的长标题需要保留完整名称".repeat(5);
+  const original = await createMain(request, name);
+  await openStored(page, original, { viewport: { width: 1440, height: 900 } });
+  await page.getByRole("button", { name: "与任务看板并排" }).click();
+  const split = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
+  await split.focus();
+  for (let index = 0; index < 3; index++) await split.press("ArrowLeft");
+  await expect(split).toHaveAttribute("aria-valuenow", "320");
+
+  const button = newMainButton(page);
+  await expectSharedGhostStyling(
+    page,
+    button,
+    [
+      page.locator(".deck-controls .split-toggle"),
+      page.locator(".deck-controls .session-list-toggle"),
+    ],
+    info,
+    "new-main-ghost-split-320.png",
+  );
+  await expectIdentityClearOf(page, button);
+});
+
+test("the new Main header control matches the visible ghost control at 360px", async ({
+  page,
+  request,
+}, info) => {
+  const name = "360 窄屏下的长会话标题需要可查看全名".repeat(4);
+  const original = await createMain(request, name);
+  await openStored(page, original, { viewport: { width: 360, height: 720 } });
+  await expect(page.locator(".deck-controls .split-toggle")).toBeHidden();
+
+  const button = newMainButton(page);
+  await expectSharedGhostStyling(
+    page,
+    button,
+    [page.locator(".deck-controls .session-list-toggle")],
+    info,
+    "new-main-ghost-360.png",
+  );
+  await expectIdentityClearOf(page, button);
 });
 
 test("a delayed failure keeps one request in flight and the source draft, then allows a manual retry", async ({
