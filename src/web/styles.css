@@ -2516,7 +2516,7 @@ details[open] > summary > .disclosure-icon,
 .task-detail-layout .prototype-actions button { min-width: 32px; min-height: 32px; display: inline-grid; place-items: center; }
 .task-details-sheet button:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: 2px; }
 .task-details-sheet button[aria-label] { position: relative; }
-.task-details-sheet button[aria-label]:not([title]):is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; z-index: 5; right: 0; top: 100%; width: max-content; max-width: 220px; padding: 4px 7px; border-radius: 4px; color: var(--aw-canvas); background: var(--aw-ink); font-size: 12px; font-weight: normal; pointer-events: none; }
+.task-details-sheet button[aria-label]:not([title]):not(.task-team-log-open):is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; z-index: 5; right: 0; top: 100%; width: max-content; max-width: 220px; padding: 4px 7px; border-radius: 4px; color: var(--aw-canvas); background: var(--aw-ink); font-size: 12px; font-weight: normal; pointer-events: none; }
 .task-details-sheet .detail-copy::after { left: 0; right: auto !important; }
 .drawer-loading {
   padding: 50px 10px;

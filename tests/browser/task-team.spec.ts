@@ -89,6 +89,58 @@ async function settleFrames(page: Page) {
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
+async function rowGeometry(logs: Locator, key: string) {
+  return logs.evaluate((node, entryKey) => {
+    const entries = [...node.querySelectorAll<HTMLElement>(".log-entry")];
+    const entry = entries.find((candidate) => candidate.dataset.key === entryKey);
+    if (!entry) throw new Error(`Missing log entry ${entryKey}`);
+    const bounds = node.getBoundingClientRect();
+    const relative = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left - bounds.left,
+        top: rect.top - bounds.top,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
+    const sibling = entry.nextElementSibling instanceof HTMLElement
+      ? entry.nextElementSibling
+      : entry.previousElementSibling instanceof HTMLElement
+        ? entry.previousElementSibling
+        : null;
+    return {
+      scrollTop: node.scrollTop,
+      scrollHeight: node.scrollHeight,
+      row: relative(entry),
+      sibling: sibling?.classList.contains("log-entry") ? relative(sibling) : null,
+    };
+  }, key);
+}
+
+function expectStableGeometry(
+  before: Awaited<ReturnType<typeof rowGeometry>>,
+  after: Awaited<ReturnType<typeof rowGeometry>>,
+) {
+  expect(after.scrollTop).toBe(before.scrollTop);
+  expect(after.scrollHeight).toBe(before.scrollHeight);
+  for (const edge of ["row", "sibling"] as const) {
+    const first = before[edge];
+    const second = after[edge];
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    for (const property of ["left", "top", "width", "height"] as const) {
+      expect(Math.abs(second![property] - first![property])).toBeLessThan(0.5);
+    }
+  }
+}
+
+async function moveToCenter(page: Page, target: Locator) {
+  const box = await target.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+}
+
 test("empty and many real executions, duplicate names and thinking levels", async ({ page, request }) => {
   const { task, other } = await (await request.post("/__test/live/setup")).json();
   let detail = await openTeam(page, other.id);
@@ -385,6 +437,8 @@ test("run details keeps the independent non-team log expansion", async ({ page, 
   await expect(monitorLogs.locator(".log-entry").last()).toBeVisible();
   const row = monitorLogs.locator(".log-entry").last();
   await expect(row.locator(".task-team-log-open")).toHaveCount(0);
+  const toolRow = monitorLogs.locator(".log-entry").filter({ hasText: "MONITOR-A-0" }).first();
+  await expect(toolRow.locator(".log-output")).toHaveAttribute("title", /实际输出示例/);
   await row.locator("details.log-details summary").click();
   await expect(row.locator("details.log-details")).toHaveJSProperty("open", true);
   await expect(row.locator(".log-command")).not.toBeEmpty();
@@ -675,6 +729,184 @@ test("a member-filtered review keeps its anchor through live window trims and bo
     await expectTailInViewport(logs, "EDGE-NEXT-0");
   } finally {
     await request.post("/__test/live/large/cleanup");
+  }
+});
+
+test("team rows hover softly without a duplicate tooltip and keep geometry, selection and access", async ({ page, request }, info) => {
+  const { task, expected } = await (await request.post("/__test/live/merged")).json();
+  const longCommand = `$ cd /home/p/Project/pi-work/.pidone/worktrees/T-very-long-${"a".repeat(120)} && grep -rn 'disabled' apps/ui-shared/controls.css | head -30; echo ${"z".repeat(200)}`;
+  await request.post(`/__test/live/merged/${task.id}/event`, { data: {
+    kind: "tool",
+    summary: longCommand,
+    data: { activityId: "long-command", toolName: "bash", phase: "start", output: "first line\nsecond line" },
+  } });
+  await request.post(`/__test/live/merged/${task.id}/event`, { data: {
+    kind: "message",
+    summary: "公开消息",
+    data: { activityId: "short-row", phase: "update", logOnly: true, output: "SHORT-ROW-ONLY" },
+  } });
+  try {
+    const detail = await openTeam(page, task.id);
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    const commandRow = logs.locator('.log-entry[data-key="long-command"]');
+    const shortRow = logs.locator('.log-entry[data-key="short-row"]');
+    const tallRow = logs.locator(`.log-entry[data-key="${expected.lastStepKey}"]`);
+    await expect(commandRow).toBeVisible();
+    await expect(shortRow).toBeVisible();
+    await expect(tallRow).toBeVisible();
+
+    const shortOpener = shortRow.locator(".task-team-log-open");
+    await expect(shortOpener).toHaveAttribute("aria-label", /读取 Merged Lead .* SHORT-ROW-ONLY/);
+    await expect(shortRow.locator("[title]")).toHaveCount(0);
+    const heights = await Promise.all([shortRow, tallRow].map((row) => row.evaluate((node) => node.getBoundingClientRect().height)));
+    expect(heights[0]!).toBeLessThan(heights[1]!);
+
+    // Activation is a normal button keyboard event, not a hover side effect.
+    await commandRow.scrollIntoViewIfNeeded();
+    await commandRow.locator(".task-team-log-open").focus();
+    await page.keyboard.press("Enter");
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".task-team-reader-title h2")).toBeFocused();
+    await expect(reader.locator(".task-team-reader-document > header h2")).toHaveText("执行命令");
+    expect(await reader.locator(".log-command").evaluate((node) => node.textContent)).toBe(longCommand);
+    expect(await reader.evaluate((node, command) => (node as HTMLElement).innerText.split(command).length - 1, longCommand)).toBe(1);
+
+    const selected = page.locator('.task-team-log-open[aria-current="true"]');
+    await expect(selected).toHaveCount(1);
+    await expect.poll(() => selected.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("1");
+    expect(await selected.evaluate((node) => node.closest(".log-entry")?.getAttribute("data-key"))).toBe("long-command");
+    const selectedStyle = await selected.evaluate((element) => {
+      const before = getComputedStyle(element, "::before");
+      const after = getComputedStyle(element, "::after");
+      return {
+        background: before.backgroundColor,
+        opacity: before.opacity,
+        markerContent: after.content,
+        markerWidth: after.width,
+        markerTop: after.top,
+        markerBottom: after.bottom,
+        markerColor: after.backgroundColor,
+      };
+    });
+    const tokens = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--aw-selected)";
+      document.body.append(probe);
+      const selectedBackground = getComputedStyle(probe).backgroundColor;
+      probe.style.backgroundColor = "var(--aw-focus)";
+      const focusColor = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { selectedBackground, focusColor };
+    });
+    expect(selectedStyle.background).toBe(tokens.selectedBackground);
+    expect(selectedStyle.opacity).toBe("1");
+    expect(selectedStyle.markerContent).toBe('""');
+    expect(selectedStyle.markerWidth).toBe("2px");
+    expect(selectedStyle.markerTop).toBe("10px");
+    expect(selectedStyle.markerBottom).toBe("10px");
+    expect(selectedStyle.markerColor).toBe(tokens.focusColor);
+    expect(await shortOpener.evaluate((node) => getComputedStyle(node, "::before").transitionDuration)).toBe("0.18s");
+
+    for (const [row, key] of [[shortRow, "short-row"], [tallRow, expected.lastStepKey]] as const) {
+      await row.scrollIntoViewIfNeeded();
+      const before = await rowGeometry(logs, key);
+      await moveToCenter(page, row);
+      const opener = row.locator(".task-team-log-open");
+      await expect.poll(() => opener.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("1");
+      await page.waitForTimeout(220);
+      const after = await rowGeometry(logs, key);
+      expectStableGeometry(before, after);
+      const hover = await opener.evaluate((node) => ({
+        current: node.getAttribute("aria-current"),
+        markerContent: getComputedStyle(node, "::after").content,
+        background: getComputedStyle(node, "::before").backgroundColor,
+        tooltipTitles: node.querySelectorAll("[title]").length,
+        outputTitle: node.querySelector(".log-output")?.getAttribute("title") ?? null,
+      }));
+      expect(hover.current).toBeNull();
+      expect(hover.markerContent).toBe("none");
+      expect(hover.background).not.toBe(tokens.selectedBackground);
+      expect(hover.tooltipTitles).toBe(0);
+      expect(hover.outputTitle).toBeNull();
+      await expect(reader.locator(".task-team-reader-document > header h2")).toHaveText("执行命令");
+      await expect(page.locator('.task-team-log-open[aria-current="true"]')).toHaveCount(1);
+      expect(await page.locator('.task-team-log-open[aria-current="true"]').evaluate((node) => node.closest(".log-entry")?.getAttribute("data-key"))).toBe("long-command");
+    }
+
+    // Evidence: real built workbench, selected long command plus a hovered sibling.
+    await page.screenshot({ path: info.outputPath("execution-log-hover-desktop.png") });
+    await page.setViewportSize({ width: 360, height: 720 });
+    await expect(reader).toBeVisible();
+    await expect(detail.getByRole("log", { name: "Task 执行日志" })).toBeHidden();
+    await page.screenshot({ path: info.outputPath("execution-log-reader-360.png") });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await expect(detail.getByRole("log", { name: "Task 执行日志" })).toBeVisible();
+
+    // The shared tooltip rule still works for other aria-label-only controls;
+    // this probe is test-only and never shown in the evidence screenshots.
+    const probeLabel = "其他按钮提示";
+    await page.locator(".task-details-sheet").evaluate((sheet, label) => {
+      const probe = document.createElement("button");
+      probe.type = "button";
+      probe.dataset.tooltipProbe = "true";
+      probe.setAttribute("aria-label", label);
+      probe.textContent = "?";
+      probe.style.cssText = "position:absolute;left:8px;top:8px;z-index:100;width:24px;height:24px;";
+      sheet.append(probe);
+    }, probeLabel);
+    const probe = page.locator('[data-tooltip-probe="true"]');
+    await probe.hover();
+    await expect.poll(() => probe.evaluate((node) => getComputedStyle(node, "::after").content)).toContain(probeLabel);
+    await probe.evaluate((node) => node.remove());
+
+    await reader.getByRole("button", { name: "返回团队日志" }).click();
+    await expect(commandRow.locator(".task-team-log-open")).toBeFocused();
+    expect(await detail.locator(".task-team-member").first().getAttribute("title")).toContain("Merged Lead");
+    expect(await detail.locator(".detail-copy").getAttribute("title")).toBeTruthy();
+  } finally {
+    await request.post("/__test/live/merged/cleanup");
+  }
+});
+
+test("reduced motion removes the row hover transition and keeps keyboard focus", async ({ page, request }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { task } = await (await request.post("/__test/live/merged")).json();
+  try {
+    const detail = await openTeam(page, task.id);
+    const logs = detail.getByRole("log", { name: "Task 执行日志" });
+    const firstRow = logs.locator(".log-entry").first().locator(".task-team-log-open");
+    await expect(firstRow).toBeVisible();
+    const rowTransition = await firstRow.evaluate((node) => getComputedStyle(node, "::before").transitionDuration);
+    const chevronTransition = await firstRow.locator(".task-team-log-chevron").evaluate((node) => getComputedStyle(node).transitionDuration);
+    expect(rowTransition).toBe("0s");
+    expect(chevronTransition).toBe("0s");
+
+    await detail.getByLabel("筛选执行成员").focus();
+    let keyboardRow: Locator | null = null;
+    for (let index = 0; index < 8 && !keyboardRow; index++) {
+      await page.keyboard.press("Tab");
+      const focused = page.locator(".task-team-log-open:focus");
+      if (await focused.count()) keyboardRow = focused;
+    }
+    expect(keyboardRow).not.toBeNull();
+    expect(await keyboardRow!.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+    expect(await keyboardRow!.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("1");
+    const seq = await keyboardRow!.getAttribute("data-open-seq");
+    await page.keyboard.press("Enter");
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    await expect(reader).toBeVisible();
+    await expect(reader.locator(".task-team-reader-title h2")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(reader).toHaveCount(0);
+    await expect(logs.locator(`.task-team-log-open[data-open-seq="${seq}"]`)).toBeFocused();
+
+    await logs.locator(".log-entry").last().scrollIntoViewIfNeeded();
+    const hoverRow = logs.locator(".log-entry").last().locator(".task-team-log-open");
+    await moveToCenter(page, hoverRow);
+    expect(await hoverRow.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("1");
+  } finally {
+    await request.post("/__test/live/merged/cleanup");
   }
 });
 

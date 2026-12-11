@@ -46,6 +46,30 @@ async function scrollTail(logs: Locator) {
   });
 }
 
+async function expectReaderWidthBound(reader: Locator) {
+  const metrics = await reader.evaluate((element) => {
+    const scroll = element.querySelector<HTMLElement>(".task-team-reader-scroll")!;
+    const doc = element.querySelector<HTMLElement>(".task-team-reader-document")!;
+    const bounds = scroll.getBoundingClientRect();
+    const overflow = [...doc.querySelectorAll<HTMLElement>("*")]
+      .filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.right > bounds.right + 1 || rect.left < bounds.left - 1;
+      })
+      .map((node) => `${node.tagName}.${String(node.className)}`);
+    return {
+      scroll: [scroll.scrollWidth, scroll.clientWidth] as const,
+      document: [doc.scrollWidth, doc.clientWidth] as const,
+      viewport: [document.documentElement.scrollWidth, innerWidth] as const,
+      overflow,
+    };
+  });
+  expect(metrics.scroll[0]).toBeLessThanOrEqual(metrics.scroll[1] + 1);
+  expect(metrics.document[0]).toBeLessThanOrEqual(metrics.document[1] + 1);
+  expect(metrics.viewport[0]).toBeLessThanOrEqual(metrics.viewport[1] + 1);
+  expect(metrics.overflow).toEqual([]);
+}
+
 test("merged logs show one record per body with note, result and oversized details", async ({
   page,
   request,
@@ -191,6 +215,197 @@ test("merged logs show one record per body with note, result and oversized detai
   }
 });
 
+test("reader titles separate event names from the exact public command and keep content boundaries", async ({
+  page,
+  request,
+}) => {
+  const setup = (await (
+    await request.post("/__test/live/merged")
+  ).json()) as MergedSetup;
+  const longCommand = `$ cd /home/p/Project/pi-work/.pidone/worktrees/T-very-long-${"a".repeat(140)} && grep -rn 'disabled' apps/ui-shared/controls.css apps/ui-shared/form-controls.css | head -30; echo ${"z".repeat(220)}`;
+  const testSummary = "执行受控测试";
+  const readSummary = "查看 src/index.ts";
+  const inheritedToolSummary = "整理交接说明并核对记录";
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "tool",
+    summary: longCommand,
+    data: { activityId: "long-command", toolName: "bash", phase: "start", output: "first line\nsecond line" },
+  } });
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "test",
+    summary: testSummary,
+    data: { activityId: "test-step", toolName: "bash", phase: "start", output: "test output" },
+  } });
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "tool",
+    summary: readSummary,
+    data: { activityId: "read-step", toolName: "read", phase: "start" },
+  } });
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "agent",
+    summary: "准备材料",
+    data: { activityId: "no-command", phase: "start" },
+  } });
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "tool",
+    summary: inheritedToolSummary,
+    data: { activityId: "inherited-tool", toolName: "constructor", phase: "start" },
+  } });
+  try {
+    const detail = await openTeam(page, setup.task.id);
+    const logs = teamLog(detail);
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    const title = reader.locator(".task-team-reader-document > header h2");
+    const open = async (key: string) => {
+      const row = logs.locator(`.log-entry[data-key="${key}"]`);
+      await row.scrollIntoViewIfNeeded();
+      await expect(row).toBeVisible();
+      await row.locator(".task-team-log-open").click();
+      await expect(reader).toBeVisible();
+    };
+    const back = async () => {
+      await reader.getByRole("button", { name: "返回团队日志" }).click();
+      await expect(reader).toHaveCount(0);
+    };
+
+    await open("long-command");
+    await expect(title).toHaveText("执行命令");
+    expect(await reader.locator(".log-command").evaluate((node) => node.textContent)).toBe(longCommand);
+    expect(await reader.evaluate((node, command) => (node as HTMLElement).innerText.split(command).length - 1, longCommand)).toBe(1);
+    await expect(reader.locator(".task-team-reader-meta")).toContainText("fixture/merged");
+    await back();
+
+    await open("test-step");
+    await expect(title).toHaveText("运行测试");
+    await expect(reader.locator(".log-command")).toHaveText(testSummary);
+    await expect(reader.locator(".log-full-output")).toContainText("test output");
+    await back();
+
+    await open("read-step");
+    await expect(title).toHaveText("读取文件");
+    await expect(reader.locator(".log-command")).toHaveText(readSummary);
+    await back();
+
+    const noCommandRow = logs.locator('.log-entry[data-key="no-command"]');
+    await expect(noCommandRow.locator(".log-text")).toHaveText("准备材料");
+    await open("no-command");
+    await expect(title).toHaveText("准备材料");
+    await expect(reader.locator(".log-command")).toHaveCount(0);
+    await expect(reader.locator(".task-team-reader-section")).toHaveCount(0);
+    await back();
+
+    const inheritedRow = logs.locator('.log-entry[data-key="inherited-tool"]');
+    await expect(inheritedRow.locator(".log-text")).toHaveText(inheritedToolSummary);
+    await open("inherited-tool");
+    await expect(title).toHaveText("工具调用");
+    await expect(reader.locator(".log-command")).toHaveText(inheritedToolSummary);
+    await back();
+
+    await open(setup.expected.lastStepKey);
+    await expect(title).toHaveText("执行命令");
+    await expect(reader.locator(".task-team-reader-event .log-tag")).toHaveText("CMD");
+    await expect(reader.locator(".task-team-reader-status")).toContainText("完成");
+    await expect(reader.locator(".task-team-reader-note h3")).toContainText("说明");
+    await expect(reader.locator(".task-team-reader-note")).toContainText("8:21");
+    await expect(reader.locator(".task-team-reader-section").filter({ hasText: "完整输出" }).locator("pre")).toContainText("step-8 的输出");
+    const stepSummary = "执行 npm test -- step-8";
+    expect(await reader.locator(".log-command").evaluate((node) => node.textContent)).toBe(stepSummary);
+    expect(await reader.evaluate((node, command) => (node as HTMLElement).innerText.split(command).length - 1, stepSummary)).toBe(1);
+    await expect(reader.locator(".task-team-reader-event strong")).toHaveText("Merged Lead");
+    await expect(reader.locator(".task-team-reader-meta")).toContainText("taskLead");
+    await expect(reader.locator(".task-team-reader-meta")).toContainText("fixture/merged");
+    await expect(reader.locator(".task-team-reader-meta")).toContainText(`${setup.task.id}-L-0`);
+    await back();
+
+    await open(setup.expected.finalKey);
+    await expect(title).toHaveText("公开消息");
+    await expect(reader.locator(".task-team-reader-body h3")).toContainText("公开消息");
+    await expect(reader.locator(".task-team-reader-warning")).toContainText("模型输出异常长");
+    await expect(reader.locator(".task-team-reader-warning")).toContainText(setup.expected.finalLength.toLocaleString("zh-CN"));
+    await expect(reader.locator(".log-truncated")).toContainText("正文过长，仅显示最近 16,000 字");
+    const body = reader.locator(".task-team-reader-body .log-full-output");
+    expect((await body.textContent())?.length).toBe(16_000);
+    expect(await body.textContent()).not.toContain("异常长正文开始");
+    expect(await body.textContent()).toContain("OVERSIZED-END");
+    await expect(reader.locator(".log-command")).toHaveCount(0);
+    await back();
+  } finally {
+    await request.post("/__test/live/merged/cleanup");
+  }
+});
+
+test("long command, identity and body wrap inside the real reader scroller at desktop and 360px", async ({
+  page,
+  request,
+}) => {
+  const setup = (await (
+    await request.post("/__test/live/merged")
+  ).json()) as MergedSetup;
+  const longCommand = `$ cd /home/p/Project/pi-work/.pidone/worktrees/T-very-long-${"a".repeat(150)} && grep -rn 'disabled' apps/ui-shared/controls.css | head -30; echo ${"z".repeat(240)}`;
+  const longId = `${setup.task.id}-W-${"b".repeat(260)}`;
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "tool",
+    summary: longCommand,
+    data: { activityId: "long-command", toolName: "bash", phase: "start", output: "first line\nsecond line" },
+  } });
+  await request.post(`/__test/live/${setup.task.id}/identity`, { data: {
+    id: longId,
+    name: "长 ID 成员",
+    role: "worker",
+    status: "running",
+    createdAt: "2026-01-01T00:00:00Z",
+    thinkingLevel: "high",
+  } });
+  await request.post(`/__test/live/${setup.task.id}/logs`, { data: { count: 1, label: "LONG-ID-RECORD", actorIndex: 0 } });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const detail = await openTeam(page, setup.task.id);
+    const logs = teamLog(detail);
+    const reader = detail.getByRole("region", { name: "日志详情" });
+    const title = reader.locator(".task-team-reader-document > header h2");
+    const next = reader.getByRole("button", { name: "下一条日志" });
+    const previous = reader.getByRole("button", { name: "上一条日志" });
+    const open = async (key: string) => {
+      const row = logs.locator(`.log-entry[data-key="${key}"]`);
+      await row.scrollIntoViewIfNeeded();
+      await row.locator(".task-team-log-open").click();
+      await expect(reader).toBeVisible();
+    };
+    const measure = async (expectedTitle: string) => {
+      await expect(title).toHaveText(expectedTitle);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      await expectReaderWidthBound(reader);
+    };
+
+    await open(setup.expected.finalKey);
+    await measure("公开消息");
+    await next.click();
+    await measure("执行命令");
+    expect(await reader.locator(".log-command").evaluate((node) => node.textContent)).toBe(longCommand);
+    expect(await reader.evaluate((node, command) => (node as HTMLElement).innerText.split(command).length - 1, longCommand)).toBe(1);
+    await next.click();
+    await measure("长 ID 成员 · running");
+    await next.click();
+    await measure("工具调用");
+    await expect(reader.locator(".task-team-reader-meta code")).toHaveText(longId);
+
+    await page.setViewportSize({ width: 360, height: 720 });
+    await expect(detail.getByRole("log", { name: "Task 执行日志" })).toBeHidden();
+    await measure("工具调用");
+    await expect(reader.locator(".task-team-reader-meta code")).toHaveText(longId);
+    await previous.click();
+    await measure("长 ID 成员 · running");
+    await previous.click();
+    await measure("执行命令");
+    await previous.click();
+    await measure("公开消息");
+    await expect(reader.locator(".task-team-reader-warning")).toContainText("模型输出异常长");
+    await expect(reader.locator(".log-truncated")).toBeVisible();
+  } finally {
+    await request.post("/__test/live/merged/cleanup");
+  }
+});
+
 test("cards keep one line and never call a narration a public message", async ({
   page,
   request,
@@ -246,6 +461,16 @@ test("English labels cover narration, public bodies and abnormal output at 360px
   const setup = (await (
     await request.post("/__test/live/merged")
   ).json()) as MergedSetup;
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "test",
+    summary: "执行受控测试",
+    data: { activityId: "english-test", toolName: "bash", phase: "start" },
+  } });
+  await request.post(`/__test/live/merged/${setup.task.id}/event`, { data: {
+    kind: "tool",
+    summary: "查看 src/index.ts",
+    data: { activityId: "english-read", toolName: "read", phase: "start" },
+  } });
   try {
     await page.addInitScript(() => {
       localStorage.setItem("pidone.language", "en");
@@ -275,14 +500,42 @@ test("English labels cover narration, public bodies and abnormal output at 360px
     await lastStep.locator(".task-team-log-open").click();
     const reader = detail.getByRole("region", { name: "Log details" });
     await expect(reader).toBeVisible();
+    await expect(reader.locator(".task-team-reader-document > header h2")).toHaveText("Run command");
+    await expect(reader.locator(".log-command")).toHaveText("执行 npm test -- step-8");
     await expect(reader.locator(".task-team-reader-note h3")).toContainText(
       "Note",
     );
-    expect(
-      await reader.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
-    ).toBe(true);
+    await expectReaderWidthBound(reader);
 
     await reader.getByRole("button", { name: "Back to team log" }).click();
+    await expect(reader).toHaveCount(0);
+    await scrollTail(logs);
+    await oversized.locator(".task-team-log-open").click();
+    const finalReader = detail.getByRole("region", { name: "Log details" });
+    await expect(finalReader.locator(".task-team-reader-document > header h2")).toHaveText("Public message");
+    await expect(finalReader.locator(".task-team-reader-warning")).toContainText(
+      "Unusually long model output",
+    );
+    await expect(finalReader.locator(".log-truncated")).toContainText(
+      "The text is long; showing the last 16,000 characters",
+    );
+    await expectReaderWidthBound(finalReader);
+    await finalReader.getByRole("button", { name: "Back to team log" }).click();
+
+    await scrollTail(logs);
+    const testRow = logs.locator('.log-entry[data-key="english-test"]');
+    await testRow.locator(".task-team-log-open").click();
+    const testReader = detail.getByRole("region", { name: "Log details" });
+    await expect(testReader.locator(".task-team-reader-document > header h2")).toHaveText("Run tests");
+    await testReader.getByRole("button", { name: "Back to team log" }).click();
+
+    await scrollTail(logs);
+    const readRow = logs.locator('.log-entry[data-key="english-read"]');
+    await readRow.locator(".task-team-log-open").click();
+    const readReader = detail.getByRole("region", { name: "Log details" });
+    await expect(readReader.locator(".task-team-reader-document > header h2")).toHaveText("Read file");
+    await readReader.getByRole("button", { name: "Back to team log" }).click();
+
     await page.getByRole("button", { name: "Close details" }).click();
     const narration = page
       .locator(`.task-card[data-task-id="${setup.cardTask.id}"]`)
