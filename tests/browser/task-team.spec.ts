@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 async function openTeam(page: Page, id: string) {
   await page.goto("/projects/P-000000000001");
@@ -141,6 +141,124 @@ async function moveToCenter(page: Page, target: Locator) {
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
 }
 
+type FixtureRole = "taskLead" | "worker";
+type FixtureStatus = "running" | "completed" | "paused" | "failed";
+
+interface FixtureMember {
+  key: string;
+  name: string;
+  role: FixtureRole;
+  status: FixtureStatus;
+  at: number;
+  thinkingLevel?: "off" | "high";
+}
+
+const fixtureAt = (seconds: number) =>
+  `2026-01-01T00:00:${String(seconds).padStart(2, "0")}Z`;
+
+async function putMember(
+  request: APIRequestContext,
+  taskId: string,
+  member: FixtureMember,
+) {
+  const id = `${taskId}-${member.key}`;
+  const response = await request.post(`/__test/live/${taskId}/identity`, {
+    data: {
+      id,
+      name: member.name,
+      role: member.role,
+      status: member.status,
+      createdAt: fixtureAt(member.at),
+      thinkingLevel: member.thinkingLevel ?? null,
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  return id;
+}
+
+function groupedMemberIds(taskId: string, members: FixtureMember[]) {
+  const ordered = [...members].sort((left, right) => left.at - right.at);
+  const active = (member: FixtureMember) =>
+    member.role === "worker" && member.status === "running";
+  return [
+    ...ordered.filter((member) => member.role === "taskLead"),
+    ...ordered.filter(active),
+    ...ordered.filter((member) => member.role !== "taskLead" && !active(member)),
+  ].map((member) => `${taskId}-${member.key}`);
+}
+
+async function memberIds(detail: Locator) {
+  return detail.locator(".task-team-member").evaluateAll((nodes) =>
+    nodes.map((node) => (node as HTMLElement).dataset.executionId ?? ""),
+  );
+}
+
+async function expectMemberOrder(detail: Locator, ids: string[]) {
+  await expect
+    .poll(() => memberIds(detail))
+    .toEqual(ids);
+}
+
+async function rosterGeometry(detail: Locator) {
+  return detail.locator(".task-team-roster").evaluate((node) => {
+    const roster = node as HTMLElement;
+    const bounds = roster.getBoundingClientRect();
+    return {
+      scrollLeft: roster.scrollLeft,
+      scrollWidth: roster.scrollWidth,
+      clientWidth: roster.clientWidth,
+      cards: [...roster.querySelectorAll<HTMLElement>(".task-team-member")].map(
+        (card, index) => {
+          const rect = card.getBoundingClientRect();
+          return {
+            index,
+            id: card.dataset.executionId ?? "",
+            left: rect.left - bounds.left,
+            right: rect.right - bounds.left,
+            width: rect.width,
+          };
+        },
+      ),
+    };
+  });
+}
+
+type RosterGeometry = Awaited<ReturnType<typeof rosterGeometry>>;
+
+function visibleMembers(geometry: RosterGeometry) {
+  return geometry.cards.filter(
+    (card) => card.right > 1 && card.left < geometry.clientWidth - 1,
+  );
+}
+
+async function memberRange(detail: Locator) {
+  const text = (await detail.locator(".task-team-heading h2").innerText())
+    .replace(/\s+/g, " ")
+    .trim();
+  const match = text.match(/^成员 (?:(\d+)–(\d+) \/ )?(\d+)$/);
+  if (!match) throw new Error(`Unexpected member range: ${text}`);
+  return {
+    first: Number(match[1] ?? 1),
+    last: Number(match[2] ?? match[3]),
+    total: Number(match[3]),
+  };
+}
+
+async function expectRangeMatchesGeometry(detail: Locator) {
+  await expect
+    .poll(async () => {
+      const geometry = await rosterGeometry(detail);
+      const range = await memberRange(detail);
+      const visible = visibleMembers(geometry);
+      return {
+        first: range.first === (visible[0]?.index ?? 0) + 1,
+        last: range.last === (visible.at(-1)?.index ?? 0) + 1,
+        total: range.total === geometry.cards.length,
+      };
+    })
+    .toEqual({ first: true, last: true, total: true });
+}
+
 test("empty and many real executions, duplicate names and thinking levels", async ({ page, request }) => {
   const { task, other } = await (await request.post("/__test/live/setup")).json();
   let detail = await openTeam(page, other.id);
@@ -163,6 +281,376 @@ test("empty and many real executions, duplicate names and thinking levels", asyn
   const filter = detail.getByLabel("筛选执行成员");
   await filter.selectOption(`${task.id}-identity-1`);
   await expect(members.nth(1)).toHaveAttribute("aria-pressed", "true");
+});
+
+test("member strip groups leads, running workers and history without changing other orders", async ({ page, request }) => {
+  const { task, other } = await (await request.post("/__test/live/setup")).json();
+  const early: FixtureMember = { key: "W-early", name: "Same Historical", role: "worker", status: "running", at: 1 };
+  const complete: FixtureMember = { key: "W-complete", name: "Same Historical", role: "worker", status: "completed", at: 2 };
+  const leadOne: FixtureMember = { key: "L-1", name: "Lead One", role: "taskLead", status: "completed", at: 3, thinkingLevel: "off" };
+  const late: FixtureMember = { key: "W-late", name: "Active Late", role: "worker", status: "running", at: 4 };
+  const paused: FixtureMember = { key: "W-paused", name: "Paused Worker", role: "worker", status: "paused", at: 5 };
+  const leadTwo: FixtureMember = { key: "L-2", name: "Lead Two", role: "taskLead", status: "running", at: 6 };
+  const failed: FixtureMember = { key: "W-failed", name: "Failed Worker", role: "worker", status: "failed", at: 7 };
+  const fixture = [early, complete, leadOne, late, paused, leadTwo, failed];
+  for (const member of fixture) await putMember(request, task.id, member);
+  const id = (member: FixtureMember) => `${task.id}-${member.key}`;
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "DUP-RUNNING", actorIndex: 0 } });
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 1, label: "DUP-COMPLETED", actorIndex: 1 } });
+
+  let detail = await openTeam(page, other.id);
+  await expect(detail.getByText("暂未分配成员")).toBeVisible();
+  await expect(detail.locator(".task-team-member")).toHaveCount(0);
+  await detail.getByRole("button", { name: "关闭详情" }).click();
+
+  detail = await openTeam(page, task.id);
+  const expected = [id(leadOne), id(leadTwo), id(early), id(late), id(complete), id(paused), id(failed)];
+  await expectMemberOrder(detail, expected);
+  const roster = detail.locator(".task-team-roster");
+  await expect(roster.locator(".task-team-member")).toHaveCount(7);
+  await expect(detail.locator(".task-team-empty")).toHaveCount(0);
+  await expect(detail.locator(".task-team-heading h2")).toContainText("7");
+  await expect(detail.locator(`[data-execution-id="${id(leadOne)}"] .task-team-status`)).toHaveClass(/completed/);
+  await expect(detail.locator(`[data-execution-id="${id(leadOne)}"]`)).toHaveAttribute("title", /已完成/);
+  await expect(detail.locator(`[data-execution-id="${id(leadOne)}"] small`)).toHaveText("off");
+  await expect(detail.locator(`[data-execution-id="${id(early)}"] .task-team-status`)).toHaveClass(/running/);
+  await expect(detail.locator(`[data-execution-id="${id(failed)}"] .task-team-status`)).toHaveClass(/failed/);
+  await expect(detail.locator(`[data-execution-id="${id(failed)}"]`)).toHaveAttribute("title", /失败/);
+
+  const options = detail.getByLabel("筛选执行成员").locator("option");
+  const originalOptions = ["all", "runtime", ...fixture.map(id)];
+  await expect
+    .poll(() => options.evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value)))
+    .toEqual(originalOptions);
+
+  const duplicateCards = detail.locator(".task-team-member").filter({ hasText: "Same Historical" });
+  await expect(duplicateCards).toHaveCount(2);
+  await expect(duplicateCards.nth(0)).toHaveAttribute("data-execution-id", id(early));
+  await expect(duplicateCards.nth(1)).toHaveAttribute("data-execution-id", id(complete));
+
+  const filter = detail.getByLabel("筛选执行成员");
+  const logs = detail.getByRole("log", { name: "Task 执行日志" });
+  await filter.selectOption(id(early));
+  await expect(detail.locator(`[data-execution-id="${id(early)}"]`)).toHaveAttribute("aria-pressed", "true");
+  await expect(detail.locator(`[data-execution-id="${id(complete)}"]`)).toHaveAttribute("aria-pressed", "false");
+  await expect(logs.getByText("DUP-RUNNING-0")).toBeVisible();
+  await expect(logs.getByText("DUP-COMPLETED-0")).toHaveCount(0);
+  await filter.selectOption(id(complete));
+  await expect(logs.getByText("DUP-COMPLETED-0")).toBeVisible();
+  await expect(logs.getByText("DUP-RUNNING-0")).toHaveCount(0);
+  await expect
+    .poll(() => options.evaluateAll((nodes) => nodes.map((node) => (node as HTMLOptionElement).value)))
+    .toEqual(originalOptions);
+
+  await detail.locator(`[data-execution-id="${id(failed)}"]`).click();
+  await expect(filter).toHaveValue(id(failed));
+  await expect(detail.locator(`[data-execution-id="${id(failed)}"]`)).toHaveAttribute("aria-pressed", "true");
+  await detail.locator(`[data-execution-id="${id(failed)}"]`).click();
+  await expect(filter).toHaveValue("all");
+
+  // With no active worker left, the leads are followed directly by the
+  // historical workers in original order, without an empty group slot.
+  early.status = "completed";
+  late.status = "completed";
+  await putMember(request, task.id, early);
+  await putMember(request, task.id, late);
+  await expectMemberOrder(detail, [id(leadOne), id(leadTwo), id(early), id(complete), id(late), id(paused), id(failed)]);
+  await expect(detail.locator(".task-team-heading h2")).toContainText("7");
+  await expect(detail.locator(".task-team-member")).toHaveCount(7);
+  await expect(detail.locator(`[data-execution-id="${id(early)}"] .task-team-status`)).toHaveClass(/completed/);
+  await expect(detail.locator(`[data-execution-id="${id(late)}"] .task-team-status`)).toHaveClass(/completed/);
+});
+
+test("live regrouping keeps member identity, focus, log filter and reader context", async ({ page, request }) => {
+  const { task } = await (await request.post("/__test/live/setup")).json();
+  const lead: FixtureMember = { key: "L", name: "Live Lead", role: "taskLead", status: "running", at: 1 };
+  const first: FixtureMember = { key: "W-1", name: "Live Worker One", role: "worker", status: "running", at: 2 };
+  const second: FixtureMember = { key: "W-2", name: "Live Worker Two", role: "worker", status: "running", at: 3 };
+  const third: FixtureMember = { key: "W-3", name: "Live Worker Three", role: "worker", status: "completed", at: 4 };
+  const fourth: FixtureMember = { key: "W-4", name: "Live Worker Four", role: "worker", status: "paused", at: 5 };
+  for (const member of [lead, first, second, third, fourth]) await putMember(request, task.id, member);
+  const leadId = `${task.id}-L`;
+  const firstId = `${task.id}-W-1`;
+  const secondId = `${task.id}-W-2`;
+  const thirdId = `${task.id}-W-3`;
+  const fourthId = `${task.id}-W-4`;
+
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 24, label: "LIVE-A", actorIndex: 0 } });
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 4, label: "LIVE-B", actorIndex: 1 } });
+  await request.post(`/__test/live/${task.id}/event`, { data: {
+    actorId: firstId, role: "worker",
+    label: `LIVE-READ ${"实际公开输出\n".repeat(220)}`,
+  } });
+
+  const detail = await openTeam(page, task.id);
+  await page.locator(".task-details-sheet").evaluate((node) => { (node as HTMLElement).style.width = "1100px"; });
+  await expectMemberOrder(detail, [leadId, firstId, secondId, thirdId, fourthId]);
+  await expect(detail.locator(`[data-execution-id="${secondId}"] .task-team-status`)).toHaveClass(/running/);
+
+  const filter = detail.getByLabel("筛选执行成员");
+  const logs = detail.getByRole("log", { name: "Task 执行日志" });
+  const stream = detail.locator(".log-stream");
+  const reader = detail.getByRole("region", { name: "日志详情" });
+  const firstCard = detail.locator(`[data-execution-id="${firstId}"]`);
+  await filter.selectOption(firstId);
+  await expect(firstCard).toHaveAttribute("aria-pressed", "true");
+  const longRow = logs.locator(".log-entry").filter({ hasText: "LIVE-READ" });
+  await expect(longRow).toBeVisible();
+  await longRow.locator(".task-team-log-open").click();
+  await expect(reader).toBeVisible();
+  await expect(reader.locator(".task-team-reader-document")).toContainText("LIVE-READ");
+  const body = reader.locator(".task-team-reader-scroll");
+  await body.evaluate((node) => { node.scrollTop = 120; });
+  await expect.poll(() => body.evaluate((node) => node.scrollTop)).toBeGreaterThan(50);
+  const bodyTop = await body.evaluate((node) => node.scrollTop);
+  const position = reader.locator(".task-team-reader-sequence span");
+  const selectedIndex = (await position.innerText()).split(" / ")[0];
+  await stream.evaluate((node) => { node.scrollTop = 0; });
+  await expect.poll(() => stream.evaluate((node) => node.scrollTop)).toBeLessThan(20);
+  await waitForVisibleRows(logs);
+  const readingRow = (await visibleLogRows(logs))[0]!;
+  await firstCard.focus();
+  await expect(firstCard).toBeFocused();
+
+  // Same member count, cross-group status change while reviewing a record.
+  first.status = "completed";
+  await putMember(request, task.id, first);
+  await expectMemberOrder(detail, [leadId, secondId, firstId, thirdId, fourthId]);
+  await expect(firstCard).toBeFocused();
+  await expect(firstCard).toHaveAttribute("aria-pressed", "true");
+  await expect(filter).toHaveValue(firstId);
+  await expect(reader).toBeVisible();
+  expect((await position.innerText()).split(" / ")[0]).toBe(selectedIndex);
+  await expect.poll(() => body.evaluate((node, top) => Math.abs(node.scrollTop - top), bodyTop)).toBeLessThan(2);
+  await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(readingRow.seq);
+  expect(Math.abs(((await visibleLogRows(logs))[0]?.top ?? 0) - readingRow.top)).toBeLessThan(2);
+  await expect(firstCard).toBeFocused();
+
+  // A newly created, still-waiting worker joins the running group at once.
+  const fifth: FixtureMember = { key: "W-5", name: "Live Worker Five", role: "worker", status: "running", at: 6 };
+  const fifthId = await putMember(request, task.id, fifth);
+  await expectMemberOrder(detail, [leadId, secondId, fifthId, firstId, thirdId, fourthId]);
+  await expect(detail.locator(`[data-execution-id="${fifthId}"] .task-team-status`)).toHaveClass(/running/);
+  await expect(detail.locator(`[data-execution-id="${fifthId}"]`)).toHaveAttribute("title", /执行中/);
+  await expect(firstCard).toBeFocused();
+  await expect(firstCard).toHaveAttribute("aria-pressed", "true");
+  await expect(reader.locator(".task-team-reader-document")).toContainText("LIVE-READ");
+  expect(await body.evaluate((node) => node.scrollTop)).toBe(bodyTop);
+  expect((await position.innerText()).split(" / ")[0]).toBe(selectedIndex);
+
+  // A status change inside the historical group and ordinary output keep the
+  // member strip stable while the reader stays where it was.
+  third.status = "paused";
+  await putMember(request, task.id, third);
+  await expect(detail.locator(`[data-execution-id="${thirdId}"] .task-team-status`)).toHaveClass(/paused/);
+  const secondCard = detail.locator(`[data-execution-id="${secondId}"]`);
+  await request.post(`/__test/live/${task.id}/logs`, { data: { count: 2, label: "LIVE-PLAIN", actorIndex: 1 } });
+  await expect(secondCard).toHaveAttribute("title", /LIVE-PLAIN-1/);
+  expect(await memberIds(detail)).toEqual([leadId, secondId, fifthId, firstId, thirdId, fourthId]);
+  await expect(firstCard).toBeFocused();
+  expect(await body.evaluate((node) => node.scrollTop)).toBe(bodyTop);
+  await expect.poll(async () => (await visibleLogRows(logs))[0]?.seq).toBe(readingRow.seq);
+
+  // Another cross-group update with an unchanged member count keeps selection,
+  // focus and the open body on the same execution ID.
+  second.status = "failed";
+  await putMember(request, task.id, second);
+  await expectMemberOrder(detail, [leadId, fifthId, firstId, secondId, thirdId, fourthId]);
+  await expect(detail.locator(".task-team-heading h2")).toContainText("6");
+  await expect(firstCard).toBeFocused();
+  await expect(reader).toBeVisible();
+  expect((await position.innerText()).split(" / ")[0]).toBe(selectedIndex);
+  await expect.poll(() => body.evaluate((node, top) => Math.abs(node.scrollTop - top), bodyTop)).toBeLessThan(2);
+
+  // The narrow reader hides the source; grouping still updates in place and
+  // the open body, filter and execution selection stay readable.
+  await page.setViewportSize({ width: 360, height: 720 });
+  await expect(logs).toBeHidden();
+  await expect(reader).toBeVisible();
+  await settleFrames(page);
+  const narrowBodyTop = await body.evaluate((node) => node.scrollTop);
+  fifth.status = "completed";
+  await putMember(request, task.id, fifth);
+  await expectMemberOrder(detail, [leadId, firstId, secondId, thirdId, fourthId, fifthId]);
+  await expect(reader).toBeVisible();
+  await expect(filter).toHaveValue(firstId);
+  expect((await position.innerText()).split(" / ")[0]).toBe(selectedIndex);
+  await expect.poll(() => body.evaluate((node, top) => Math.abs(node.scrollTop - top), narrowBodyTop)).toBeLessThan(2);
+});
+
+test("narrow member strip keeps paging, range, focus and explicit selection through regrouping", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  const { task } = await (await request.post("/__test/live/setup")).json();
+  const fixture: FixtureMember[] = [
+    { key: "L-1", name: "Lead One", role: "taskLead", status: "running", at: 1 },
+    { key: "L-2", name: "Lead Two", role: "taskLead", status: "paused", at: 2 },
+    { key: "W-1", name: "Active One", role: "worker", status: "running", at: 3 },
+    { key: "W-2", name: "Active Two", role: "worker", status: "running", at: 4 },
+    { key: "W-3", name: "Active Three", role: "worker", status: "running", at: 5 },
+    { key: "W-4", name: "Active Four", role: "worker", status: "running", at: 6 },
+    { key: "W-5", name: "Active Five", role: "worker", status: "running", at: 7 },
+    { key: "W-6", name: "Active Six", role: "worker", status: "running", at: 8 },
+    { key: "W-7", name: "Done One", role: "worker", status: "completed", at: 9 },
+    { key: "W-8", name: "Done Two", role: "worker", status: "completed", at: 10 },
+    { key: "W-9", name: "Held One", role: "worker", status: "paused", at: 11 },
+    { key: "W-10", name: "Held Two", role: "worker", status: "paused", at: 12 },
+    { key: "W-11", name: "Failed One", role: "worker", status: "failed", at: 13 },
+    { key: "W-12", name: "Failed Two", role: "worker", status: "failed", at: 14 },
+  ];
+  for (const member of fixture) await putMember(request, task.id, member);
+  const id = (key: string) => `${task.id}-${key}`;
+  const detail = await openTeam(page, task.id);
+  await expectMemberOrder(detail, groupedMemberIds(task.id, fixture));
+  await expect(detail.locator(".task-team-heading h2")).toHaveText(/成员 \d+–\d+ \/ 14/);
+  await expectRangeMatchesGeometry(detail);
+
+  let geometry = await rosterGeometry(detail);
+  expect(geometry.scrollWidth).toBeGreaterThan(geometry.clientWidth + 1);
+  expect(geometry.scrollLeft).toBeLessThan(2);
+  expect((await memberRange(detail)).first).toBe(1);
+  const firstVisible = visibleMembers(geometry);
+  expect(firstVisible[0]?.id).toBe(id("L-1"));
+  expect(firstVisible[0]?.left).toBeGreaterThanOrEqual(0);
+  expect(firstVisible[0]?.left).toBeLessThan(6);
+
+  // Paging starts inside the active group and reports the matching range.
+  const nextButton = detail.getByRole("button", { name: "下一组成员" });
+  await nextButton.click();
+  await expect.poll(async () => (await rosterGeometry(detail)).scrollLeft).toBeGreaterThan(20);
+  await expect.poll(async () => (await memberRange(detail)).first).toBeGreaterThan(1);
+  await expectRangeMatchesGeometry(detail);
+  await page.waitForTimeout(350);
+  await expectRangeMatchesGeometry(detail);
+
+  const paged = await rosterGeometry(detail);
+  const pagedRange = await memberRange(detail);
+  const visibleIds = visibleMembers(paged).map((card) => card.id);
+  const movingKey = ["W-3", "W-4", "W-5"].find((key) => visibleIds.includes(id(key))) ?? "W-3";
+  const moving = fixture.find((member) => member.key === movingKey)!;
+  const movingCard = detail.locator(`[data-execution-id="${id(movingKey)}"]`);
+  await movingCard.evaluate((node) => (node as HTMLElement).focus({ preventScroll: true }));
+  await expect(movingCard).toBeFocused();
+  const scrollBefore = (await rosterGeometry(detail)).scrollLeft;
+
+  // A cross-group change moves the focused card off the visible range without
+  // pulling the strip back to the first group or losing execution identity.
+  moving.status = "completed";
+  await putMember(request, task.id, moving);
+  await expectMemberOrder(detail, groupedMemberIds(task.id, fixture));
+  await expect(movingCard).toBeFocused();
+  await expect.poll(async () => Math.abs((await rosterGeometry(detail)).scrollLeft - scrollBefore)).toBeLessThan(1);
+  await expectRangeMatchesGeometry(detail);
+  expect(await memberRange(detail)).toEqual(pagedRange);
+
+  // Page through the remaining running members to the actual history tail.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if ((await memberRange(detail)).last === 14) break;
+    await nextButton.click();
+    await page.waitForTimeout(350);
+  }
+  await expect.poll(async () => (await memberRange(detail)).last).toBe(14);
+  await expectRangeMatchesGeometry(detail);
+  const historyGeometry = await rosterGeometry(detail);
+  expect(historyGeometry.scrollLeft).toBeGreaterThan(20);
+  const historyRange = await memberRange(detail);
+  expect(historyRange.total).toBe(14);
+  const historyCard = historyGeometry.cards.find((card) => card.id === id("W-12"))!;
+  expect(historyCard.left).toBeGreaterThanOrEqual(-1);
+  expect(historyCard.right).toBeLessThanOrEqual(historyGeometry.clientWidth + 1);
+  expect(visibleMembers(historyGeometry).map((card) => card.id)).toContain(id("W-11"));
+  const historyScroll = historyGeometry.scrollLeft;
+  const historyOrder = await memberIds(detail);
+
+  // A tool output from a visible historical member updates its card label in
+  // place; the strip neither regroups nor drops the history scroll position.
+  const plainKey = "W-11";
+  const plainActorIndex = fixture
+    .filter((member) => member.role === "worker")
+    .findIndex((member) => member.key === plainKey);
+  const plainCard = detail.locator(`[data-execution-id="${id(plainKey)}"]`);
+  await request.post(`/__test/live/${task.id}/logs`, {
+    data: { count: 1, label: "HIST-PLAIN", actorIndex: plainActorIndex },
+  });
+  await expect(plainCard).toHaveAttribute("title", /HIST-PLAIN-0/);
+  expect(await memberIds(detail)).toEqual(historyOrder);
+  expect(Math.abs((await rosterGeometry(detail)).scrollLeft - historyScroll)).toBeLessThan(1);
+  await expectRangeMatchesGeometry(detail);
+  expect((await memberRange(detail)).total).toBe(14);
+
+  // A new waiting worker joins the running group while the history tail stays
+  // on screen instead of resetting the strip to its first group.
+  const newcomer: FixtureMember = { key: "W-13", name: "Late Join", role: "worker", status: "running", at: 15 };
+  const newcomerId = await putMember(request, task.id, newcomer);
+  fixture.push(newcomer);
+  await expectMemberOrder(detail, groupedMemberIds(task.id, fixture));
+  await expect(detail.locator(`[data-execution-id="${newcomerId}"] .task-team-status`)).toHaveClass(/running/);
+  await expect.poll(async () => (await memberRange(detail)).total).toBe(15);
+  await expect.poll(async () => (await rosterGeometry(detail)).scrollLeft).toBeGreaterThan(20);
+  await expectRangeMatchesGeometry(detail);
+
+  // Promoting a visible historical member back to running moves its card into
+  // the active group without losing focus or snapping the strip to the start.
+  const promotedKey = "W-10";
+  const promoted = fixture.find((member) => member.key === promotedKey)!;
+  const promotedId = id(promotedKey);
+  const promotedCard = detail.locator(`[data-execution-id="${promotedId}"]`);
+  await promotedCard.evaluate((node) => (node as HTMLElement).focus({ preventScroll: true }));
+  await expect(promotedCard).toBeFocused();
+  promoted.status = "running";
+  await putMember(request, task.id, promoted);
+  await expectMemberOrder(detail, groupedMemberIds(task.id, fixture));
+  await expect(detail.locator(`[data-execution-id="${promotedId}"] .task-team-status`)).toHaveClass(/running/);
+  await expect(promotedCard).toBeFocused();
+  await expect.poll(async () => (await rosterGeometry(detail)).scrollLeft).toBeGreaterThan(20);
+  await expectRangeMatchesGeometry(detail);
+  expect((await memberRange(detail)).total).toBe(15);
+
+  // Returning to the first group shows the regrouped start and keeps range 1.
+  const previous = detail.getByRole("button", { name: "上一组成员" });
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if ((await rosterGeometry(detail)).scrollLeft < 1) break;
+    await previous.click();
+    await page.waitForTimeout(350);
+  }
+  await expect.poll(async () => (await rosterGeometry(detail)).scrollLeft).toBeLessThan(1);
+  await expectRangeMatchesGeometry(detail);
+  const startRange = await memberRange(detail);
+  expect(startRange.first).toBe(1);
+  expect(startRange.total).toBe(15);
+  geometry = await rosterGeometry(detail);
+  expect(visibleMembers(geometry)[0]?.id).toBe(id("L-1"));
+  expect(visibleMembers(geometry)[0]?.left).toBeGreaterThanOrEqual(0);
+  expect(visibleMembers(geometry)[0]?.left).toBeLessThan(6);
+
+  // A reorder while the user is at the first group updates the visible start.
+  const firstWorker = fixture.find((member) => member.key === "W-1")!;
+  const firstWorkerCard = detail.locator(`[data-execution-id="${id("W-1")}"]`);
+  await firstWorkerCard.evaluate((node) => (node as HTMLElement).focus({ preventScroll: true }));
+  await expect(firstWorkerCard).toBeFocused();
+  firstWorker.status = "completed";
+  await putMember(request, task.id, firstWorker);
+  await expectMemberOrder(detail, groupedMemberIds(task.id, fixture));
+  await expect(firstWorkerCard).toBeFocused();
+  await expect.poll(async () => (await rosterGeometry(detail)).scrollLeft).toBeLessThan(1);
+  expect((await memberRange(detail)).first).toBe(1);
+  await expectRangeMatchesGeometry(detail);
+  expect(visibleMembers(await rosterGeometry(detail))[0]?.id).toBe(id("L-1"));
+
+  // Explicit selection of a member outside the strip still positions the card.
+  const filter = detail.getByLabel("筛选执行成员");
+  const lastId = id("W-12");
+  await filter.selectOption(lastId);
+  const lastCard = detail.locator(`[data-execution-id="${lastId}"]`);
+  await expect(lastCard).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => (await rosterGeometry(detail)).scrollLeft).toBeGreaterThan(0);
+  await expect.poll(async () => {
+    const current = await rosterGeometry(detail);
+    const card = current.cards.find((candidate) => candidate.id === lastId)!;
+    return card.left >= -1 && card.right <= current.clientWidth + 1;
+  }).toBe(true);
+  await expectRangeMatchesGeometry(detail);
+  expect((await memberRange(detail)).total).toBe(15);
+  expect(await detail.locator(".task-team-member").count()).toBe(15);
 });
 
 test("live SSE follows matching updates only at bottom; dialog and tabs preserve context", async ({ page, request }) => {
