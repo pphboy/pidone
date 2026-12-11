@@ -730,10 +730,14 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
               <div className="task-section-heading"><h3>{t(boardMessages, "materials")}</h3></div>
               {task.prototypes?.map(item => {
                 const version = /-v\d+\/$/.exec(item.path)?.[0].slice(1, -1);
-                return <div className="task-material-row" key={item.path}>
-                  <span>{item.title}{version && <small>{version}</small>}</span>
-                  <button type="button" aria-label={t(boardMessages, "openPrototype", { title: item.title })} title={t(boardMessages, "openPrototype", { title: item.title })}
-                    onClick={event => read(item, event.currentTarget)}><Eye size={16} aria-hidden="true" /></button>
+                const label = t(boardMessages, "openPrototype", { title: item.title });
+                const current = typeof reading === "object" && reading?.path === item.path;
+                return <div className="task-material-row task-material-row-prototype" key={item.path}>
+                  <button type="button" className="task-material-button" aria-label={label} title={label}
+                    aria-current={current || undefined} onClick={event => read(item, event.currentTarget)}>
+                    <span>{item.title}{version && <small>{version}</small>}</span>
+                    <Eye size={16} aria-hidden="true" />
+                  </button>
                 </div>;
               })}
               {(task.changeName || task.changeRoot) && <div className="task-material-row">
@@ -781,10 +785,10 @@ function TaskDetails({ onOpenMemory }: { onOpenMemory: (id: string) => void }) {
               </header>
               {reading === "change" ? <ChangeReader ref={changeReader} identity={`task:${task.id}`} active={tab === "task"}
                 directoryUrl={`/api/tasks/${task.id}/change`} fileUrl={`/api/tasks/${task.id}/change/file`} back={closeReading} onBackLabel={t(boardMessages, "backToTask")} />
-                : <div className="task-reading-document">
-                  {reading === "goal" ? <p className="task-goal-full" data-task-goal-full>{task.confirmedGoal}</p>
-                    : <PrototypeAttachment key={reading.path} item={reading} detail inline
-                      frame={(source, onRetry) => <PreviewFrame key={source} source={source} title={reading.title} onRetry={onRetry} onEscape={closeReading} />} />}
+                : reading === "goal" ? <div className="task-reading-document"><p className="task-goal-full" data-task-goal-full>{task.confirmedGoal}</p></div>
+                : <div className="task-reading-document task-reading-document-prototype">
+                  <PrototypeAttachment key={reading.path} item={reading} detail inline
+                    frame={(source, onRetry) => <PreviewFrame key={source} source={source} title={reading.title} onRetry={onRetry} onEscape={closeReading} />} />
                 </div>}
             </section>}
             </div>

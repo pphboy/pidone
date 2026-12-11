@@ -9,6 +9,7 @@ import { Eye, FileCode2, RefreshCw, Download } from "lucide-react";
 const messages = defineMessages(
   {
     attachments: "附件",
+    mode: "预览模式",
     preview: "渲染效果",
     source: "只读源码",
     refresh: "刷新",
@@ -23,6 +24,7 @@ const messages = defineMessages(
   },
   {
     attachments: "Attachments",
+    mode: "View mode",
     preview: "Preview",
     source: "Read-only source",
     refresh: "Refresh",
@@ -80,7 +82,7 @@ export function PrototypeAttachment({
 }) {
   const { t, locale } = useI18n();
   const [mode, setMode] = useState<"preview" | "source" | null>(
-    inline ? "preview" : null,
+    inline || detail ? "preview" : null,
   );
   const [file, setFile] = useState("index.html");
   const [epoch, refresh] = useState(0);
@@ -133,6 +135,133 @@ export function PrototypeAttachment({
     }
   }
   const url = base + "/files/index.html?reload=" + epoch;
+  const version = /-v(\d+)\/$/.exec(item.path)?.[1];
+  const retry = () => refresh((n) => n + 1);
+  // The two reader hosts own the visible title and return path. This compact
+  // variant only adds version/time/path metadata, mode switch and actions above
+  // a canvas that fills the remaining bounded height.
+  if (detail) return (
+    <section
+      className="prototype-attachment prototype-attachment-detail"
+      aria-label={item.title}
+    >
+      <div className="prototype-detail-bar">
+        <div className="prototype-detail-meta">
+          {version && (
+            <code className="prototype-path prototype-version">{`v${version}`}</code>
+          )}
+          {available && (
+            <time dateTime={info.data.updatedAt}>
+              {t(messages, "updated", {
+                date: new Date(info.data.updatedAt).toLocaleString(locale),
+              })}
+            </time>
+          )}
+          <code className="prototype-detail-path" title={item.path}>
+            {item.path}
+          </code>
+        </div>
+        <div className="prototype-actions prototype-detail-tools">
+          <div
+            className="prototype-mode-toggle"
+            role="group"
+            aria-label={t(messages, "mode")}
+          >
+            {(["preview", "source"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                title={t(messages, tab)}
+                disabled={!available}
+                aria-pressed={mode === tab}
+                onClick={async () => {
+                  if ((await info.refetch()).isSuccess) setMode(tab);
+                }}
+              >
+                {tab === "preview" ? (
+                  <Eye size={15} aria-hidden="true" />
+                ) : (
+                  <FileCode2 size={15} aria-hidden="true" />
+                )}
+                <span>{t(messages, tab)}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="prototype-icon-button"
+            aria-label={t(messages, "refresh")}
+            title={t(messages, "refresh")}
+            onClick={() => {
+              setDownloadError(false);
+              retry();
+            }}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="prototype-icon-button"
+            aria-label={t(messages, "download")}
+            title={t(messages, "download")}
+            disabled={!available || exporting}
+            onClick={() => void download()}
+          >
+            <Download size={16} aria-hidden="true" />
+          </button>
+          {linkTask && info.data?.taskId && (
+            <a href={"/?task=" + id}>{t(messages, "task")}</a>
+          )}
+        </div>
+      </div>
+      <div className="prototype-detail-body">
+        {!available && (
+          <div className="prototype-render-status" role="status">
+            <p>{readStatus(info.error)}</p>
+          </div>
+        )}
+        {available && downloadError && (
+          <p className="prototype-detail-status" role="status">
+            {t(messages, "downloadError")}
+          </p>
+        )}
+        {available &&
+          mode === "preview" &&
+          (frame ? (
+            frame(url, retry)
+          ) : (
+            <PreviewFrame key={url} source={url} title={item.title} />
+          ))}
+        {available && mode === "source" && (
+          <>
+            <div
+              role="group"
+              aria-label={t(messages, "file")}
+              className="prototype-file-list"
+            >
+              {textFiles.map((path) => (
+                <button
+                  type="button"
+                  key={path}
+                  aria-pressed={selected === path}
+                  onClick={() => setFile(path)}
+                >
+                  {path}
+                </button>
+              ))}
+            </div>
+            {source.isSuccess ? (
+              <pre tabIndex={0}>{source.data.text}</pre>
+            ) : (
+              <p className="prototype-detail-status" role="status">
+                {readStatus(source.error)}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
   if (compact) return (
     <section className="prototype-compact" aria-label={item.title}>
       {!available ? <div className="prototype-compact-status" role="status">
@@ -144,7 +273,7 @@ export function PrototypeAttachment({
   return (
     <section className="prototype-attachment" aria-label={item.title}>
       <strong>{item.title}</strong>
-      {detail ? <code className="prototype-path">{item.path.match(/-v\d+\/$/)?.[0].slice(1, -1)}</code> : <code className="prototype-path">{item.path}</code>}
+      <code className="prototype-path">{item.path}</code>
       {available && (
         <time dateTime={info.data.updatedAt}>
           {t(messages, "updated", {
@@ -157,36 +286,30 @@ export function PrototypeAttachment({
           <button
             key={tab}
             type="button"
-            aria-label={detail ? t(messages, tab) : undefined}
-            title={detail ? t(messages, tab) : undefined}
             disabled={!available}
             aria-pressed={mode === tab}
             onClick={async () => {
               if ((await info.refetch()).isSuccess) setMode(tab);
             }}
           >
-            {detail ? (tab === "preview" ? <Eye size={16} /> : <FileCode2 size={16} />) : t(messages, tab)}
+            {t(messages, tab)}
           </button>
         ))}
         <button
           type="button"
-          aria-label={detail ? t(messages, "refresh") : undefined}
-          title={detail ? t(messages, "refresh") : undefined}
           onClick={() => {
             setDownloadError(false);
-            refresh((n) => n + 1);
+            retry();
           }}
         >
-          {detail ? <RefreshCw size={16} /> : t(messages, "refresh")}
+          {t(messages, "refresh")}
         </button>
         <button
           type="button"
-          aria-label={detail ? t(messages, "download") : undefined}
-          title={detail ? t(messages, "download") : undefined}
           disabled={!available || exporting}
           onClick={() => void download()}
         >
-          {detail ? <Download size={16} /> : t(messages, "download")}
+          {t(messages, "download")}
         </button>
         {linkTask && info.data?.taskId && (
           <a href={"/?task=" + id}>{t(messages, "task")}</a>
@@ -202,11 +325,7 @@ export function PrototypeAttachment({
       )}
       {available &&
         mode === "preview" &&
-        (frame ? (
-          frame(url, () => refresh(n => n + 1))
-        ) : (
-          <PreviewFrame key={url} source={url} title={item.title} />
-        ))}
+        (frame ? frame(url, retry) : <PreviewFrame key={url} source={url} title={item.title} />)}
       {available && mode === "source" && (
         <>
           <div

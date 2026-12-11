@@ -217,7 +217,7 @@
 .change-reader-folder > summary::-webkit-details-marker {
   display: none;
 }
-.change-reader-file:hover,
+.change-reader-file:hover:not([aria-current="true"]),
 .change-reader-folder > summary:hover {
   background: var(--aw-hover);
 }
@@ -230,7 +230,6 @@
 .change-reader-file[aria-current="true"] {
   background: var(--aw-selected);
   color: var(--aw-accent);
-  box-shadow: inset 2px 0 var(--aw-accent);
 }
 .change-reader-file[aria-current="true"] code {
   font-weight: 650;
@@ -299,6 +298,27 @@
 .change-reader-body[hidden] {
   display: none;
 }
+/* An extra selection such as the inline prototype owns the remaining height.
+   Notices above it keep their natural size instead of pushing the canvas to a
+   second scroll box. */
+.change-reader-body[data-fill="true"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.change-reader-body[data-fill="true"] > .change-reader-body-notices,
+.change-reader-body[data-fill="true"] > .change-reader-notice {
+  flex: none;
+}
+.change-reader-body[data-fill="true"] > .change-reader-extra {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.change-reader-body[data-fill="true"] > .change-reader-extra > * {
+  min-height: 0;
+}
 .change-reader[data-layout="split"] .change-reader-body {
   grid-column: 2;
   grid-row: 2;
@@ -326,7 +346,6 @@
   min-width: 0;
   min-height: 100%;
 }
-
 .change-reader .proposal-markdown {
   max-width: none;
   color: var(--aw-ink);
@@ -500,5 +519,11 @@
   }
   .change-reader-directory {
     padding-inline: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .change-reader-disclosure {
+    transition: none;
   }
 }

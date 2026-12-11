@@ -650,7 +650,7 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
             {hasFiles ? (
               <DirectoryTree
                 directory={tree}
-                selected={selectedPath}
+                selected={showExtra ? null : selectedPath}
                 tracked={directory.data.trackedPath}
                 onSelect={choosePath}
               />
@@ -755,6 +755,7 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
           ref={body}
           className="change-reader-body"
           data-change-reader-body
+          data-fill={showExtra ? "true" : undefined}
           hidden={!wide && directoryOpen}
           onScroll={saveScroll}
         >

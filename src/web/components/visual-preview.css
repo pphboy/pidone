@@ -215,3 +215,190 @@
   .vp-preview-bar .vp-icon { width: 40px; height: 40px; }
   .vp-preview-bar .vp-choices button { min-height: 32px; }
 }
+
+/* Bounded reader variant for the proposal sheet and Task Details. The host keeps
+   the visible title and return control; this bar carries only version, time,
+   full path, mode switch and secondary actions, and the canvas/source pane takes
+   the remaining height instead of the shared 220px cap. */
+.prototype-attachment-detail {
+  flex: 1;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.prototype-detail-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+  padding: 6px 13px;
+  border-bottom: 1px solid var(--aw-line);
+  background: var(--aw-canvas);
+}
+.prototype-detail-meta {
+  display: flex;
+  flex: 1 1 200px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  color: var(--aw-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.prototype-detail-meta time { flex: none; }
+.prototype-detail-meta .prototype-version {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--aw-selected);
+  color: var(--aw-accent);
+  font-size: 11px;
+  font-weight: 650;
+}
+.prototype-detail-meta .prototype-detail-path {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--aw-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.prototype-detail-tools {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.prototype-mode-toggle {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--aw-line);
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-well);
+}
+.prototype-attachment-detail .prototype-mode-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--aw-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.prototype-attachment-detail .prototype-mode-toggle button[aria-pressed="true"] {
+  border-color: var(--aw-line);
+  background: var(--aw-canvas);
+  color: var(--aw-accent);
+  font-weight: 650;
+}
+.prototype-attachment-detail .prototype-mode-toggle button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--aw-hover);
+}
+.prototype-attachment-detail .prototype-mode-toggle button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.prototype-icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--aw-radius-md);
+  background: transparent;
+  color: var(--aw-secondary);
+}
+.prototype-icon-button:hover:not(:disabled) {
+  background: var(--aw-hover);
+  color: var(--aw-accent);
+}
+.prototype-icon-button:disabled { opacity: .55; cursor: default; }
+.prototype-attachment-detail .prototype-mode-toggle button:focus-visible,
+.prototype-icon-button:focus-visible {
+  outline: 2px solid var(--aw-focus);
+  outline-offset: 1px;
+}
+.prototype-detail-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.prototype-attachment-detail .prototype-render {
+  flex: 1;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  background: var(--aw-well);
+}
+.prototype-attachment-detail .prototype-render-status {
+  flex: 1;
+  min-height: 0;
+}
+.prototype-attachment-detail .prototype-render-status p { margin: 0; }
+.prototype-attachment-detail pre {
+  flex: 1;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--aw-canvas);
+}
+.prototype-attachment-detail .prototype-file-list {
+  flex: none;
+  padding: 6px 13px;
+  border-bottom: 1px solid var(--aw-line);
+  background: var(--aw-canvas);
+}
+.prototype-detail-status {
+  flex: none;
+  margin: 0;
+  padding: 8px 13px;
+  border-bottom: 1px solid var(--aw-line);
+  color: var(--aw-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 560px) {
+  .prototype-detail-bar { padding-inline: 10px; }
+  .prototype-detail-meta .prototype-detail-path { white-space: normal; overflow-wrap: anywhere; }
+  .prototype-attachment-detail .prototype-file-list { padding-inline: 10px; }
+  /* At 360px the full English mode labels are wider than the reading pane.
+     Keep both icon+label buttons and the two 32px secondary actions, but let
+     the labels wrap inside the row instead of pushing the toolbar offscreen. */
+  .prototype-detail-tools { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  .prototype-attachment-detail .prototype-mode-toggle {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .prototype-attachment-detail .prototype-mode-toggle button {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding-inline: 6px;
+    white-space: normal;
+  }
+}
