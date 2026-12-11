@@ -1,26 +1,77 @@
 # PiDone
 
-![PiDone Logo](docs/assets/pidone-logo.jpg)
+<img src="docs/assets/pidone-logo.jpg" width="112" alt="PiDone Logo" />
 
-本机运行的 AI 任务开发工作台。通过 Main 对话理解和确认工程目标，由 TaskLead 组织 Workers 在独立工作区实现、验证、整合并交付可运行的成果。
+**本地运行的 AI 任务开发工作台。**
 
-## 启动
+与 Main 讨论需求、试用原型并确认工程目标，由 TaskLead 组织 Workers 在独立工作区实施、验证和整合。你可以同时推进多个任务，并在同一工作台持续观察和参与开发过程。
 
-前置要求：
+[下载发行包](https://github.com/pphboy/pidone/releases) · [快速开始](#快速开始) · [使用指南](docs/usage.md)
 
-- Node.js 24，见 [.node-version](.node-version)。
-- 从源码构建时使用 pnpm 10，版本由 [package.json](package.json) 锁定。
-- Windows x64 或 Linux x64，用户自行安装 Git 2.43.0 或更新版本（Windows 使用 Git for Windows），并确保 Server 启动环境的 PATH 可找到 Git。PiDone 不再随包分发 Git；启动时检查 `git --version`，不满足要求会提示安装或升级并退出。
-- PiDone 随包提供锁定版本的 OpenSpec CLI，供服务端和 Agent 使用。
-- 目标项目为 Git 仓库根目录，已有初始提交和本地 `openspec/config.yaml` 配置。
+![PiDone 任务看板与 Main 对话](docs/assets/screenshots/01-workbench.png)
 
-使用发行包时，解压与本机平台对应的 PiDone 发行包，在解压后的 `pidone/` 中运行：
+> 本文截图来自当前版本的真实界面，使用同一个笔记应用演示项目及受控执行记录，不作为真实模型自主交付或性能测试的证据。
+
+## 核心特性
+
+- **需求讨论与方案评审**：在 Main 对话中澄清目标、试用交互原型、审阅范围和实施计划，再决定是否开始开发。
+- **多 Agent 协作**：TaskLead 组织 Workers 按依赖及写入范围分工，独立的分工可以并行执行。
+- **独立任务工作区**：每个 Task 对应独立 Git Worktree 和 OpenSpec change，任务并行开展，交付时核验实际成果并整合。
+- **OpenSpec 驱动**：以真实工件记录需求和计划，待办状态来自任务追踪文件，验收绑定实际目标和版本。
+- **可观察的执行过程**：在看板、任务详情中查看团队、进度、公开执行日志、Token 用量与交付记录，并随时与负责人沟通。
+- **本地多项目管理**：一个本机服务管理多个 Git 项目；可配置兼容模型、角色 Harness、Skills 和记忆。
+
+## 工作方式
+
+### 1. 讨论需求，确认方案
+
+Main 负责探索工程目标。先审阅范围，再查看 OpenSpec 提案中的待办、适用的设计和规格及已选材料。确认创建 Task 后才启动正式实施。
+
+![Main 中的 OpenSpec 提案评审](docs/assets/screenshots/02-planning.png)
+
+### 2. 分工实施，持续沟通
+
+TaskLead 在独立工作区核对计划、安排 Workers、复核成果。用户可以查看团队及公开日志，与 TaskLead 对话了解进展或调整分工，也可以暂停任务。
+
+<p align="center">
+  <img src="docs/assets/screenshots/03-execution.png" width="520" alt="TaskLead、Workers 与公开执行日志" />
+</p>
+
+### 3. 验证交付，查看项目演进
+
+任务通过正式验证和整合后，Main 会话提供运行成果入口；任务演进图根据实际 Git 版本关系展示任务的分出、并行和汇入，不将普通日志当作版本更新。
+
+![任务演进图中的交付、并行执行与暂停任务](docs/assets/screenshots/04-evolution.png)
+
+## 快速开始
+
+### 启动
+
+**前置要求：**
+
+- Node.js 24（见 [.node-version](.node-version)）。
+- Git 2.43.0 或更新版本，Windows 使用 Git for Windows。确保启动环境的 PATH 中可以执行 `git --version`；版本或入口不满足要求时，PiDone 会提示并退出。
+
+**使用发行包（Windows x64 / Linux x64）**
+
+从 [GitHub Releases](https://github.com/pphboy/pidone/releases) 选择适合本机的发行归档：
+
+| 平台 | 文件名格式 |
+| --- | --- |
+| Windows x64 | `pidone-<version>-win32-x64.zip` |
+| Linux x64 | `pidone-<version>-linux-x64.tar.gz` |
+
+解压发行包（Linux 使用 `tar -xzf`），进入解压后的 `pidone/` 目录运行：
 
 ```sh
 node dist/server/cli.js serve
 ```
 
-从源码构建时，在 PiDone 仓库目录运行以下命令：
+发行包包含已构建程序、生产依赖及锁定版本的 OpenSpec CLI，无需另行安装依赖、pnpm 或全局 OpenSpec。Git 仍由宿主系统提供，其外部工具要求见 [系统 Git](docs/usage.md#系统-git)。
+
+**从源码运行**
+
+在 PiDone 仓库根目录，使用 [package.json](package.json) 指定的 pnpm 10 版本：
 
 ```sh
 pnpm install
@@ -28,36 +79,43 @@ pnpm build
 pnpm start
 ```
 
-浏览器访问 `http://127.0.0.1:4310`。服务监听 `127.0.0.1`，仅接受已配置的本机 Host 与浏览器来源。
+浏览器访问 [http://127.0.0.1:4310](http://127.0.0.1:4310)。服务启动不绑定项目，也可通过 `node dist/server/cli.js serve --port <port>` 指定其他本机端口。
 
-| 参数 | 用途 | 省略时的默认值 |
-| --- | --- | --- |
-| `--port <port>` | 本机端口 | `4310` |
+### 首次使用
 
-启动不绑定项目。浏览器首页添加本机 Git 仓库根目录或打开已登记项目，可在不同 Tab 独立开发；每个项目数据由 PiDone 自动保存在 `~/.pidone/projects/<ProjectID>/`。开发启动与验证方法见 [开发指引](AGENTS.md)，Git 外部工具前提见 [系统 Git](docs/usage.md#系统-git)。
+1. **打开项目**：在浏览器首页添加本机 Git 仓库根目录，或打开已登记项目。可以在不同浏览器 Tab 中开发不同项目。若工程前提尚未满足，先参照[准备目标项目](#准备目标项目)。
+2. **配置模型**：打开「设置 → 模型」，添加 Anthropic 或 OpenAI 兼容连接，填写接口类型、API 地址、API Key 和模型 ID。第一条连接成为默认模型，三个角色默认继承，也可单独指定。
+3. **创建任务**：在 Main 对话提出工程需求，审阅范围后点「按此范围拟提案」，点「查看提案」审阅后选择「创建并执行」。在看板查看进度，交付完成后从发起 Main 会话打开运行成果。
 
-## 首次使用
+已有明确配置且受支持的 Pi 模型，在尚未启用全局模型设置时仍可使用。缺少模型配置不影响查看历史，连接测试只验证一次最小请求；未发送的文字及附件保留供用户自行发送。详见 [模型设置](docs/usage.md#模型设置)。已有项目的启动、停止或重启也可直接在 Main 对话中提出。
 
-1. 从项目控制面板添加或打开 Git 仓库。打开“设置 → 模型”，添加 Anthropic 或 OpenAI 兼容连接，填写接口类型、API 地址、API Key 和模型 ID。第一条连接同时成为默认模型，Main、TaskLead、Worker 默认继承，也可分别指定。已有明确配置且受支持的 Pi 模型，在尚未启用全局模型设置时继续可用。
-2. 在 Main 对话提出工程需求。先审阅范围并点「按此范围拟提案」，再查看 OpenSpec 提案并点「创建任务」。已有项目的启动、停止或重启也可直接在 Main 对话提出。
-3. 在看板和 Task 详情查看进度、团队与公开执行日志。正式交付完成后，从发起 Main 会话中的链接打开经过验证的运行成果。
+### 准备目标项目
 
-模型缺配置时仍可查看历史；配置完成保留文字和待发送附件，由用户自行发送。连接测试只验证一次最小请求，详细操作与生效范围见 [使用指南](docs/usage.md)。
+Git 仓库即使缺少初始提交或 OpenSpec 配置，仍可登记并打开。正式创建 Task 前需具备可用的 Git 分支、初始提交及已提交的本地 OpenSpec 配置（`openspec/config.yaml`）。
 
-## 数据与当前范围
+如目标仓库尚未初始化 OpenSpec，可在 PiDone 安装目录（发行包的 `pidone/` 或源码仓库根目录）执行：
 
-- **用户级配置**：模型库、默认模型及三个角色的模型覆盖保存在 `~/.pidone/model-settings.sqlite`，由同一机器、同一用户的项目共用。Key 由本地 Server 保存与使用，读取接口不返回已保存明文。
-- **项目数据**：任务、会话、已接受附件、角色配置保存在自动分配的项目数据目录；Skills 库由同一系统用户的 PiDone 项目共享。确认创建 Task 时先在目标项目的 `.pidone/worktrees/<TaskID>` 建立独立工作区，再发布卡片。需求和检查项归 OpenSpec 工件，浏览器的 Chat 布局与任务提醒偏好独立保存。详细位置见 [数据与配置](docs/usage.md#数据与配置)。
-- **附件范围**：支持 PNG、JPEG、WebP 图片和 UTF-8 文本 / 代码文件，图片还取决于模型能力；暂不支持 PDF、Office 或压缩包。[格式、大小与保存规则](docs/usage.md#chat-输入与参考材料)见使用指南。
-- **运行恢复**：正常关闭服务会停止受管理的成果进程，代码与报告保留；当前不提供完整的 Server 崩溃自动续跑，重启时中断任务如实显示为待处理。
+```sh
+node node_modules/@fission-ai/openspec/bin/openspec.js init "<目标项目路径>" --tools none
+```
+
+将占位路径换成实际 Git 仓库根目录，核对生成的工件并在目标仓库提交 OpenSpec 配置和需要纳入版本管理的文件，再重新打开项目。已配置的项目不需要重复初始化。
+
+## 数据与运行边界
+
+- **本机服务**：默认仅监听 `127.0.0.1`，校验本机 Host 和浏览器来源。应用及工作台数据保存在本机，模型请求由 Server 发往配置的模型服务；已保存的 API Key 不返回浏览器明文。
+- **数据归属**：项目数据自动保存在 `~/.pidone/projects/<ProjectID>/`；模型库及分配、全局 Skills 与 Global 记忆由同一系统用户共享，浏览器偏好独立保存。详见 [数据与配置](docs/usage.md#数据与配置)。
+- **工程边界**：确认创建 Task 后先在目标仓库的 `.pidone/worktrees/<TaskID>` 建立独立工作区，再发布任务卡。Agent 保留原生文件及命令能力，项目和 Worktree 隔离不是操作系统沙箱。
+- **输入材料**：支持 PNG、JPEG、WebP 图片及 UTF-8 文本 / 代码文件；图片取决于模型能力，当前不支持 PDF、Office 或压缩包。详见 [Chat 输入与参考材料](docs/usage.md#chat-输入与参考材料)。
+- **运行恢复**：正常关闭服务会停止受管理的成果进程，代码与报告保留；重启时如实标记已中断的 Task，当前不会自动续跑，需由用户处理。
 
 ## 文档导航
 
-| 要做的事 | 阅读入口 |
+| 内容 | 阅读入口 |
 | --- | --- |
-| 使用设置、任务、Chat、回收站、演进图与提醒 | [使用指南](docs/usage.md) |
-| 修改 PiDone 源码，定位模块与选择检查 | [AGENTS 开发指引](AGENTS.md) |
-| 维护角色方法、Harness package 与资源加载 | [Harness 维护指南](docs/harness.md) |
-| 运行已有测试、真实模型验收或查看历史证据索引 | [验证指南](docs/validation.md) |
-| 查阅模型与统一设置的历史验收结果 | [模型设置验收记录](docs/model-settings-validation.md) |
-| 核对正式产品行为要求 | [OpenSpec 规格](openspec/specs/) |
+| 产品操作、模型、任务与对话 | [使用指南](docs/usage.md) |
+| 源码结构、开发命令与工程约束 | [AGENTS 开发指引](AGENTS.md) |
+| 角色方法、Harness package 与资源加载 | [Harness 维护指南](docs/harness.md) |
+| 自动检查、打包、真实模型验收与历史证据 | [验证指南](docs/validation.md) |
+| 模型与统一设置的历史验收记录 | [模型设置验收记录](docs/model-settings-validation.md) |
+| 正式产品行为要求 | [OpenSpec 规格](openspec/specs/) |
