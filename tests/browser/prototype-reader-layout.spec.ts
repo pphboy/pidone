@@ -9,11 +9,12 @@ const fixturePage = `/projects/${fixtureProjectId}`;
 /**
  * Post-change assertions for the prototype reader layout.
  *
- * The pre-change baseline lives in `.pidone/prototype-reader-evidence/baseline`
- * and is read-only here. This spec reuses the same controlled production
+ * The recorded pre-change canvas/source height is the 220px constant below;
+ * this spec does not read baseline files. It reuses the controlled production
  * fixture, viewports and Chinese locale for the original nine cases, asserts
- * that the real canvas/source now fill the bounded reader, and writes the
- * after screenshots and measurements to the sibling `after` directory.
+ * that the real canvas/source now fill the bounded reader, and writes screenshots
+ * and measurements to `.pidone/prototype-reader-evidence/test-output` by default
+ * (overridable with PIDONE_PROTOTYPE_EVIDENCE_DIR).
  *
  * Run after `pnpm build` with Chromium installed:
  *   pnpm exec playwright test tests/browser/prototype-reader-layout.spec.ts
@@ -1402,6 +1403,25 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
     await attachment.getByRole("button", { name: "Refresh" }).click();
     await expect(attachment.getByRole("status")).toHaveCount(0);
     await expect(attachment.locator("pre")).toBeVisible();
+
+    // Ordinary missing metadata disables the detail actions; refresh restores
+    // the same reviewed reference without navigating away.
+    await page.route(
+      `**${fixtureApi}/prototypes/reviews/**/info`,
+      (route) => route.fulfill({ status: 404, json: { error: "fixture" } }),
+      { times: 1 },
+    );
+    await attachment.getByRole("button", { name: "Refresh" }).click();
+    await expect(attachment.getByRole("status")).toContainText("Prototype unavailable");
+    for (const name of ["Preview", "Read-only source", "Export ZIP"]) {
+      await expect(attachment.getByRole("button", { name, exact: true })).toBeDisabled();
+    }
+    await expect(attachment.locator("iframe")).toHaveCount(0);
+    await attachment.getByRole("button", { name: "Refresh" }).click();
+    await expect(attachment.getByRole("status")).toHaveCount(0);
+    await expect(attachment.locator("pre")).toBeVisible();
+    await expect(dialog.locator(".change-reader-heading h2")).toHaveText(english.title);
+    await expect(attachment.locator(".prototype-detail-path")).toHaveText(english.path);
 
     // A stale reviewed prototype disables mode actions until a real refresh.
     await page.route(

@@ -211,7 +211,7 @@ export function PrototypeAttachment({
             <Download size={16} aria-hidden="true" />
           </button>
           {linkTask && info.data?.taskId && (
-            <a href={"/?task=" + id}>{t(messages, "task")}</a>
+            <a href={projectPage() + "?task=" + id}>{t(messages, "task")}</a>
           )}
         </div>
       </div>
