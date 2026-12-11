@@ -14,7 +14,7 @@ import {
   Copy,
   History,
 } from "lucide-react";
-import type { TaskEvent, TaskView } from "../../shared/contracts";
+import type { Execution, TaskEvent, TaskView } from "../../shared/contracts";
 import {
   buildLogRecords,
   logIdentityName,
@@ -140,7 +140,42 @@ export function TaskTeam({
   const navigated = useRef<"previous" | "next" | null>(null);
   const lastReaderKey = useRef<string | null>(null);
   const emptyHandled = useRef(false);
+  const focusedMember = useRef<string | null>(null);
+  const memberSignature = useRef<string | null>(null);
 
+  // Only the member strip groups by role and real execution status; the
+  // filtered list keeps the original execution records and order. Three
+  // stable passes preserve each group's creation order without mutating the
+  // task's array or sorting by activity time.
+  const members = useMemo(() => {
+    const leads: Execution[] = [];
+    const running: Execution[] = [];
+    const rest: Execution[] = [];
+    for (const execution of task.executions) {
+      if (execution.role === "taskLead") leads.push(execution);
+      else if (execution.role === "worker" && execution.status === "running")
+        running.push(execution);
+      else rest.push(execution);
+    }
+    return [...leads, ...running, ...rest];
+  }, [task.executions]);
+  // Only the rendered identity sequence decides a reorder. Status changes
+  // inside one group leave it untouched, so they neither recapture focus nor
+  // rebuild the range observer below.
+  const memberOrder = members.map((execution) => execution.id).join("\u0000");
+  // React moves keyed DOM nodes to reorder the strip, which can drop focus to
+  // the page. Capture the execution identity before the commit so a member
+  // that keeps its identity, selection and reading context also keeps focus.
+  if (memberSignature.current !== memberOrder) {
+    memberSignature.current = memberOrder;
+    focusedMember.current = null;
+    const activeElement = document.activeElement;
+    if (activeElement instanceof HTMLElement) {
+      const card = activeElement.closest<HTMLElement>(".task-team-member");
+      if (card && active && roster.current?.contains(card))
+        focusedMember.current = card.dataset.executionId ?? null;
+    }
+  }
   const liveEvents = useMemo(() => filterTaskEvents(task, filter, true), [task, filter]);
   const retained =
     oldWindow && oldWindow.taskId === task.id && oldWindow.filter === filter
@@ -264,12 +299,24 @@ export function TaskTeam({
     setRange({ overflow: node.scrollWidth > node.clientWidth + 1, start: node.scrollLeft <= 1, end: node.scrollLeft + node.clientWidth >= node.scrollWidth - 1, first: visible[0]?.i ?? 0, last: visible.at(-1)?.i ?? 0 });
   };
   useLayoutEffect(() => {
+    const id = focusedMember.current;
+    focusedMember.current = null;
     if (!active || !roster.current) return;
     updateRange();
+    const card = id ? cards.current.get(id) : undefined;
+    // Restore only focus the DOM move dropped to the page. A control the user
+    // has since focused stays put, and preventScroll keeps the current strip
+    // position and log reading context untouched.
+    if (
+      card &&
+      (document.activeElement === null ||
+        document.activeElement === document.body)
+    )
+      card.focus({ preventScroll: true });
     const observer = new ResizeObserver(updateRange);
     observer.observe(roster.current);
     return () => observer.disconnect();
-  }, [active, task.executions.length]);
+  }, [active, memberOrder]);
   // The prompt lives beside the list when it is visible and in the reader when
   // the narrow layout hides the list, so only one status is exposed to AT.
   useLayoutEffect(() => {
@@ -574,11 +621,11 @@ export function TaskTeam({
           <div className="task-team-heading"><h2>{t(m, "members")} <span>{range.overflow ? `${range.first + 1}–${range.last + 1} / ` : ""}{task.executions.length}</span></h2>
             {range.overflow && <div className="task-team-arrows"><button type="button" aria-label={t(m, "previous")} title={t(m, "previous")} disabled={range.start} onClick={() => roster.current?.scrollBy({ left: -roster.current.clientWidth, behavior: "smooth" })}><ChevronLeft size={16} /></button><button type="button" aria-label={t(m, "next")} title={t(m, "next")} disabled={range.end} onClick={() => roster.current?.scrollBy({ left: roster.current.clientWidth, behavior: "smooth" })}><ChevronRight size={16} /></button></div>}
           </div>
-          {task.executions.length ? <div className="task-team-roster" ref={roster} onScroll={updateRange}>
-            {task.executions.map((execution) => {
+          {members.length ? <div className="task-team-roster" ref={roster} onScroll={updateRange}>
+            {members.map((execution) => {
               const last = [...task.events].reverse().find((event) => event.actorId === execution.id && !event.data.hideFromLog);
               const label = [execution.name, t(m, execution.status), last && logSummary(last, locale)].filter(Boolean).join(" · ");
-              return <button key={execution.id} ref={(node) => { if (node) cards.current.set(execution.id, node); else cards.current.delete(execution.id); }} type="button" className="task-team-member" title={label} aria-label={label} aria-pressed={filter === execution.id} onClick={() => select(filter === execution.id ? "all" : execution.id)}>
+              return <button key={execution.id} data-execution-id={execution.id} ref={(node) => { if (node) cards.current.set(execution.id, node); else cards.current.delete(execution.id); }} type="button" className="task-team-member" title={label} aria-label={label} aria-pressed={filter === execution.id} onClick={() => select(filter === execution.id ? "all" : execution.id)}>
                 <span className="task-team-avatar"><Avatar seed={execution.id} small /><i className={`task-team-status ${execution.status}`} /></span><span className="task-team-member-text"><strong>{execution.name}</strong>{execution.thinkingLevel != null && <small>{execution.thinkingLevel}</small>}</span>
               </button>;
             })}
