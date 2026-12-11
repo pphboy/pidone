@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+// Matches tests/project-server.ts without loading server dependencies into Playwright.
+const fixtureProjectId = "P-000000000001";
+const fixtureApi = `/api/projects/${fixtureProjectId}`;
+const fixturePage = `/projects/${fixtureProjectId}`;
 
 /**
  * Post-change assertions for the prototype reader layout.
@@ -20,8 +24,9 @@ const evidenceRoot = join(
   ".pidone",
   "prototype-reader-evidence",
 );
-const evidenceDir = join(evidenceRoot, "after");
-const baselineFile = join(evidenceRoot, "baseline", "measurements-before-layout.json");
+const evidenceDir = process.env.PIDONE_PROTOTYPE_EVIDENCE_DIR ?? join(evidenceRoot, "test-output");
+// All nine captured pre-change cases measured 220px for canvas and source.
+const baselineHeight = 220;
 
 type PrototypeRef = { title: string; path: string };
 
@@ -239,9 +244,9 @@ async function seedSession(
   language: "zh" | "en" = "zh",
 ) {
   await page.addInitScript(
-    ({ sessionId, split, language }) => {
+    ({ sessionId, split, language, projectId }) => {
       localStorage.setItem(
-        "pidone-ui",
+        `pidone-ui:${projectId}`,
         JSON.stringify({
           state: {
             sessionId,
@@ -256,7 +261,7 @@ async function seedSession(
       );
       if (language === "en") localStorage.setItem("pidone.language", "en");
     },
-    { sessionId: fixture.session.id, split: docked, language },
+    { sessionId: fixture.session.id, split: docked, language, projectId: fixtureProjectId },
   );
 }
 
@@ -275,7 +280,7 @@ async function openProposal(
   scenario: "pending" | "history",
   docked: boolean,
 ) {
-  await page.goto("/");
+  await page.goto(fixturePage);
   if (docked) {
     await expect(
       page.getByRole("separator", { name: "调整左侧 Chat 宽度" }),
@@ -318,14 +323,14 @@ async function openPrototypeInProposal(
 
 async function openTask(page: Page, fixture: Fixture, docked: boolean) {
   if (docked) {
-    await page.goto("/");
+    await page.goto(fixturePage);
     await expect(
       page.getByRole("separator", { name: "调整左侧 Chat 宽度" }),
     ).toBeVisible();
     await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
     await page.locator(`.task-card[data-task-id="${fixture.task.id}"]`).click();
   } else {
-    await page.goto(`/?task=${fixture.task.id}`);
+    await page.goto(`${fixturePage}?task=${fixture.task.id}`);
   }
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   await expect(detail).toBeVisible();
@@ -574,13 +579,6 @@ test("nine production reader cases fill the bounded canvas and source with after
   const setup = await request.post("/__test/prototype-reader/setup");
   expect(setup.ok()).toBeTruthy();
   const fixture = (await setup.json()) as Fixture;
-  const baseline = JSON.parse(await readFile(baselineFile, "utf8")) as {
-    cases: {
-      case: Case;
-      preview: { available: { previewHeight: number | null } };
-      source: { available: { contentHeight: number | null } };
-    }[];
-  };
   await mkdir(evidenceDir, { recursive: true });
   const results: unknown[] = [];
   try {
@@ -623,12 +621,8 @@ test("nine production reader cases fill the bounded canvas and source with after
         await settle(page);
 
         const preview = await readLayout(page);
-        const before = baseline.cases.find(
-          (entry) => entry.case.id === item.id,
-        );
-        expect(before).toBeTruthy();
-        const beforePreview = before!.preview.available.previewHeight!;
-        const beforeSource = before!.source.available.contentHeight!;
+        const beforePreview = baselineHeight;
+        const beforeSource = baselineHeight;
 
         expect(preview.language).toBe("zh-CN");
         expect(preview.heading).toBe(selected.title);
@@ -810,14 +804,14 @@ test("nine production reader cases fill the bounded canvas and source with after
       generatedAt: new Date().toISOString(),
       taskId: fixture.task.id,
       sessionId: fixture.session.id,
-      baseline: baselineFile,
+      baseline: "Recorded nine-case baseline: canvas and source 220px",
       fixture: {
         pending: fixture.pending,
         history: fixture.history,
         task: fixture.task,
       },
       note:
-        "Same controlled fixture, viewports and Chinese locale as the recorded baseline. Baseline files were read, never written.",
+        "Same controlled fixture, viewports and Chinese locale as the recorded baseline. No local baseline file is required.",
       observations,
       cases: results,
     };
@@ -1310,14 +1304,14 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
     if (
       requestEvent.url().includes("/confirm") ||
       (requestEvent.method() === "POST" &&
-        new URL(requestEvent.url()).pathname === "/api/tasks")
+        new URL(requestEvent.url()).pathname === `${fixtureApi}/tasks`)
     )
       mutations.push(requestEvent.url());
   });
   try {
     await seedSession(page, fixture, false, "en");
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/");
+    await page.goto(fixturePage);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page
       .getByRole("navigation", { name: "Workspace navigation" })
@@ -1335,7 +1329,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
     await expect(dialog.getByRole("navigation", { name: "Change file directory" })).toBeVisible();
 
     let delayed = false;
-    await page.route("**/api/prototypes/reviews/**/info", async (route) => {
+    await page.route(`**${fixtureApi}/prototypes/reviews/**/info`, async (route) => {
       if (!delayed) {
         delayed = true;
         await new Promise((resolve) => setTimeout(resolve, 600));
@@ -1396,7 +1390,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
 
     // A failed export keeps the real source readable and reports the failure.
     await page.route(
-      "**/api/prototypes/**/archive",
+      `**${fixtureApi}/prototypes/**/archive`,
       (route) => route.fulfill({ status: 500, json: { error: "fixture" } }),
       { times: 1 },
     );
@@ -1411,7 +1405,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
 
     // A stale reviewed prototype disables mode actions until a real refresh.
     await page.route(
-      "**/api/prototypes/reviews/**/info",
+      `**${fixtureApi}/prototypes/reviews/**/info`,
       (route) =>
         route.fulfill({
           status: 409,
@@ -1513,7 +1507,7 @@ test("split Chat keeps the current prototype reference and draft through resize"
   try {
     await seedSession(page, fixture, true);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
+    await page.goto(fixturePage);
     const separator = page.getByRole("separator", {
       name: "调整左侧 Chat 宽度",
     });
