@@ -1,4 +1,6 @@
-# Bundled Git 发行包验收
+# 历史：内置 Git 发行包验收
+
+> 以下是 2026-11-27 旧版内置 Git 的验收条件和结果，非当前执行指南。旧命令与脚本可在记录所指的历史提交中核对；当前请使用 [原生应用发行检查](validation.md#原生应用发行检查)。
 
 在原生 Linux x64 或 Windows x64 上安装项目指定的 Node.js 24、pnpm 和验收依赖。执行 `pnpm install --frozen-lockfile` 和 `pnpm package`，将本机目标的发行包解压到可写临时目录。Linux 使用 `release/pidone-*-linux-x64.tar.gz`，解压须保留权限和符号链接。Windows 使用 `release/pidone-*-win32-x64.zip`，可用 PowerShell 的 `Expand-Archive` 解压到中文路径。从检出目录运行以下命令，参数指向解压后包含 `dist/`、`node_modules/` 和 `runtime/` 的应用根目录。
 
@@ -20,7 +22,7 @@ node scripts/verify-git-package.mjs "<解压目录>/pidone"
 
 传输端点只绑定 `127.0.0.1`。OpenSSL 命令行在测试控制端创建一天有效的临时证书，开发依赖 ssh2 在内存中提供临时 SSH 服务。测试 Git 进程仍使用发行包内的原生二进制。Linux CI 在私有 mount namespace 中屏蔽系统 Git 及其 helper 目录，在独立 network namespace 中仅启动 loopback。Windows CI 在专用托管测试机上临时隐藏已安装的 Git 目录，并对测试控制进程与发行包内的所有可执行文件设置非回环 IPv4 和 IPv6 目的地址的出站阻断规则，保留本机回环测试。程序退出后恢复 Git 安装并移除本次规则。SDK 模型请求由一次性回环服务响应，测试使用独立的用户目录。外部 Git 服务和系统证书库无需参与。
 
-角色 shell 和 PiDone 工程交付的额外检查由 CI 从检出目录运行。角色测试使用真正的 SDK 工具和受控会话，发行包 HTTP 检查会加载该平台的 SQLite 原生绑定。两组检查的运行入口见 [Git 验收工作流](../.github/workflows/bundled-git.yml)。
+角色 shell 和 PiDone 工程交付的额外检查由 CI 从检出目录运行。角色测试使用真正的 SDK 工具和受控会话，发行包 HTTP 检查会加载该平台的 SQLite 原生绑定。两组检查的运行入口见 [历史 Git 验收工作流](https://github.com/pphboy/pi-done/blob/4b2e000a1e6e110653792070ac4bffa59c3caf1f/.github/workflows/bundled-git.yml)。
 
 ## 2026-11-27 两项核验修复复测
 

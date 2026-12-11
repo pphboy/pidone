@@ -3,12 +3,11 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { prepareGit } from "./prepare-git.mjs";
-import assets from "../runtime/assets.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const target = `${process.platform}-${process.arch}`;
-const git = await prepareGit(target);
+if (!["linux-x64", "win32-x64"].includes(target))
+  throw new Error(`Unsupported native package target: ${target}`);
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("Run pnpm package to build a native distribution.");
@@ -45,36 +44,17 @@ try {
   await cp(join(root, "scripts/package-readme.md"), join(app, "README.md"));
   const windows = process.platform === "win32";
   const extension = windows ? "zip" : "tar.gz";
-  const base = join(stage, `base.${extension}`);
   const archive = join(release, `${name}.${extension}`);
   const python = process.platform === "win32" ? "python.exe" : "python3";
   const pack = file => {
-    const result = spawnSync(python, [join(root, "scripts/write-package-archive.py"), windows ? "--zip" : "--gzip", "--runtime-target", target, file, stage, "pidone"], { stdio: "inherit" });
+    const result = spawnSync(python, [join(root, "scripts/write-package-archive.py"), windows ? "--zip" : "--gzip", file, stage, "pidone"], { stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Creating ${file} failed (${result.status})`);
   };
-  pack(base);
-  await mkdir(join(app, "runtime/git"), { recursive: true });
-  await cp(git, join(app, "runtime/git", target), { recursive: true, verbatimSymlinks: true });
-  await cp(join(root, "third-party/git"), join(app, "third-party/git"), { recursive: true });
-  await cp(join(root, "docs/git-distribution.md"), join(app, "third-party/git/README.md"));
   const part = join(release, basename(stage) + ".part");
   try {
     pack(part);
     await rename(part, archive);
   } finally { await rm(part, { force: true }); }
-  const size = (await stat(archive)).size;
-  const usage = spawnSync(python, [join(root, "scripts/measure-git-runtime.py"), join(app, "runtime/git", target)],
-    { encoding: "utf8" });
-  if (usage.error) throw usage.error;
-  if (usage.status !== 0) throw new Error(`Measuring extracted Git files failed: ${usage.stderr}`);
-  const metrics = {
-    ...JSON.parse(usage.stdout),
-    target, version: pkg.version, node: process.version, git: assets.version,
-    packageBytes: size, baselineBytes: (await stat(base)).size,
-    gitDownloadBytes: (await stat(join(root, ".cache/dugite", basename(assets[target].url)))).size,
-  };
-  metrics.gitPackageIncrementBytes = size - metrics.baselineBytes;
-  await writeFile(join(release, `${name}.json`), JSON.stringify(metrics, null, 2) + "\n");
-  console.log(archive, metrics);
+  console.log(archive, { packageBytes: (await stat(archive)).size });
 } finally { await rm(stage, { recursive: true, force: true }); }

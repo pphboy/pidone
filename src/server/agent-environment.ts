@@ -1,6 +1,6 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { delimiter, dirname, join } from "node:path";
-import { gitEnvironment } from "./git-runtime.js";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { gitEnvironment } from "./git-environment.js";
 import { bundledOpenSpecCommandDirectory } from "./openspec-runtime.js";
 
 /**
@@ -12,9 +12,16 @@ export function initializeAgentProcessEnvironment() {
   const sdkBin = join(getAgentDir(), "bin");
   const openSpecBin = bundledOpenSpecCommandDirectory();
   const path = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  // Pi prepends sdkBin if it is absent. Include it here so Git stays first.
+  const canonical = (value: string) => {
+    const absolute = resolve(value.replace(/^"(.+)"$/, "$1"));
+    return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  };
+  const hostPath = path.filter(directory =>
+    ![sdkBin, openSpecBin].some(added => canonical(added) === canonical(directory)));
+  // Include the SDK bin directory at the end so Pi does not prepend it.
+  // OpenSpec retains its packaged command entry; host tools keep their order.
   const env = gitEnvironment({
-    PATH: [...new Set([openSpecBin, sdkBin, dirname(process.execPath), ...path])].join(delimiter),
+    PATH: [...new Set([openSpecBin, ...hostPath, dirname(process.execPath), sdkBin])].join(delimiter),
     // A noninteractive Bash sources BASH_ENV before reading the Agent command.
     // An exported git() function also takes precedence over executable search.
     BASH_ENV: undefined,
@@ -28,4 +35,5 @@ export function initializeAgentProcessEnvironment() {
   for (const [key, value] of Object.entries(env)) {
     if (value !== undefined && process.env[key] !== value) process.env[key] = value;
   }
+  return hostPath.join(delimiter);
 }

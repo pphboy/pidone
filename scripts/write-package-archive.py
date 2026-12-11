@@ -1,6 +1,5 @@
 """Write Unix PAX or Windows ZIP archives, retaining upstream file modes."""
 import argparse
-import json
 import os
 import shutil
 import stat
@@ -15,24 +14,11 @@ parser.add_argument("entries", nargs="+")
 format_options = parser.add_mutually_exclusive_group()
 format_options.add_argument("--gzip", action="store_true")
 format_options.add_argument("--zip", action="store_true")
-parser.add_argument("--runtime-target", choices=["win32-x64", "linux-x64"])
 args = parser.parse_args()
-
-# Windows cannot represent the POSIX mode bits from the upstream tarball.
-# Carry those original bits in the final archive on both build platforms.
-runtime_modes = {}
-if args.runtime_target:
-    manifest = Path(__file__).resolve().parents[1] / "runtime/manifests" / (args.runtime_target + ".json")
-    prefix = "pidone/runtime/git/" + args.runtime_target
-    runtime_modes = {prefix + "/" + path: mode for path, _, _, mode in json.loads(manifest.read_text())}
-    runtime_modes[prefix] = 0o755
-
 
 def archive_metadata(header):
     header.uid = header.gid = 0
     header.uname = header.gname = ""
-    if header.name in runtime_modes:
-        header.mode = runtime_modes[header.name]
     return header
 
 if args.zip:
@@ -48,7 +34,7 @@ if args.zip:
                     relative = path.relative_to(args.root).as_posix()
                     info = zipfile.ZipInfo.from_file(path, arcname=relative, strict_timestamps=False)
                     info.create_system = 3  # Store Unix mode metadata even when writing on Windows.
-                    mode = runtime_modes.get(relative, stat.S_IMODE(status.st_mode))
+                    mode = stat.S_IMODE(status.st_mode)
                     info.external_attr = ((stat.S_IFMT(status.st_mode) | mode) << 16) | (0x10 if path.is_dir() else 0)
                     if path.is_dir():
                         archive.writestr(info, b"")

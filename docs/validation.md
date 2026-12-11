@@ -6,11 +6,10 @@
 
 ## 常规检查
 
-在 PiDone 仓库目录使用 Node.js 24 和 pnpm 10，先按锁文件安装依赖：
+在 PiDone 仓库目录使用 Node.js 24、pnpm 10 和系统 Git 2.43.0 或更新版本，先按锁文件安装依赖：
 
 ```sh
 pnpm install
-pnpm git:prepare
 pnpm typecheck
 pnpm test
 pnpm build
@@ -22,7 +21,24 @@ pnpm build
 
 `pnpm dev` 通过 tsx 运行服务端源码，`pnpm start` 运行构建后的 Server；页面均来自 `dist/web/`。修改前端后需重新构建，dev 脚本没有启动 Vite 前端热更新服务。
 
-发行包的 Git、受控 HTTPS/SSH 与平台验收命令见 [Git 发行验收](git-acceptance.md)。
+## 原生应用发行检查
+
+使用与目标对应的原生 Windows x64 或 Linux x64 环境，准备 Node.js 24、pnpm 10、系统 Git 2.43.0 或更新版本及 Python 3（Windows 为 `python.exe`）。执行：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm package
+```
+
+发行归档位于 `release/`，Linux 使用 `tar -xzf` 保留权限及符号链接，Windows 使用 PowerShell `Expand-Archive`。将包解压到独立临时目录，从源代码检出目录执行：
+
+```sh
+node scripts/verify-package.mjs "<解压目录>/pidone"
+```
+
+检查将成品复制到含空格和中文的临时路径；若已解压到符合条件的专用验收副本，可追加 `--in-place`。检查使用独立 HOME、Git 仓库和数据目录，核对真实 CLI/HTTP、宿主 Git、受控 SDK 及内置 OpenSpec 在 PATH 存在其他 Node 时的版本优先、入口缺失与恢复，不修改宿主 Git 或 Node 安装。两个原生平台的检查入口见 [应用打包工作流](../.github/workflows/native-package.yml)。系统 Git 的外部工具和传输配置按部署环境提供，不作为 PiDone 随包能力验收。
+
+旧版内置 Git 的实际发行与传输证据见 [历史 Git 发行验收](git-acceptance.md)，不适用于当前成品。
 
 ## 浏览器检查
 
@@ -109,7 +125,7 @@ PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.
 
 ### 本机接入与隔离
 
-需要已有可用上游接入、已准备的内置 Git 和应用依赖。涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
+需要已有可用上游接入、符合版本要求的系统 Git 和应用依赖。涉及 UI 的验收还需 Chromium 和最新前端构建。[cc-profile.ts](../scripts/cc-profile.ts) 从本机 `~/.bashrc` 的 `cc_opdsf` 函数读取字面量地址、模型及认证配置，只将凭据传给进程内 SDK Provider，不执行 shell 函数，不把 Key 写入配置或报告。该本机接入不是通用安装前置条件。
 
 `serve-cc.ts` 是已有本机接入的可选验证启动器。日常启动使用 README 中的 `pnpm start`，模型按已保存的全局配置或尚未启用时的受支持 Pi 配置解析。
 
@@ -275,6 +291,14 @@ PIDONE_DETAIL_REAL_ZOOM=1 pnpm exec playwright test tests/browser/task-detail-re
 2026-12-10 合并正文片段后的复测使用同一 fixture、同一测量边界（1440×1000、正常 CPU、暖缓存、生产构建）。两次独立运行的五轮样本（毫秒，任务 / 团队）分别为 64.9 / 67.2、60.4 / 64.4、62.3 / 64.7、60.6 / 64.9、60.4 / 65.0（中位数 60.6 / 64.9），以及 45.3 / 80.3、61.5 / 64.0、64.8 / 81.0、64.4 / 81.1、62.0 / 81.2（中位数 62.0 / 81.0）。合并后的记录数仍为 500，团队页首开均低于约定的 100 ms；单次样本受本机负载影响，结论以同次中位数为准。
 
 ## 历史验收记录
+
+### 2026-12-11 · 移除内置 Git
+
+- **兼容下限。** Fedora 42 Linux x64、Node 24.2.0、pnpm 10.29.2。在独立临时目录从 Git 官方仓库的 `v2.43.0` tag 构建原生 Git，仅将其 bin 目录置于测试进程 PATH 首位；未加入 PiDone 构建或发行。执行 `pnpm exec vitest run tests/git-execution.test.ts tests/git-agent.test.ts tests/engineering.test.ts`，76 项通过；`pnpm exec vitest run tests/git-cli.test.ts`，7 项通过。该测试安装未启用 libcurl、expat 等可选传输组件，证据限于本地仓库、工作区、交付事务、SDK 文件传输加载及 CLI 启动行为，不宣称覆盖所有 Git 扩展或远程服务。
+- **本机系统 Git 2.52.0。** `pnpm install --frozen-lockfile --offline`、`pnpm typecheck`、`pnpm build`、`pnpm test --maxWorkers=4`（66 文件、644 项）通过；最终执行器、SDK 与 CLI 专项复测 13 项通过。原生交付与仓库保护通过既有工程回归验证；SDK 测试为受控调用，不是角色方法的真实模型验收。
+- **Linux 成品。** `pnpm package` 通过，最终 `pidone-0.1.0-linux-x64.tar.gz` 为 52,149,352 字节。归档解压到含空格及中文的独立路径，按 [原生应用发行检查](#原生应用发行检查) 执行 `node scripts/verify-package.mjs "<解压目录>/pidone" --in-place`：包根只含 README、dist、node_modules 和 package.json；缺 Git 的 CLI 启动被拒绝，系统 Git/真实 HTTP/受控 SDK 和内置 OpenSpec 入口优先、缺失、恢复检查通过。原生 Windows x64 CI 已保留相应入口，本次未实际运行 Windows 原生验收。
+
+- **W1 修复复测。** 在 SDK 与成品验收的宿主 PATH 中放置可被普通 shell 找到的其他 Node，修复前 Agent 的 OpenSpec 版本检查失败；修复后 Agent 与 Server 均返回内置 OpenSpec 2.0.0，Git 版本与 helper 路径保持宿主选择。Linux 原生成品中分别移走 launcher 与已声明的 JS 入口，缺失时报告明确诊断，恢复后同一会话继续成功。`pnpm typecheck`、Git/CLI/SDK 专项（13 项）、`pnpm test --maxWorkers=4`（66 文件、644 项）、`pnpm package` 和解包后的 `verify-package.mjs` 均通过。修复后 Linux 归档为 52,149,389 字节；未在 Windows 原生环境运行 PowerShell 回归。
 
 ### 2026-12-09 · TaskLead 为 Worker 首轮指定 Skill
 

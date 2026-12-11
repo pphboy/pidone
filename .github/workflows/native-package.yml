@@ -1,0 +1,59 @@
+name: Native application package
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x64
+          - os: windows-2022
+            target: win32-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: git --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm package
+      - name: Extract the final native archive
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP '移动 PiDone'
+          New-Item -ItemType Directory -Path $dest | Out-Null
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath (Get-ChildItem release/pidone-*.zip).FullName -DestinationPath $dest
+          } else {
+            tar -xzf (Get-ChildItem release/pidone-*.tar.gz).FullName -C $dest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "PACKAGE_ROOT=$(Join-Path $dest 'pidone')" >> $env:GITHUB_ENV
+      - name: Verify relocated package with system Git
+        shell: pwsh
+        run: node scripts/verify-package.mjs "$env:PACKAGE_ROOT" --in-place
+      - run: pnpm exec vitest run tests/git-execution.test.ts tests/git-agent.test.ts tests/git-cli.test.ts
+      - run: pnpm exec vitest run tests/engineering.test.ts --testTimeout=120000 -t "creates real worktrees|serializes compatible deliveries|archives specs and integrates|protects a locally"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pidone-${{ matrix.target }}
+          path: |
+            release/pidone-*.tar.gz
+            release/pidone-*.zip
+          if-no-files-found: error
+          compression-level: 0

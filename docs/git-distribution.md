@@ -1,4 +1,6 @@
-# Git Runtime 的构建与分发
+# 历史：内置 Git Runtime 的构建与分发
+
+> 本页保留 2026-11-27 内置 Git 发行版的原始构建、平台与对应源码说明，仅适用于历史版本（如提交 `4b2e000a1e6e110653792070ac4bffa59c3caf1f`）。下述内置 Git 文件和命令已退出当前分发流程；旧版本的发行材料及源码义务不受影响。当前使用与验证见 [系统 Git](usage.md#系统-git) 和 [原生应用发行检查](validation.md#原生应用发行检查)。
 
 PiDone 使用 Dugite-native v2.56.1（构建提交 `238326e93b097bb31e138a75dbec433d789ef7a2`）。Linux 的 Git 为 2.56.1，Windows 为 2.56.1.windows.1，两者都包含 LFS 3.8.1 和 GCM 2.9.1。归档 URL 与 SHA-256 在 `runtime/assets.json`，路径、文件摘要、权限与符号链接目标在 `runtime/manifests/`。[官方发布](https://github.com/desktop/dugite-native/releases/tag/v2.56.1)
 

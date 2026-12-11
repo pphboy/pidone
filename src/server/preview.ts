@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { AppError, errorText, Store } from "./store.js";
 import type { BrowserStep, Task } from "../shared/contracts.js";
-import { gitEnvironment } from "./git-runtime.js";
+import { gitEnvironment } from "./git-environment.js";
 
 interface Preview {
   child: ChildProcess;

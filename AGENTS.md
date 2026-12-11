@@ -17,11 +17,10 @@
 
 ## 开发与验证
 
-使用 `.node-version` 指定的 Node.js 24 和 package.json 指定的 pnpm 10。安装与常用检查：
+使用 `.node-version` 指定的 Node.js 24、package.json 指定的 pnpm 10，以及 PATH 中已安装的 Git 2.43.0 或更新版本（Windows 使用 Git for Windows）。安装与常用检查：
 
 ```sh
 pnpm install
-pnpm git:prepare
 pnpm typecheck
 pnpm test
 pnpm build

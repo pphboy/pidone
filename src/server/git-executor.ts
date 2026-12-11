@@ -1,11 +1,59 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
-import { join } from "node:path";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { gitProcessContext } from "./git-runtime.js";
+import { gitEnvironment } from "./git-environment.js";
 
 const exec = promisify(execFile);
+
+/** Resolve from the server's PATH, never from a Task's working directory. */
+export function findSystemGit(path = gitEnvironment().PATH ?? "") {
+  const file = process.platform === "win32" ? "git.exe" : "git";
+  for (const directory of path.split(delimiter).filter(Boolean)) {
+    const candidate = resolve(directory.replace(/^"(.+)"$/, "$1"), file);
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      accessSync(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch { /* Try the next PATH entry. */ }
+  }
+  throw new Error("未找到可执行的系统 Git。请安装 Git 并确认 PiDone Server 的 PATH。");
+}
+
+export const minimumGitVersion = "2.43.0";
+
+export function checkGitVersion(output: string) {
+  const match = /^git version (\d+)\.(\d+)\.(\d+)(?:[. -][^\r\n]+)?$/.exec(output.trim());
+  if (!match) throw new Error("无法识别系统 Git 版本。请检查 PATH 中的 Git 命令。");
+  const version = match.slice(1, 4).map(Number);
+  if (!version.every(Number.isSafeInteger)) throw new Error("无法识别系统 Git 版本。请检查 PATH 中的 Git 命令。");
+  const minimum = minimumGitVersion.split(".").map(Number);
+  const firstDifference = version.findIndex((value, index) => value !== minimum[index]);
+  if (firstDifference !== -1 && version[firstDifference]! < minimum[firstDifference]!)
+    throw new Error(`系统 Git 版本 ${version.join(".")} 低于要求的 ${minimumGitVersion}。请升级 Git。`);
+}
+
+let serverGit: string | undefined;
+
+/** One bounded prerequisite check for CLI serve; ordinary commands use the selected entry. */
+export async function checkSystemGit(path: string) {
+  const executable = findSystemGit(path);
+  let version: string;
+  try {
+    ({ stdout: version } = await exec(executable, ["--version"], {
+      env: gitEnvironment(), windowsHide: true, timeout: 3000, killSignal: "SIGKILL", maxBuffer: 64 * 1024,
+    }));
+  } catch (error) {
+    const failure = error as { killed?: boolean; code?: number | string };
+    const reason = failure.killed ? "版本检查超时或被终止"
+      : failure.code !== undefined ? `无法执行版本检查（${failure.code}）` : "无法执行版本检查";
+    throw new Error(`系统 Git ${reason}：${executable}。请安装或修正 PATH 中的 Git。`);
+  }
+  checkGitVersion(version);
+  serverGit = executable;
+}
 
 interface GitOptions {
   cwd: string;
@@ -43,10 +91,9 @@ async function terminateTree(child: ChildProcess) {
 /** Piped binary streams are also used directly by the update-ref transaction. */
 export function spawnGit(args: readonly string[], options: GitOptions) {
   options.signal?.throwIfAborted();
-  const { executable, env } = gitProcessContext(options.env);
-  const child = spawn(executable, args, {
+  const child = spawn(serverGit ?? findSystemGit(), args, {
     cwd: options.cwd,
-    env,
+    env: gitEnvironment(options.env),
     shell: false,
     windowsHide: true,
     detached: process.platform !== "win32",

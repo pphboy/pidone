@@ -33,7 +33,6 @@ import { ProjectUsageCollector } from "./model-usage.js";
 import { OVERSIZED_TEXT_LENGTH, type Execution, type Role, type MainSettings, type TaskLeadSettings, type ThinkingLevel, type ReplyActivity, type ReplyActivityKind, type ReplySegment, type ReplyTool } from "../shared/contracts.js";
 import { exists, existingWithin, within } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
-import { resolveGitRuntime } from "./git-runtime.js";
 import { bundledOpenSpecBashPrefix, bundledOpenSpecPowerShellPrefix } from "./openspec-runtime.js";
 import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
@@ -133,17 +132,12 @@ class RoleResourceLoader extends DefaultResourceLoader {
   }
 
   override async reload(...args: Parameters<DefaultResourceLoader["reload"]>) {
-    resolveGitRuntime();
     await super.reload(...args);
-    // SDK reloads discard in-memory settings overrides. MinGit provides
-    // GNU Bash as sh.exe; an explicitly selected shell takes precedence.
+    // SDK reloads discard in-memory settings overrides.
     this.roleSettings.applyOverrides({
       shellCommandPrefix: [bundledOpenSpecBashPrefix(), this.roleSettings.getShellCommandPrefix()]
         .filter(Boolean).join("\n"),
     });
-    if (process.platform === "win32" && !this.roleSettings.getShellPath()) {
-      this.roleSettings.applyOverrides({ shellPath: join(resolveGitRuntime().root, "usr", "bin", "sh.exe") });
-    }
   }
 }
 
@@ -293,7 +287,6 @@ export class AgentFactory {
     }
   }
   async createActor(input: ActorInput): Promise<Actor> {
-    resolveGitRuntime();
     const prepared = input.preparedModel ?? await this.resolveModel(input.role, input.role);
     const roleResources = input.resources ?? await this.resources.snapshot(input.role);
     const profile = prepared.profile;
@@ -352,16 +345,11 @@ export class AgentFactory {
     const loader = new RoleResourceLoader(settingsManager, {
       cwd: input.cwd,
       agentDir: this.config.piDir,
-      // An established SDK session keeps its PATH. Refuse dispatch if Git's
-      // installed binary disappeared between model turns.
       extensionFactories: [pi => {
         pi.on("tool_call", (event) => {
-          try {
-            resolveGitRuntime();
-            if (event.toolName === "powershell" && typeof event.input.command === "string") {
-              event.input.command = `${bundledOpenSpecPowerShellPrefix()}\n${event.input.command}`;
-            }
-          } catch (error) { return { block: true, reason: errorText(error) }; }
+          if (event.toolName === "powershell" && typeof event.input.command === "string") {
+            event.input.command = `${bundledOpenSpecPowerShellPrefix()}\n${event.input.command}`;
+          }
         });
       }],
       additionalExtensionPaths: supplemental(resources.extensions),

@@ -6,8 +6,9 @@ import { buildServer } from "./app.js";
 import { ServiceLogs } from "./logs.js";
 import { initializeAgentProcessEnvironment } from "./agent-environment.js";
 import { errorText } from "./store.js";
+import { checkSystemGit } from "./git-executor.js";
 
-initializeAgentProcessEnvironment();
+const hostPath = initializeAgentProcessEnvironment();
 const program = new Command().name("pidone").description("PiDone local task workbench");
 program.command("serve", { isDefault: true })
   .option("--port <port>", "本机监听端口", "4310")
@@ -15,6 +16,12 @@ program.command("serve", { isDefault: true })
     const port = Number(options.port);
     if (!Number.isInteger(port) || port < 1024 || port > 65535)
       throw new Error("端口必须在 1024 到 65535 之间");
+    try { await checkSystemGit(hostPath); }
+    catch (error) {
+      console.error("PiDone:", errorText(error));
+      process.exitCode = 1;
+      return;
+    }
     const config = prepareServiceRoot(serviceConfig(port));
     const release = acquireServiceOwnership(config);
     let registry: ProjectRegistry | undefined;

@@ -80,7 +80,7 @@ export async function existingWithin(root: string, target: string) {
   return path;
 }
 
-// MinGit reports absolute Git paths with forward slashes, including in
+// Git for Windows reports absolute Git paths with forward slashes, including in
 // NUL-delimited worktree records. On POSIX keep the exact ownership check.
 function sameGitPath(expected: string, reported: string) {
   return process.platform === "win32"

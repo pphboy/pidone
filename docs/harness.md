@@ -44,7 +44,7 @@ Runtime 为三个角色提供 `search_memory` 和 `read_memory`；搜索默认�
 
 Runtime 在开工前有限检查声明的目录。目录存在写入别名或范围无法核对时，分工独占工作区。TaskLead 续接时可从 `read_scope.workItems` 读取当前目标版本已保存的逐项状态、执行 ID 和原因。未结算且已失去活跃调度的分工显示为 `interrupted`，应先核对现场。
 
-Main、TaskLead 和 Worker 的命令工具、SDK 的 Git 包加载以及扩展的子进程继承 PiDone 服务进程的 Git 环境。内置 Git 的目录优先于 Pi 工具目录和原有 PATH。服务启动时清除继承的 `BASH_ENV` 及导出的 `git()` 函数，避免非交互 Bash 在启动时改写 Git 的解析。Windows 的 SDK Bash 工具默认使用发行包中的 `usr/bin/sh.exe`，这是以 `sh` 名称启动的 GNU Bash。显式的 Pi `shellPath` 和命令前缀仍可自定义 Shell，命令本身也可选择其他程序。相关平台依赖见 [内置 Git](usage.md#内置-git)。
+Main、TaskLead 和 Worker 的命令工具、SDK 的 Git 包加载以及扩展子进程继承 PiDone 服务的系统 Git 环境。PiDone 保留宿主 Git 查找顺序，将 SDK 工具目录放在宿主工具之后；内置 OpenSpec 命令仍优先，并在 Agent 的 Bash/PowerShell 中直接使用当前 Server 的 Node 和随包 CLI 入口，不受 PATH 上其他 Node 版本影响。服务启动时清除继承的 `BASH_ENV` 及导出的 `git()` 函数。Windows 的 SDK Bash 工具使用 Pi 原生的 Git for Windows Bash 查找；显式的 Pi `shellPath` 和命令前缀仍可自定义 Shell，命令也可明确选择其他程序。相关前提见 [系统 Git](usage.md#系统-git)。
 
 ## 项目 Skill 资源
 

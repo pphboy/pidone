@@ -16,11 +16,11 @@
 - [实时执行展示](#实时执行展示)
 - [消息提醒](#消息提醒)
 
-## 内置 Git
+## 系统 Git
 
-PiDone 使用随发行包提供的 Git 创建 Task Worktree、生成提交和整合分支。项目和用户的 Git 配置、属性、Hooks、Filters 及显式配置的 Credential Helper 仍由 Git 读取。Linux 包的系统配置会包含本机已有的 `/etc/gitconfig`。后台命令关闭终端提问和交互编辑，需要凭据的操作应先准备可非交互使用的认证方式。
+PiDone 使用运行 Server 的系统环境 PATH 中可执行的 Git 创建 Task Worktree、生成提交和整合分支。请先自行安装 Git 2.43.0 或更新版本（Windows 使用 Git for Windows），确保从启动 Server 的环境运行 `git --version` 成功。CLI 启动 Server 前只检查一次入口和版本，不满足要求时在终端提示并退出；修正后重新启动即可。PiDone 不安装、分发或更新 Git。
 
-Windows 默认使用系统证书库和包内 SSH。Linux HTTPS 默认使用包内 CA。用户或仓库可通过 `http.sslCAInfo` 指定 CA 文件，也可用 `http.sslCAPath` 指定信任目录。Linux SSH 使用本机 SSH 客户端。自定义签名程序、钩子解释器、过滤器与凭据后端按项目实际需要提供。Agent 通过子进程 PATH 找到内置 Git，显式指定绝对路径的命令仍按该路径执行。
+Git 使用宿主安装的系统配置、证书、模板以及用户和仓库配置、属性、Hooks、Filters 和 Credential Helper。LFS、SSH、自定义签名程序、钩子解释器、过滤器和凭据后端按项目实际需要自行准备。后台命令关闭终端提问和交互编辑，需要凭据的操作应先准备可非交互使用的认证方式。应用管理的操作隔离继承的其他仓库绑定和诊断变量；显式指定其他程序路径的 Agent 命令仍按其路径执行。
 
 ## 数据与配置
 

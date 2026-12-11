@@ -9,7 +9,7 @@
   "packageManager": "pnpm@10.29.2",
   "scripts": {
     "dev": "tsx src/server/cli.ts serve",
-    "build": "node scripts/prepare-git.mjs && vite build && tsup src/server/cli.ts src/server/git-executor.ts src/server/git-runtime.ts --format esm --target node24 --out-dir dist/server --clean && node scripts/copy-harness.mjs",
+    "build": "vite build && tsup src/server/cli.ts --format esm --target node24 --out-dir dist/server --clean && node scripts/copy-harness.mjs",
     "start": "node dist/server/cli.js serve",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -18,9 +18,7 @@
     "test:live-logs": "tsx scripts/live-logs.ts",
     "demo:prepare": "tsx scripts/prepare-demo.ts",
     "verify:agent-resources": "tsx scripts/verify-agent-resources.ts",
-    "git:prepare": "node scripts/prepare-git.mjs",
-    "package": "pnpm build && node scripts/package-native.mjs",
-    "package:git-sources": "node scripts/package-git-sources.mjs"
+    "package": "pnpm build && node scripts/package-native.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -71,9 +69,7 @@
     "@types/react-dom": "^19.2.2",
     "@vitejs/plugin-react": "^5.1.0",
     "remark-parse": "^11.0.0",
-    "ssh2": "1.17.0",
     "tailwindcss": "^4.1.17",
-    "tar": "7.5.24",
     "tsup": "^8.5.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",

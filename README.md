@@ -10,7 +10,7 @@
 
 - Node.js 24，见 [.node-version](.node-version)。
 - 从源码构建时使用 pnpm 10，版本由 [package.json](package.json) 锁定。
-- Windows x64 或 Linux x64。PiDone 随包提供原生 Git，开发构建会下载并校验锁定版本。平台要求与更新步骤见 [Git 发行说明](docs/git-distribution.md)。
+- Windows x64 或 Linux x64，用户自行安装 Git 2.43.0 或更新版本（Windows 使用 Git for Windows），并确保 Server 启动环境的 PATH 可找到 Git。PiDone 不再随包分发 Git；启动时检查 `git --version`，不满足要求会提示安装或升级并退出。
 - PiDone 随包提供锁定版本的 OpenSpec CLI，供服务端和 Agent 使用。
 - 目标项目为 Git 仓库根目录，已有初始提交和本地 `openspec/config.yaml` 配置。
 
@@ -34,7 +34,7 @@ pnpm start
 | --- | --- | --- |
 | `--port <port>` | 本机端口 | `4310` |
 
-启动不绑定项目。浏览器首页添加本机 Git 仓库根目录或打开已登记项目，可在不同 Tab 独立开发；每个项目数据由 PiDone 自动保存在 `~/.pidone/projects/<ProjectID>/`。开发启动与验证方法见 [开发指引](AGENTS.md)。
+启动不绑定项目。浏览器首页添加本机 Git 仓库根目录或打开已登记项目，可在不同 Tab 独立开发；每个项目数据由 PiDone 自动保存在 `~/.pidone/projects/<ProjectID>/`。开发启动与验证方法见 [开发指引](AGENTS.md)，Git 外部工具前提见 [系统 Git](docs/usage.md#系统-git)。
 
 ## 首次使用
 
