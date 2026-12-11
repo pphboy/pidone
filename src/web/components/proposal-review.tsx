@@ -95,9 +95,16 @@ export function ProposalReviewCard({ sessionId, proposal, pending, children }: {
               const version = /-v(\d+)\/$/.exec(item.path)?.[1];
               const label = version ? `${item.title} · ${t(m, "version", { version })}` : item.title;
               return <div className="proposal-prototype-row" key={item.path}>
-                <span>{label}</span>
-                <button type="button" className="btn icon" aria-label={label} title={label}
-                  aria-current={selection === index || undefined} onClick={event => { prototypeOrigin.current = event.currentTarget; setSelection(index); }}>
+                <button type="button" className="proposal-prototype-button" aria-label={label} title={label}
+                  aria-current={selection === index || undefined} onClick={event => {
+                    prototypeOrigin.current = event.currentTarget;
+                    // The row is also the only reading entry while the narrow
+                    // directory is open. Re-selecting the current prototype
+                    // returns to the canvas instead of leaving the directory up.
+                    if (selection === index) reader.current?.closeDirectory();
+                    else setSelection(index);
+                  }}>
+                  <span>{item.title}{version && <small>{` · ${t(m, "version", { version })}`}</small>}</span>
                   <Eye size={16} aria-hidden="true" />
                 </button>
               </div>;

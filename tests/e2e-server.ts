@@ -27,6 +27,7 @@ import type { ModelSave } from "../src/shared/model-settings.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 import { recordModelUsage } from "../src/server/model-usage.js";
 import { changeReaderLimits } from "../src/shared/change-reader.js";
+import { FileMoves } from "../src/server/prototype-files.js";
 
 initializeAgentProcessEnvironment();
 // PIDONE_E2E_PORT remains the Playwright override; PORT/HOST allow managed previews.
@@ -790,6 +791,299 @@ button.addEventListener("click", () => {
       kind === "worktree" ? `worktree:${changeName}` : `archive:${archiveName!}`,
     files: [...files.keys()].sort(),
     ...(prototype ? { prototype } : {}),
+  };
+}
+
+const prototypeReaderSessionIds = new Set<string>();
+const prototypeReaderMarkers = {
+  pending: {
+    title: "原型阅读 · 待确认提案",
+    goal: "核对待确认提案中的原型阅读区",
+    prototypeTitle: "待确认阅读原型",
+    slug: "prototype-reader-pending",
+  },
+  history: {
+    title: "原型阅读 · 历史提案",
+    goal: "核对历史提案中的原型阅读区",
+    prototypeTitle: "历史阅读原型",
+    slug: "prototype-reader-history",
+  },
+} as const;
+
+// Extra references and long content are opt-in (`extended: true`). The default
+// fixture and the recorded baseline nine cases stay unchanged.
+const prototypeReaderExtraMarkers = {
+  zh: {
+    title:
+      "多版本阅读中的超长中文原型标题：核对窄屏工具栏、完整路径和版本切换",
+    slug: "prototype-reader-extra-zh-long-title-and-full-path",
+    rows: 48,
+    assets: 14,
+    longSource: true,
+  },
+  en: {
+    title:
+      "An intentionally long English prototype title for narrow reader toolbars and full paths",
+    slug: "prototype-reader-extra-en-long-title-and-full-path",
+    rows: 36,
+    assets: 6,
+    lang: "en",
+  },
+  task: {
+    title: "Task 详情的超长原型标题：用于核对并排阅读区、路径与版本切换",
+    slug: "task-reader-extra-long-title-and-full-path",
+    rows: 64,
+    assets: 10,
+  },
+} as const;
+
+type PrototypeReaderDefinition = {
+  title: string;
+  slug: string;
+  rows?: number;
+  assets?: number;
+  lang?: string;
+  longSource?: boolean;
+};
+
+async function writePrototypeReaderFiles(
+  writeDirectory: string,
+  definition: PrototypeReaderDefinition,
+  owner: string,
+) {
+  const rows = definition.rows ?? 28;
+  await writeFile(
+    join(writeDirectory, "index.html"),
+    `<!-- Prototype: ${definition.slug}-v1
+Task: ${owner}
+Changes: 原型阅读基线
+Scope: 受控浏览器夹具
+-->
+<!doctype html>
+<html lang="${definition.lang ?? "zh-CN"}">
+<head>
+<meta charset="utf-8">
+<title>${definition.title}</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-fixture="prototype-reader">
+<main>
+<h1>${definition.title}</h1>
+<p>真实目录原型 · 受控阅读基线</p>
+<button id="reader-toggle" type="button">切换阅读状态</button>
+<p id="reader-view" data-view="overview">概览</p>
+${Array.from({ length: rows }, (_, index) => `<div class="row">阅读行 ${index + 1}</div>`).join("\n")}
+</main>
+<script src="app.js"></script>
+</body>
+</html>\n`,
+  );
+  await writeFile(
+    join(writeDirectory, "style.css"),
+    "body { margin: 0; font-family: sans-serif } main { padding: 20px; color: rgb(33, 44, 55) } button { padding: 6px 12px } .row { padding: 4px 0; border-bottom: 1px solid #e4e8eb }\n",
+  );
+  const toggleScript = `const view = document.getElementById("reader-view");
+const button = document.getElementById("reader-toggle");
+button.addEventListener("click", () => {
+  const next = view.dataset.view === "overview" ? "details" : "overview";
+  view.dataset.view = next;
+  view.textContent = next === "details" ? "详细阅读状态" : "概览";
+});`;
+  await writeFile(
+    join(writeDirectory, "app.js"),
+    definition.longSource
+      ? `${toggleScript}\n// ${"LONG-READER-SOURCE-".repeat(240)}\n${Array.from(
+          { length: 220 },
+          (_, index) => `// reader source line ${index + 1}`,
+        ).join("\n")}\n`
+      : `${toggleScript}\n`,
+  );
+  if (definition.assets) {
+    const assets = join(writeDirectory, "assets");
+    await mkdir(assets, { recursive: true });
+    for (let index = 1; index <= definition.assets; index++) {
+      const name = `source-${String(index).padStart(2, "0")}.svg`;
+      await writeFile(
+        join(assets, name),
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#eef3f6"/><text x="1" y="6" font-size="4">${index}</text></svg>\n`,
+      );
+    }
+  }
+}
+
+// A real session directory prototype, moved through the production preparation
+// and publication helpers. The fixture never writes a production API response.
+async function createPrototypeReaderAttachment(
+  sessionId: string,
+  definition: PrototypeReaderDefinition,
+) {
+  const sources = store.prototypeSources(sessionId);
+  const { prototype, writeDirectory } = runtime.prototypeFiles.prepare(
+    sessionId,
+    definition.slug,
+    definition.title,
+    [...sources.refs.values()],
+    sources.frozen,
+    false,
+  );
+  await writePrototypeReaderFiles(writeDirectory, definition, "待关联");
+  const moves = new FileMoves();
+  runtime.prototypeFiles.publish(prototype, sessionId, sources.frozen, moves);
+  moves.finish();
+  return prototype;
+}
+
+async function createTaskPrototypeReaderAttachment(
+  taskId: string,
+  definition: PrototypeReaderDefinition,
+) {
+  const ref = {
+    type: "prototype" as const,
+    title: definition.title,
+    path: `tasks/${taskId}/attachments/${definition.slug}-v1/`,
+  };
+  const directory = runtime.prototypeFiles.absolute(ref);
+  await mkdir(directory, { recursive: true });
+  await writePrototypeReaderFiles(directory, definition, taskId);
+  return ref;
+}
+
+async function reviewedPrototypeReaderProposal(
+  sessionId: string,
+  marker: (typeof prototypeReaderMarkers)[keyof typeof prototypeReaderMarkers],
+  extras: readonly PrototypeReaderDefinition[] = [],
+) {
+  const definitions: PrototypeReaderDefinition[] = [
+    { title: marker.prototypeTitle, slug: marker.slug },
+    ...extras,
+  ];
+  const prototypes = [];
+  for (const definition of definitions)
+    prototypes.push(
+      await createPrototypeReaderAttachment(sessionId, definition),
+    );
+  const goal = {
+    title: marker.title,
+    goal: marker.goal,
+    criteria: ["原型阅读区可核对"],
+    prototypes,
+  };
+  // The extended proposal also owns a long file so scroll restoration across
+  // the inline prototype can be measured on real production rendering.
+  const result = extras.length === 0
+    ? await reviewedProposalFixture(runtime, sessionId, goal)
+    : await (async () => {
+        const { questionId } = runtime.reviewTaskScope(sessionId, marker.goal);
+        runtime.store.answerQuestion(sessionId, questionId, "按此范围拟提案");
+        const { changeName, writeDirectory } = await runtime.prepareTaskPlan(
+          sessionId,
+          questionId,
+        );
+        await writeFixturePlan(writeDirectory);
+        await writeFile(
+          join(writeDirectory, "long-notes.md"),
+          `# Long notes\n\n${Array.from(
+            { length: 120 },
+            (_, index) => `LONG-NOTES-READER-SCROLL ${index + 1}\n\n阅读区滚动位置在原型返回后需要恢复。`,
+          ).join("\n\n")}\n`,
+        );
+        return runtime.publishTaskProposal(
+          sessionId,
+          goal,
+          questionId,
+          changeName,
+        );
+      })();
+  const proposal = store.reviewProposal(sessionId, result.proposalId);
+  if (!proposal) throw new Error("Missing prototype reader proposal");
+  return { proposal, prototypes, prototype: prototypes[0] };
+}
+
+
+async function cleanupPrototypeReaderFixtures() {
+  store.raw.transaction(() => {
+    for (const id of prototypeReaderSessionIds) {
+      const run = (sql: string, ...args: string[]) =>
+        store.raw.prepare(sql).run(...args);
+      run(
+        "DELETE FROM attachments WHERE messageId IN (SELECT id FROM messages WHERE sessionId = ?)",
+        id,
+      );
+      run(
+        "DELETE FROM visual_previews WHERE messageId IN (SELECT id FROM messages WHERE sessionId = ?)",
+        id,
+      );
+      run("DELETE FROM execution_monitor_snapshots WHERE sessionId = ?", id);
+      run("DELETE FROM messages WHERE sessionId = ?", id);
+      run("DELETE FROM events WHERE sessionId = ?", id);
+      run("DELETE FROM sessions WHERE id = ?", id);
+    }
+  })();
+  for (const id of prototypeReaderSessionIds)
+    await rm(join(config.dataDir, "sessions", id), {
+      recursive: true,
+      force: true,
+    });
+  prototypeReaderSessionIds.clear();
+  await cleanupChangeFixtures();
+}
+
+// One isolated fixture serves both proposal hosts and the Task material host.
+// It is exposed through a test-only route and only seeded at startup on opt-in.
+async function setupPrototypeReaderFixture(extended = false) {
+  await cleanupPrototypeReaderFixtures();
+  const stamp = Date.now().toString(16);
+  const taskFixture = await createTaskChangeFixture(
+    "worktree",
+    `task-${stamp}reader`,
+  );
+  const session = store.createSession(`原型阅读基线 ${stamp}`);
+  prototypeReaderSessionIds.add(session.id);
+  const history = await reviewedPrototypeReaderProposal(
+    session.id,
+    prototypeReaderMarkers.history,
+  );
+  // Keeping the first card but clearing the pending pointer produces the same
+  // historical proposal shape as a dismissed goal card, without a Task.
+  store.patchSession(session.id, { pendingProposal: null });
+  const pending = await reviewedPrototypeReaderProposal(
+    session.id,
+    prototypeReaderMarkers.pending,
+    extended
+      ? [prototypeReaderExtraMarkers.zh, prototypeReaderExtraMarkers.en]
+      : [],
+  );
+  let task = store.task(taskFixture.task.id);
+  if (extended) {
+    const extra = await createTaskPrototypeReaderAttachment(
+      task.id,
+      prototypeReaderExtraMarkers.task,
+    );
+    store.patchTask(task.id, {
+      prototypes: [...(task.prototypes ?? []), extra],
+    });
+    task = store.task(task.id);
+  }
+  return {
+    session: store.session(session.id),
+    task,
+    pending: {
+      proposalId: pending.proposal.id,
+      title: pending.proposal.title,
+      prototype: pending.prototype,
+      prototypes: pending.prototypes,
+    },
+    history: {
+      proposalId: history.proposal.id,
+      title: history.proposal.title,
+      prototype: history.prototype,
+      prototypes: history.prototypes,
+    },
+    markers: {
+      ...prototypeReaderMarkers,
+      task: changeFixtureMarkers.prototype,
+      ...(extended ? { extras: prototypeReaderExtraMarkers } : {}),
+    },
   };
 }
 
@@ -1785,6 +2079,14 @@ app.post("/__test/change/cleanup", async () => {
   await cleanupChangeFixtures();
   return { removed: true };
 });
+app.post<{ Body?: { extended?: boolean } }>(
+  "/__test/prototype-reader/setup",
+  async (request) => setupPrototypeReaderFixture(request.body?.extended === true),
+);
+app.post("/__test/prototype-reader/cleanup", async () => {
+  await cleanupPrototypeReaderFixtures();
+  return { removed: true };
+});
 // Removes or restores one known fixture file so browser tests can observe a
 // live directory change and same-name isolation between the two Task sources.
 app.post<{
@@ -2481,6 +2783,11 @@ if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
   const seeded = await setupEvolution();
   app.get("/__test/evolution/preview", () => seeded);
   console.log(`Evolution fixture: ${JSON.stringify(seeded)}`);
+}
+if (process.env.PIDONE_PROTOTYPE_READER_PREVIEW === "1") {
+  const seeded = await setupPrototypeReaderFixture();
+  app.get("/__test/prototype-reader/preview", () => seeded);
+  console.log(`Prototype reader fixture: ${JSON.stringify(seeded)}`);
 }
 await app.listen({ host, port });
 const httpsPort = Number(process.env.PIDONE_E2E_HTTPS_PORT ?? 0);

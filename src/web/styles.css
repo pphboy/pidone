@@ -2470,10 +2470,39 @@ details[open] > summary > .disclosure-icon,
 .task-reading-header button, .task-material-row button { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; color: var(--aw-accent); border-radius: var(--aw-radius-md); }
 .task-reading-header button:hover, .task-material-row button:hover { background: var(--aw-hover); }
 .task-reading-document { flex: 1; min-height: 0; padding: 12px 0; overflow: auto; }
+/* The adopted prototype owns the reading area; its own bar and canvas scroll
+   independently instead of inheriting the normal Markdown document box. */
+.task-reading-document-prototype { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.task-reading-document-prototype > .prototype-attachment { flex: 1; min-height: 0; }
 .task-goal-full { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; line-height: 1.65; }
 .task-materials { padding-block: 6px 12px; border-block: 1px solid var(--aw-line); }
 .task-material-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 38px; overflow-wrap: anywhere; }
 .task-material-row small { margin-inline-start: 8px; color: var(--aw-muted); }
+.task-material-row-prototype { min-height: 0; }
+.task-material-row .task-material-button {
+  display: flex;
+  flex: 1;
+  place-items: normal;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--aw-radius-md);
+  background: transparent;
+  color: var(--aw-ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.task-material-button > span { min-width: 0; }
+.task-material-button > svg { flex: none; color: var(--aw-accent); }
+.task-material-row .task-material-button:hover { background: var(--aw-hover); }
+.task-material-row .task-material-button[aria-current="true"] { background: var(--aw-selected); color: var(--aw-accent); }
+.task-material-button:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
 @container (min-width: 740px) {
   .task-reading-layout[data-reading="true"] .task-content-panel { flex: 0 0 min(30%, 295px); padding-inline-end: 12px; }
   .task-reading-pane { border-inline-start: 1px solid var(--aw-line); padding-inline-start: 12px; }
@@ -2514,6 +2543,19 @@ details[open] > summary > .disclosure-icon,
 .task-detail-layout .logs-section[data-visible="false"] { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .task-detail-layout [hidden] { display: none !important; }
 .task-detail-layout .prototype-actions button { min-width: 32px; min-height: 32px; display: inline-grid; place-items: center; }
+/* The compact prototype toolbar keeps icon+label mode buttons on one line while
+   icon-only actions retain the shared 32px hit area. */
+.task-detail-layout .prototype-actions .prototype-mode-toggle button {
+  min-width: 0;
+  min-height: 28px;
+  display: inline-flex;
+  place-items: normal;
+}
+.task-detail-layout .prototype-actions .prototype-icon-button {
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-grid;
+}
 .task-details-sheet button:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: 2px; }
 .task-details-sheet button[aria-label] { position: relative; }
 .task-details-sheet button[aria-label]:not([title]):not(.task-team-log-open):is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; z-index: 5; right: 0; top: 100%; width: max-content; max-width: 220px; padding: 4px 7px; border-radius: 4px; color: var(--aw-canvas); background: var(--aw-ink); font-size: 12px; font-weight: normal; pointer-events: none; }

@@ -3385,8 +3385,11 @@ test("opening an unrelated task with expanded history leaves offscreen prototype
   await past.locator(".proposal-prototypes button").first().click();
   await expect(past.getByText("历史提案 · 仅供回看")).toBeVisible();
   await expect(past.locator(".proposal-footer")).toHaveCount(0);
-  await past.getByRole("button", { name: "关闭详情" }).click();
-  await expect(past).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(past.locator("[data-change-extra]")).toHaveCount(0);
+  await expect(past).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(past).toBeHidden();
 
   // Long ordinary history puts both the old preview and its old goal card
   // above the scrollport when the same conversation is opened again.
