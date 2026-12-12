@@ -1095,7 +1095,7 @@ Runtime MUST 在同一 Task 和目标版本内防止重复执行同一已受理 
 
 ### Requirement: Structured WorkItem reports accept the observed presentation wrappers
 
-系统 SHALL 对结构化 WorkItem 的最终回复接受裸 JSON，或带一行受支持前缀、单个完整 JSON Markdown 围栏、或两者组合的同一 JSON 对象。受支持前缀为 `JSON final report:` 和 `Done. Final structured result.`。去除包装后的整个正文 MUST 满足既有状态和摘要契约。执行成功收尾且报告状态为 `completed` 时，调度器才能按已满足的依赖和可用写入范围启动后继。
+未尝试使用结果提交工具时，系统 SHALL 对结构化 WorkItem 的最终回复接受裸 JSON，或带一行受支持前缀、单个完整 JSON Markdown 围栏、或两者组合的同一 JSON 对象。受支持前缀为 `JSON final report:` 和 `Done. Final structured result.`。去除包装后的整个正文 MUST 满足既有状态和摘要契约。已尝试工具提交时仅采用合法受理结果，没有合法结果则报告失败，MUST NOT 从伴随正文中提取成功。执行成功收尾且报告状态为 `completed` 时，调度器才能按已满足的依赖和可用写入范围启动后继。
 
 #### Scenario: Settle a wrapped result and release an eligible dependent
 
@@ -1107,6 +1107,11 @@ Runtime MUST 在同一 Task 和目标版本内防止重复执行同一已受理 
 - **WHEN** 合法正文报告 `failed` 或 `blocked`，或回复为空、存在多个对象、含未识别的附文或额外字段
 - **THEN** 合法的失败或受阻状态及原因可查询，格式无效时可查询无效原因，两者均释放执行占用并阻止依赖项开工
 - **AND** 模型执行出错或分工已撤销时，已产生的报告片段不能覆盖实际终态
+
+#### Scenario: Compatibility and single source of truth
+- **WHEN** 旧 Harness 只按已有规则返回单份合法 JSON，另一个 Worker 使用工具提交并附带说明
+- **THEN** 前者按旧规则结算，后者仅采用受理报告，伴随正文不覆盖状态和摘要
+- **AND** 只有无效提交且未修正时，即使后续正文看似成功也不解锁依赖，原有非结构化单项分工继续返回文本
 
 ### Requirement: Observable Worker writes can trigger a dependent-work review
 
@@ -1127,3 +1132,114 @@ Runtime MUST 在同一 Task 和目标版本内防止重复执行同一已受理 
 - **WHEN** 写入发生在等待建立之前，或发生时原 TaskLead 正忙、等待用户回答或等待 Main 决定
 - **THEN** 合并仍有效的待复核事实，在原会话可以继续且相应等待已解除时消费一次，同一 Task 同时至多有一轮后台 Lead 执行
 - **AND** 若消费前已撤销或结算该分工、后继已退出等待、Task 已暂停删除或目标版本已变化，则舍弃失效的写入复核。正常结算或用户回答仍可按自身条件续跑
+
+### Requirement: Background generation distinguishes a stalled stream from long work
+
+系统 SHALL 在后台 TaskLead 及受委派 Worker 的单次模型响应流中，识别已开始却连续 90 秒没有有效生成进展的停滞，以及达到明确重复判据的公开正文或工具参数。仅连接保活、空片段和无内容的状态通知不算进展。可观察到的推理增量、正文或参数实质增长均算进展。MUST NOT 因任务总时长、轮数、正常命令耗时、Token 总数或缺少公开正文单独停止操作。
+
+#### Scenario: A partial tool call never finishes
+- **WHEN** 工具参数已经开始返回，随后只有连接保活和空片段，连续 90 秒没有有效进展
+- **THEN** 系统将本次响应标为流停滞并请求结束该尝试，残缺参数不进入工具执行
+- **AND** 同任务其他执行与其他任务的响应继续独立推进
+
+#### Scenario: A reasoning stream or large edit keeps moving
+- **WHEN** 生成持续超过两分钟，每隔 30 秒仍有新的推理增量或有效的参数片段
+- **THEN** 系统继续接收响应，合法结束后按原规则处理，公开日志不出现私有推理
+
+#### Scenario: A response repeats without new material
+- **WHEN** 同一回复的同一正文或参数块在连续至少 32 KiB 的窗口中逐字节重复同一长度不超过 8 KiB 的非空片段至少四轮，且没有新增差异内容
+- **THEN** 系统按重复生成终止该次尝试，保留已发布的真实进展及终止原因，不执行该次工具调用
+- **AND** 多条回复间相似的片段、含不同数据的模板和工具执行输出不合并计为重复
+
+#### Scenario: Waiting happens outside generation
+- **WHEN** 正在等待响应头、按确认的 HTTP 503 退避、等待用户、执行长命令或进行独立上下文压缩
+- **THEN** 这些时段不占用当前响应的停滞窗口，原有等待和取消规则继续生效
+- **AND** Main、前台对话、目标更新控制与设置连接测试保持原有行为
+
+### Requirement: Stream failures recover within the original execution
+
+系统 SHALL 在异常尝试已结束且无未确认工具副作用时，按原会话的有限模型错误恢复策略串行处理流停滞和可重试断连。明确重复生成、重试耗尽或不能确认安全恢复时 MUST 如实报告失败，不得把局部文本当作成功、无限追加尝试、切换连接或自动降低思考档位。仅确认的 HTTP 503 继续适用既有持续重试规则。
+
+#### Scenario: A stream stalls after a completed edit
+- **WHEN** 上一轮已完成一次编辑，下一次响应在生成参数时停滞，有限重试成功
+- **THEN** 原会话继续使用已完成编辑的结果，用户输入及已完成编辑均只出现一次，只有成功响应中的完整新调用可执行
+- **AND** 原尝试与恢复尝试能分别核对，不新增一次任务或分工
+
+#### Scenario: No safe continuation exists
+- **WHEN** 重复输出达到判据、恢复次数用尽或旧尝试尚不能确认已停止
+- **THEN** 系统不再启动重叠生成，沿用受影响执行的失败和清理流程，停止确认前保留写入占用
+- **AND** Worker 失败不解锁依赖，TaskLead 失败不产生交付成功记录
+
+#### Scenario: User cancellation takes precedence over recovery
+- **WHEN** 停滞检测或重试等待与撤销、暂停、删除、目标失效或服务关闭相遇
+- **THEN** 用户及生命周期取消优先，停止该执行的计时和恢复，旧响应不得再派发工具或发布成功结果
+- **AND** 重新启动服务不会重放旧尝试
+
+### Requirement: Only the assigned Worker can submit a structured result
+
+系统 SHALL 为每个结构化 WorkItem 提供仅当前 Worker 能调用的 `submit_work_item_result`，按实际 Task、目标版本、分工和本次执行绑定报告。仅接受字段 `status` 和 `summary`，状态限 `completed`、`failed`、`blocked`，摘要去除首尾空白后必须非空。该提交必须是本轮唯一工具调用。无效提交 MUST 说明错误且不接受候选结果，调用者可以在同一会话修正。
+
+#### Scenario: Correct an invalid report
+- **WHEN** Worker 使用额外字段、空摘要或错误状态提交
+- **THEN** 工具说明具体的无效字段或缺项，不产生成功结果，后继继续等待
+- **AND** 同一 Worker 再独立提交合法报告后获得受理回执，无需重新委派或重复此前的工程操作
+
+#### Scenario: A worker cannot select another job
+- **WHEN** Worker 指定其他工作项、已失效目标或试图在撤销后提交
+- **THEN** 报告被拒绝，不修改任何其他执行或历史终态
+- **AND** Main、TaskLead 和未使用结构化 WorkItem 的单项 Worker 不获得此工具
+
+#### Scenario: Submission and editing appear in one response
+- **WHEN** 同一回复中包含两次结果提交，或提交和其他工具调用同时出现
+- **THEN** 本轮的报告均不予受理，反馈要求单独提交，普通工具继续遵循既有权限、执行与停止规则
+- **AND** 没有一项结果可提前解锁后继
+
+### Requirement: Accepted reports settle once after execution stops
+
+受理报告 SHALL 正常结束本项模型工作，不要求生成第二份文本。仅在该执行成功收尾、目标仍有效且已停止写入后，系统才能按受理报告结算一次并发布对应状态和摘要。实际失败、中断、撤销和失效 MUST 优先于受理回执。仅最终结算为 completed 的分工才满足该项依赖，完整 Task 仍须正式交付验证。
+
+#### Scenario: A dependent waits for cleanup
+- **WHEN** Worker 提交 completed 后清理仍在进行，其他前置已经就绪
+- **THEN** 期间保持占用且后继不启动，不再要求模型写总结
+- **AND** 收尾成功后公开结果与分工摘要一致，符合其余依赖和写入条件的后继只启动一次，重复回调不重复记录或唤醒
+
+#### Scenario: A valid unfinished report stays unfinished
+- **WHEN** Worker 正常结束并提交 failed 或 blocked
+- **THEN** TaskLead 可读到实际状态与原因，传递依赖被阻塞，独立的就绪工作继续
+
+#### Scenario: Cancellation or failure wins
+- **WHEN** 报告已获受理但正式结算前出现模型错误、执行撤销、暂停、目标替换、删除或进程中断
+- **THEN** 不发布该报告为已完成结果，按实际状态报告失败、取消或中断，迟到回执和重启不恢复成功
+- **AND** 已写下的修改保留给 TaskLead 核对，旧结果不触发新目标的后继
+
+### Requirement: Default team inputs carry current facts and evidence references
+
+默认 TaskLead 的任务启动及后台续接、默认 Worker 的分工输入 SHALL 包含执行所需的任务身份、当前目标版本、验收约束、工作区与材料引用、适用的控制和阻塞事实，并以带归属的索引提供既有结果与检查。MUST NOT 在每次输入中自动展开无关历史结果和检查输出。保留明确选定的 Skill 正文、分工内容、必要前置结果和可用的实际 TODO。
+
+#### Scenario: Start and resume a task with evidence
+- **WHEN** 默认 TaskLead 开始一个有真实计划的任务，随后在 Worker 写入复核、分工结算或中断恢复后续接
+- **THEN** 首次任务输入保留实际计划与 TODO，续接可识别当前目标、已变分工、待复核写入和相关版本的证据状态
+- **AND** 来源不确定时明确提示需要重新核对，不把未知版本或已过期的结果显示为当前通过
+
+#### Scenario: Keep a Worker assignment self-contained
+- **WHEN** Worker 依赖一项合法结果，另有独立分工产生了很长的输出
+- **THEN** 输入提供本次分工、实际依赖结果、写入范围、交回约定及指定的材料，其他结果只给出可定位的索引
+- **AND** 不复制其他成员私有对话、不删除显式委派的 Skill 正文、不改变模型和工具能力
+
+### Requirement: Scoped evidence reads preserve existing consumers
+
+TaskLead 和 Worker SHALL 能按本角色原有可见范围取得紧凑概览，并按本 Task 的结果或检查身份读取公开详情。结果应清楚区分当前、过期、未知、截断与不可用。查询 MUST 校验项目、Task、角色及目标归属，不改变任务、验证或分工状态。无参数 `read_scope` 及现有自定义角色包的原始输入契约 SHALL 继续可用。
+
+#### Scenario: Open the exact failed check
+- **WHEN** TaskLead 从索引选择一次失败检查，其后相同名称检查已在其他版本通过
+- **THEN** 定向读取返回原检查的身份、目标版本、实际代码版本、结果和可公开输出，按实标明历史边界
+- **AND** 选读一条不自动展开其他结果和日志，原有 TaskLead 读取仍能取得实际 TODO、分工状态与 Worker Skill 候选
+
+#### Scenario: Reject foreign or unavailable evidence
+- **WHEN** 调用方选取其他任务、项目或本角色不可用的资料，或索引对应记录已失效
+- **THEN** 返回不可取得的明确结果，不暴露其他任务内容，不自动改读同名记录，不触发工程操作
+
+#### Scenario: Keep legacy and mixed configurations usable
+- **WHEN** 自定义 TaskLead 向默认 Worker 分派工作，或默认 TaskLead 使用自定义 Worker
+- **THEN** 各角色按各自实际选定的包接收输入，自定义包仍收到既有字段和内容，空闲切换保持原有生效边界
+- **AND** 两种角色的无参数读取都保持原角色的既有返回语义，包括已有的可见范围和截断边界

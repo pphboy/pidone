@@ -871,3 +871,93 @@ it("compares schema outputs and live tracking files for replanning and both TODO
     expect(await runtime.engineering.planContent(store.task(task.id))).not.toEqual(beforeRename);
   } finally { await runtime.close(); store.close(); }
 });
+
+it.each(["worker", "taskLead"] as const)("projects mixed packages independently when %s is custom", async custom => {
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const settings = await loadSettings(config);
+  settings.roles[custom].harness = "./legacy";
+  await writeFile(config.settingsFile, JSON.stringify(settings));
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async (input, text, signal) => {
+    const prompt = JSON.parse(text);
+    if (input.role === "worker") {
+      if (input.name === "fix") {
+        settings.roles.worker.harness = custom === "worker" ? undefined : "./later";
+        await writeFile(config.settingsFile, JSON.stringify(settings));
+      }
+      return JSON.stringify({ status: "completed", summary: input.name + "-artifact" });
+    }
+    if (prompt.event === "task_start") {
+      await invoke(input, "delegate_worker", { workItems: ["fix", "verify"].map(id => ({
+        id, name: id, assignment: "own-" + id, thinkingLevel: "medium",
+        dependencies: id === "fix" ? [] : ["fix"], ownedPaths: [id], acceptanceCriteria: ["test"], expectedArtifacts: [id],
+      })) }, signal);
+    } else await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    return "ready";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const root = join(config.project, "plan");
+  await writeFixturePlan(root, "Fix the tooltip");
+  const task = store.insertTask(taskFixture(store, { status: "paused", goalRevision: 2, worktree: config.project,
+    changeRoot: root, artifacts: { tasks: [join(root, "tasks.md")] } }));
+  store.check({ id: "history", name: "regression", kind: "test", taskId: task.id, command: "test",
+    createdAt: task.createdAt, output: "LARGE_OUTPUT".repeat(420), codeSha: "old", exitCode: 0, goalRevision: 1 });
+  try {
+    await runtime.resume(task.id);
+    await waitFor(() => controlled.runs.some(r => r.text.includes('"task_continue"')));
+    const inputs = controlled.runs.map(r => JSON.parse(r.text));
+    const start = inputs.find(p => p.event === "task_start");
+    expect(start.scope.todos).toMatchObject([{ text: expect.stringContaining("Fix the tooltip") }]);
+    const next = inputs.find(p => p.event === "task_continue");
+    const worker = inputs.find(p => p.workItem?.id === "verify");
+    expect(worker.prerequisites[0].result).toBe("fix-artifact");
+    for (const prompt of [start, next, worker]) {
+      const legacy = custom === (prompt === worker ? "worker" : "taskLead");
+      expect(JSON.stringify(prompt).includes("LARGE_OUTPUT")).toBe(legacy);
+      if (!legacy) expect(prompt.scope.checks[0]).toMatchObject({ goalState: "historical", truncated: true });
+    }
+    if (custom === "worker") {
+      expect(next.changedWorkItemIds.sort()).toEqual(["fix", "verify"]);
+      expect(next.scope.workItems).toHaveLength(2);
+      expect(JSON.stringify(next)).not.toContain("fix-artifact");
+    } else {
+      expect(next.changedWorkItemIds).toBeUndefined();
+      expect(JSON.stringify(worker).match(/fix-artifact/g)).toHaveLength(1);
+    }
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("hands off only after an in-scope repair and keeps missing or cross-scope prerequisites blocked", async () => {
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async (input, text) => {
+    if (input.role !== "worker") return "ready";
+    const { workItem, prerequisites } = JSON.parse(text);
+    if (workItem.id === "verify") expect(prerequisites).toMatchObject([{ id: "fix", result: "verified fix" }]);
+    if (["missing", "outside"].includes(workItem.id))
+      return JSON.stringify({ status: "blocked", summary: workItem.id === "missing" ? "missing baseline" : "needs shared.ts" });
+    return JSON.stringify({ status: "completed", summary: "verified " + workItem.id });
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const task = store.insertTask(taskFixture(store, { status: "running", worktree: config.project }));
+  try {
+    await runtime.send(store.createSession(task.title, task.id).id, "read");
+    await waitFor(() => controlled.inputs.length > 0);
+    const assignments = [["missing"], ["outside"], ["fix"], ["verify", "fix"], ["wait", "missing", "outside"]];
+    await invoke(controlled.inputs[0]!, "delegate_worker", {
+      workItems: assignments.map(([id, ...dependencies]) => ({ id, name: id, assignment: id, dependencies,
+        ownedPaths: [id], thinkingLevel: "low", acceptanceCriteria: ["verify"], expectedArtifacts: ["check"] })),
+    });
+    await runtime.scope(task.id).workerJobs.drain();
+    const events = store.taskExportEvents(task.id);
+    const ready = events.find(e => e.data.workItemId === "fix" && e.data.workItemStatus === "completed")!;
+    const start = events.find(e => (e.data.execution as { name?: string })?.name === "verify" &&
+      (e.data.execution as { assignment: string }).assignment)!;
+    expect(start.seq).toBeGreaterThan(ready.seq);
+    expect(start.createdAt >= ready.createdAt).toBe(true);
+    expect(controlled.runs.some(r => r.input.name === "wait")).toBe(false);
+    expect(store.workItemOutcomes(task.id, 1).find(r => r.id === "wait")?.status).toBe("blocked");
+  } finally { await runtime.close(); store.close(); }
+});

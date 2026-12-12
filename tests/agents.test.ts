@@ -12,6 +12,7 @@ import {
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { AgentFactory, tool } from "../src/server/agents.js";
 import { Runtime } from "../src/server/runtime.js";
+import { WorkItemSubmission } from "../src/server/work-item-result.js";
 import { z } from "zod";
 import {
   loadSettings,
@@ -173,6 +174,8 @@ it.each([
       const input = JSON.parse(scope.lead!.sdk.messages.filter(m => m.role === "user")
         .map(m => typeof m.content === "string" ? m.content : m.content.filter(p => p.type === "text").map(p => p.text).join(""))
         .at(-1)!);
+      expect(input.changedWorkItemIds).toEqual(seq === milestones[0]
+        ? expect.arrayContaining(workItems.map(item => item.id)) : []);
       expect(input.workerReviews).toMatchObject([{ workItemId: workItems[0]!.id, goalRevision: 1,
         range: seq === milestones[0] ? "inside" : "outside", path: call.path,
         waitingForThisItem: workItems.slice(1).map(item => item.id) }]);
@@ -1434,5 +1437,112 @@ it("keeps Skill bodies lazy, loads selected references, and isolates role instru
     store.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it.each(["correct", "text", "error", "abort", "extension", "queued", "late request"] as const)("ends a real SDK report turn only after an acknowledged submission (%s)", async mode => {
+  const config = serverConfig(await tempDir(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  await loadSettings(config);
+  const task = store.insertTask(taskFixture(store));
+  const requests: string[] = [];
+  if (mode === "extension") {
+    const extensions = join(config.piDir, "extensions");
+    await mkdir(extensions, { recursive: true });
+    await writeFile(join(extensions, "resume-worker.ts"), `
+      export default function(pi) {
+        pi.on("agent_before_settle", event => {
+          if (event.context.contextMessages.at(-1)?.toolName === "submit_work_item_result")
+            return { continue: true };
+        });
+      }
+    `);
+  }
+  const name = "submit_work_item_result";
+  const report = { status: "completed", summary: "verified" };
+  const submit = anthropicToolResponse(name, report);
+  function mixed(second: string) {
+    const block = second.slice(second.indexOf("event: content_block_start"), second.indexOf("event: message_delta"))
+      .replaceAll('"index":0', '"index":1').replaceAll("toolu_fixture", "toolu_other");
+    return submit.replace("event: message_delta", block + "event: message_delta");
+  }
+  const replies = [
+    anthropicToolResponse(name, { ...report, extra: "not-echoed" }),
+    anthropicToolResponse(name, { ...report, summary: " " }),
+    mixed(anthropicToolResponse("ordinary", {})), mixed(submit),
+    // The SDK's streaming parser can repair a missing closing brace.
+    submit.replace(JSON.stringify(JSON.stringify(report)), JSON.stringify(JSON.stringify(report).slice(0, -1))),
+    submit.replace('"stop_reason":"tool_use"', '"stop_reason":"max_tokens"'),
+    mode === "text" ? anthropicTextResponse(JSON.stringify(report)) : submit,
+    anthropicToolResponse("ordinary", {}).replaceAll("toolu_fixture", "late-action"),
+  ];
+  let actions = 0;
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    requests.push(body);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(replies.shift() ?? anthropicTextResponse("unexpected request"));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw Error("Missing port");
+  const models = await ModelRuntime.create({ refreshOnCreate: false });
+  models.registerProvider("report", { baseUrl: `http://127.0.0.1:${addr.port}`, apiKey: "fixture", api: "anthropic-messages",
+    models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"], contextWindow: 32000,
+      maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] });
+  const submission = new WorkItemSubmission(() => {});
+  const create: typeof createAgentSession = async opts => {
+    const result = await createAgentSession(opts);
+    if (mode === "queued") {
+      result.session.subscribe(event => {
+        if (event.type === "tool_execution_end" && event.toolName === name && !event.isError)
+          result.session.agent.followUp({ role: "user", content: "queued before settlement", timestamp: Date.now() });
+      });
+    }
+    const prompt = result.session.prompt.bind(result.session);
+    result.session.prompt = async (...args) => {
+      await prompt(...args);
+      if (mode === "late request") {
+        // Even a continuation outside the normal extension boundary must
+        // not reach the provider or leave an old receipt usable.
+        await result.session.agent.continue();
+      }
+      if (mode === "error") throw new Error("settlement error");
+      if (mode === "abort") throw new DOMException("interrupted", "AbortError");
+    };
+    return result;
+  };
+  const factory = new AgentFactory(config, store, create, { models, provider: "report", model: "fixture" });
+  const actor = await factory.createActor({ role: "worker", taskId: task.id, implementationWorker: true,
+    name: "worker", sessionId: store.createSession("worker", task.id).id, cwd: config.project, submission,
+    tools: [submission.tool, tool("ordinary", "ordinary", z.object({}), () => ++actions)] });
+  try {
+    const run = actor.run("submit report");
+    if (mode === "late request") {
+      await expect(run).rejects.toThrow("不能继续生成");
+      expect(() => submission.result()).toThrow();
+    } else if (mode === "error" || mode === "abort") {
+      await expect(run).rejects.toThrow(mode === "error" ? "settlement error" : "interrupted");
+      expect(actor.record.status).toBe(mode === "abort" ? "paused" : "failed");
+    } else {
+      await run;
+      if (mode === "text") expect(() => submission.result()).toThrow();
+      else expect(submission.result()).toEqual(report);
+    }
+    expect(actions).toBe(1);
+    expect(requests).toHaveLength(7);
+    expect(actor.record.result).toBeNull();
+    const errors = actor.sdk.messages.filter(m => m.role === "toolResult" && m.isError);
+    expect(errors).toHaveLength(7);
+    expect(JSON.stringify(errors)).not.toContain("not-echoed");
+    expect(JSON.stringify(errors)).toContain("单独提交");
+  } finally {
+    actor.dispose();
+    factory.modelSettingsStore.close();
+    store.close();
+    server.closeAllConnections();
+    server.close();
   }
 });

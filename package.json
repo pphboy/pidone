@@ -13,7 +13,7 @@
     "start": "node dist/server/cli.js serve",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "tsx scripts/isolated-playwright.ts",
     "test:live": "tsx scripts/live.ts",
     "test:live-logs": "tsx scripts/live-logs.ts",
     "demo:prepare": "tsx scripts/prepare-demo.ts",

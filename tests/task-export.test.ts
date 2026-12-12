@@ -4,6 +4,7 @@ import { mkdir, readFile, stat, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { unzipSync, strFromU8 } from "fflate";
 import { Runtime } from "../src/server/runtime.js";
+import { ModelActivityCollector } from "../src/server/model-activity.js";
 import { Store, hasRegisteredSecret } from "../src/server/store.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
 import { prepareAttachments, saveAttachmentFiles } from "../src/server/attachments.js";
@@ -92,6 +93,12 @@ it("downloads independent task directories with attributed history and offline m
         thinkingLevel: null, name: id, result: "done", status: "completed", assignment: id,
         createdAt: task.createdAt, updatedAt: task.updatedAt });
     }
+    const activity = new ModelActivityCollector(store.modelActivity, { taskId: task.id, executionId: "worker-a" });
+    const attempt = activity.startAttempt("delegation", true);
+    attempt.transport("request");
+    attempt.transport("response_headers");
+    attempt.progress("reasoning");
+    attempt.finish("disconnect");
     const reports = join(cfg.dataDir, "reports", task.id);
     await mkdir(reports, { recursive: true });
     for (const id of ["browser-1", "browser-2"]) {
@@ -154,6 +161,15 @@ it("downloads independent task directories with attributed history and offline m
     expect(store.attachment(attachmentId).name).toBe(originalName);
     const monitor: TaskMonitorView = JSON.parse(read("monitor.json"));
     expect(monitor.taskId).toBe(task.id);
+    const queried = await app.inject({ method: "GET", url: `/api/projects/P-000000000001/tasks/${task.id}/monitor`, headers });
+    expect(queried.statusCode).toBe(200);
+    const query = queried.json<TaskMonitorView>();
+    expect(monitor.usage).toEqual(query.usage);
+    expect(monitor.executions.map(row => row.modelActivity)).toEqual(query.executions.map(row => row.modelActivity));
+    expect(monitor.executions.find(row => row.id === "worker-a")?.modelActivity?.attempts).toMatchObject([
+      { outcome: "disconnect", lastProgressKind: "reasoning", state: "ended" },
+    ]);
+    expect(monitor.executions.find(row => row.id === "worker-b")?.modelActivity?.collection).toBe("unrecorded");
     const check = data.checks.find(c => c.id === "browser-1")!;
     const report = JSON.parse(check.output);
     expect(report).toEqual({ results: ["page ready"], screenshot: "reports/browser-1.png", url: "http://localhost" });

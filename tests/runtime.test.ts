@@ -6,7 +6,7 @@ import { IntegrationBlocked } from "../src/server/engineering.js";
 import { AppError, Store, newId, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
-import { controlledFactory, invoke, toolData, waitFor, type Behavior } from "./fakes.js";
+import { controlledFactory, invoke, submitReport, toolData, waitFor, type Behavior } from "./fakes.js";
 import replay from "./fixtures/worker-review-replay.json";
 import { exec, fixtureProposalSchema, gitProject, integrationInput, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import {
@@ -1680,7 +1680,8 @@ it("confirms once, delegates actual scope work and pauses all workers without co
   expect(worker.tools.map((t) => t.name)).not.toContain("finish_task");
   expect(lead.tools.map((t) => t.name)).not.toContain("send_message");
   expect(worker.tools.map((t) => t.name)).not.toContain("send_message");
-  const read = await invoke(worker, "read_scope", { taskId: "not-this-scope" });
+  await expect(invoke(worker, "read_scope", { taskId: "not-this-scope" })).rejects.toThrow();
+  const read = await invoke(worker, "read_scope", {});
   expect(JSON.stringify(read)).toContain(id);
   expect(JSON.stringify(read)).not.toContain("not-this-scope");
   await runtime.stopSession(a.id);
@@ -3816,4 +3817,79 @@ it.each(["pause", "goal change"] as const)("cancels delegation during the plan c
     expect(store.sessions()).toHaveLength(before);
     expect(store.task(task.id).implementationStarted).toBe(false);
   } finally { release(); await runtime.close(); store.close(); }
+});
+
+it.each(["pause", "close"])("drops an accepted Worker candidate on %s before completion", async mode => {
+  const accepted = gate(), cleanup = gate();
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async input => {
+    if (input.role !== "worker") return "ready";
+    await submitReport(input, { status: "completed", summary: "candidate" });
+    accepted.resolve();
+    await cleanup.promise;
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const task = store.insertTask(taskFixture(store, { status: "running", worktree: config.project }));
+  try {
+    await runtime.send(store.createSession(task.title, task.id).id, "review");
+    await waitFor(() => controlled.inputs.length > 0);
+    await invoke(controlled.inputs[0]!, "delegate_worker", { workItems: [
+      workItem("first", ["a"]), workItem("next", ["b"], ["first"]),
+    ] });
+    await accepted.promise;
+    if (mode === "pause") await runtime.pause(task.id, "wait");
+    else await runtime.close();
+    expect(store.workItemOutcomes(task.id, 1).every(item => item.status !== "completed")).toBe(true);
+    expect(controlled.inputs.some(i => i.name === "next")).toBe(false);
+    expect(runtime.readScope(task.id).results).toHaveLength(0);
+  } finally {
+    cleanup.resolve();
+    if (mode === "pause") await runtime.close();
+    store.close();
+  }
+});
+
+it("indexes only visible task evidence by exact ID and preserves its revision, bounds and legacy shape", async () => {
+  const f = await completionFixture(), other = await completionFixture();
+  try {
+    const { store, runtime, task } = f;
+    const lead = { role: "taskLead" as const, name: "lead", sessionId: store.createSession("lead", task.id).id,
+      taskId: task.id, cwd: f.config.project, tools: [runtime["scopeTool"](task.id, "taskLead")] };
+    const worker = { ...lead, role: "worker" as const, tools: [runtime["scopeTool"](task.id, "worker")] };
+    const read = async (args: object, input: Parameters<typeof invoke>[0] = lead) => toolData(await invoke(input, "read_scope", args));
+    const check = store.checks(task.id)[0]!;
+    const old = { ...check, id: "old", goalRevision: 0, codeSha: "earlier", exitCode: 1, output: "x".repeat(6000) };
+    store.check(old);
+    store.check({ ...check, id: "later", createdAt: now() });
+    const execution = { id: "W-old", taskId: task.id, sessionId: lead.sessionId, role: "worker" as const, model: "fixture",
+      name: "old", thinkingLevel: null, status: "completed" as const, assignment: "", result: "y".repeat(12000),
+      createdAt: now(), updatedAt: now() };
+    store.putExecution(execution);
+    store.putExecution({ ...execution, id: "W-unknown" });
+    store.event({ taskId: task.id, kind: "task", actorId: execution.id, summary: "old",
+      data: { workItemId: "source", goalRevision: 0, workItemStatus: "blocked" } });
+    const snapshot = { seq: store.lastSeq, task: store.task(task.id), checks: store.checks(task.id) };
+    expect(await read({})).toMatchObject({ results: [{ id: execution.id, result: "y".repeat(10_000) },
+      { id: "W-unknown", result: "y".repeat(10_000) }], workerSkills: [], todos: [] });
+    const index = await read({ view: "summary" });
+    expect(index).toMatchObject({ results: [
+      { workerId: execution.id, goalState: "historical", workItemStatus: "blocked", executionStatus: "completed", truncated: true },
+      { workerId: "W-unknown", goalState: "unknown", codeSha: null },
+    ], workerSkills: [], todos: [] });
+    expect(JSON.stringify(index)).not.toContain("yyyy");
+    expect(await read({ view: "summary" }, worker)).not.toHaveProperty("workItems");
+    expect(await read({ view: "check", checkId: old.id }, worker)).toMatchObject({
+      goalState: "historical", codeSha: "earlier", exitCode: 1, truncated: true, output: "x".repeat(5000) });
+    expect(await read({ view: "result", workerId: execution.id })).toMatchObject({ result: "y".repeat(10000), goalRevision: 0 });
+    for (const selector of [{ workerId: execution.id }, { view: "result" }, { view: "check", workerId: "wrong" },
+      { view: "summary", projectId: "other" }, { view: "summary", taskId: other.task.id },
+      { view: "result", workerId: "absent" }, { view: "check", checkId: other.store.checks(other.task.id)[0]!.id }])
+      await expect(read(selector)).rejects.toThrow();
+    expect({ seq: store.lastSeq, task: store.task(task.id), checks: store.checks(task.id) }).toEqual(snapshot);
+    for (let i = 0; i < 12; i++) store.putExecution({ ...execution, id: "W-" + i });
+    await expect(read({ view: "result", workerId: execution.id })).rejects.toMatchObject({ code: "EVIDENCE_UNAVAILABLE" });
+  } finally { await f.close(); await other.close(); }
 });

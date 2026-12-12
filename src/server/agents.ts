@@ -10,6 +10,7 @@ import {
   type AgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import type { WorkItemSubmission } from "./work-item-result.js";
 import { Type } from "typebox";
 import type { Api, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import {
@@ -37,7 +38,10 @@ import { bundledOpenSpecBashPrefix, bundledOpenSpecPowerShellPrefix } from "./op
 import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
 import { memoryCreateSchema } from "../shared/memory.js";
-import { modelRetryFetch, type ModelAvailability } from "./model-retry.js";
+import { modelRetryFetch, type ModelAvailability, type ModelTransportProgress } from "./model-retry.js";
+import { ModelActivityCollector } from "./model-activity.js";
+import { blockedModelStream, observeModelStream, type ModelStreamFailure } from "./model-stream.js";
+import type { ModelAttemptPurpose } from "../shared/contracts.js";
 
 const queuedInputWake = "pidone-queued-input";
 
@@ -56,7 +60,7 @@ export interface Actor {
     text: string,
     behavior?: "steer" | "followUp",
     images?: ImageContent[],
-    handoff?: { started(): void; userMessageId?: string; cancelled?(): boolean; supplement?: boolean },
+    handoff?: { started(): void; userMessageId?: string; cancelled?(): boolean; supplement?: boolean; background?: boolean },
   ): Promise<string>;
   resumeQueuedInput(): Promise<string>;
   readonly hasHeldInputs?: boolean;
@@ -67,6 +71,8 @@ export interface Actor {
 export interface ActorInput {
   /** This Worker will run an admitted implementation assignment. */
   implementationWorker?: boolean;
+  submission?: WorkItemSubmission;
+  goalUpdate?: boolean;
   onWorkerWrite?: (path: string) => void;
   endWorkerWaitTurn?: () => boolean;
   onModelAvailability?: (state: ModelAvailability) => void;
@@ -157,6 +163,7 @@ export class AgentFactory {
       provider: string;
       model: string;
     },
+    private readonly streamIntervention = true,
   ) {
     this.modelSettingsStore = new ModelSettingsStore(config.globalModelSettingsFile);
     this.resources = new AgentResources(config);
@@ -419,10 +426,15 @@ export class AgentFactory {
       customTools: input.tools,
     });
     await session.bindExtensions({});
-    if (input.endWorkerWaitTurn) {
+    if (input.endWorkerWaitTurn || input.submission) {
       const finishTurn = session.agent.finishTurn;
       session.agent.finishTurn = async (turn, signal) => {
         const decision = await finishTurn?.(turn, signal);
+        if (input.submission?.finishTurn(turn.toolResults)) {
+          // This Worker owns one assignment. Do not start a post-run summary.
+          session.settingsManager.applyOverrides({ compaction: { enabled: false } });
+          return { action: "end" };
+        }
         if (input.endWorkerWaitTurn?.()) {
           // The batch is already saved. Stop the outer SDK call as well as
           // the core turn. Runtime can resume any queued foreground input.
@@ -432,23 +444,61 @@ export class AgentFactory {
         return decision || undefined;
       };
     }
+    if (input.submission) {
+      // finishTurn ends the core loop. AgentSession separately honors queued
+      // input and agent_before_settle. Let extensions finalize their entries
+      // without re-opening this WorkItem or aborting its successful turn.
+      const runner = session.extensionRunner;
+      const emit = runner.emitBoundary.bind(runner);
+      runner.emitBoundary = async (event, context) => {
+        const result = await emit(event, context);
+        if (event.type !== "agent_before_settle" || !input.submission?.closed) return result;
+        session.clearQueue();
+        return { ...result, continue: false };
+      };
+    }
     // Wrap this session only, preserving SDK request preparation and provider routing.
     const streamFunction = session.agent.streamFunction;
     let transportAbort = new AbortController();
     let transportActive = false;
+    let callPurpose: ModelAttemptPurpose = "unknown";
+    let failedStream: ModelStreamFailure | undefined;
+    let modelActivity: ModelActivityCollector | undefined;
     session.agent.streamFunction = (model, context, options) => {
+      input.submission?.checkGeneration();
       const controller = transportAbort;
       const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-      return streamFunction(model, context, {
+      const run = (requestSignal: AbortSignal, progress?: (state: ModelTransportProgress) => void,
+        providerEvent?: (data: unknown) => void) => streamFunction(model, context, {
         ...options,
-        signal,
+        onProviderStreamEvent: providerEvent ? (data, currentModel) => {
+          providerEvent(data);
+          return options?.onProviderStreamEvent?.(data, currentModel);
+        } : options?.onProviderStreamEvent,
+        signal: requestSignal,
         // Provider client timeouts cover the entire fetch, including our 503
         // waits. Keep that outer timer from ending a long outage; cancellation
         // remains controlled by the execution signal.
         timeoutMs: 2_147_483_647,
         fetch: modelRetryFetch((state) => {
           if (transportActive && !signal.aborted) input.onModelAvailability?.(state);
-        }, modelFetch ?? options?.fetch, options?.timeoutMs),
+        }, modelFetch ?? options?.fetch, options?.timeoutMs, progress),
+      });
+      if (!modelActivity) return run(signal);
+      const turn = !!options?.signal && options.signal === session.agent.signal;
+      if (failedStream && (turn ? !modelActivity.willRetryTurn : transportActive)) {
+        return blockedModelStream(model, failedStream, signal.aborted);
+      }
+      const purpose = turn ? callPurpose : session.isCompacting ? "compaction" : "summary";
+      const intervene = this.streamIntervention && turn && (purpose === "background" || purpose === "delegation");
+      return observeModelStream({
+        model, parentSignal: signal, attempt: modelActivity.startAttempt(purpose, turn), intervene, run,
+        submission: turn ? input.submission : undefined,
+        settled: outcome => {
+          if (!turn) return;
+          failedStream = intervene && (outcome === "stalled" || outcome === "repeated" || outcome === "disconnect" || outcome === "invalid_arguments")
+            ? outcome : undefined;
+        },
       });
     };
     // AgentSession expands references and constructs new SDK user objects.
@@ -505,10 +555,22 @@ export class AgentFactory {
         steer(message);
       };
     }
+    const leadInput = new AsyncLocalStorage<boolean>();
+    const foregroundInputs = new WeakSet<object>();
     if (input.role === "taskLead") {
       const convert = session.agent.convertToLlm.bind(session.agent);
       session.agent.convertToLlm = messages =>
         convert(messages.filter(message => message.role !== "custom" || message.customType !== queuedInputWake));
+      const steer = session.agent.steer?.bind(session.agent);
+      const followUp = session.agent.followUp?.bind(session.agent);
+      if (steer) session.agent.steer = message => {
+        if (leadInput.getStore() && message.role === "user") foregroundInputs.add(message);
+        steer(message);
+      };
+      if (followUp) session.agent.followUp = message => {
+        if (leadInput.getStore() && message.role === "user") foregroundInputs.add(message);
+        followUp(message);
+      };
     }
     const record: Execution = {
       id: newId(
@@ -527,6 +589,9 @@ export class AgentFactory {
       updatedAt: now(),
     };
     this.store.putExecution(record);
+    if (input.taskId && input.role !== "main") {
+      modelActivity = new ModelActivityCollector(this.store.modelActivity, { taskId: input.taskId, executionId: record.id });
+    }
     // Main is not part of any task ledger. TaskLead/Worker usage is captured
     // from the entries appended after the saved-session baseline.
     const usageModel = session.model ?? model;
@@ -660,6 +725,22 @@ export class AgentFactory {
     const skillReadCalls = new Map<string, string>();
     const skillPrompts = new Map<string, SkillPrompt>();
     const onEvent = (event: AgentSessionEvent) => {
+      switch (event.type) {
+        case "agent_end":
+          if (input.submission?.closed) session.clearQueue();
+          break;
+        case "compaction_start": modelActivity?.startCompaction(); break;
+        case "compaction_end":
+          modelActivity?.finishCompaction(event.aborted ? "cancelled" : event.result ? "completed" : "failed");
+          break;
+        case "auto_retry_start": modelActivity?.scheduleRetry(false); break;
+        case "auto_retry_end": modelActivity?.finishRetry(false); break;
+        case "summarization_retry_scheduled": modelActivity?.scheduleRetry(true); break;
+        case "summarization_retry_finished": modelActivity?.finishRetry(true); break;
+        case "message_start":
+          if (foregroundInputs.has(event.message)) callPurpose = "foreground";
+          break;
+      }
       if (input.role === "main" && event.type === "message_start" && event.message.role === "user") {
         anchorUserMessageId = inputIds.get(event.message);
       }
@@ -902,9 +983,11 @@ export class AgentFactory {
     // SDK itself queues subsequent prompts once preflight has started it.
     let starting: Promise<void> | undefined;
     let settleLeadTurn: (() => void) | undefined;
-    const beginRun = (text: string) => {
+    const beginRun = (text: string, purpose: ModelAttemptPurpose) => {
       if (transportAbort.signal.aborted) transportAbort = new AbortController();
       transportActive = true;
+      callPurpose = purpose;
+      failedStream = undefined;
       record.assignment = (input.publicAssignment ?? text).slice(0, 3000);
       record.status = "running";
       record.updatedAt = now();
@@ -931,9 +1014,11 @@ export class AgentFactory {
         throw new AppError(502, "MODEL_FAILED", last.errorMessage ?? "模型调用失败");
       if (last?.role === "assistant" && last.stopReason === "aborted")
         throw new DOMException("Agent execution aborted", "AbortError");
-      const result = session.getLastAssistantText() ?? "";
+      const result = input.submission && last?.role === "assistant"
+        ? last.content.filter(part => part.type === "text").map(part => part.text).join("\n")
+        : session.getLastAssistantText() ?? "";
       record.status = "completed";
-      record.result = result;
+      if (!input.submission) record.result = result;
       return result;
     };
     const failedRun = (error: unknown) => {
@@ -944,6 +1029,7 @@ export class AgentFactory {
       behavior: "steer" | "followUp" = "followUp",
       images?: ImageContent[],
       handoff?: () => void,
+      background?: boolean,
     ) => {
       const revision = abortRevision;
       const checkAbort = () => {
@@ -952,9 +1038,10 @@ export class AgentFactory {
       while (starting) await starting;
       checkAbort();
       if (text === undefined && (!session.isIdle || !session.pendingMessageCount)) return "";
+      const purpose = input.goalUpdate ? "goal_update" : background ? "background" : "foreground";
       if (text !== undefined && !handoff && !session.isIdle) {
-        if (behavior === "steer") await session.steer(text, images);
-        else await session.followUp(text, images);
+        await leadInput.run(purpose === "foreground", () => behavior === "steer"
+          ? session.steer(text, images) : session.followUp(text, images));
         return "";
       }
       let releaseStart: (() => void) | undefined;
@@ -995,19 +1082,19 @@ export class AgentFactory {
           if (!appliedWhileIdle) session.setThinkingLevel(thinkingLevel, { persist: false });
           started = true;
           settleLeadTurn = settle;
-          beginRun(assignment);
+          beginRun(assignment, purpose);
         };
         if (text === undefined) {
           start();
           release();
           await session.sendCustomMessage({ customType: queuedInputWake, content: [], display: false }, { triggerTurn: true });
         } else {
-          await session.prompt(text, { streamingBehavior: behavior, images, preflightResult: disposition => {
+          await leadInput.run(purpose === "foreground", () => session.prompt(text, { streamingBehavior: behavior, images, preflightResult: disposition => {
             checkAbort();
             if (disposition === "started") start();
             release();
-            handoff?.();
-          } });
+            if (disposition !== "handled") handoff?.();
+          } }));
         }
       } catch (error) {
         if (!started) { checkAbort(); throw error; }
@@ -1030,7 +1117,7 @@ export class AgentFactory {
         else skillPrompts.delete(text);
       },
       run: async (text, behavior = "followUp", images, handoff) => {
-        if (input.role === "taskLead") return runLead(text, behavior, images, handoff?.started);
+        if (input.role === "taskLead") return runLead(text, behavior, images, handoff?.started, handoff?.background);
         const revision = abortRevision;
         const checkAbort = () => {
           if (revision !== abortRevision)
@@ -1042,7 +1129,7 @@ export class AgentFactory {
         const startRun = () => {
           ownsRun = true;
           if (input.role === "main") mainRunFinished = new Promise(resolve => { releaseRun = resolve; });
-          beginRun(text);
+          beginRun(text, input.implementationWorker ? "delegation" : "unknown");
         };
         try {
           if (ordinary && session.isCompacting && !session.isStreaming) await session.waitForIdle();

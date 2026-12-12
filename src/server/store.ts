@@ -3,6 +3,7 @@ import { prepareVisualPreview } from "./visual-preview.js";
 import { FileMoves, type PrototypeFiles } from "./prototype-files.js";
 import type { PrototypeReference } from "../shared/prototype.js";
 import Database from "better-sqlite3";
+import { ModelActivityStore } from "./model-activity-store.js";
 import { recoverLegacyChatOrder } from "./legacy-chat-order.js";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
@@ -296,6 +297,7 @@ function monitorFacts(value: ExecutionMonitorSnapshot) {
 }
 
 export class Store {
+  readonly modelActivity: ModelActivityStore;
   private registerExecutionSecrets?: () => void;
 
   useSavedExecutionSecrets(register: () => void) {
@@ -425,6 +427,7 @@ export class Store {
         }).immediate();
       }
       this.db = drizzle(this.raw);
+      this.modelActivity = new ModelActivityStore(this.raw);
     } catch (error) {
       this.raw.close();
       throw error;
@@ -541,6 +544,33 @@ export class Store {
       input = { ...input, data: publicAgentData(input.data, this.executionRedactor()) };
     return this.publish(this.insertEvent(input));
   }
+  // Commit the public projection and the dependency decision together. No
+  // listener may see a successful report if the terminal event rolls back.
+  settleWorkItem(event: NewEvent, summary: string) {
+    const pending = this.db.transaction(() => {
+      const task = this.task(event.taskId!);
+      if (task.status !== "running" || task.goalRevision !== event.data?.goalRevision)
+        throw new AppError(409, "STALE_GOAL", "分工目标已失效");
+      const worker = this.db.select().from(executions).where(eq(executions.id, event.actorId!)).get();
+      if (!worker || worker.taskId !== task.id || worker.role !== "worker" || worker.status !== "completed" ||
+          worker.result !== null)
+        throw new AppError(409, "INACTIVE_WORK_ITEM", "分工执行未正常结束或已结算");
+      this.db.update(executions).set({ result: summary }).where(eq(executions.id, worker.id)).run();
+      const terminal = this.insertEvent(event);
+      const shared = this.insertEvent({
+        taskId: task.id, actorId: worker.id, role: "worker", model: worker.model, kind: "agent",
+        summary: redactText(worker.name + " 已提交共享结果"),
+        data: { result: summary, workItemStatus: event.data.workItemStatus, goalRevision: task.goalRevision },
+      });
+      return [terminal, shared];
+    });
+    // The outcome is committed. A subscriber error must not cause the pool
+    // to publish a second, contradictory terminal state.
+    for (const row of pending) {
+      try { this.publish(row); }
+      catch (error) { console.error("Worker notification failed:", errorText(error)); }
+    }
+  }
   eventList(taskId?: string, after = 0): TaskEvent[] {
     const rows = taskId
       ? this.db
@@ -570,6 +600,28 @@ export class Store {
         AND json_type(data, '$.workItemId') = 'text'
     `).get(taskId, goalRevision) as { seq: number | null };
     return row.seq;
+  }
+  changedWorkItems(taskId: string, goalRevision: number, after: number) {
+    return this.raw.prepare(`
+      SELECT DISTINCT json_extract(data, '$.workItemId') FROM events
+      WHERE taskId = ? AND kind = 'task' AND seq > ?
+        AND json_extract(data, '$.goalRevision') = ?
+        AND json_type(data, '$.workItemId') = 'text'
+    `).pluck().all(taskId, after, goalRevision) as string[];
+  }
+  workItemsByWorker(taskId: string) {
+    const rows = this.raw.prepare(`
+      SELECT actorId, json_extract(data, '$.workItemId') AS id,
+        json_extract(data, '$.workItemStatus') AS status,
+        json_extract(data, '$.goalRevision') AS goalRevision, createdAt
+      FROM events WHERE taskId = ? AND actorId IS NOT NULL AND kind = 'task'
+        AND json_type(data, '$.workItemId') = 'text'
+        AND json_extract(data, '$.workItemStatus') IN ('completed', 'failed', 'blocked', 'cancelled')
+      ORDER BY seq
+    `).all(taskId) as {
+      actorId: string; id: string; status: string; goalRevision: number | null; createdAt: string;
+    }[];
+    return new Map(rows.map(row => [row.actorId, row]));
   }
   workItemOutcomes(taskId: string, goalRevision: number) {
     return this.raw.prepare(`
@@ -927,6 +979,7 @@ export class Store {
         data: { purged: true, taskId: id },
       });
     });
+    this.modelActivity.forget(id);
     this.publish(event!);
     return previous;
   }
@@ -1750,6 +1803,7 @@ export class Store {
     return this.raw.transaction(() => ({
       executions: this.executions(taskId),
       snapshots: this.monitorSnapshots(taskId),
+      modelActivity: this.modelActivity.read(taskId),
       events: this.eventList(taskId),
     }))();
   }

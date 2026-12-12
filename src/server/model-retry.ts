@@ -1,9 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 export type ModelAvailability = "waiting" | "recovered";
+export type ModelTransportProgress = "request" | "response_headers" | "wait_503";
 
 /** Retry only confirmed HTTP 503 responses, before handing a response to the SDK. */
-export function modelRetryFetch(onAvailability?: (state: ModelAvailability) => void, fetcher: typeof fetch = fetch, timeoutMs = 600_000): typeof fetch {
+export function modelRetryFetch(onAvailability?: (state: ModelAvailability) => void, fetcher: typeof fetch = fetch, timeoutMs = 600_000,
+  onProgress?: (state: ModelTransportProgress) => void): typeof fetch {
   return async (input, init) => {
     // Buffer the SDK's JSON payload once. Repeated Request.clone() tees a stream;
     // early server responses can cancel that stream and make later clones unusable.
@@ -13,6 +15,7 @@ export function modelRetryFetch(onAvailability?: (state: ModelAvailability) => v
     let attempt = 0;
     for (;;) {
       signal.throwIfAborted();
+      onProgress?.("request");
       // The SDK's outer timer must not include outage waits. Apply its usual
       // request deadline independently to each network attempt instead.
       const timeout = new AbortController();
@@ -32,10 +35,12 @@ export function modelRetryFetch(onAvailability?: (state: ModelAvailability) => v
         signal.throwIfAborted();
       }
       if (response.status !== 503) {
+        if (response.ok) onProgress?.("response_headers");
         if (attempt && response.ok) onAvailability?.("recovered");
         return response;
       }
       if (!attempt) onAvailability?.("waiting");
+      onProgress?.("wait_503");
       const retryAfter = response.headers.get("retry-after")?.trim();
       let minimum = 0;
       if (retryAfter) {
