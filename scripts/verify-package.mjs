@@ -47,14 +47,14 @@ async function stopNpmTree(child) {
   }
 }
 
-async function withServer(port, child, inspect, stop = () => child.kill()) {
+async function withServer(port, child, inspect, stop = () => child.kill(), startupMs = 30000) {
   const closed = once(child, "close");
   void closed.catch(() => {});
   let logs = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { logs = (logs + chunk).slice(-8000); });
   const url = "http://127.0.0.1:" + port;
   try {
-    const deadline = Date.now() + 180000;
+    const deadline = Date.now() + startupMs;
     for (;;) {
       if (!child.pid || child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
         throw new Error("Packaged server startup: " + logs);
@@ -86,7 +86,7 @@ async function assertApp(hostGit, existingProject) {
     const registered = existingProject ?? await registerProject(url);
     const api = "/api/projects/" + registered.id;
     const started = await fetch(url + api + "/start", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-    assert.equal(started.status, 200);
+    assert.equal(started.status, 200, await started.clone().text());
     const response = await fetch(url + api + "/sessions", { method: "POST",
       headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(response.status, 201);
@@ -101,6 +101,7 @@ async function assertApp(hostGit, existingProject) {
 function npmExec(cache, args) {
   return crossSpawn("npm", ["--registry=https://registry.npmjs.org/", "--cache", cache,
     "--userconfig", join(home, ".npmrc"), "--globalconfig", join(home, "global.npmrc"),
+    "--no-audit", "--no-fund", "--foreground-scripts",
     "exec", "--yes", `--package=${input}`, "--", "pidone", ...args],
   { cwd: base, detached: !windows, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 }
@@ -165,7 +166,7 @@ async function assertNpmInstall() {
     assert(assets.some(asset => asset.endsWith(".js")) && assets.some(asset => asset.endsWith(".css")));
     for (const asset of assets) assert.equal((await fetch(url + asset)).status, 200, asset);
     return registerProject(url);
-  }, () => stopNpmTree(first));
+  }, () => stopNpmTree(first), 300000);
   stage = await installedNpmPackage(cache);
   cli = join(stage, "dist/server/cli.js");
   await checkNpmDependencies();
@@ -181,7 +182,7 @@ async function assertNpmInstall() {
     const response = await fetch(url + "/api/projects");
     assert.equal(response.status, 200);
     assert((await response.json()).some(item => item.id === registered.id), "The second npm installation must see the registered project");
-  }, () => stopNpmTree(second));
+  }, () => stopNpmTree(second), 300000);
   console.log("PASS npm CLI, web assets and data persistence across npm caches");
   return registered;
 }
