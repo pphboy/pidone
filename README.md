@@ -52,6 +52,16 @@ TaskLead 在独立工作区核对计划、安排 Workers、复核成果。用户
 - Node.js 24（见 [.node-version](.node-version)）。
 - Git 2.43.0 或更新版本，Windows 使用 Git for Windows。确保启动环境的 PATH 中可以执行 `git --version`；版本或入口不满足要求时，PiDone 会提示并退出。
 
+**通过 npm 启动（Windows x64 / Linux x64）**
+
+从任意目录运行以下命令。首次使用时，npm 会下载 PiDone 及其运行依赖。
+
+```sh
+npx @pphboy/pidone
+```
+
+打开 `http://127.0.0.1:4310`。需要换端口时，运行 `npx @pphboy/pidone serve --port 4400`。在启动终端按 `Ctrl+C` 停止服务。
+
 **使用发行包（Windows x64 / Linux x64）**
 
 从 [GitHub Releases](https://github.com/pphboy/pidone/releases) 选择适合本机的发行归档：
@@ -93,13 +103,25 @@ pnpm start
 
 Git 仓库即使缺少初始提交或 OpenSpec 配置，仍可登记并打开。正式创建 Task 前需具备可用的 Git 分支、初始提交及已提交的本地 OpenSpec 配置（`openspec/config.yaml`）。
 
-如目标仓库尚未初始化 OpenSpec，可在 PiDone 安装目录（发行包的 `pidone/` 或源码仓库根目录）执行：
+如目标仓库尚未初始化 OpenSpec，使用 npm 启动的用户可以运行以下命令。
+
+```sh
+npx @fission-ai/openspec@2.0.0 init "<目标项目路径>" --tools none
+```
+
+使用平台归档或源码的用户也可从 PiDone 安装目录执行随包的 OpenSpec。
 
 ```sh
 node node_modules/@fission-ai/openspec/bin/openspec.js init "<目标项目路径>" --tools none
 ```
 
 将占位路径换成实际 Git 仓库根目录，核对生成的工件并在目标仓库提交 OpenSpec 配置和需要纳入版本管理的文件，再重新打开项目。已配置的项目不需要重复初始化。
+
+Task 的成果浏览器检查需要匹配版本的 Playwright Chromium。按本版依赖安装浏览器后再执行这类检查。
+
+```sh
+npx playwright@1.65.0 install chromium
+```
 
 ## 数据与运行边界
 

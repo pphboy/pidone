@@ -18,7 +18,8 @@
     "test:live-logs": "tsx scripts/live-logs.ts",
     "demo:prepare": "tsx scripts/prepare-demo.ts",
     "verify:agent-resources": "tsx scripts/verify-agent-resources.ts",
-    "package": "pnpm build && node scripts/package-native.mjs"
+    "package": "pnpm build && node scripts/package-native.mjs",
+    "package:npm": "pnpm build && node scripts/package-npm.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

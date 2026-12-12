@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { Command } from "commander";
 import { serviceConfig } from "./config.js";
 import { acquireServiceOwnership, prepareServiceRoot, ProjectRegistry } from "./project-registry.js";
