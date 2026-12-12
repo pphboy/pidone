@@ -427,6 +427,39 @@ export type MonitorUsageState =
   | "unrecorded"
   | "recorded"
   | "partial";
+export type ModelProgressKind = "text" | "reasoning" | "tool_start" | "tool_arguments" | "block_end";
+export type ModelAttemptPurpose = "background" | "foreground" | "delegation" | "goal_update" | "compaction" | "summary" | "unknown";
+export type ModelAttemptOutcome = "stop" | "tool_use" | "length" | "deferred" | "pending" | "disconnect" | "error" | "cancelled" | "stalled" | "repeated" | "invalid_arguments";
+export interface ModelActivityInterval {
+  id: number;
+  startedAt: string;
+  sampledAt: string;
+  endedAt: string | null;
+  elapsedMs: number;
+  state: "active" | "ended" | "incomplete";
+}
+export interface MonitorModelAttempt extends ModelActivityInterval {
+  purpose: ModelAttemptPurpose;
+  parentId: number | null;
+  retryOf: number | null;
+  requests: number | null;
+  responseHeadersAt: string | null;
+  firstProgressAt: string | null;
+  firstProgressKind: ModelProgressKind | null;
+  lastProgressAt: string | null;
+  lastProgressKind: ModelProgressKind | null;
+  outcome: ModelAttemptOutcome | null;
+}
+export interface MonitorModelPhase extends ModelActivityInterval {
+  kind: "compaction" | "http_503" | "sdk_retry";
+  parentId: number | null;
+  outcome: "completed" | "failed" | "cancelled" | null;
+}
+export interface MonitorModelActivity {
+  collection: "recorded" | "unrecorded";
+  attempts: MonitorModelAttempt[];
+  phases: MonitorModelPhase[];
+}
 export interface MonitorExecution {
   id: string;
   taskId: string | null;
@@ -445,6 +478,7 @@ export interface MonitorExecution {
   elapsedMs: number;
   finishedAt: string | null;
   incomplete: boolean;
+  modelActivity?: MonitorModelActivity;
 }
 export interface MonitorCoverage {
   recorded: number;

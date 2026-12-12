@@ -239,7 +239,7 @@ export function buildMonitorView(
   task: Task,
   delivery: MonitorDelivery,
 ): TaskMonitorView {
-  const { executions, snapshots, events } = store.monitorData(task.id);
+  const { executions, snapshots, events, modelActivity } = store.monitorData(task.id);
   const snapshotByExecution = new Map(
     snapshots.map((snapshot) => [snapshot.executionId, snapshot]),
   );
@@ -299,6 +299,7 @@ export function buildMonitorView(
       ),
       finishedAt: end,
       incomplete: snapshot?.incomplete ?? false,
+      modelActivity: modelActivity.get(execution.id) ?? { collection: "unrecorded", attempts: [], phases: [] },
     });
   }
   const recorded = rows.filter((row) => row.usage).length;

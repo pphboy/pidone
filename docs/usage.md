@@ -113,6 +113,8 @@ Task 详情的「运行详情 → 使用的资料 → 已用记忆」保存 Task
 
 ZIP 的建议文件名形如 `pidone-tasks-20260809T142305Z.zip`：在扩展名前追加导出开始时的 UTC 时间（`YYYYMMDDTHHmmssZ`，精确到秒），同一秒重复导出沿用浏览器的重名处理，不另加编号。解压后，每个 Task ID 对应一个独立目录，可单独交给本地 Codex。三个 UTF-8 文件分别为 `task.json`（任务详情、TODO、执行、全部已保存公开事件及检查）、`messages.json`（本 Task 对话及有明确归属的 Main 消息）和 `monitor.json`（现有监视数据）。按 `executions[].id` 与 `events[].actorId` 对应 Worker，按 `seq` 阅读事件顺序。已有截断输出与未知用量按现有记录提供。
 
+`monitor.json` 和 Task 监视查询在执行的 `modelActivity` 中提供 TaskLead、Worker 的模型尝试和阶段。用执行 `id` 和阶段或尝试 `id` 对齐两份记录。一次 SDK 尝试可含多次 HTTP 请求，`phases` 提供 503 退避、会话重试等待和压缩区间，`retryOf` 关联确认的失败尝试。断连即使用量未知仍保留耗时。后台模型流的普通工具参数残缺或与实际调用不一致时，尝试标为 `invalid_arguments`，该回复中的工具不会执行。正文或参数在增量或最终内容中达到[重复判据](harness.md#默认包和配置)时记为 `repeated`，保留已发布的正文，不执行本次工具或受理分工报告。旧执行标为 `unrecorded`，异常退出的未结束区间标为 `incomplete`，耗时截至最后一次已保存的采样。诊断只含标识、分类、时间和计数。回收站保留记录，彻底删除时同步移除。并行或嵌套区间可能重叠，Task 的累计执行时长继续按任务状态计时。
+
 目标和消息引用的附件在 `attachments/<附件ID>/<文件名>`，文件名以导出记录里的 `name` 为准。从当前 Task 目录出发，沿 `task.json` 的 `prototypes[].path` 可找到已登记的目录原型，打开其中的 `index.html`。规划工件在 `artifacts/<相对路径>`，预览内容在 `previews/<消息ID>.json`。浏览器检查输出里的截图引用以当前 Task 目录为基准，可打开 `reports/<检查ID>.png`。有材料才生成对应目录。原件缺失、不可读取或含有已知模型凭据时，可在该 Task 的 `missing-files.txt` 中查看引用和原因。运行中任务按读取时的状态导出。
 
 ## 工作台与任务查找

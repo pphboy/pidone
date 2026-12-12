@@ -3,6 +3,7 @@ import { prepareVisualPreview } from "./visual-preview.js";
 import { FileMoves, type PrototypeFiles } from "./prototype-files.js";
 import type { PrototypeReference } from "../shared/prototype.js";
 import Database from "better-sqlite3";
+import { ModelActivityStore } from "./model-activity-store.js";
 import { recoverLegacyChatOrder } from "./legacy-chat-order.js";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
@@ -296,6 +297,7 @@ function monitorFacts(value: ExecutionMonitorSnapshot) {
 }
 
 export class Store {
+  readonly modelActivity: ModelActivityStore;
   private registerExecutionSecrets?: () => void;
 
   useSavedExecutionSecrets(register: () => void) {
@@ -425,6 +427,7 @@ export class Store {
         }).immediate();
       }
       this.db = drizzle(this.raw);
+      this.modelActivity = new ModelActivityStore(this.raw);
     } catch (error) {
       this.raw.close();
       throw error;
@@ -927,6 +930,7 @@ export class Store {
         data: { purged: true, taskId: id },
       });
     });
+    this.modelActivity.forget(id);
     this.publish(event!);
     return previous;
   }
@@ -1750,6 +1754,7 @@ export class Store {
     return this.raw.transaction(() => ({
       executions: this.executions(taskId),
       snapshots: this.monitorSnapshots(taskId),
+      modelActivity: this.modelActivity.read(taskId),
       events: this.eventList(taskId),
     }))();
   }

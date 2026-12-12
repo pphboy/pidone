@@ -1334,13 +1334,14 @@ export class Runtime {
     images?: ImageContent[];
     check: () => void;
     behavior?: "steer";
+    background?: boolean;
   }) {
     const previous = scope.leadTurn?.done;
     let start!: () => void;
     const ready = new Promise<void>(resolve => { start = resolve; });
     const submit = async () => {
       options.check();
-      return actor.run(text, options.behavior, options.images, { started: start });
+      return actor.run(text, options.behavior, options.images, { started: start, background: options.background });
     };
     const settle = async () => {
       start();
@@ -2218,7 +2219,7 @@ export class Runtime {
     const text = typeof prompt === "string" ? prompt : prompt();
     if (text === undefined) return;
     return this.scheduledLead.run({ taskId: scope.taskId, waitingForWorkers: false }, () =>
-      this.runLeadTurn(scope, actor, text, { images, check: () => signal.throwIfAborted() }));
+      this.runLeadTurn(scope, actor, text, { images, background: true, check: () => signal.throwIfAborted() }));
   }
   private canReviewWorkers(scope: Scope) {
     return !scope.workerJobs.size || (!scope.mainWait && !scope.integrationBlock &&
@@ -3153,6 +3154,7 @@ export class Runtime {
             preparedModel,
             resources: goalResources,
             role: "taskLead",
+            goalUpdate: true,
             taskId,
             sessionId: session.id,
             name: "TaskLead · 目标更新",
