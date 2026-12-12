@@ -174,6 +174,8 @@ it.each([
       const input = JSON.parse(scope.lead!.sdk.messages.filter(m => m.role === "user")
         .map(m => typeof m.content === "string" ? m.content : m.content.filter(p => p.type === "text").map(p => p.text).join(""))
         .at(-1)!);
+      expect(input.changedWorkItemIds).toEqual(seq === milestones[0]
+        ? expect.arrayContaining(workItems.map(item => item.id)) : []);
       expect(input.workerReviews).toMatchObject([{ workItemId: workItems[0]!.id, goalRevision: 1,
         range: seq === milestones[0] ? "inside" : "outside", path: call.path,
         waitingForThisItem: workItems.slice(1).map(item => item.id) }]);

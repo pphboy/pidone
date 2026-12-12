@@ -2789,15 +2789,26 @@ if (process.env.PIDONE_PROTOTYPE_READER_PREVIEW === "1") {
   app.get("/__test/prototype-reader/preview", () => seeded);
   console.log(`Prototype reader fixture: ${JSON.stringify(seeded)}`);
 }
-await app.listen({ host, port });
+const ownership = process.env.PIDONE_E2E_RUN;
+if (ownership) app.get("/__test/ready/" + ownership, async () => ({ port, ownership }));
+async function bind(selected: number, listen: () => Promise<unknown>) {
+  try { await listen(); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE" && process.env.PIDONE_E2E_OUTPUT)
+      await writeFile(join(process.env.PIDONE_E2E_OUTPUT, "conflict"), String(selected));
+    throw error;
+  }
+}
+await bind(port, () => app.listen({ host, port }));
 const httpsPort = Number(process.env.PIDONE_E2E_HTTPS_PORT ?? 0);
 const httpsProxy = httpsPort
   ? createHttpsServer(await previewTestTls(data), previewHttpsProxy(`127.0.0.1:${httpsPort}`, port))
   : undefined;
-if (httpsProxy) {
+if (httpsProxy) await bind(httpsPort, async () => {
   httpsProxy.listen(httpsPort, "127.0.0.1");
   await once(httpsProxy, "listening");
-}
+});
+if (ownership) console.log("PiDone E2E server ready");
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
     httpsProxy?.close();

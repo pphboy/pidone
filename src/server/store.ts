@@ -601,6 +601,28 @@ export class Store {
     `).get(taskId, goalRevision) as { seq: number | null };
     return row.seq;
   }
+  changedWorkItems(taskId: string, goalRevision: number, after: number) {
+    return this.raw.prepare(`
+      SELECT DISTINCT json_extract(data, '$.workItemId') FROM events
+      WHERE taskId = ? AND kind = 'task' AND seq > ?
+        AND json_extract(data, '$.goalRevision') = ?
+        AND json_type(data, '$.workItemId') = 'text'
+    `).pluck().all(taskId, after, goalRevision) as string[];
+  }
+  workItemsByWorker(taskId: string) {
+    const rows = this.raw.prepare(`
+      SELECT actorId, json_extract(data, '$.workItemId') AS id,
+        json_extract(data, '$.workItemStatus') AS status,
+        json_extract(data, '$.goalRevision') AS goalRevision, createdAt
+      FROM events WHERE taskId = ? AND actorId IS NOT NULL AND kind = 'task'
+        AND json_type(data, '$.workItemId') = 'text'
+        AND json_extract(data, '$.workItemStatus') IN ('completed', 'failed', 'blocked', 'cancelled')
+      ORDER BY seq
+    `).all(taskId) as {
+      actorId: string; id: string; status: string; goalRevision: number | null; createdAt: string;
+    }[];
+    return new Map(rows.map(row => [row.actorId, row]));
+  }
   workItemOutcomes(taskId: string, goalRevision: number) {
     return this.raw.prepare(`
       SELECT id, name, status, workerId, reason, result FROM (

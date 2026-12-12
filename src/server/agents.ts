@@ -1093,7 +1093,7 @@ export class AgentFactory {
             checkAbort();
             if (disposition === "started") start();
             release();
-            handoff?.();
+            if (disposition !== "handled") handoff?.();
           } }));
         }
       } catch (error) {

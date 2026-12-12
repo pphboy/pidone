@@ -270,6 +270,14 @@ export class WorkerPool {
     return pending;
   }
 
+  acknowledgeReviews(reviews: WriteReview[]) {
+    for (const review of reviews) {
+      const job = this.jobs.get(review.workItemId);
+      if (job?.workerId === review.workerId && job.goalRevision === review.goalRevision &&
+          job.writes.get(review.range) === review.path) job.writes.set(review.range, null);
+    }
+  }
+
   private reviewWrite(job: Job, root: string, footprint: string[], path: string) {
     if (!footprint.length || this.jobs.get(job.id) !== job || job.status !== "running" ||
         job.controller.signal.aborted || job.writes.size === 2) return false;

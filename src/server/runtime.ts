@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
 import { delegation, delegationInput, WorkerPool, WorkersActive, type Delegation, type WorkItem } from "./worker-dispatch.js";
+import { evidence, scopeSelector, type ScopeSelector } from "./scope-evidence.js";
 import { WorkItemSubmission, workItemResultJsonSchema } from "./work-item-result.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
@@ -116,7 +117,7 @@ interface Scope {
   lead?: Actor;
   workers: Map<string, Actor>;
   workerJobs: WorkerPool;
-  workerContinuation: boolean;
+  workerContinuation: number;
   wake?: () => void;
   leadTurn?: { ready: Promise<void>; done: Promise<string> };
   job?: Promise<void>;
@@ -299,7 +300,7 @@ export class Runtime {
         controller: new AbortController(),
         workers: new Map(),
         workerJobs: new WorkerPool(),
-        workerContinuation: false,
+        workerContinuation: 0,
         stopping: false,
       };
       this.taskLayer.scopes.set(taskId, scope);
@@ -348,7 +349,7 @@ export class Runtime {
     );
     return buildMonitorView(this.store, task, delivery);
   }
-  readScope(taskId: string) {
+  private scopeFacts(taskId: string) {
     const {prototypes, ...task} = this.store.task(taskId);
     const scope = this.taskLayer.scopes.get(taskId);
     const control = scope?.control;
@@ -367,6 +368,11 @@ export class Runtime {
         this.config.dataDir,
         task.attachmentIds.map((id) => this.store.attachment(id)),
       ),
+    };
+  }
+  readScope(taskId: string) {
+    return {
+      ...this.scopeFacts(taskId),
       results: this.store
         .executions(taskId)
         .filter((e) => e.role === "worker" && e.result)
@@ -382,6 +388,36 @@ export class Runtime {
         .slice(-12)
         .map((c) => ({ ...c, output: c.output.slice(-5000) })),
     };
+  }
+  private compactScope(taskId: string, lead: boolean) {
+    const facts = this.scopeFacts(taskId);
+    const { task } = facts;
+    const workItems = lead ? this.scope(taskId).workerJobs.outcomes(task, this.store)
+      .map(({ result, reason, ...item }) => ({
+        ...item, reason: reason?.slice(0, 240), reasonTruncated: !!reason && reason.length > 240,
+      })) : undefined;
+    return { ...facts, ...evidence(this.store, task).summary, workItems };
+  }
+  private scopeTool(taskId: string, role: "worker" | "taskLead", checkCurrent?: () => void) {
+    const read = async (args: ScopeSelector, signal?: AbortSignal) => {
+      checkCurrent?.();
+      const task = this.store.task(taskId);
+      if (args.view === "result" || args.view === "check")
+        return evidence(this.store, task).detail(args);
+      if (role === "worker") return args.view ? this.compactScope(taskId, false) : this.readScope(taskId);
+      const { artifacts, todos } = await this.engineering.readChecklist(task, signal);
+      const workerSkills = roleSkillCatalog(await this.factory.resources.snapshot("worker"));
+      const current = this.store.task(taskId);
+      if (current.goalRevision !== task.goalRevision || current.changeRoot !== task.changeRoot)
+        throw new AppError(409, "STALE_GOAL", "任务目标已变化，请重新读取");
+      const scope = args.view ? this.compactScope(taskId, true) : {
+        ...this.readScope(taskId), workItems: this.scope(taskId).workerJobs.outcomes(current, this.store),
+      };
+      return { ...scope, task: { ...scope.task, artifacts }, todos, workerSkills };
+    };
+    return tool("read_scope",
+      "读取此 Task 的目标、工件及共享证据。view=summary 取概览，result 配 workerId、check 配 checkId 取详情。无参数取完整公开范围",
+      scopeSelector, read);
   }
   private async scopeWithTodos(taskId: string, signal?: AbortSignal) {
     const scope = this.readScope(taskId);
@@ -1336,13 +1372,14 @@ export class Runtime {
     check: () => void;
     behavior?: "steer";
     background?: boolean;
+    accepted?: () => void;
   }) {
     const previous = scope.leadTurn?.done;
     let start!: () => void;
     const ready = new Promise<void>(resolve => { start = resolve; });
     const submit = async () => {
       options.check();
-      return actor.run(text, options.behavior, options.images, { started: start, background: options.background });
+      return actor.run(text, options.behavior, options.images, { started: () => { options.accepted?.(); start(); }, background: options.background });
     };
     const settle = async () => {
       start();
@@ -1916,19 +1953,7 @@ export class Runtime {
       throw error;
     };
     const contextTools = [
-      tool(
-        "read_scope",
-        "读取此 Task 的目标、工件位置、WorkItem 状态、Worker Skill 候选、共享结果及证据",
-        z.object({}),
-        async (_args, signal) => {
-          const context = await this.scopeWithTodos(taskId, signal);
-          return {
-            ...context,
-            workItems: this.scope(taskId).workerJobs.outcomes(context.task, this.store),
-            workerSkills: roleSkillCatalog(await this.factory.resources.snapshot("worker")),
-          };
-        },
-      ),
+      this.scopeTool(taskId, "taskLead"),
       tool(
         "ask_main",
         "把待决定事项交给发起 Main，回合结束后等待。仅转告且可继续当前工作时将 waitForDecision 设为 false",
@@ -2138,7 +2163,7 @@ export class Runtime {
       const prepared = slot && (scope.control || this.pinned(slot)) ? slot.prepared : await this.factory.resolveModel("taskLead");
       validate?.(prepared.model);
       if (!slot || slot.failed || (!this.pinned(slot) && !scope.control && (
-        prepared.key !== slot.prepared.key ||
+        prepared.key !== slot.prepared.key || prepared.profile.harness !== slot.prepared.profile.harness ||
         !!slot.control ||
         slot.cwd !== (task.worktree ?? this.config.project) ||
         fresh.key !== slot.resources.key
@@ -2184,7 +2209,7 @@ export class Runtime {
       const controller = new AbortController();
       scope.controller = controller;
       scope.stopping = false;
-      scope.workerContinuation = false;
+      scope.workerContinuation = 0;
       // Install the job before runTask publishes any state or accepts a stop.
       scope.job = Promise.resolve().then(() => {
         if (!controller.signal.aborted) return this.runTask(task.id);
@@ -2210,7 +2235,7 @@ export class Runtime {
     while (scope.leadTurn || this.conversations.has(sessionId)) await this.waitForTaskChange(scope, signal);
     signal.throwIfAborted();
   }
-  private async runScheduledLead(scope: Scope, actor: Actor, prompt: string | (() => string | undefined), signal: AbortSignal, images?: ImageContent[]) {
+  private async runScheduledLead(scope: Scope, actor: Actor, prompt: string | (() => string | undefined), signal: AbortSignal, images?: ImageContent[], accepted?: () => void) {
     const sessionId = actor.record.sessionId;
     do {
       await this.waitForLeadConversation(scope, sessionId, signal);
@@ -2220,7 +2245,7 @@ export class Runtime {
     const text = typeof prompt === "string" ? prompt : prompt();
     if (text === undefined) return;
     return this.scheduledLead.run({ taskId: scope.taskId, waitingForWorkers: false }, () =>
-      this.runLeadTurn(scope, actor, text, { images, background: true, check: () => signal.throwIfAborted() }));
+      this.runLeadTurn(scope, actor, text, { images, accepted, background: true, check: () => signal.throwIfAborted() }));
   }
   private canReviewWorkers(scope: Scope) {
     return !scope.workerJobs.size || (!scope.mainWait && !scope.integrationBlock &&
@@ -2265,7 +2290,8 @@ export class Runtime {
       this.store.patchTask(taskId, { phase: task.implementationStarted === false
         ? initialScope.todos.length ? "计划就绪，等待实施" : "制定计划中"
         : "TaskLead 正在组织交付" });
-      let input = JSON.stringify({ event: "task_start", scope: initialScope, mainDecision });
+      let input: string | undefined;
+      let cursor: { actor: Actor; seq: number } | undefined;
       let continuation = false;
       const isCurrentRun = () => {
         const current = this.store.task(taskId);
@@ -2279,7 +2305,15 @@ export class Runtime {
           signal.throwIfAborted();
           lead = await this.startLead(lease.slot, task);
           const sessionId = lead.record.sessionId;
-          let prompt: string | (() => string | undefined) = input;
+          const compact = !lease.slot.prepared.profile.harness;
+          let accepted: (() => void) | undefined;
+          let prompt: string | (() => string | undefined) = input ?? (() => {
+            const seq = this.store.lastSeq;
+            const start = compact ? this.compactScope(taskId, true) : initialScope;
+            const facts = { ...start, task: { ...start.task, artifacts: initialScope.task.artifacts }, todos: initialScope.todos };
+            accepted = () => { cursor = { actor: lead, seq }; };
+            return JSON.stringify({ event: "task_start", scope: facts, mainDecision });
+          });
           if (continuation) {
             // A foreground conversation may have started while we acquired the Actor.
             const lateAnswer = await this.waitForTaskAdvance(scope, sessionId, signal);
@@ -2288,15 +2322,23 @@ export class Runtime {
               // The last idle wait can admit another foreground turn. Do not
               // spend the worker continuation before reserving the model turn.
               if (!isCurrentRun() || this.questionWaiterFor(sessionId) || !this.canReviewWorkers(scope)) return;
-              scope.workerContinuation = false;
-              const workerReviews = scope.workerJobs.pendingWriteReviews(true);
-              return JSON.stringify({ event: "task_continue", scope: this.readScope(taskId),
-                ...(workerReviews.length ? { workerReviews } : {}) });
+              const seq = this.store.lastSeq;
+              const workerReviews = scope.workerJobs.pendingWriteReviews();
+              const changes = compact && cursor?.actor === lead && cursor.seq <= seq
+                ? this.store.changedWorkItems(taskId, task.goalRevision, cursor.seq) : undefined;
+              accepted = () => {
+                cursor = { actor: lead, seq };
+                if (scope.workerContinuation <= seq) scope.workerContinuation = 0;
+                scope.workerJobs.acknowledgeReviews(workerReviews);
+              };
+              return JSON.stringify({ event: "task_continue",
+                scope: compact ? this.compactScope(taskId, true) : this.readScope(taskId),
+                changedWorkItemIds: changes, ...(workerReviews.length ? { workerReviews } : {}) });
             };
           }
           if (!isCurrentRun()) break;
           if (handoff) handoff.decision = undefined;
-          await this.runScheduledLead(scope, lead, prompt, signal);
+          await this.runScheduledLead(scope, lead, prompt, signal, undefined, () => accepted?.());
         } finally { lease.release(); }
         if (!isCurrentRun()) break;
         const answer = await this.waitForTaskAdvance(
@@ -2394,11 +2436,13 @@ export class Runtime {
     const materialsById = new Map<string, Awaited<ReturnType<typeof readSkillMaterial>>>();
     let pendingPreloads = assignments.filter(assignment => assignment.skillIds?.length).length;
     let skillResources: RoleResourcesLease | undefined;
+    let workerHarness: string | undefined;
     const releaseSkills = () => skillResources?.release();
     const admission = scope.workerJobs.dispatch({
       task: { ...task, worktree: task.worktree }, args, store: this.store, taskSignal,
       prepare: async admissionSignal => {
         await this.engineering.requirePlan(task, admissionSignal);
+        workerHarness = (await loadSettings(this.config)).roles.worker.harness;
         if (!skillIds.size) return;
         admissionSignal.throwIfAborted();
         skillResources = await this.factory.resources.acquire("worker");
@@ -2411,7 +2455,7 @@ export class Runtime {
       execute: (assignment, workerSignal, started, work) => {
         const materials = [...new Set(assignment.skillIds)].map(id => materialsById.get(id)!);
         return this.runWorker(taskId, assignment.name, assignment.assignment, assignment.thinkingLevel,
-          workerSignal, started, work, materials.length ? { resources: skillResources!, materials } : undefined);
+          workerSignal, started, workerHarness, work, materials.length ? { resources: skillResources!, materials } : undefined);
       },
       onSettled: assignment => {
         if (assignment.skillIds?.length && --pendingPreloads === 0) releaseSkills();
@@ -2420,7 +2464,7 @@ export class Runtime {
         if (this.closed || taskSignal.aborted || scope.controller.signal !== taskSignal ||
           this.store.task(taskId).goalRevision !== task.goalRevision) return;
         if (outcome?.status === "completed" && wait?.rechecking && scope.mainWait === wait) wait.advanced = true;
-        if (continues) scope.workerContinuation = true;
+        if (continues) scope.workerContinuation = this.store.lastSeq;
         scope.wake?.();
       },
     }, signal);
@@ -2434,6 +2478,7 @@ export class Runtime {
     thinkingLevel: ThinkingLevel,
     signal: AbortSignal,
     started: (id: string) => void,
+    workerHarness: string | undefined,
     work?: { item: WorkItem; prerequisites: { id: string; result?: string; workerId?: string }[]; onWrite(path: string): void },
     preload?: { resources: RoleResources; materials: Awaited<ReturnType<typeof readSkillMaterial>>[] },
   ) {
@@ -2454,7 +2499,10 @@ export class Runtime {
       signal.throwIfAborted();
       const materials = preload?.materials ?? [];
       const selected = materials.map(({ id, name }) => ({ id, name }));
-      const preparedModel = await this.factory.resolveModel("worker", "worker");
+      const model = await this.factory.resolveModel("worker", "worker");
+      // Keep the admitted package and projection together even when this item
+      // waited for a predecessor while a later configuration was selected.
+      const preparedModel = { ...model, profile: { ...model.profile, harness: workerHarness } };
       ensureCurrent();
       const workerSession = this.store.createSession(task.title, taskId);
       const submission = work && new WorkItemSubmission(() => {
@@ -2479,12 +2527,7 @@ export class Runtime {
         tools: [
           ...this.memoryTools("worker"),
           ...(submission ? [submission.tool] : []),
-          tool(
-            "read_scope",
-            "按需读取同 Scope 的公开结果与计划",
-            z.object({}),
-            () => this.readScope(taskId),
-          ),
+          this.scopeTool(taskId, "worker", ensureCurrent),
         ],
       });
       scope.workers.set(actor.record.id, actor);
@@ -2502,9 +2545,10 @@ export class Runtime {
       try {
         ensureCurrent();
         started(actor.record.id);
+        const compact = !preparedModel.profile.harness;
         const text = JSON.stringify({
-          event: "worker_assignment", scope: this.readScope(taskId), assignment,
-          ...(work && { workItem: work.item, prerequisites: work.prerequisites, resultSchema: workItemResultJsonSchema }),
+          event: "worker_assignment", scope: compact ? this.compactScope(taskId, false) : this.readScope(taskId), assignment,
+          ...(work && { workItem: compact ? { ...work.item, assignment: undefined } : work.item, prerequisites: work.prerequisites, resultSchema: workItemResultJsonSchema }),
           ...(materials.length ? { skills: materials } : {}),
         });
         if (selected.length) actor.trackSkillPrompt(text, selected, "delegation");

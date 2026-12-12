@@ -48,7 +48,7 @@ pnpm build
 pnpm test:e2e
 ```
 
-[Playwright 配置](../playwright.config.ts) 使用 Chromium，启动独立的 [受控服务](../tests/e2e-server.ts)，默认端口为 4410；可用 `PIDONE_E2E_PORT=4351 pnpm test:e2e` 更换端口。服务直接托管 `dist/web/`，`test:e2e` 自身不执行构建，改前端后需要先运行 `pnpm build`。截图与跟踪文件由 Playwright 写入相应用例输出目录。
+`pnpm test:e2e` 通过[隔离入口](../scripts/isolated-playwright.ts) 为 [Playwright](../playwright.config.ts) 和[受控服务](../tests/e2e-server.ts) 分配同一 HTTP 端口。追加 `--https` 时另选 TLS 端口。显式设置 `PIDONE_E2E_PORT` 和 `PIDONE_E2E_HTTPS_PORT` 优先，占用时报告失败。隔离入口等本次服务绑定完成后再核验 HTTP 和可选 HTTPS 的运行 ID。其他服务即使对所有路径都返回 200，也不会被误用。自动端口遇到绑定竞争时最多尝试三次。每次运行使用独立 `test-results/<运行 ID>/<尝试号>/`，不复用其他服务。直接运行 `pnpm exec playwright test` 仍默认使用 4410。服务直接托管 `dist/web/`，`test:e2e` 自身不执行构建，改前端后需要先运行 `pnpm build`。截图与跟踪文件由 Playwright 写入相应用例输出目录。
 
 受控 SDK、HTTP 和浏览器夹具用于验证路由、暂停、目标更新、布局、交互及交付门槛，不作为真实模型自主交付的证据。
 
@@ -235,6 +235,29 @@ SQLite 夹具以 1,000 次尝试和 200,000 个片段验证合并快照，监视
 
 也可设置 `PIDONE_TEST_MODEL_ID` 为已保存连接的 ID（可从所属项目 `GET /api/projects/<ProjectID>/model-settings` 查看），三个角色会在本次验收中共用该连接。脚本以只读方式读取选定连接，并在进程内使用凭据。默认沿用 ccProfile。两种方式均需 Chromium 和前端构建。新验收在 `.pidone/harness-acceptance/<本次目录>/` 创建独立项目、任务数据及隔离模型库；传入已有验收目录的用法仅复核该目录的已完成 Task。
 
+### 角色包与端到端配对
+
+[配对脚本](../scripts/verify-harness-pair.ts) 使用独立验证项目。两份源码树均需包含同一[验收入口](../scripts/comparison-runtime.ts)，安装锁定依赖，分别在各自根目录构建。基线树沿用相同的流恢复、诊断、Worker 调度与结果提交代码。脚本使用每棵树自身的 tsup 在临时目录重建，逐字节核对实际运行包，并从该次编译的源映射中提取策略摘要。摘要包括验收入口、Agent 接线、模型传输与流恢复、分工调度和报告模块，以及 Runtime 的 TaskLead 后台调度和调用用途转发、Worker 委派与执行、Store 结算方法。两侧的这些代码需一致。复制到隔离目录后再次核对运行包和角色资源摘要。每次给出新输出目录，模型连接取自只读本机库。使用已有交接脚本时其参数和同构建要求仍有效。
+
+```sh
+pnpm build
+pnpm exec tsup scripts/comparison-runtime.ts --format esm --target node24 --out-dir dist/server
+pnpm exec vitest run tests/harness-comparison.test.ts
+pnpm exec tsx scripts/verify-harness-pair.ts roles tooltip "$output" "$old_tree" "$new_tree" "$connection_id" baseline
+```
+
+`roles` 固定候选运行时及输入投影，只交换默认包。要比较投影和角色包一起改变的效果，用 `end-to-end` 分别加载各树实际构建。两种模式均用同一对内基线提交、确认目标和材料，TaskLead 固定 low，Worker 由 TaskLead 选档。场景 `tooltip` 是 Works 提示定位等价夹具，`parallel` 增加修改前基线和独立说明。每个组合至少三对，最后一个参数按 `baseline`、`candidate`、`baseline` 交替。原题和等价夹具的结果分开报告。
+
+另用 [thinking 夹具](../scripts/harness-thinking-fixture.ts) 专项核对选档。安装 Playwright Chromium 后运行以下命令。两棵树使用上面构建的验收入口，连接需支持多个 Thinking 档位。该场景单列，不加入提示定位的调用次数分母。
+
+```sh
+pnpm exec tsx scripts/verify-harness-pair.ts roles thinking "$thinking_output" "$old_tree" "$new_tree" "$connection_id" candidate
+```
+
+两项都是浏览器工作，目标不指定档位。按 `inputs[].workItemId` 识别同步已知按钮期望的 `label` 和排查跨模块时序问题的 `switch`。按执行 ID 对齐 `inputs[].requestedLevel` 与 `workers[].level`。从隔离任务库核对两项 `queued` 事件是否在同一 `delegate_worker` 的起止之间，检查各自公开分工说明是否给出具体判断依据。尤其核对偏离常规的选档原因及模型能力适配。检查乱序复测能否让旧实现稳定失败、修复后通过。只记录档位、事件归属和公开证据，不导出会话。
+
+检查 `pair.json` 的顺序、构建、角色和策略摘要。每侧 `evidence.json` 仅汇总执行身份、档位、输入字符数、阶段数值、版本和检查。任务时间使用持久累计值，暂停和停机不计，并行只计一次。模型调用按一次 SDK 尝试计，重试计入调用且单列，正常与失败尝试耗时分别加总，含重叠，不并入任务时间。输入长度按后台交给 Actor 的字符串计，与正式用量分列。交接间隔从最后一个成功前置结算至后继实际开工；无依赖不推算。对照事件、实际产物和整合后浏览器检查，保留失败、暂停与缺失样本。按每对候选调用数除以基线调用数取中位数，局部修复目标为下降 30%。两个构建共用可靠性及结算策略，不能据此判断三项改动合并后的总工期目标。
+
 ### 执行中对话与单项改派
 
 在默认角色交接回归中，先运行 `pnpm exec vitest run tests/harness.test.ts tests/agents.test.ts tests/worker-dispatch.test.ts tests/runtime.test.ts tests/harness-runtime.test.ts` 检查 SDK 实际加载的规则、依赖放行和既有门禁。构建后用 `PIDONE_TEST_HARNESS_ROOT="$PWD/dist/harness" pnpm exec vitest run tests/harness.test.ts` 核对构建包。真实交接从最后一项有效定向验证计时至后继实际开工，正式交付耗时和同版本验收证据单列。
@@ -324,9 +347,45 @@ PIDONE_DETAIL_REAL_ZOOM=1 pnpm exec playwright test tests/browser/task-detail-re
 
 在隔离项目用 Pi SDK 1.0.2 与回环 OpenAI Responses 测试源码和验收构建 `04be8f553541`。断连重试后只在最终事件提供残缺 JSON 时，首次写入保留，重试写入为零，首项失败且后继受阻。终值覆盖分片或与 SDK 对象不一致时也拒绝执行。报告工具拒绝残缺报告，原 Worker 纠正后只结算一次，改用正文无法解锁。没有增量的完整调用和交错调用均通过，原 SDK 回调继续接收事件。
 
+`pnpm exec vitest run tests/harness-comparison.test.ts` 分别改动 TaskLead 调度入口和转发参数并重新编译，两次端到端配对均拒绝策略不一致，单独修改证据投影仍可配对。下方历史实验沿用当时的策略摘要。本次未重新测量真实模型性能。
+
 ### 2026-12-12 · 归档前回归
 
 使用真实 Pi SDK 和回环上游重放断连。先成功执行一次工具，随后断连，恢复响应的工具参数缺少结尾引号和右花括号。修复前 SDK 自动补齐后执行，修复后普通工具总计执行一次。Worker 报告受理后，收尾扩展请求续跑时没有额外模型调用或写入。强制再次请求的独立用例中，首项失败且后继受阻。
+
+Playwright 1.65.0 的隔离入口在 HTTP 和 HTTPS 两项并发验收中分别遇到已被占用的自动端口。抢占服务对 HTTP 路径统一返回 200。端口 35339、40199 分别重选为 43881、45147，两项 Chromium 用例通过。另显式指定被占用的 36673、35257 时均退出，原服务仍能响应。编译对照测试分别修改实际产物、源码、干预开关、恢复时钟和结算方法，确认不匹配被拒绝，单独修改证据投影仍可配对。
+
+本次修复通过 `pnpm typecheck`、`pnpm build` 和 `pnpm test --maxWorkers=3`（68 个文件，691 项）。指定构建包运行 Harness、Runtime、Agent、分工与配对专项，229 项通过。另用回环 OpenAI Completions 和 Responses 分别发送完整与残缺的普通工具参数。两条路径均为完整调用执行一次，残缺调用零执行。
+
+**同批浏览器选档专项。** 使用 `roles thinking` 和同一 `gpt-6.2-sol` 连接，TaskLead 采用 low。项目基线 `e7630f5542`，两侧使用同一 Runtime `24076b735d38` 及策略摘要 `b5b2e97defb7`。该组先运行候选，旧包取上次角色对照基线。证据保存在本机 `.pidone/feedback-thinking/` 的 `pair.json`、两侧 `evidence.json` 与隔离任务库中。
+
+| 角色包与任务 | 同次委派的起止事件 / 两项登记 | label 请求与实际 | switch 请求与实际 | 整合版本 / 交付事件 |
+| --- | --- | --- | --- | --- |
+| 候选 T-3d2c7cca832b | 54–63 / 61、62 | W-a7c139a84216 low → low | W-34f73eb1d1cb high → high | `7df237bd06` / 299 |
+| 基线 T-16145e503735 | 56–65 / 63、64 | W-11e3a6118782 low → low | W-356483598b4d high → high | `12df2b32df` / 298 |
+
+两组 Worker 峰值均为 2。公开委派说明把已确定文案的断言同步视为局部机械修改，选择 low。另一项要确定过期结果的写入位置、选择跨模块修复边界并控制完成顺序，选择 high。候选有一次模型重试。八条正式检查全部通过，候选整合版的测试及浏览器记录为 `check-3a76fe0067d1`、`browser-0136913e317d`，基线整合版为 `check-cb2094b88e6c`、`browser-6d406151693e`。独立 Chromium 复核连续选择 A、B 的结果，旧实现中 A 迟到时详情回到 A。两份整合版本无论 A 或 B 迟到都保持选中 B、详情 B。该配对验证按判断难度区分档位的行为，不用于证明选档性能改善。
+
+### 2026-12-12 · 默认协作方法与输入投影
+
+在 `f325472` 工作树上固定模型流、Worker 提交和调度逻辑，使用上文[配对入口](#角色包与端到端配对)运行两种等价夹具。两侧均为同一 gpt-6.2-sol 连接，TaskLead 固定 low。旧包包含本次提交工具指令，候选包另调整按需读取、分工、选档和验证。每种组合按基线先、候选先、基线先各跑一对，组间可并发。共 12 对、24 个独立 Task。夹具的变更范围小，基线已能用一个 Worker 完成局部修复。
+
+下表每列百分比为三次配对的候选值与基线值之比的中位数减一。负数表示下降。局部调用次数在两种模式下均未达到下降 30% 的目标。短输入下新增的证据索引也有开销，未观察到输入字符数中位比下降。端到端两类夹具的耗时中位比均上升，不据此宣称整个应用提速。
+
+| 比较 | 场景 | 三对调用数（基线 → 候选） | 调用变化 | 执行耗时变化 | 后台输入字符变化 | 正式总 Token 变化 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 只换角色包 | 提示定位 | 30 → 25、28 → 29、23 → 22 | −4.35% | −10.28% | +0.06% | −5.89% |
+| 只换角色包 | 基线与文档 | 42 → 36、44 → 36、36 → 41 | −14.29% | −13.46% | +0.29% | −11.56% |
+| 端到端 | 提示定位 | 24 → 25、23 → 25、30 → 26 | +4.17% | +18.18% | +1.31% | +2.16% |
+| 端到端 | 基线与文档 | 44 → 38、40 → 39、40 → 37 | −7.50% | +11.64% | +2.46% | −9.43% |
+
+[逐任务证据](harness-pairs.csv) 中 `workers` 按分工、执行 ID、档位、实际开工与结算序号、结算状态排列，`checks` 按检查 ID、代码版本和退出码排列。全部为目标 v1。共 783 次模型尝试，746 次正常返回，13 次错误均有后续重试，24 次取消均在正式交付事件后启动。关闭并核对持久库后，不完整尝试和压缩均为 0。错误与重试均留在调用分母中。后台输入只统计交给 Actor 的初始及续接输入，不包含工具输出或 SDK 重发的完整上下文。
+
+24 个 Task 全部交付，48 项分工正常完成。12 个短任务各由一名 Worker 修改定位。另 12 个任务中，基线与文档两项实际重叠 10,961–23,704 ms，旧版定位和偏移记录在实现写入前交回。前置结算至实现开工间隔为 7–13 ms。91 条正式检查均通过，各 Task 均有候选检查、整合版本测试、浏览器检查和唯一交付事件。另用 Chromium 载入各自整合提交的 HTML，逐个点击 Works，确认提示从隐藏到可见、文字正确，提示左边与按钮左边、提示顶部与按钮底部偏差均为 0 px。未观察到误放行或误交付。该结论限于上述夹具。
+
+类型检查和构建通过，构建包及运行时专项 226 项通过，`pnpm test --maxWorkers=3` 通过 68 个文件的 685 项测试。并发执行 `pnpm test:e2e tests/browser/reply-activity.spec.ts -g 'late C: false'` 和增加 `--https --project=chromium` 的同一用例，HTTP 41959 及 HTTP 36215 / HTTPS 44279 分别通过并确认归属。显式占用 40249 时 HTTP 和 HTTPS 均拒绝启动，原服务继续响应。模拟自动端口 41515 被抢占后，单项重选 33631 通过。
+
+本机证据在 `.pidone/comparison/` 下各组的 `pair.json`、两侧的 `evidence.json`、隔离任务库和 `audit.json`。第一个角色定位组目录为 `roles-tooltip-1b`，此前策略摘要不符的准备被拒绝，未创建 Task。两棵树对齐写入复核确认方法后，策略摘要前缀均为 `3be57d84da51`。基线和候选 Runtime 摘要前缀分别为 `447724b4bf7d`、`f39dea75cf4f`，角色包分别为 `6adda2fd1d0b`、`afff7d93b0b3`。早期样本在收尾前保存监视快照，表中统一使用已关闭任务库核对终态和交接。真实实验锁定的代码早于原始 JSON 完整性复核、排队包选择固定和异步清理加固，这些边界另用受控 SDK 和运行时测试复验。
 
 ### 2026-12-12 · 真实模型流配对
 

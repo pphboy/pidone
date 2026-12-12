@@ -178,7 +178,8 @@ it("B: one TaskLead delegation carries shared materials and unblocks C while B i
   const f = await fixture(async (input, text) => {
     const { scope, workItem, prerequisites } = JSON.parse(text);
     expect(input.cwd).toBe(f.root);
-    expect(workItem).toEqual(item(input.name, input.name === "C" ? ["A"] : []));
+    expect(workItem).not.toHaveProperty("assignment");
+    expect({ ...workItem, assignment: JSON.parse(text).assignment }).toEqual(item(input.name, input.name === "C" ? ["A"] : []));
     expect(await readFile(scope.attachments[0].path, "utf8")).toBe("PDD");
     expect(await readFile(scope.attachments[1].path, "utf8")).toBe("SDD");
     expect(await readFile(join(scope.prototypes[0].path, "index.html"), "utf8")).toBe("<main>form</main>");
