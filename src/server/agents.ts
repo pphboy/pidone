@@ -10,6 +10,7 @@ import {
   type AgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import type { WorkItemSubmission } from "./work-item-result.js";
 import { Type } from "typebox";
 import type { Api, ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import {
@@ -70,6 +71,7 @@ export interface Actor {
 export interface ActorInput {
   /** This Worker will run an admitted implementation assignment. */
   implementationWorker?: boolean;
+  submission?: WorkItemSubmission;
   goalUpdate?: boolean;
   onWorkerWrite?: (path: string) => void;
   endWorkerWaitTurn?: () => boolean;
@@ -424,10 +426,15 @@ export class AgentFactory {
       customTools: input.tools,
     });
     await session.bindExtensions({});
-    if (input.endWorkerWaitTurn) {
+    if (input.endWorkerWaitTurn || input.submission) {
       const finishTurn = session.agent.finishTurn;
       session.agent.finishTurn = async (turn, signal) => {
         const decision = await finishTurn?.(turn, signal);
+        if (input.submission?.finishTurn(turn.toolResults)) {
+          // This Worker owns one assignment. Do not start a post-run summary.
+          session.settingsManager.applyOverrides({ compaction: { enabled: false } });
+          return { action: "end" };
+        }
         if (input.endWorkerWaitTurn?.()) {
           // The batch is already saved. Stop the outer SDK call as well as
           // the core turn. Runtime can resume any queued foreground input.
@@ -435,6 +442,19 @@ export class AgentFactory {
           return { action: "end" };
         }
         return decision || undefined;
+      };
+    }
+    if (input.submission) {
+      // finishTurn ends the core loop. AgentSession separately honors queued
+      // input and agent_before_settle. Let extensions finalize their entries
+      // without re-opening this WorkItem or aborting its successful turn.
+      const runner = session.extensionRunner;
+      const emit = runner.emitBoundary.bind(runner);
+      runner.emitBoundary = async (event, context) => {
+        const result = await emit(event, context);
+        if (event.type !== "agent_before_settle" || !input.submission?.closed) return result;
+        session.clearQueue();
+        return { ...result, continue: false };
       };
     }
     // Wrap this session only, preserving SDK request preparation and provider routing.
@@ -445,6 +465,7 @@ export class AgentFactory {
     let failedStream: ModelStreamFailure | undefined;
     let modelActivity: ModelActivityCollector | undefined;
     session.agent.streamFunction = (model, context, options) => {
+      input.submission?.checkGeneration();
       const controller = transportAbort;
       const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
       const run = (requestSignal: AbortSignal, progress?: (state: ModelTransportProgress) => void,
@@ -472,6 +493,7 @@ export class AgentFactory {
       const intervene = this.streamIntervention && turn && (purpose === "background" || purpose === "delegation");
       return observeModelStream({
         model, parentSignal: signal, attempt: modelActivity.startAttempt(purpose, turn), intervene, run,
+        submission: turn ? input.submission : undefined,
         settled: outcome => {
           if (!turn) return;
           failedStream = intervene && (outcome === "stalled" || outcome === "repeated" || outcome === "disconnect" || outcome === "invalid_arguments")
@@ -704,6 +726,9 @@ export class AgentFactory {
     const skillPrompts = new Map<string, SkillPrompt>();
     const onEvent = (event: AgentSessionEvent) => {
       switch (event.type) {
+        case "agent_end":
+          if (input.submission?.closed) session.clearQueue();
+          break;
         case "compaction_start": modelActivity?.startCompaction(); break;
         case "compaction_end":
           modelActivity?.finishCompaction(event.aborted ? "cancelled" : event.result ? "completed" : "failed");
@@ -989,9 +1014,11 @@ export class AgentFactory {
         throw new AppError(502, "MODEL_FAILED", last.errorMessage ?? "模型调用失败");
       if (last?.role === "assistant" && last.stopReason === "aborted")
         throw new DOMException("Agent execution aborted", "AbortError");
-      const result = session.getLastAssistantText() ?? "";
+      const result = input.submission && last?.role === "assistant"
+        ? last.content.filter(part => part.type === "text").map(part => part.text).join("\n")
+        : session.getLastAssistantText() ?? "";
       record.status = "completed";
-      record.result = result;
+      if (!input.submission) record.result = result;
       return result;
     };
     const failedRun = (error: unknown) => {

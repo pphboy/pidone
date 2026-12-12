@@ -432,6 +432,29 @@ async function dependentWorkers(test: TestContext) {
   return { ...fixture, jobs: runtime.scope(task.id).workerJobs };
 }
 
+it.for(["correct", "text"] as const)("rejects a repaired Responses report before releasing a dependent (%s)", async (mode, test) => {
+  const { store, task, request, requests, jobs } = await dependentWorkers(test);
+  const name = "submit_work_item_result";
+  const report = JSON.stringify({ status: "completed", summary: "repaired" });
+  reply(await request(0), responsesCall(name, report.slice(0, -2), mode === "text" ? report : undefined));
+  const second = await request(1);
+  expect(store.workItemOutcomes(task.id, 1).map(item => item.status)).toEqual(["claimed", "queued"]);
+  expect(store.eventList(task.id).some(e => e.kind === "error" && e.data.toolName === name)).toBe(true);
+  if (mode === "correct") {
+    reply(second, responsesCall(name, JSON.stringify({ status: "completed", summary: "verified" })));
+    reply(await request(2), responsesCall(name, JSON.stringify({ status: "completed", summary: "downstream" })));
+  } else {
+    reply(second, response("openai-responses", report));
+  }
+  await jobs.drain();
+  const outcomes = store.workItemOutcomes(task.id, 1);
+  expect(outcomes.map(r => r.status)).toEqual(mode === "correct" ? ["completed", "completed"] : ["failed", "blocked"]);
+  expect(outcomes[0]?.result).toBe(mode === "correct" ? "verified" : null);
+  const settled = store.taskExportEvents(task.id).filter(e => e.data.workItemId === "first" && e.data.workItemStatus === "completed");
+  expect(settled).toHaveLength(mode === "correct" ? 1 : 0);
+  expect(requests).toHaveLength(mode === "correct" ? 3 : 2);
+});
+
 const repeatedFinal = "abcd".repeat(8192);
 const variedFinal = Array.from({ length: 5400 }, (_, i) => "data" + i + "x").join("");
 
@@ -448,11 +471,12 @@ it.for(["absent", "replaced"] as const)("rejects repeated final Responses text w
   expect(JSON.stringify(f.store.taskExportEvents(f.task.id))).not.toContain("abcdabcd");
 });
 
-it.for(["write", "overwrite", "terminal"] as const)(
+it.for(["write", "overwrite", "terminal", "report"] as const)(
   "blocks a repeated final Responses call and its dependent (%s)", async (mode, test) => {
     const f = await dependentWorkers(test);
-    const tool = "write";
-    const args = { path: "first", content: repeatedFinal };
+    const tool = mode === "report" ? "submit_work_item_result" : "write";
+    const args = mode === "report" ? { status: "completed", summary: repeatedFinal }
+      : { path: "first", content: repeatedFinal };
     const original = JSON.stringify({ path: "first", content: "original" });
     const raw = JSON.stringify(args);
     reply(await f.request(0), mode === "terminal"

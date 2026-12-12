@@ -168,7 +168,7 @@ export function controlledFactory(
               next = queued.shift();
             }
             actor.record.status = "completed";
-            actor.record.result = result;
+            if (!input.submission) actor.record.result = result;
             return result;
           } catch (error) {
             actor.record.status = signal.aborted ? "paused" : "failed";
@@ -226,4 +226,14 @@ export async function waitFor(condition: () => boolean, timeout = 5000) {
       throw new Error("Condition did not become true");
     await new Promise((r) => setTimeout(r, 15));
   }
+}
+
+// Drive the same assistant-message and SDK acknowledgement boundaries as a
+// structured Worker, without treating a direct tool invocation as a turn.
+export async function submitReport(input: ActorInput, args: import("@earendil-works/pi-ai").ToolCall["arguments"]) {
+  const name = "submit_work_item_result", id = "controlled-call";
+  input.submission!.observe({ stopReason: "toolUse", content: [{ type: "toolCall", name, id, arguments: args }] });
+  const receipt = await invoke(input, name, args);
+  input.submission!.finishTurn([{ toolName: name, toolCallId: id, isError: false }]);
+  return receipt;
 }

@@ -1,0 +1,8 @@
+[
+  {"worker":"W-5b871b13c8ff","text":"布局已更新。\n```json\n{\"status\":\"completed\",\"summary\":\"布局复测通过\"}\n```","summary":"布局复测通过"},
+  {"worker":"W-b115c097d3df","text":"已完成检查，示例 {value}。\n{\"status\":\"completed\",\"summary\":\"检查通过\"}","summary":"检查通过"},
+  {"worker":"W-e3574beef9bb","text":"{\"status\":\"completed\",\"summary\":\"已修复\",\"summaryNote\":\"复测通过\"}","summary":"已修复，复测通过"},
+  {"worker":"W-caf4cf69c4c9","text":"最终交回如下。\n```json\n{\"status\":\"completed\",\"summary\":\"定位通过\"}\n```","summary":"定位通过"},
+  {"worker":"W-1194ab30ec2c","text":"修改和检查均已完成。\n```json\n{\"status\":\"completed\",\"summary\":\"实现通过\"}\n```","summary":"实现通过"},
+  {"worker":"W-6e045dcaa213","text":"修复完成。修复完成。修复完成。修复完成。\n{\"status\":\"completed\",\"summary\":\"修复完成","summary":"修复完成"}
+]

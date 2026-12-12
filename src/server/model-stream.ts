@@ -4,6 +4,7 @@ import {
   type Api, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream, type Model, type ToolCall,
 } from "@earendil-works/pi-ai";
 import type { ModelAttemptOutcome, ModelProgressKind } from "../shared/contracts.js";
+import type { WorkItemSubmission } from "./work-item-result.js";
 import type { ModelActivityCollector } from "./model-activity.js";
 import type { ModelTransportProgress } from "./model-retry.js";
 import { ModelRepetition } from "./model-repetition.js";
@@ -168,6 +169,7 @@ export function observeModelStream(options: {
   parentSignal: AbortSignal;
   attempt: Attempt;
   intervene: boolean;
+  submission?: WorkItemSubmission;
   run: (
     signal: AbortSignal,
     progress: (state: ModelTransportProgress) => void,
@@ -175,12 +177,13 @@ export function observeModelStream(options: {
   ) => AssistantMessageEventStream | Promise<AssistantMessageEventStream>;
   settled: (outcome: ModelAttemptOutcome) => void;
 }) {
-  const { model, parentSignal, attempt, intervene } = options;
+  const { model, parentSignal, attempt, intervene, submission } = options;
+  const checkTools = intervene || !!submission;
   const stream = createAssistantMessageEventStream();
   const stop = new AbortController();
   const signal = intervene ? AbortSignal.any([parentSignal, stop.signal]) : parentSignal;
   const blocks = new Map<number, BlockProgress>();
-  const responses = model.api === "openai-responses" && intervene
+  const responses = model.api === "openai-responses" && checkTools
     ? new ResponsesArguments() : undefined;
   let latest: AssistantMessage | undefined;
   let interruption: "stalled" | "repeated" | undefined;
@@ -235,7 +238,7 @@ export function observeModelStream(options: {
       case "toolcall_delta": {
         block.parameters ??= new ParameterProgress();
         if (block.parameters.append(event.delta)) kind = "tool_arguments";
-        if (intervene && event.delta)
+        if (checkTools && event.delta)
           block.rawArguments = (block.rawArguments ?? "") + event.delta;
         break;
       }
@@ -295,6 +298,7 @@ export function observeModelStream(options: {
     if (intervene) parentSignal.removeEventListener("abort", clear);
     clear();
     let result = source;
+    let invalidReport = false;
     let ending = outcome(source);
     if (intervene && !signal.aborted && source.content.some((part, index) => {
       const block = blocks.get(index);
@@ -307,7 +311,7 @@ export function observeModelStream(options: {
     } else if (interruption) {
       ending = interruption;
       result = errorResponse(model, interruption === "stalled" ? stallMessage : repeatMessage, "error", source, blocks);
-    } else if (intervene && (ending === "tool_use" || ending === "stop")) {
+    } else if (checkTools && (ending === "tool_use" || ending === "stop")) {
       for (const [index, part] of source.content.entries()) {
         if (part.type !== "toolCall") continue;
         const block = blocks.get(index);
@@ -315,12 +319,17 @@ export function observeModelStream(options: {
         const valid = block?.complete && (responses ? responses.matches(part, raw)
           : raw === undefined || matchesArguments(raw, part));
         if (valid) continue;
-        ending = "invalid_arguments";
-        result = errorResponse(model, invalidArgumentsMessage, "error", source, blocks);
-        break;
+        if (part.name === submission?.tool.name) {
+          invalidReport = true;
+        } else if (intervene) {
+          ending = "invalid_arguments";
+          result = errorResponse(model, invalidArgumentsMessage, "error", source, blocks);
+          break;
+        }
       }
     }
     try {
+      submission?.observe(result, invalidReport);
       attempt.finish(ending);
       options.settled(ending);
     } finally {

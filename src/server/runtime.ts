@@ -13,7 +13,8 @@ import { realpath, rename } from "node:fs/promises";
 import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution } from "./agents.js";
-import { delegation, delegationInput, WorkerPool, WorkersActive, workItemResultJsonSchema, type Delegation, type WorkItem } from "./worker-dispatch.js";
+import { delegation, delegationInput, WorkerPool, WorkersActive, type Delegation, type WorkItem } from "./worker-dispatch.js";
+import { WorkItemSubmission, workItemResultJsonSchema } from "./work-item-result.js";
 import { AgentFactory, tool } from "./agents.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
 import { fileCandidates, readSkillMaterial, referencePrompt, roleSkillCatalog, skillCandidates } from "./chat-candidates.js";
@@ -2456,10 +2457,16 @@ export class Runtime {
       const preparedModel = await this.factory.resolveModel("worker", "worker");
       ensureCurrent();
       const workerSession = this.store.createSession(task.title, taskId);
+      const submission = work && new WorkItemSubmission(() => {
+        ensureCurrent();
+        if (!actor || scope.workers.get(actor.record.id) !== actor || actor.record.taskId !== taskId ||
+            actor.record.sessionId !== workerSession.id || actor.record.status !== "running")
+          throw new AppError(409, "INACTIVE_WORK_ITEM", "分工执行已失效");
+      });
       actor = await this.factory.createActor({
         preparedModel,
         resources: preload?.resources ?? resources,
-        implementationWorker: true,
+        implementationWorker: true, submission,
         onWorkerWrite: work?.onWrite,
         publicAssignment: selected.length ? JSON.stringify({ assignment, skills: selected }) : undefined,
         role: "worker",
@@ -2471,6 +2478,7 @@ export class Runtime {
         onModelAvailability: this.modelAvailability(workerSession.id, taskId, () => actor, () => !signal.aborted && this.store.task(taskId).status === "running" && this.store.task(taskId).goalRevision === task.goalRevision),
         tools: [
           ...this.memoryTools("worker"),
+          ...(submission ? [submission.tool] : []),
           tool(
             "read_scope",
             "按需读取同 Scope 的公开结果与计划",
@@ -2512,6 +2520,7 @@ export class Runtime {
         )
           await this.engineering.refresh(taskId, signal);
         ensureCurrent();
+        if (submission) return { workerId: actor.record.id, result, report: submission.result() };
         const sharedResult = redactText(result).slice(0, 16_000);
         this.store.event({
           taskId,
@@ -2541,11 +2550,11 @@ export class Runtime {
       }
       throw error;
     } finally {
-      if (actor) {
-        scope.workers.delete(actor.record.id);
-        actor.dispose();
+      try { await actor?.dispose(); }
+      finally {
+        if (actor) scope.workers.delete(actor.record.id);
+        resources?.release();
       }
-      resources?.release();
     }
   }
   async runCheck(

@@ -1,3 +1,4 @@
+import { parseWorkItemResult, type WorkItemResult } from "./work-item-result.js";
 import { addAbortListener } from "node:events";
 import { lstatSync, realpathSync } from "node:fs";
 import { lstat, opendir, realpath } from "node:fs/promises";
@@ -44,19 +45,14 @@ interface WriteReview {
   waitingForThisItem: string[];
 }
 
-const workItemResultSchema = z.strictObject({
-  status: z.enum(["completed", "failed", "blocked"]),
-  summary: z.string().trim().min(1),
-});
-export const workItemResultJsonSchema = z.toJSONSchema(workItemResultSchema);
-
-type WorkerResult = { workerId: string; result: string };
+type WorkerResult = { workerId: string; result: string; report?: WorkItemResult };
 type Outcome = {
   id: string;
   status: "completed" | "failed" | "blocked" | "cancelled";
   workerId?: string;
   result?: string;
   reason?: string;
+  reportSource?: "tool" | "text";
 };
 
 interface Job {
@@ -99,22 +95,6 @@ interface Dispatch {
   ): Promise<WorkerResult>;
   onChange(continues?: boolean, outcome?: Outcome): void;
   onSettled?(assignment: WorkerAssignment): void;
-}
-
-function parseWorkItemResult(reply: string) {
-  let value: unknown;
-  try { value = JSON.parse(reply); }
-  catch {
-    const body = reply.trim()
-      .replace(/^(?:JSON final report:|Done\. Final structured result\.)[ \t]*\r?\n/, "").trim();
-    const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(body);
-    try { value = JSON.parse(fenced?.[1] ?? body); }
-    catch { /* The entire unwrapped body must be a single report. */ }
-  }
-  const parsed = workItemResultSchema.safeParse(value);
-  if (!parsed.success)
-    throw new AppError(502, "INVALID_WORK_ITEM_RESULT", "Worker 未返回有效的 WorkItem 状态和摘要");
-  return parsed.data;
 }
 
 function invalid(message: string): never {
@@ -412,11 +392,22 @@ export class WorkerPool {
     for (const { id, input, item } of assignments) {
       const controller = new AbortController();
       const done = Promise.resolve().then(async () => {
-        const outcome = await this.runJob(options, job, input, root, paths.get(id)!, batch, item);
+        let outcome = await this.runJob(options, job, input, root, paths.get(id)!, batch, item);
         this.jobs.delete(id);
         --remaining;
         try {
-          this.record(store, task, job, outcome.status, outcome);
+          if (outcome.reportSource) {
+            try {
+              controller.signal.throwIfAborted();
+              options.checkCurrent();
+              this.record(store, task, job, outcome.status, outcome);
+            } catch (error) {
+              outcome = { id, workerId: job.workerId,
+                status: controller.signal.aborted || options.taskSignal.aborted ? "cancelled" : "failed",
+                reason: errorText(error).slice(0, 16_000) };
+              this.record(store, task, job, outcome.status, outcome);
+            }
+          } else this.record(store, task, job, outcome.status, outcome);
         } finally {
           options.onSettled?.(input);
           options.onChange(remaining === 0 || controller.signal.aborted, outcome);
@@ -434,14 +425,16 @@ export class WorkerPool {
   }
 
   private record(store: Store, task: Task, job: Job, status: string, outcome?: Outcome) {
-    store.event({
-      taskId: task.id, actorId: job.workerId, kind: "task",
+    const event = {
+      taskId: task.id, actorId: job.workerId, kind: "task" as const,
       summary: redactText(`WorkItem ${job.id} · ${status}`),
       data: {
         workItemId: job.id, workItemName: redactText(job.name), goalRevision: job.goalRevision,
-        workItemStatus: status, reason: outcome?.reason, result: outcome?.result,
+        workItemStatus: status, reason: outcome?.reason, result: outcome?.result, reportSource: outcome?.reportSource,
       },
-    });
+    };
+    if (outcome?.reportSource) store.settleWorkItem(event, outcome.result ?? outcome.reason!);
+    else store.event(event);
   }
 
   private async runJob(options: Dispatch, job: Job, assignment: WorkerAssignment, root: string,
@@ -469,12 +462,15 @@ export class WorkerPool {
         : await this.run([], signal, () => execute([]));
       signal.throwIfAborted();
       options.checkCurrent();
-      const outcome = item ? parseWorkItemResult(result.result) : { status: "completed" as const, summary: result.result };
+      if (!job.workerId || job.workerId !== result.workerId)
+        throw new AppError(409, "INVALID_WORKER", "分工执行身份不匹配");
+      const outcome = item ? result.report ?? parseWorkItemResult(result.result) : { status: "completed" as const, summary: result.result };
       const summary = redactText(outcome.summary).slice(0, 16_000);
       return { id, status: outcome.status, workerId: result.workerId,
+        reportSource: !item ? undefined : result.report ? "tool" : "text",
         ...(outcome.status === "completed" ? { result: summary } : { reason: summary }) };
     } catch (error) {
-      return { id, workerId: job.workerId, status: signal.aborted ? "cancelled" : "failed", reason: errorText(error) };
+      return { id, workerId: job.workerId, status: signal.aborted ? "cancelled" : "failed", reason: errorText(error).slice(0, 16_000) };
     }
   }
 

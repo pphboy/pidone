@@ -6,7 +6,7 @@ import { IntegrationBlocked } from "../src/server/engineering.js";
 import { AppError, Store, newId, now } from "../src/server/store.js";
 import { loadSettings } from "../src/server/config.js";
 import type { Message, Task } from "../src/shared/contracts.js";
-import { controlledFactory, invoke, toolData, waitFor, type Behavior } from "./fakes.js";
+import { controlledFactory, invoke, submitReport, toolData, waitFor, type Behavior } from "./fakes.js";
 import replay from "./fixtures/worker-review-replay.json";
 import { exec, fixtureProposalSchema, gitProject, integrationInput, taskFixture, tempDir, testConfig, testConfig as serverConfig, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import {
@@ -3816,4 +3816,37 @@ it.each(["pause", "goal change"] as const)("cancels delegation during the plan c
     expect(store.sessions()).toHaveLength(before);
     expect(store.task(task.id).implementationStarted).toBe(false);
   } finally { release(); await runtime.close(); store.close(); }
+});
+
+it.each(["pause", "close"])("drops an accepted Worker candidate on %s before completion", async mode => {
+  const accepted = gate(), cleanup = gate();
+  const config = testConfig(await tempDir(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async input => {
+    if (input.role !== "worker") return "ready";
+    await submitReport(input, { status: "completed", summary: "candidate" });
+    accepted.resolve();
+    await cleanup.promise;
+    return "";
+  });
+  const runtime = new Runtime(config, store, controlled.factory);
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const task = store.insertTask(taskFixture(store, { status: "running", worktree: config.project }));
+  try {
+    await runtime.send(store.createSession(task.title, task.id).id, "review");
+    await waitFor(() => controlled.inputs.length > 0);
+    await invoke(controlled.inputs[0]!, "delegate_worker", { workItems: [
+      workItem("first", ["a"]), workItem("next", ["b"], ["first"]),
+    ] });
+    await accepted.promise;
+    if (mode === "pause") await runtime.pause(task.id, "wait");
+    else await runtime.close();
+    expect(store.workItemOutcomes(task.id, 1).every(item => item.status !== "completed")).toBe(true);
+    expect(controlled.inputs.some(i => i.name === "next")).toBe(false);
+    expect(runtime.readScope(task.id).results).toHaveLength(0);
+  } finally {
+    cleanup.resolve();
+    if (mode === "pause") await runtime.close();
+    store.close();
+  }
 });

@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { prepareAttachments, saveAttachmentFiles } from "../src/server/attachments.js";
 import { Runtime } from "../src/server/runtime.js";
-import { Store } from "../src/server/store.js";
-import { controlledFactory, invoke, waitFor, type Behavior } from "./fakes.js";
+import { registerSecret, Store } from "../src/server/store.js";
+import { controlledFactory, invoke, submitReport, waitFor, type Behavior } from "./fakes.js";
 import { taskFixture, tempDir, testConfig } from "./helpers.js";
+import rejectedReports from "./fixtures/worker-result-replay.json";
 import replay from "./fixtures/worker-review-replay.json";
 
 function item(id: string, dependencies: string[] = [], ownedPaths = [`src/${id}.ts`]) {
@@ -501,4 +502,145 @@ it.each(["pause", "goal update", "close"])("drains initializing and running Work
   expect(f.trace.filter(entry => entry.startsWith("+")).sort()).toEqual(["+B","+C"]);
   expect(f.runtime.scope(f.task.id).workerJobs.size).toBe(0);
   expect(f.store.currentActiveWorkers()).toEqual([]);
+});
+
+it("binds the result tool to a single active structured Worker and rejects selectors and coercion", async () => {
+  const f = await fixture();
+  const name = "submit_work_item_result";
+  const hasTool = (input: typeof f.lead) => input.tools.some(t => t.name === name);
+  expect(hasTool(f.lead)).toBe(false);
+  await f.runtime.send(f.task.originMainSessionId, "hello");
+  await waitFor(() => f.controlled.inputs.some(input => input.role === "main"));
+  expect(hasTool(f.controlled.inputs.find(input => input.role === "main")!)).toBe(false);
+  const single = await f.call({ name: "solo", assignment: "test", thinkingLevel: "low" });
+  await f.running("solo");
+  expect(hasTool(f.controlled.inputs.find(input => input.name === "solo")!)).toBe(false);
+  f.finish("solo");
+  await f.outcomes(single);
+  const batch = await f.group([item("source")]);
+  await f.running("source");
+  const worker = f.controlled.inputs.find(input => input.name === "source")!;
+  expect(hasTool(worker)).toBe(true);
+  const valid = { status: "completed", summary: "verified" };
+  for (const key of ["taskId", "workItemId", "workerId", "projectId", "goalRevision", "extra"])
+    await expect(submitReport(worker, { ...valid, [key]: "foreign" })).rejects.toThrow("额外字段");
+  await expect(submitReport(worker, { ...valid, summary: 12 })).rejects.toThrow("summary");
+  await expect(submitReport(worker, { ...valid, status: "ok" })).rejects.toThrow("status");
+  expect(payload(await submitReport(worker, valid))).toEqual({ accepted: true });
+  expect(payload(await invoke(worker, name, valid))).toEqual({ accepted: true });
+  await expect(invoke(worker, name, { ...valid, summary: "overwrite" })).rejects.toThrow();
+  f.finish("source");
+  expect(await f.outcomes(batch)).toMatchObject([{ status: "completed", result: "verified" }]);
+  await expect(invoke(worker, name, valid)).rejects.toThrow("失效");
+});
+
+it("settles a report and its redacted public projections in one transaction after cleanup", async () => {
+  const secret = "WORKER_TEST_SECRET_1982";
+  registerSecret(secret);
+  const f = await fixture(async input => {
+    await submitReport(input, { status: "completed", summary: secret + " " + "x".repeat(18_000) });
+    return "unrelated narration";
+  });
+  const receipt = await f.group([item("first"), item("next", ["first"])]);
+  await f.running("first");
+  const worker = [...f.runtime.scope(f.task.id).workers.values()][0]!;
+  const dispose = vi.spyOn(worker, "dispose").mockImplementation(() => {
+    expect(f.runtime.readScope(f.task.id).results).toHaveLength(0);
+    expect(f.trace).not.toContain("+next");
+  });
+  f.finish("first");
+  await f.running("next");
+  expect(dispose).toHaveBeenCalledTimes(1);
+  const execution = f.store.executions(f.task.id).find(e => e.id === worker.record.id)!;
+  expect(execution.result).toHaveLength(16_000);
+  expect(execution.result).toMatch(/^\[REDACTED\]/);
+  expect(f.runtime.readScope(f.task.id).results[0]?.result).toEqual(execution.result!.slice(0, 10_000));
+  const events = f.store.eventList(f.task.id);
+  expect(events.filter(e => e.actorId === execution.id && e.kind === "agent" && e.data.result))
+    .toMatchObject([{ data: { result: execution.result } }]);
+  expect(events.find(e => e.data.workItemId === "first" && e.data.workItemStatus === "completed")!.seq)
+    .toBeLessThan(events.find(e => e.data.workItemId === "next" && e.data.workItemStatus === "claimed")!.seq);
+  f.finish("next");
+  expect((await f.outcomes(receipt))[0]?.result).toEqual(execution.result);
+});
+
+it("rolls back the terminal record and execution result when publishing the shared summary fails", async () => {
+  const f = await fixture();
+  f.store.raw.exec(`CREATE TRIGGER reject_result BEFORE INSERT ON events
+    WHEN NEW.kind='agent' AND json_extract(NEW.data,'$.result') IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'injected failure'); END`);
+  const receipt = await f.group([item("source"), item("next", ["source"])]);
+  await f.running("source");
+  f.finish("source");
+  expect(await f.outcomes(receipt)).toMatchObject([{ status: "failed", reason: "injected failure" }, { status: "blocked" }]);
+  expect(f.runtime.readScope(f.task.id).results).toEqual([]);
+  expect(f.store.eventList(f.task.id).some(e => e.data.workItemStatus === "completed")).toBe(false);
+  expect(f.trace).not.toContain("+next");
+});
+
+it.each(["cancel", "revision", "failure"] as const)("discards an accepted report on %s while settling", async mode => {
+  const accepted = gate(), cleanup = gate();
+  const f = await fixture(async input => {
+    await submitReport(input, { status: "completed", summary: "candidate" });
+    accepted.open();
+    await cleanup.wait;
+    if (mode === "failure") throw new Error("after receipt");
+    return "ignore";
+  });
+  const receipt = await f.group([item("first"), item("next", ["first"])]);
+  await f.running("first");
+  f.finish("first");
+  await accepted.wait;
+  expect(f.runtime.readScope(f.task.id).results).toHaveLength(0);
+  if (mode === "cancel") await invoke(f.lead, "cancel_work_item", { assignmentId: "first", goalRevision: 1 });
+  if (mode === "revision") f.store.patchTask(f.task.id, { goalRevision: 2 });
+  cleanup.open();
+  const rows = await f.outcomes(receipt);
+  expect(rows[0]!.status).toBe(mode === "cancel" ? "cancelled" : "failed");
+  expect(f.trace).not.toContain("+next");
+  expect(f.runtime.readScope(f.task.id).results).toHaveLength(0);
+});
+
+it.each(rejectedReports)("rejects the shortened $worker text but accepts a corrected report", async sample => {
+  const f = await fixture(async input => {
+    if (input.name === "tool") {
+      await expect(submitReport(input, { status: "completed", summary: "" })).rejects.toThrow("summary");
+      await submitReport(input, { status: "completed", summary: sample.summary });
+    }
+    return sample.text;
+  }, undefined, text => text);
+  const receipt = await f.group([item("legacy"), item("tool"), item("blocked", ["legacy"])]);
+  await f.running("legacy", "tool");
+  f.finish("legacy", "tool");
+  expect(await f.outcomes(receipt)).toMatchObject([
+    { status: "failed", result: null }, { status: "completed", result: sample.summary }, { status: "blocked" },
+  ]);
+  expect(f.runtime.readScope(f.task.id).results).toMatchObject([{ result: sample.summary }]);
+});
+
+it("retains a write reservation through asynchronous disposal and rejects a late cancellation as success", async () => {
+  const cleaning = gate(), disposed = gate();
+  const f = await fixture(async input => {
+    await submitReport(input, { status: "completed", summary: "candidate " + input.name });
+    return "ignored";
+  });
+  const job = await f.group([item("first"), item("next", ["first"]), item("other")]);
+  await f.running("first", "other");
+  const actor = [...f.runtime.scope(f.task.id).workers.values()].find(actor => actor.record.name === "first")!;
+  actor.dispose = async () => { cleaning.open(); await disposed.wait; };
+  f.finish("first", "other");
+  await cleaning.wait;
+  try {
+    await waitFor(() => f.store.workItemOutcomes(f.task.id, 1).some(i => i.id === "other" && i.status === "completed"));
+    expect(f.trace).not.toContain("+next");
+    expect(f.runtime.readScope(f.task.id).results.map(e => e.result)).toEqual(["candidate other"]);
+    await invoke(f.lead, "cancel_work_item", { assignmentId: "first", goalRevision: 1 });
+    await f.group([item("overlap", [], ["src/first.ts"])]);
+    expect(f.trace).not.toContain("+overlap");
+  } finally { disposed.open(); }
+  await f.running("overlap");
+  f.finish("overlap");
+  expect(await f.outcomes(job)).toMatchObject([{ status: "cancelled" }, { status: "blocked" }, { status: "completed" }]);
+  expect(f.trace).not.toContain("+next");
+  expect(f.runtime.readScope(f.task.id).results.find(e => e.name === "first")).toBeUndefined();
 });
