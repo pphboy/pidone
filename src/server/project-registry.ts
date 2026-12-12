@@ -21,7 +21,8 @@ export function samePath(a: string, b: string) {
 
 export function prepareServiceRoot(config: ServiceConfig): ServiceConfig {
   mkdirSync(config.root, { recursive: true, mode: 0o700 });
-  const root = realpathSync(config.root);
+  // Match the native realpath used by project data checks, including Windows short names.
+  const root = realpathSync.native(config.root);
   return { ...config, root };
 }
 

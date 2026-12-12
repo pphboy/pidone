@@ -10,6 +10,49 @@ permissions:
   contents: read
 
 jobs:
+  npm-pack:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm package:npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pidone-npm
+          path: release/pphboy-pidone-*.tgz
+          if-no-files-found: error
+          compression-level: 0
+
+  npm-install:
+    needs: npm-pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: pidone-npm
+          path: release
+      - name: Verify the published layout with a fresh npm cache
+        shell: pwsh
+        run: node scripts/verify-package.mjs (Get-ChildItem release/pphboy-pidone-*.tgz).FullName --npm
+
   native:
     strategy:
       fail-fast: false
