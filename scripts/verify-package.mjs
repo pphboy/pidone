@@ -21,7 +21,7 @@ const source = process.argv[2];
 const npmMode = process.argv[3] === "--npm";
 if (!source) throw new Error("Pass an extracted platform package directory or a .tgz with --npm");
 const input = resolve(source);
-const base = await mkdtemp(join(tmpdir(), "pidone-package-check-"));
+const base = await mkdtemp(join(npmMode && windows ? process.env.RUNNER_TEMP ?? tmpdir() : tmpdir(), "pidone-package-check-"));
 let stage = process.argv[3] === "--in-place" ? input : join(base, "PiDone 已移动");
 const project = join(base, "中文 project");
 const home = join(base, "home");
@@ -177,7 +177,11 @@ async function assertNpmInstall() {
   assert.match(output, /Usage: pidone/);
 
   const alternate = await reservePort();
-  const second = npmExec(join(base, "npm 缓存 two"), ["serve", "--port", String(alternate)]);
+  const secondCache = join(base, "npm 缓存 two");
+  await mkdir(secondCache);
+  // Keep a separate installation while reusing the downloaded registry files.
+  await cp(join(cache, "_cacache"), join(secondCache, "_cacache"), { recursive: true });
+  const second = npmExec(secondCache, ["serve", "--port", String(alternate)]);
   await withServer(alternate, second, async url => {
     const response = await fetch(url + "/api/projects");
     assert.equal(response.status, 200);
