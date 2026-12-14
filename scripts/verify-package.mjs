@@ -91,6 +91,10 @@ async function assertApp(hostGit, existingProject) {
       headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(response.status, 201);
     const session = await response.json();
+    // Give the fixture an explicit title so its provider only handles Agent turns.
+    const named = await fetch(url + api + "/sessions/" + session.id + "/name", { method: "PUT",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Package verification" }) });
+    assert.equal(named.status, 200, await named.clone().text());
     const result = await fetch(url + api + "/sessions/" + session.id + "/candidates?kind=file&q=common");
     assert.equal(result.status, 200, logs());
     assert.deepEqual((await result.json()).map(file => file.path), ["common.txt"]);
