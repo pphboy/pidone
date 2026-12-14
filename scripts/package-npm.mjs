@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import { parse } from "yaml";
+import { npmPlatforms } from "./npm-platforms.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -26,6 +27,8 @@ for (const key of Object.keys(lock.packages).filter(name => name.startsWith("@ea
   assert.equal(sdk[name] ?? version, version, `Multiple versions of ${name} in the source lock`);
   sdk[name] = version;
 }
+const npmEntry = "npm-cli.mjs";
+const npmEntryFiles = [npmEntry, "npm-platforms.mjs"];
 const distribution = {
   name: "@pphboy/pidone",
   version: pkg.version,
@@ -34,9 +37,9 @@ const distribution = {
   type: "module",
   repository: { type: "git", url: "git+https://github.com/pphboy/pidone.git" },
   engines: { node: "24.x" },
-  os: ["linux", "win32"],
-  cpu: ["x64"],
-  bin: { pidone: "dist/server/cli.js" },
+  os: [...npmPlatforms.keys()],
+  cpu: [...new Set([...npmPlatforms.values()].flat())],
+  bin: { pidone: `dist/server/${npmEntry}` },
   files: ["dist/server", "dist/web", "dist/harness", "npm-shrinkwrap.json"],
   publishConfig: { access: "public", registry: "https://registry.npmjs.org/" },
   dependencies: { ...dependencies, ...sdk },
@@ -57,7 +60,8 @@ function checkPack(pack) {
   assert.equal(pack.name, distribution.name);
   assert.equal(pack.version, distribution.version);
   const paths = new Set(pack.files.map(file => file.path));
-  for (const path of ["package.json", "README.md", "LICENSE", "npm-shrinkwrap.json", distribution.bin.pidone, "dist/web/index.html",
+  for (const path of ["package.json", "README.md", "LICENSE", "npm-shrinkwrap.json", "dist/server/cli.js", "dist/web/index.html",
+    ...npmEntryFiles.map(file => `dist/server/${file}`),
     ...["main", "task-lead", "worker"].flatMap(role => ["package.json", "instructions.md"].map(file => `dist/harness/${role}/${file}`))]) {
     assert(paths.has(path), `Missing npm package file ${path}`);
   }
@@ -71,6 +75,9 @@ try {
   await mkdir(join(stage, "dist"));
   for (const part of ["server", "web", "harness"]) {
     await cp(join(root, "dist", part), join(stage, "dist", part), { recursive: true });
+  }
+  for (const file of npmEntryFiles) {
+    await cp(join(root, "scripts", file), join(stage, "dist/server", file));
   }
   assert.match(await readFile(join(stage, distribution.bin.pidone), "utf8"), /^#!\/usr\/bin\/env node\r?\n/);
   await cp(join(root, "README.md"), join(stage, "README.md"));

@@ -44,13 +44,22 @@ node scripts/verify-package.mjs "<解压目录>/pidone"
 
 在已按锁文件安装依赖的 PiDone 仓库运行 `pnpm package:npm`。命令复用应用构建，以 `npm pack` 核对文件清单，生成 `release/pphboy-pidone-<version>.tgz` 并输出 SHA-256。
 
-在 Node.js 24 和 Git 2.43.0 以上的 Linux x64、Windows x64 环境验收同一份 tarball。
+在 Node.js 24 和 Git 2.43.0 或更新版本的环境中验收同一份 tarball。
+
+| 系统与架构 | GitHub Actions runner |
+| --- | --- |
+| Linux x64 | `ubuntu-22.04` |
+| Windows x64 | `windows-2022` |
+| macOS Intel x64 | `macos-15-intel` |
+| macOS Apple Silicon arm64 | `macos-15` |
 
 ```sh
 node scripts/verify-package.mjs "release/pphboy-pidone-0.5.1.tgz" --npm
 ```
 
-验收使用空 npm 缓存、临时用户数据目录和独立 Git 项目。核对安装后的许可证文本和字段，并记录包摘要、依赖版本、CLI 与页面、项目登记及受控 SDK 的宿主 Git 和 OpenSpec 结果。[应用打包工作流](../.github/workflows/native-package.yml) 将单次构建的 `pidone-npm` Artifact 分别交给 Linux 和 Windows 验收。公开发布使用通过双平台验收的同一份归档。
+验收使用空 npm 缓存、临时用户数据目录和独立 Git 项目。核对安装后的许可证、依赖及 CLI 入口，并记录 Node.js 平台、架构、包摘要、网页、项目持久化及受控 SDK 的宿主 Git 和 OpenSpec 结果。[应用打包工作流](../.github/workflows/native-package.yml) 将单次构建的 `pidone-npm` Artifact 交给四种原生环境。公开发布使用四个验收任务均通过且 SHA-256 一致的归档。
+
+用 `pnpm exec vitest run tests/npm-cli.test.ts` 检查 npm 入口的支持矩阵、CLI 参数传递和未支持组合的退出诊断。
 
 ## 浏览器检查
 

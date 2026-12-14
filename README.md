@@ -16,7 +16,7 @@ Plan changes with Main. Once you approve a plan, TaskLead coordinates Workers to
 
 ## Quick start
 
-You need **Node.js 24** and **Git 2.43.0 or newer** on your `PATH` (Git for Windows on Windows). The npm and release packages support **Linux x64** and **Windows x64**.
+You need **Node.js 24** with npm and **Git 2.43.0 or newer** on your `PATH` (Git for Windows on Windows). The npm package supports **Linux x64**, **Windows x64**, **macOS Intel (x64)**, and **macOS Apple Silicon (arm64)**.
 
 ```sh
 npx @pphboy/pidone
@@ -58,7 +58,7 @@ npx playwright@1.65.0 install chromium
 <details>
 <summary>Run a release archive or build from source</summary>
 
-**Release archive.** Get `pidone-<version>-linux-x64.tar.gz` or `pidone-<version>-win32-x64.zip` from [GitHub Releases](https://github.com/pphboy/pidone/releases). Extract it (`tar -xzf` on Linux), then run this command from the extracted `pidone/` directory:
+**Release archives for Linux x64 and Windows x64.** Get `pidone-<version>-linux-x64.tar.gz` or `pidone-<version>-win32-x64.zip` from [GitHub Releases](https://github.com/pphboy/pidone/releases). Extract it (`tar -xzf` on Linux), then run this command from the extracted `pidone/` directory:
 
 ```sh
 node dist/server/cli.js serve

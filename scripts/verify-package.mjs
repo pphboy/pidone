@@ -91,6 +91,10 @@ async function assertApp(hostGit, existingProject) {
       headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(response.status, 201);
     const session = await response.json();
+    // Keep automatic title requests out of the scripted Agent tool conversation.
+    const named = await fetch(url + api + "/sessions/" + session.id + "/name", { method: "PUT",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Package verification" }) });
+    assert.equal(named.status, 200, await named.clone().text());
     const result = await fetch(url + api + "/sessions/" + session.id + "/candidates?kind=file&q=common");
     assert.equal(result.status, 200, logs());
     assert.deepEqual((await result.json()).map(file => file.path), ["common.txt"]);
@@ -131,9 +135,10 @@ async function checkNpmDependencies() {
   const installed = await assertPackageLicense();
   assert.equal(installed.name, "@pphboy/pidone");
   assert.equal(installed.version, packageJson.version);
-  assert.deepEqual(installed.os, ["linux", "win32"]);
-  assert.deepEqual(installed.cpu, ["x64"]);
-  assert.deepEqual(installed.bin, { pidone: "dist/server/cli.js" });
+  assert.deepEqual(installed.os, ["linux", "win32", "darwin"]);
+  assert.deepEqual(installed.cpu, ["x64", "arm64"]);
+  assert.deepEqual(installed.bin, { pidone: "dist/server/npm-cli.mjs" });
+  cli = join(stage, installed.bin.pidone);
   const resolveManifest = (name, from) => {
     const manifest = findPackageJSON(name, pathToFileURL(from));
     assert(manifest, `Cannot resolve ${name} from ${from}`);
@@ -178,7 +183,6 @@ async function assertNpmInstall() {
     return registerProject(url);
   }, () => stopNpmTree(first), 300000);
   stage = await installedNpmPackage(cache);
-  cli = join(stage, "dist/server/cli.js");
   await checkNpmDependencies();
   const help = npmExec(cache, ["--help"]);
   let output = "";

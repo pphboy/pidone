@@ -20,12 +20,12 @@
 
 **前置要求：**
 
-- Node.js 24（见 [.node-version](.node-version)）。
+- Node.js 24 和 npm（见 [.node-version](.node-version)）。
 - Git 2.43.0 或更新版本，Windows 使用 Git for Windows。确保启动环境的 PATH 中可以执行 `git --version`；版本或入口不满足要求时，PiDone 会提示并退出。
 
-**通过 npm 启动（Windows x64 / Linux x64）**
+**通过 npm 启动**
 
-从任意目录运行以下命令。首次使用时，npm 会下载 PiDone 及其运行依赖。
+支持 Linux x64、Windows x64、macOS Intel（x64）和 macOS Apple Silicon（arm64）。从任意目录运行以下命令。首次使用时，npm 会下载 PiDone 及其运行依赖。
 
 ```sh
 npx @pphboy/pidone

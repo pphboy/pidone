@@ -31,10 +31,23 @@ jobs:
 
   npm-install:
     needs: npm-pack
+    name: npm-install (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2022]
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+            arch: x64
+          - os: windows-2022
+            platform: win32
+            arch: x64
+          - os: macos-15-intel
+            platform: darwin
+            arch: x64
+          - os: macos-15
+            platform: darwin
+            arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -44,14 +57,20 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - name: Confirm the native Node.js platform
+        env:
+          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: node -e "const assert = require('node:assert/strict'); assert.equal(process.platform, process.env.EXPECTED_PLATFORM); assert.equal(process.arch, process.env.EXPECTED_ARCH)"
+      - name: Install verifier dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@v4
         with:
           name: pidone-npm
           path: release
       - name: Verify the published layout with a fresh npm cache
-        shell: pwsh
-        run: node scripts/verify-package.mjs (Get-ChildItem release/pphboy-pidone-*.tgz).FullName --npm
+        shell: bash
+        run: node scripts/verify-package.mjs release/pphboy-pidone-*.tgz --npm
 
   native:
     strategy:
