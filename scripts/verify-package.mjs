@@ -131,8 +131,8 @@ async function checkNpmDependencies() {
   const installed = await assertPackageLicense();
   assert.equal(installed.name, "@pphboy/pidone");
   assert.equal(installed.version, packageJson.version);
-  assert.deepEqual(installed.os, ["linux", "win32"]);
-  assert.deepEqual(installed.cpu, ["x64"]);
+  assert.deepEqual(installed.os, ["darwin"]);
+  assert.deepEqual(installed.cpu, ["x64", "arm64"]);
   assert.deepEqual(installed.bin, { pidone: "dist/server/cli.js" });
   const resolveManifest = (name, from) => {
     const manifest = findPackageJSON(name, pathToFileURL(from));
