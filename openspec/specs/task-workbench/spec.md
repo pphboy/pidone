@@ -851,7 +851,7 @@ Main 与 Task Chat SHALL 沿用现有输入区承接需求，调查查询提供�
 
 ### Requirement: Home task cards use compact equal-column presentation
 
-看板 SHALL 从左到右展示待开始、进行中、待审核、已完成四个等宽列，正式完成、待审优先，其余依首次实际开工归列，沿用 A 的紧凑间距。卡片 SHALL 保留完整可换行的任务标题、可复制 ID、明确状态和阶段。待审以摘要、证据数及送审时间代替动态日志和成员进度区，其他卡片保留独立单行执行日志、最多三个真实 Worker 头像及额外人数、真实检查项数量和有依据的进度；有标签时 SHALL 按用户选定的标签布局 A，在标题下方、执行元信息上方增加独立标签行。标题 SHALL 保持主视觉，语义化 Task ID 在紧凑元信息区完整展示、按需换行，保留状态及阶段；历史 ID 可沿用缩写。日志下面的成员与检查项区域 SHALL 避免重复占行。卡片及其键盘入口 SHALL 继续打开同一任务详情；除上述待审卡摘要替代外，压缩布局 MUST NOT 删除日志、成员身份/模型/Thinking 提示或检查项数据，也不得通过全局缩小文字制造密度。
+看板 SHALL 从左到右展示待开始、进行中、待审核、已完成四个等宽列，正式完成、待审优先，其余依首次实际开工归列，沿用 A 的紧凑间距。卡片 SHALL 保留完整可换行的任务标题、右上角复制完整 Task ID 的纯图标按钮、明确状态和阶段。待审以摘要、证据数及送审时间代替动态日志和成员进度区，其他卡片保留独立单行执行日志、最多三个真实 Worker 头像及额外人数、真实检查项数量和有依据的进度；有标签时 SHALL 按用户选定的标签布局 A，在标题下方、执行元信息上方增加独立标签行。标题 SHALL 保持主视觉。四列新旧任务卡片 MUST NOT 展示 Task ID 字段的完整值、缩写或尾码，也不得为其保留占位。状态行 SHALL 紧接标签行，无标签时紧接标题，保留原有耗时展示。日志下面的成员与检查项区域 SHALL 避免重复占行。卡片及其键盘入口 SHALL 继续打开同一任务详情；除上述待审卡摘要替代外，压缩布局 MUST NOT 删除日志、成员身份/模型/Thinking 提示或检查项数据，也不得通过全局缩小文字制造密度。
 
 #### Scenario: Inspect long titles and real execution metadata
 - **WHEN** 看板同时存在长标题、暂停/失败任务、多个 Worker 及长公开输出
@@ -892,8 +892,14 @@ Main 与 Task Chat SHALL 沿用现有输入区承接需求，调查查询提供�
 - **AND** 仅存在真实版本关系时才按原规则绘制轨道，用户可在原入口查看执行证据或暂停任务
 
 #### Scenario: Read a semantic ID in a narrow column
-- **WHEN** 卡片同时包含长标题、多个标签以及 `T-restore-project-sidebar-state-bd82a60f` 这样的 ID
-- **THEN** 无须打开详情即可读到完整动作短语和尾码，不会只显示前十个字符，复制操作、状态和既有执行信息不被挤出或遮挡
+- **WHEN** 用户在桌面或窄列查看带长标题、多个标签和语义化 ID 的任务，以及无标签的历史任务
+- **THEN** 两张卡都不显示任务标识值或空行，状态分别紧接标签和标题，复制操作、状态和既有执行信息不被挤出或遮挡
+- **AND** 需要核对标识时，用户打开详情即可读到完整 Task ID，长值可换行
+
+#### Scenario: Find and copy a task by its ID without displaying it on the card
+- **WHEN** 用户在看板搜索框输入仅匹配某任务 ID 的片段，再点击结果卡片右上角的复制图标
+- **THEN** 搜索命中正确任务，卡片仍不显示 ID 字段，复制的内容是该任务完整原值，且没有打开详情
+- **AND** 用户主动打开该任务详情后，仍能查看和复制同一完整 Task ID
 
 ### Requirement: Tag surfaces preserve readable names and stable colors
 

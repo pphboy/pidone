@@ -315,15 +315,13 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
 .message-error { margin: 0; padding: 4px 8px 10px 46px; color: var(--aw-danger); font-size: 12px; }
 .message-more { width: 100%; padding: 9px; border: 0; border-radius: 6px; background: var(--aw-well); color: var(--aw-accent); cursor: pointer; }
 
-/* Task identity stays secondary to the title; the open button covers the card
-   while independently interactive tags and copy controls sit above it. */
+/* The open button covers the card while interactive tags and copy controls sit above it. */
 .workbench .task-card { position: relative; min-width: 0; }
 .card-heading h2 { flex: 1; min-width: 0; }
 .card-open { text-align: left; font: inherit; color: inherit; overflow-wrap: anywhere; }
 .card-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .card-open:focus-visible::after { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
 .task-card .identity-copy, .task-card .task-tags, .task-card button:not(.card-open) { position: relative; z-index: 1; }
-.card-identity { margin-top: 6px; color: var(--aw-secondary); font: 12px/1.4 var(--aw-mono); overflow-wrap: anywhere; }
 .task-details-sheet .drawer-heading { position: relative; z-index: 1; height: auto; min-height: var(--aw-dialog-header-height); flex-basis: auto; padding-block: 8px; gap: 4px; }
 .task-details-sheet .drawer-heading .dialog-heading { margin-right: 8px; }
 .task-details-sheet .drawer-heading :is(.task-header-chat, .task-delete-trigger, .sheet-close) { position: relative; flex: none; width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--aw-secondary); }
