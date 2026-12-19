@@ -18,6 +18,7 @@ import {
   PanelLeftOpen,
   PanelLeftClose,
   List,
+  LoaderCircle,
   Maximize2,
   Minimize2,
   Paperclip,
@@ -27,6 +28,7 @@ import {
   Search,
   Square,
   SquarePen,
+  Sparkles,
   X,
 } from "lucide-react";
 import { Button, DialogCloseButton, DialogHeader, cn } from "./ui";
@@ -334,9 +336,14 @@ const sessionTime = (value: string, locale: string) =>
     minute: "2-digit",
     hour12: false,
   });
+function SessionRowAction({ label, hint = label, className, ...props }: React.ComponentProps<typeof Button> & { label: string; hint?: string }) {
+  return <Button {...props} type="button" aria-label={label} data-tip={hint} className={cn("session-row-action", className)} />;
+}
+
 function SessionPicker({
   session,
   sessions,
+  visible,
   busySessionIds,
   creatingMain,
   temporary,
@@ -347,6 +354,7 @@ function SessionPicker({
 }: {
   session: ChatSession;
   sessions: ChatSession[];
+  visible: boolean;
   busySessionIds: string[];
   creatingMain: boolean;
   temporary: boolean;
@@ -361,30 +369,100 @@ function SessionPicker({
     ),
     [search, setSearch] = useState("");
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; value: string; source: "rename" | "suggest" } | null>(null);
   const [renameError, setRenameError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [pendingSuggestionId, setPendingSuggestionId] = useState<string>();
+  const [suggestionError, setSuggestionError] = useState<{ id: string; missingQuestion: boolean }>();
+  const pendingSuggestion = useRef<{ id: string; controller: AbortController } | null>(null);
+  const editInput = useRef<HTMLInputElement>(null);
+  const focusEditor = useRef(false);
+  const focusFrame = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const composingSearch = useRef(false);
   const composingName = useRef(false);
-  const focusAfterEdit = (id: string) => requestAnimationFrame(() => {
-    const button = document.getElementById(`rename-${id}`);
-    (button ?? searchRef.current)?.focus();
-  });
-  const cancelRename = () => {
-    if (!editing || saving) return;
-    const id = editing.id;
+  const stopWaiting = () => {
+    pendingSuggestion.current?.controller.abort();
+    pendingSuggestion.current = null;
+    cancelAnimationFrame(focusFrame.current);
+  };
+  const clearSuggestion = () => {
+    stopWaiting();
+    setPendingSuggestionId(undefined);
+    setSuggestionError(undefined);
+    if (editing?.source === "suggest" && !saving) {
+      setEditing(null);
+      setRenameError("");
+    }
+  };
+  const resetSuggestionContext = useEffectEvent(clearSuggestion);
+  useLayoutEffect(() => {
+    resetSuggestionContext();
+    return stopWaiting;
+  }, [session.id, visible]);
+  const startEdit = (id: string, value: string, source: "rename" | "suggest", focus: boolean) => {
+    clearSuggestion();
+    composingName.current = false;
+    focusEditor.current = focus;
+    setRenameError("");
+    setEditing({ id, value, source });
+  };
+  useLayoutEffect(() => {
+    if (editing && focusEditor.current && !hasBlockingModal()) {
+      editInput.current?.focus({ preventScroll: true });
+      editInput.current?.select();
+    }
+    focusEditor.current = false;
+  }, [editing?.id]);
+  const focusIfUnchanged = (previous: Element | null, target: () => HTMLElement | null) => {
+    cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = requestAnimationFrame(() => {
+      if (!listRef.current?.getClientRects().length || hasBlockingModal()) return;
+      if (document.activeElement === previous || document.activeElement === document.body) {
+        target()?.focus({ preventScroll: true });
+      }
+    });
+  };
+  const endEdit = (edit: NonNullable<typeof editing>, previous: Element | null) => {
+    composingName.current = false;
     setEditing(null);
     setRenameError("");
-    focusAfterEdit(id);
+    focusIfUnchanged(previous, () => document.getElementById(`${edit.source}-${edit.id}`) ?? searchRef.current);
+  };
+  const cancelRename = () => {
+    if (!editing || saving) return;
+    endEdit(editing, document.activeElement);
+  };
+  const suggestName = async (id: string, trigger: HTMLButtonElement) => {
+    if (saving || editing || pendingSuggestion.current?.id === id) return;
+    clearSuggestion();
+    const request = { id, controller: new AbortController() };
+    pendingSuggestion.current = request;
+    setPendingSuggestionId(id);
+    trigger.focus({ preventScroll: true });
+    try {
+      const { name } = await api<{ name: string }>(`/api/sessions/${id}/name/suggestion`, {}, { signal: request.controller.signal });
+      if (pendingSuggestion.current !== request) return;
+      startEdit(id, name, "suggest", document.activeElement === trigger);
+    } catch (error) {
+      if (pendingSuggestion.current !== request) return;
+      setSuggestionError({ id, missingQuestion: error instanceof ApiError && error.code === "SESSION_NAME_NO_QUESTION" });
+    } finally {
+      if (pendingSuggestion.current === request) {
+        pendingSuggestion.current = null;
+        setPendingSuggestionId(undefined);
+      }
+    }
   };
   const saveRename = async () => {
     if (!editing || saving) return;
     const { id, value } = editing;
+    const previous = document.activeElement;
     const name = value.trim();
     if (!name || Array.from(name).length > 100) {
       setRenameError(t(uiMessages, "uiRenameInvalid"));
+      editInput.current?.focus({ preventScroll: true });
       return;
     }
     setSaving(true);
@@ -397,12 +475,11 @@ function SessionPicker({
         ...current,
         sessions: current.sessions.map((row) => row.id === id ? { ...row, name: result.name } : row),
       } : current);
-      setEditing(null);
-      focusAfterEdit(id);
+      endEdit(editing, previous);
       void queryClient.invalidateQueries({ queryKey: ["snapshot"] });
     } catch (error) {
       setRenameError(presentError(locale, error));
-      requestAnimationFrame(() => document.getElementById(`session-name-${id}`)?.focus());
+      focusIfUnchanged(previous, () => editInput.current);
     } finally {
       setSaving(false);
       onSavingChange(false);
@@ -441,6 +518,11 @@ function SessionPicker({
       .filter((row) => (query || row.target === category) && (matches(row) || row.id === editing?.id))
       .sort((a, b) => query && a.target !== b.target ? (a.target === "main" ? -1 : 1) : b.updatedAt.localeCompare(a.updatedAt)),
     categoryLabel = category === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions");
+  // A deletion or a live name change can remove the pending row from the results.
+  const pendingRowVisible = rows.some((row) => row.id === pendingSuggestionId);
+  useLayoutEffect(() => {
+    if (pendingSuggestionId && !pendingRowVisible) resetSuggestionContext();
+  }, [pendingSuggestionId, pendingRowVisible]);
   useLayoutEffect(() => {
     const list = listRef.current;
     const current = list?.querySelector<HTMLElement>('[aria-current="true"]');
@@ -450,6 +532,19 @@ function SessionPicker({
     }
   }, []);
   useEffect(() => { if (!search) setCategory(session.target); }, [session.id]);
+  const updateSearch = (value: string) => {
+    clearSuggestion();
+    setSearch(value);
+    if (!value.trim()) setCategory(session.target);
+  };
+  const selectCategory = (target: ChatSession["target"]) => {
+    if (target !== category) clearSuggestion();
+    setCategory(target);
+  };
+  const selectSession = (id: string) => {
+    clearSuggestion();
+    onSelect(id);
+  };
   return (
     <aside
       id="chat-sessions"
@@ -496,13 +591,13 @@ function SessionPicker({
           type="search"
           value={search}
           placeholder={t(uiMessages, "uiSearchSessionNameOrTask")}
-          onChange={(event) => { setSearch(event.target.value); if (!event.target.value.trim()) setCategory(session.target); }}
+          onChange={(event) => updateSearch(event.target.value)}
           onCompositionStart={() => { composingSearch.current = true; }}
           onCompositionEnd={() => { composingSearch.current = false; }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && query && matchingRows.length === 1 && !composingSearch.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+            if (!saving && event.key === "Enter" && query && matchingRows.length === 1 && !composingSearch.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault();
-              onSelect(matchingRows[0]!.id);
+              selectSession(matchingRows[0]!.id);
             }
           }}
         />
@@ -511,7 +606,7 @@ function SessionPicker({
             type="button"
             aria-label={t(uiMessages, "uiClearSearch")}
             title={t(uiMessages, "uiClearSearch")}
-            onClick={() => { setSearch(""); setCategory(session.target); searchRef.current?.focus(); }}
+            onClick={() => { updateSearch(""); searchRef.current?.focus(); }}
           >
             <X size={13} />
           </button>
@@ -534,7 +629,7 @@ function SessionPicker({
             aria-controls="session-picker-list"
             tabIndex={category === target ? 0 : -1}
             disabled={saving}
-            onClick={() => setCategory(target)}
+            onClick={() => selectCategory(target)}
             onKeyDown={(event) => {
               if (saving || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
                 return;
@@ -547,7 +642,7 @@ function SessionPicker({
                     : target === "main"
                       ? "task"
                       : "main";
-              setCategory(next);
+              selectCategory(next);
               document.getElementById(`session-tab-${next}`)?.focus();
             }}
           >
@@ -564,94 +659,95 @@ function SessionPicker({
         aria-labelledby={query ? undefined : `session-tab-${category}`}
         tabIndex={0}
       >
-        {rows.map((row, index) => (
-          <React.Fragment key={row.id}>
-          {query && (index === 0 || rows[index - 1]!.target !== row.target) && <h3 className="session-result-heading">{row.target === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions")}</h3>}
-          <div
-            className={cn("session-row", row.id === session.id && "selected")}
-          >
-            {editing?.id === row.id ? <>
-              <div className="session-rename-editor">
-                <SessionAvatar session={row} />
-                <input autoFocus id={`session-name-${row.id}`} readOnly={saving} aria-label={t(uiMessages, "uiSessionName")} value={editing.value}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) => setEditing({ id: row.id, value: event.target.value })}
-                  onCompositionStart={() => { composingName.current = true; }}
-                  onCompositionEnd={() => { composingName.current = false; }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || composingName.current || event.nativeEvent.keyCode === 229) { event.stopPropagation(); return; }
-                    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRename(); }
-                    if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); void saveRename(); }
-                  }} />
-                <button type="button" className="session-row-action session-rename-save" aria-label={t(uiMessages, "uiSaveName")} disabled={saving} onClick={() => void saveRename()}><Check size={14} /></button>
-                <button type="button" className="session-row-action" aria-label={t(uiMessages, "uiCancelRename")} disabled={saving} onClick={cancelRename}><X size={14} /></button>
+        {rows.map((row, index) => {
+          const current = row.id === session.id;
+          const generating = pendingSuggestionId === row.id;
+          const localError = suggestionError?.id === row.id ? suggestionError : undefined;
+          return (
+            <React.Fragment key={row.id}>
+              {query && (index === 0 || rows[index - 1]!.target !== row.target) && <h3 className="session-result-heading">{row.target === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions")}</h3>}
+              <div className={cn("session-row", current && "selected")} data-session-row={row.id}>
+                {editing?.id === row.id ? <>
+                  <div className="session-row-line session-rename-editor">
+                    <SessionAvatar session={row} />
+                    <div className="session-rename-field" data-invalid={!!renameError}>
+                      <input ref={editInput} readOnly={saving} aria-label={t(uiMessages, "uiSessionName")} value={editing.value}
+                        aria-invalid={!!renameError}
+                        aria-describedby={renameError ? `rename-error-${row.id}` : editing.source === "suggest" ? `suggest-note-${row.id}` : undefined}
+                        onChange={(event) => { setEditing({ ...editing, value: event.target.value }); setRenameError(""); }}
+                        onCompositionStart={() => { composingName.current = true; }}
+                        onCompositionEnd={() => { composingName.current = false; }}
+                        onKeyDown={(event) => {
+                          if (event.nativeEvent.isComposing || composingName.current || event.nativeEvent.keyCode === 229) { event.stopPropagation(); return; }
+                          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRename(); }
+                          if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); void saveRename(); }
+                        }} />
+                      <SessionRowAction variant="primary" className="session-rename-save" label={t(uiMessages, "uiSaveName")} disabled={saving} onClick={() => void saveRename()}><Check size={14} aria-hidden="true" /></SessionRowAction>
+                      <SessionRowAction label={t(uiMessages, "uiCancelRename")} disabled={saving} onClick={cancelRename}><X size={14} aria-hidden="true" /></SessionRowAction>
+                    </div>
+                  </div>
+                  {editing.source === "suggest" && !renameError && <p className="session-row-feedback suggestion-note" id={`suggest-note-${row.id}`} role="status">{t(uiMessages, "uiSuggestedNameNote")}</p>}
+                  {renameError && <p className="session-row-feedback" id={`rename-error-${row.id}`} role="alert">{renameError}</p>}
+                </> : <>
+                  <div className="session-row-line">
+                    <button type="button" className="session-row-open" data-session-id={row.id} aria-current={current ? "true" : undefined}
+                      title={row.name} disabled={saving} onClick={() => selectSession(row.id)}>
+                      <SessionAvatar session={row} />
+                      <span className="session-row-name">{row.name}</span>
+                      <span className="session-row-meta">
+                        <span className="session-row-busy">
+                          {busySessionIds.includes(row.id) && <i className="thinking-dot" role="img" aria-label={t(uiMessages, "uiResponding")} />}
+                        </span>
+                        <time dateTime={row.updatedAt} title={new Date(row.updatedAt).toLocaleString(locale)}>{sessionTime(row.updatedAt, locale)}</time>
+                        <span className="session-current">
+                          {current && <><Check size={14} aria-hidden="true" /><span className="sr-only">{t(uiMessages, "uiCurrentSession")}</span></>}
+                        </span>
+                      </span>
+                    </button>
+                    <div className="session-row-actions">
+                      <SessionRowAction className={cn("session-row-copy", copiedId === row.id && "copied")}
+                        label={t(uiMessages, "uiCopySessionId", { name: row.name })} hint={t(uiMessages, copiedId === row.id ? "uiSessionIdCopied" : "uiCopyIdHint")}
+                        onClick={() => void copySessionId(row.id)}>
+                        {copiedId === row.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                      </SessionRowAction>
+                      <SessionRowAction id={`rename-${row.id}`} className="session-row-rename"
+                        label={t(uiMessages, "uiRenameSession", { name: row.name })} hint={t(uiMessages, "uiRenameHint")} disabled={saving}
+                        onClick={() => startEdit(row.id, row.name, "rename", true)}><Pencil size={14} aria-hidden="true" /></SessionRowAction>
+                      {row.target === "main" && <SessionRowAction id={`suggest-${row.id}`} className="session-row-suggest"
+                        label={t(uiMessages, generating ? "uiSuggestingName" : "uiSuggestName", { name: row.name })}
+                        hint={t(uiMessages, generating ? "uiSuggestingNameHint" : "uiSuggestNameHint")}
+                        disabled={saving || !!editing} aria-disabled={generating} aria-busy={generating}
+                        aria-describedby={localError ? `suggest-error-${row.id}` : undefined}
+                        onClick={(event) => void suggestName(row.id, event.currentTarget)}>
+                        {generating ? <LoaderCircle size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
+                      </SessionRowAction>}
+                    </div>
+                  </div>
+                  {localError && <p className="session-row-feedback" id={`suggest-error-${row.id}`} role="alert">
+                    {t(uiMessages, localError.missingQuestion ? "uiSuggestNameUnavailable" : "uiSuggestNameFailed")}
+                  </p>}
+                </>}
               </div>
-              {renameError && <p className="session-rename-error" role="alert">{renameError}</p>}
-            </> : <>
-            <button
-              type="button"
-              className="session-row-open"
-              data-session-id={row.id}
-              aria-current={row.id === session.id ? "true" : undefined}
-              title={row.name}
-              disabled={saving}
-              onClick={() => onSelect(row.id)}
-            >
-              <SessionAvatar session={row} />
-              <span className="session-row-name">{row.name}</span>
-              <span className="session-row-meta">
-                {busySessionIds.includes(row.id) && (
-                  <i
-                    className="thinking-dot"
-                    role="img"
-                    aria-label={t(uiMessages, "uiResponding")}
-                  />
-                )}
-                <time
-                  dateTime={row.updatedAt}
-                  title={new Date(row.updatedAt).toLocaleString(locale)}
-                >
-                  {sessionTime(row.updatedAt, locale)}
-                </time>
-                {row.id === session.id && (
-                  <span className="session-current">
-                    <Check size={14} aria-hidden="true" />
-                    <span className="sr-only">{t(uiMessages, "uiCurrentSession")}</span>
-                  </span>
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={cn("session-row-copy", copiedId === row.id && "copied")}
-              aria-label={t(uiMessages, "uiCopySessionId", { name: row.name })}
-              onClick={() => void copySessionId(row.id)}
-            >
-              {copiedId === row.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-            </button>
-            <button type="button" id={`rename-${row.id}`} className="session-row-action session-row-rename"
-              aria-label={t(uiMessages, "uiRenameSession", { name: row.name })}
-              title={t(uiMessages, "uiRenameSession", { name: row.name })}
-              disabled={saving}
-              onClick={() => { setRenameError(""); setEditing({ id: row.id, value: row.name }); }}><Pencil size={14} aria-hidden="true" /></button>
-            </>}
-          </div>
-          </React.Fragment>
-        ))}
+            </React.Fragment>
+          );
+        })}
         {!rows.length && (
           <p className="session-empty" role="status">
             {query
               ? t(uiMessages, "uiNoMatchingSessionsClearThe")
               : t(uiMessages, "noSessions", { category: categoryLabel })}
             {query && (
-              <button type="button" onClick={() => setSearch("")}>
+              <button type="button" onClick={() => { updateSearch(""); searchRef.current?.focus(); }}>
                 {t(uiMessages, "uiClearSearch") }
               </button>
             )}
           </p>
         )}
       </div>
-      <div className="sr-only" role="status" aria-live="polite">
+      <div className="sr-only" role="status">
+        {pendingSuggestionId ? t(uiMessages, "uiSuggestingNameHint") : ""}
+      </div>
+      <div className="session-copy-status sr-only" role="status">
         {copiedId ? t(uiMessages, "uiSessionIdCopied") : ""}
       </div>
       {copyError && <p className="session-copy-error" role="alert">{t(uiMessages, "uiSessionIdCopyFailed")}</p>}
@@ -1306,7 +1402,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
         }
       }}
     >
-      {showSessions && <SessionPicker key={sessionMode} temporary={temporarySessions} session={session} sessions={data.sessions} busySessionIds={data.busySessionIds} creatingMain={creatingMain} onClose={closeSessions} onSavingChange={setRenameSaving} onCreate={() => void makeMain()} onSelect={chooseSession} />}
+      {showSessions && <SessionPicker key={sessionMode} visible={visible} temporary={temporarySessions} session={session} sessions={data.sessions} busySessionIds={data.busySessionIds} creatingMain={creatingMain} onClose={closeSessions} onSavingChange={setRenameSaving} onCreate={() => void makeMain()} onSelect={chooseSession} />}
       <div className="deck-head">
         {review ? <div className="deck-identity">
           <SessionAvatar session={session} /><span className="deck-context"><b title={session.name}>{session.name}</b><span className="deck-meta"><span className="deck-recipient" title={headerTargetName}>{headerTargetName}</span>{busy && <span className="deck-activity"><i className="thinking-dot" aria-hidden="true" /><span>{t(uiMessages, "uiResponding")}</span></span>}</span></span>

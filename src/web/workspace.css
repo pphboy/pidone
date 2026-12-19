@@ -227,7 +227,6 @@
   .docked-chat.sessions-open:not(.sessions-temporary) > .review-chat-entry { visibility: hidden; }
 }
 .docked-chat .session-picker-head h2 { color: #647283; font-size: 13px; }
-.docked-chat .session-row-open { padding-block: 6px; min-height: 38px; }
 .chat-sidebar-resize { position: fixed; z-index: 31; left: calc(var(--sidebar-width) - 3px); top: 48px; bottom: 0; width: 7px; display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; }
 .chat-sidebar-resize span { width: 2px; height: 34px; border-radius: 2px; background: var(--aw-line-strong); }
 .chat-sidebar-resize:hover, .chat-sidebar-resize:focus-visible { background: #83a7c32c; }

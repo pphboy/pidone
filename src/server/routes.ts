@@ -19,7 +19,7 @@ import { AppError, errorText } from "./store.js";
 import { ExecutionSelectionError } from "./execution-presets.js";
 import { existingWithin } from "./engineering.js";
 import type { Runtime } from "./runtime.js";
-import { projectRuntime, projectLease } from "./project-request.js";
+import { projectRuntime, projectLease, untilRequestCloses } from "./project-request.js";
 import { notifyProjectResourceChange, type ProjectAccess } from "./project-runtime.js";
 import { exportTasks } from "./task-export.js";
 import { diagnosticAttachment } from "./diagnostic-download.js";
@@ -217,6 +217,22 @@ export function registerRuntimeRoutes(app: FastifyInstance, projects: ProjectAcc
     const { id } = idParams.parse(request.params);
     const { name } = renameSessionInput.parse(request.body);
     return projectRuntime(request).store.renameSession(id, name);
+  });
+  const invalidSuggestionRequest = () => new AppError(400, "INVALID_INPUT", "名称候选请求不接受输入参数");
+  app.post("/sessions/:id/name/suggestion", {
+    errorHandler(error: Error & { statusCode?: number }, request, reply) {
+      // Parsing errors can include submitted input. Keep the same safe error shape.
+      if (!(error instanceof AppError) && (error.statusCode === 400 || error.statusCode === 415))
+        return app.errorHandler(invalidSuggestionRequest(), request, reply);
+      return app.errorHandler(error, request, reply);
+    },
+  }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id } = idParams.parse(request.params);
+    if (!emptyQuery.safeParse(request.query).success || !emptyQuery.optional().safeParse(request.body).success)
+      throw invalidSuggestionRequest();
+    const { runtime, onStop } = projectLease(request);
+    return untilRequestCloses(request, reply, onStop, signal => runtime.suggestSessionName(id, signal));
   });
   app.get("/message-center", (request, reply) => {
     const store = projectRuntime(request).store;

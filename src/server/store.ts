@@ -7,6 +7,7 @@ import type { PrototypeReference } from "../shared/prototype.js";
 import Database from "better-sqlite3";
 import { MemoryHistory } from "./memory-history.js";
 import { ModelActivityStore } from "./model-activity-store.js";
+import { initializeModelUsage } from "./model-usage.js";
 import { recoverLegacyChatOrder } from "./legacy-chat-order.js";
 import { DeliveryStore, appendEvidence, deliveryConflict, deliveryGitIdentity, requiredDeliveryChecks, sameEvidenceScope, type DeliveryEvidenceBatch,
   type DeliveryObservation, type DeliveryRecord, type DeliveryReviewDecision, type DeliverySubmission, type VerificationRecord } from "./delivery-store.js";
@@ -70,6 +71,8 @@ export interface IntegrationRecord {
 type MessageExtra = Partial<Pick<Message,
   "proposal" | "question" | "replyToQuestionId" | "delivery" | "taskId" | "type" | "anchorUserMessageId" | "id"
 >> & { attachments?: Omit<Attachment, "messageId" | "sessionId">[] };
+// Kept out of the public Message shape (and therefore out of history and SSE).
+type MessageInputMetadata = { leadingSkillEnd: number } | { isProposalRejection: true };
 
 const tasks = sqliteTable("tasks", {
   id: text().primaryKey(),
@@ -341,12 +344,11 @@ export class Store {
         CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, command TEXT NOT NULL, codeSha TEXT NOT NULL, goalRevision INTEGER NOT NULL, exitCode INTEGER NOT NULL, output TEXT NOT NULL, createdAt TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS execution_monitor_snapshots (executionId TEXT PRIMARY KEY, taskId TEXT NOT NULL, sessionId TEXT NOT NULL, baselineEntryId TEXT, latestEntryId TEXT, startedAt TEXT NOT NULL, sampledAt TEXT NOT NULL, finishedAt TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cacheRead INTEGER NOT NULL DEFAULT 0, cacheWrite INTEGER NOT NULL DEFAULT 0, reasoning INTEGER, sources INTEGER NOT NULL DEFAULT 0, compactions INTEGER NOT NULL DEFAULT 0, contextTokens INTEGER, contextWindow INTEGER, contextSampledAt TEXT, incomplete INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS task_monitor_snapshots ON execution_monitor_snapshots(taskId);
-        CREATE TABLE IF NOT EXISTS project_model_usage (sessionId TEXT NOT NULL, entryId TEXT NOT NULL, executionId TEXT NOT NULL, taskId TEXT, identity TEXT NOT NULL, provider TEXT NOT NULL, modelId TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cacheRead INTEGER NOT NULL, cacheWrite INTEGER NOT NULL, PRIMARY KEY(sessionId, entryId));
-        CREATE INDEX IF NOT EXISTS project_usage_task ON project_model_usage(taskId);
         CREATE TABLE IF NOT EXISTS skill_usage_collection (taskId TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS skill_usage (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, eventKey TEXT NOT NULL, skillId TEXT NOT NULL, skillName TEXT NOT NULL, source TEXT NOT NULL, memberId TEXT NOT NULL, memberName TEXT NOT NULL, role TEXT NOT NULL, usedAt TEXT NOT NULL, UNIQUE(taskId,eventKey,skillId));
         CREATE INDEX IF NOT EXISTS skill_usage_task ON skill_usage(taskId, usedAt);
       `);
+      initializeModelUsage(this.raw);
       const monitorColumns = this.raw.pragma("table_info(execution_monitor_snapshots)") as { name: string }[];
       if (!monitorColumns.some(column => column.name === "cacheHitRate"))
         this.raw.exec("ALTER TABLE execution_monitor_snapshots ADD COLUMN cacheHitRate REAL");
@@ -420,6 +422,13 @@ export class Store {
         }).immediate();
       }
       this.deliveries = new DeliveryStore(this.raw);
+      // No backfill: past public rows do not carry confirmed Skill offsets or
+      // an explicit rejection marker. Never infer either from message text.
+      if (!messageColumns.some(column => column.name === "leadingSkillEnd"))
+        this.raw.exec("ALTER TABLE messages ADD COLUMN leadingSkillEnd INTEGER");
+      if (!messageColumns.some(column => column.name === "isProposalRejection"))
+        this.raw.exec("ALTER TABLE messages ADD COLUMN isProposalRejection INTEGER NOT NULL DEFAULT 0");
+      this.raw.exec(`CREATE INDEX IF NOT EXISTS message_first_user ON messages(sessionId, createdAt) WHERE role = 'user'`);
       this.db = drizzle(this.raw);
       this.modelActivity = new ModelActivityStore(this.raw);
     } catch (error) {
@@ -1522,6 +1531,21 @@ export class Store {
     if (!value) throw new AppError(404, "SESSION_NOT_FOUND", "找不到这个会话");
     return value;
   }
+  firstMainQuestion(sessionId: string) {
+    const session = this.session(sessionId);
+    if (session.target !== "main") {
+      if (!this.visibleSessions().some(item => item.id === sessionId))
+        throw new AppError(404, "SESSION_NOT_FOUND", "找不到这个会话");
+      throw new AppError(403, "MAIN_ONLY", "仅 Main 会话可以生成名称候选");
+    }
+    // Keep the public history ordering, including the insertion-order tie breaker.
+    // Do not skip an attachment-only or whitespace-only first ordinary message.
+    return this.raw.prepare(`SELECT content, COALESCE(leadingSkillEnd, 0) AS leadingSkillEnd
+      FROM messages WHERE sessionId = ? AND role = 'user' AND type = 'normal'
+        AND proposal IS NULL AND question IS NULL AND replyToQuestionId IS NULL
+        AND preview IS NULL AND delivery IS NULL AND reviewAttention IS NULL AND isProposalRejection = 0
+      ORDER BY createdAt, rowid LIMIT 1`).get(sessionId) as { content: string; leadingSkillEnd: number } | undefined;
+  }
   sessionNameIsManual(sessionId: string): boolean {
     this.session(sessionId);
     const row = this.raw.prepare("SELECT nameIsManual FROM sessions WHERE id = ?").get(sessionId) as { nameIsManual: number };
@@ -1769,12 +1793,17 @@ export class Store {
       hideFromLog?: boolean;
     } = {},
     sessionPatch: Partial<ChatSession> = {},
+    inputMetadata?: MessageInputMetadata,
   ) {
     if (message.anchorUserMessageId && (message.role !== "assistant" ||
         !this.raw.prepare("SELECT 1 FROM messages WHERE id=? AND sessionId=? AND role='user'")
           .get(message.anchorUserMessageId, message.sessionId)))
       throw new AppError(400, "INVALID_REPLY_ANCHOR", "回复与用户消息不属于同一会话");
     this.db.insert(messages).values(message).run();
+    if (inputMetadata && "leadingSkillEnd" in inputMetadata)
+      this.raw.prepare("UPDATE messages SET leadingSkillEnd = ? WHERE id = ?").run(inputMetadata.leadingSkillEnd, message.id);
+    else if (inputMetadata)
+      this.raw.prepare("UPDATE messages SET isProposalRejection = 1 WHERE id = ?").run(message.id);
     for (const file of message.attachments)
       this.db.insert(attachments).values(file).run();
     this.db
@@ -1838,10 +1867,11 @@ export class Store {
     activity: Partial<Pick<TaskEvent, "actorId" | "role" | "model">> & {
       hideFromLog?: boolean;
     } = {},
+    inputMetadata?: MessageInputMetadata,
   ): Message {
     const session = this.session(sessionId);
     const message = this.newMessage(sessionId, role, content, extra);
-    this.publish(this.db.transaction(() => this.writeMessage(message, session.name, activity)));
+    this.publish(this.db.transaction(() => this.writeMessage(message, session.name, activity, {}, inputMetadata)));
     return message;
   }
   private previewSummary(sessionId: string, messageId: string) {

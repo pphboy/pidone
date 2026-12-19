@@ -46,21 +46,26 @@ test('IME and Escape do not close the list; failed save keeps the edit', async (
   await page.getByRole('button', { name: '重命名 ime rename' }).click();
   const input = page.getByLabel('会话名称');
   await input.fill('pending');
+  let writes = 0;
+  page.on('request', request => { if (request.method() === 'PUT' && request.url().endsWith(`/sessions/${session.id}/name`)) writes++; });
   await input.dispatchEvent('compositionstart');
-  await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await input.press('Enter');
+  await input.press('Escape');
   await expect(input).toHaveValue('pending');
+  expect(writes).toBe(0);
   await input.dispatchEvent('compositionend');
   await page.route(`**/sessions/${session.id}/name`, route => route.fulfill({ status: 500, json: { message: 'save failed' } }));
   await input.press('Enter');
   await expect(page.getByRole('alert')).toContainText('save failed');
   await expect(input).toHaveValue('pending');
+  expect(writes).toBe(1);
   await input.press('Escape');
   await expect(page.getByRole('button', { name: '重命名 ime rename' })).toBeFocused();
   await expect(page.locator('.session-picker')).toBeVisible();
 });
 
 
-test('Unicode limit and pending save preserve editor and failure focus', async ({ page, request }) => {
+test('name length counts Unicode code points', async ({ page, request }) => {
   const session = await (await request.post(`${api}/sessions`, { data: { name: 'unicode case' } })).json();
   await page.goto('/projects/P-000000000001');
   await page.getByRole('navigation', { name: '工作区导航' }).getByRole('button', { name: 'Chat' }).click();
@@ -121,6 +126,7 @@ test('Task rename preserves Main draft attachment and running response', async (
     await page.getByLabel('搜索会话').fill(setup.task.id);
     const row = page.locator(`.session-row:has(.session-row-open[data-session-id="${task.id}"])`);
     await row.hover();
+    await expect(row.locator('.session-row-suggest')).toHaveCount(0);
     await row.locator('.session-row-rename').click();
     await page.getByLabel('会话名称').fill('task renamed');
     await page.getByLabel('会话名称').press('Enter');
@@ -171,7 +177,42 @@ test('pending save locks edit and restores focus on failure', async ({ page, req
 
 
 test('rename responsive desktop, split and bilingual touch', async ({ page, request, browser }, info) => {
-  const session = await (await request.post(`${api}/sessions`, { data: { name: 'Responsive topic — a deliberately long session name for narrow layouts and controls' } })).json();
+  const name = 'Responsive topic — a deliberately long session name for narrow layouts and controls';
+  const session = await (await request.post(`${api}/sessions`, { data: { name } })).json();
+  const neighbor = await (await request.post(`${api}/sessions`, { data: { name: 'Neighbor in the same list' } })).json();
+  const checkEditor = async (view: import('@playwright/test').Page, image: string, touch = false) => {
+    const row = view.locator(`[data-session-row="${session.id}"]`);
+    const line = row.locator('.session-row-line');
+    const avatar = row.locator('.session-avatar');
+    const adjacent = view.locator(`[data-session-row="${neighbor.id}"]`);
+    const geometry = () => Promise.all([line, avatar, adjacent].map(el => el.boundingBox()));
+    const before = await geometry();
+    expect(before.every(Boolean)).toBe(true);
+    const rename = row.locator('.session-row-rename');
+    await expect(rename).toHaveCSS('opacity', '1');
+    if (touch) await rename.tap(); else await rename.click();
+    const input = row.locator('.session-rename-field input');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(name);
+    await expect(row.locator('time, .session-row-actions')).toHaveCount(0);
+    expect(await geometry()).toEqual(before);
+    const controls = row.locator('.session-rename-field button');
+    const [field, edit, save, cancel] = await Promise.all([
+      row.locator('.session-rename-field'), input, controls.first(), controls.last(),
+    ].map(el => el.boundingBox()));
+    expect(edit!.x + edit!.width).toBeLessThanOrEqual(save!.x);
+    expect(save!.x + save!.width).toBeLessThanOrEqual(cancel!.x);
+    expect(cancel!.x + cancel!.width).toBeLessThan(field!.x + field!.width);
+    expect(save!.width).toBe(touch ? 36 : 28);
+    expect(save!.height).toBe(cancel!.height);
+    expect(await view.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await view.screenshot({ path: info.outputPath(image) });
+    await input.fill('discard this change');
+    if (touch) await controls.last().tap(); else await input.press('Escape');
+    await expect(rename).toBeFocused();
+    await expect(row.locator('.session-row-name')).toHaveText(name);
+    expect(await geometry()).toEqual(before);
+  };
   const initialize = async (view: import('@playwright/test').Page, language: string) => {
     await view.addInitScript(({ id, language }) => {
       localStorage.setItem('pidone.language', language);
@@ -183,59 +224,34 @@ test('rename responsive desktop, split and bilingual touch', async ({ page, requ
   };
   await page.setViewportSize({ width: 1280, height: 760 });
   await initialize(page, 'zh');
-  const row = page.locator(`.session-row:has(.session-row-open[data-session-id="${session.id}"])`);
-  await row.locator('.session-row-open').focus();
-  await expect(row.locator('.session-row-rename')).toHaveCSS('opacity', '1');
-  await expect(row.locator('time')).toBeVisible();
-  await row.locator('.session-row-rename').click();
-  await expect(page.getByLabel('会话名称')).toBeVisible();
-  await page.screenshot({ path: info.outputPath('rename-desktop-zh.png') });
-  await page.getByLabel('会话名称').press('Escape');
+  await checkEditor(page, 'rename-desktop-zh.png');
   await page.getByRole('button', { name: '关闭会话列表' }).click();
   await page.getByRole('button', { name: '与任务看板并排' }).click();
   await page.getByRole('separator', { name: '调整左侧 Chat 宽度' }).focus();
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
   await ensureSessions(page);
-  expect((await page.locator('.command-deck').boundingBox())!.width).toBeGreaterThanOrEqual(319);
-  expect((await page.locator('.command-deck').boundingBox())!.width).toBeLessThanOrEqual(321);
-  expect((await page.locator('.workspace-chat').boundingBox())!.width).toBeGreaterThanOrEqual(319);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await row.hover(); await row.locator('.session-row-rename').click();
-  await page.screenshot({ path: info.outputPath('rename-split-320-zh.png') });
+  expect((await page.locator('.workspace-chat').boundingBox())!.width).toBeCloseTo(320, 0);
+  expect((await page.locator('.session-picker').boundingBox())!.width).toBe(319); // Chat's 1px side divider.
+  await checkEditor(page, 'rename-split-320-zh.png');
   const desktop = await browser.newContext({ baseURL: page.url(), viewport: { width: 1280, height: 760 } });
   try {
     const en = await desktop.newPage(); await initialize(en, 'en');
-    const enRow = en.locator(`.session-row:has(.session-row-open[data-session-id="${session.id}"])`);
-    await enRow.locator('.session-row-open').focus();
-    await expect(enRow.locator('.session-row-rename')).toHaveCSS('opacity', '1');
-    await expect(enRow.locator('time')).toBeVisible();
-    await enRow.locator('.session-row-rename').click();
-    await en.screenshot({ path: info.outputPath('rename-desktop-en.png') });
-    await en.locator('.session-rename-editor input').press('Escape');
+    await expect(en.getByRole('button', { name: `Rename ${name}` })).toHaveAttribute('data-tip', 'Rename');
+    await checkEditor(en, 'rename-desktop-en.png');
     await en.getByRole('button', { name: 'Close session list' }).click();
     await en.locator('.split-toggle').click();
     await en.locator('[role=separator]').focus();
     for (let i = 0; i < 3; i++) await en.keyboard.press('ArrowLeft');
     await ensureSessions(en);
-    expect((await en.locator('.workspace-chat').boundingBox())!.width).toBeGreaterThanOrEqual(319);
-    expect((await en.locator('.command-deck').boundingBox())!.width).toBeLessThanOrEqual(321);
-    await enRow.locator('.session-row-rename').focus();
-    await enRow.locator('.session-row-rename').click();
-    await en.screenshot({ path: info.outputPath('rename-split-320-en.png') });
-    expect(await en.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect((await en.locator('.workspace-chat').boundingBox())!.width).toBeCloseTo(320, 0);
+    expect((await en.locator('.session-picker').boundingBox())!.width).toBe(319);
+    await checkEditor(en, 'rename-split-320-en.png');
   } finally { await desktop.close(); }
   for (const language of ['zh', 'en']) {
     const context = await browser.newContext({ baseURL: page.url(), viewport: { width: 360, height: 760 }, hasTouch: true });
     try {
       const mobile = await context.newPage(); await initialize(mobile, language);
-      const button = mobile.locator(`.session-row:has(.session-row-open[data-session-id="${session.id}"]) .session-row-rename`);
-      await expect(button).toHaveCSS('opacity', '1'); await button.tap();
-      await expect(mobile.locator('.session-rename-editor input')).toBeVisible();
-      expect(await mobile.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-      await expect(mobile.locator('.session-rename-save')).toBeVisible();
-      await expect(mobile.locator('.session-rename-editor button').last()).toBeVisible();
-      await mobile.screenshot({ path: info.outputPath(`rename-mobile-360-${language}.png`) });
-      await mobile.locator('.session-rename-editor button').last().tap();
+      await checkEditor(mobile, `rename-mobile-360-${language}.png`, true);
     } finally { await context.close(); }
   }
 });

@@ -8,9 +8,29 @@ export interface UsageIdentity { provider: string; modelId: string; api: string;
 export function usageIdentity(identity: UsageIdentity): string {
   return createHash("sha256").update(JSON.stringify([identity.provider, identity.modelId, identity.api, identity.baseUrl])).digest("hex");
 }
-interface UsageRecord extends UsageIdentity { sessionId: string; entryId: string; executionId: string; taskId: string | null; input: number; output: number; cacheRead: number; cacheWrite: number }
+interface UsageRecord extends UsageIdentity { sessionId: string; entryId: string; executionId: string | null; taskId: string | null; input: number; output: number; cacheRead: number; cacheWrite: number }
 
-// The unique SDK session/entry pair is the durable idempotency boundary.
+export function initializeModelUsage(db: Store["raw"]) {
+  const createTable = `CREATE TABLE IF NOT EXISTS project_model_usage (
+    sessionId TEXT NOT NULL, entryId TEXT NOT NULL, executionId TEXT, taskId TEXT, identity TEXT NOT NULL,
+    provider TEXT NOT NULL, modelId TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
+    cacheRead INTEGER NOT NULL, cacheWrite INTEGER NOT NULL, PRIMARY KEY(sessionId, entryId)
+  )`;
+  const columns = db.pragma("table_info(project_model_usage)") as { name: string; notnull: number }[];
+  if (columns.some(column => column.name === "executionId" && column.notnull)) {
+    // Independent Main model calls have a public session but no Agent execution.
+    db.transaction(() => {
+      db.exec("ALTER TABLE project_model_usage RENAME TO legacy_project_model_usage");
+      db.exec(createTable);
+      db.exec(`INSERT INTO project_model_usage (sessionId, entryId, executionId, taskId, identity, provider, modelId, input, output, cacheRead, cacheWrite)
+        SELECT sessionId, entryId, executionId, taskId, identity, provider, modelId, input, output, cacheRead, cacheWrite FROM legacy_project_model_usage`);
+      db.exec("DROP TABLE legacy_project_model_usage");
+    }).immediate();
+  } else db.exec(createTable);
+  db.exec("CREATE INDEX IF NOT EXISTS project_usage_task ON project_model_usage(taskId)");
+}
+
+// SDK entry pairs (and unique IDs for independent calls) are durable idempotency keys.
 export function recordModelUsage(store: Store, record: UsageRecord) {
   store.raw.prepare(`INSERT OR IGNORE INTO project_model_usage
     (sessionId, entryId, executionId, taskId, identity, provider, modelId, input, output, cacheRead, cacheWrite)

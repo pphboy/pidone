@@ -371,6 +371,20 @@ it.each([true, false])("does not summarize a Skill-only first message (has attac
   expect(f.usage()).toEqual([]);
 });
 
+it("does not offer a suggestion when the saved first public input is only a validated Skill", async () => {
+  const f = await fixture();
+  const ref = await selectSkill(f, "naming-alpha");
+  await f.runtime.send(f.session, "$naming-alpha", [], [ref(0)]);
+  reply(await f.request(0), "公开回答");
+  await f.idle(f.session);
+  await f.restart();
+  await expect(f.runtime.suggestSessionName(f.session, new AbortController().signal)).rejects.toMatchObject({
+    code: "SESSION_NAME_NO_QUESTION", status: 409,
+  });
+  expect(f.requests).toHaveLength(1);
+  expect(f.usage()).toEqual([]);
+});
+
 it("retains an unconfirmed leading Skill-like token even before a confirmed reference", async () => {
   const f = await fixture();
   const ref = await selectSkill(f, "naming-alpha");
