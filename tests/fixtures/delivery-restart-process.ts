@@ -37,7 +37,7 @@ const projects = new ProjectRuntimeManager(config, registry, (project, store) =>
           const scope = /^Review inventory (alpha|bravo|charlie)$/.exec(event.question.content);
           assert.ok(scope);
           const slug = scope[1]!;
-          const { changeName, writeDirectory } = await call<{ changeName: string; writeDirectory: string }>("prepare_task_plan", { scopeId: event.question.id });
+          const { changeName, writeDirectory } = await call<{ changeName: string; writeDirectory: string }>("prepare_task_plan", { scopeId: event.question.id, actionSlug: "test-task" });
           await writeFixturePlan(writeDirectory, `Execute the ${slug} inventory CLI and verify its report`);
           await writeFile(join(writeDirectory, ".openspec.yaml"), "schema: spec-driven\n");
           const capability = join(writeDirectory, "specs", `inventory-${slug}`);

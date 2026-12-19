@@ -43,7 +43,7 @@ export async function assertPackagedAgent(url, api, sessionId, hostGit, openSpec
         phase = "scopeDone";
       } else if (phase === "scopeDone") {
         phase = "draftResult";
-        call = { name: "prepare_task_plan", args: { scopeId } };
+        call = { name: "prepare_task_plan", args: { scopeId, actionSlug: "test-task" } };
       } else if (phase === "draftResult") {
         draft = JSON.parse(toolText(replies.at(-1)));
         phase = "done";

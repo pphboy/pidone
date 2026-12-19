@@ -851,7 +851,7 @@ Main 与 Task Chat SHALL 沿用现有输入区承接需求，调查查询提供�
 
 ### Requirement: Home task cards use compact equal-column presentation
 
-看板 SHALL 从左到右展示待开始、进行中、待审核、已完成四个等宽列，正式完成、待审优先，其余依首次实际开工归列，沿用 A 的紧凑间距。卡片 SHALL 保留完整可换行的任务标题、可复制 ID、明确状态和阶段。待审以摘要、证据数及送审时间代替动态日志和成员进度区，其他卡片保留独立单行执行日志、最多三个真实 Worker 头像及额外人数、真实检查项数量和有依据的进度；有标签时 SHALL 按用户选定的标签布局 A，在标题下方、执行元信息上方增加独立标签行。ID、状态及阶段 SHALL 合并为紧凑元信息，日志下面的成员与检查项区域 SHALL 避免重复占行。卡片及其键盘入口 SHALL 继续打开同一任务详情；除上述待审卡摘要替代外，压缩布局 MUST NOT 删除日志、成员身份/模型/Thinking 提示或检查项数据，也不得通过全局缩小文字制造密度。
+看板 SHALL 从左到右展示待开始、进行中、待审核、已完成四个等宽列，正式完成、待审优先，其余依首次实际开工归列，沿用 A 的紧凑间距。卡片 SHALL 保留完整可换行的任务标题、可复制 ID、明确状态和阶段。待审以摘要、证据数及送审时间代替动态日志和成员进度区，其他卡片保留独立单行执行日志、最多三个真实 Worker 头像及额外人数、真实检查项数量和有依据的进度；有标签时 SHALL 按用户选定的标签布局 A，在标题下方、执行元信息上方增加独立标签行。标题 SHALL 保持主视觉，语义化 Task ID 在紧凑元信息区完整展示、按需换行，保留状态及阶段；历史 ID 可沿用缩写。日志下面的成员与检查项区域 SHALL 避免重复占行。卡片及其键盘入口 SHALL 继续打开同一任务详情；除上述待审卡摘要替代外，压缩布局 MUST NOT 删除日志、成员身份/模型/Thinking 提示或检查项数据，也不得通过全局缩小文字制造密度。
 
 #### Scenario: Inspect long titles and real execution metadata
 - **WHEN** 看板同时存在长标题、暂停/失败任务、多个 Worker 及长公开输出
@@ -890,6 +890,10 @@ Main 与 Task Chat SHALL 沿用现有输入区承接需求，调查查询提供�
 - **WHEN** 用户在看板、任务详情及演进图查看正在实施的 Single 任务
 - **THEN** 三处沿用同一已开工事实、任务状态和累计运行时长，成员列表保留真实 TaskLead，不出现虚构的 Worker、头像、工作量或并发数
 - **AND** 仅存在真实版本关系时才按原规则绘制轨道，用户可在原入口查看执行证据或暂停任务
+
+#### Scenario: Read a semantic ID in a narrow column
+- **WHEN** 卡片同时包含长标题、多个标签以及 `T-restore-project-sidebar-state-bd82a60f` 这样的 ID
+- **THEN** 无须打开详情即可读到完整动作短语和尾码，不会只显示前十个字符，复制操作、状态和既有执行信息不被挤出或遮挡
 
 ### Requirement: Tag surfaces preserve readable names and stable colors
 
@@ -2961,3 +2965,20 @@ Skills 页 SHALL 以单一清单展示 PiDone 自管及已加载的全局外部�
 #### Scenario: Preserve context when generation is unavailable or arrives late
 - **WHEN** 生成失败，或结果在用户进入另一行的编辑、切换列表上下文或关闭列表之后返回
 - **THEN** 不改任何已保存名称、不替换现有输入、不切换会话或抢焦点；仍在原行上下文的生成失败显示反馈并允许再次操作
+
+### Requirement: Inspect and separately copy real task identifiers
+
+任务详情 SHALL 在标题下分别列出完整的 Task ID 和 Change Name，以任务实际保存的两个值为准，不从其一推断另一项。两行各有独立的纯图标复制操作，看板卡片保留一键复制完整 Task ID 的纯图标操作。每次复制 SHALL 仅写入所选字段的原始值，按实际结果向用户反馈成功或失败；操作支持中英文可访问名称、悬停和键盘焦点提示、可见焦点与触屏热区。复制 MUST NOT 触发卡片打开、页签切换、会话切换或其他导航。
+
+#### Scenario: Copy from a card and a detail header
+- **WHEN** 用户从卡片复制 ID，再打开详情，以键盘或触屏分别复制标识
+- **THEN** 卡片和详情 ID 复制读回 `T-fix-chat-sidebar-focus-ce581404`，变更名读回 `fix-chat-sidebar-focus-ce581404`，无标签、空白或路径，成功提示对应刚操作的字段
+- **AND** 详情在桌面和 360px 窄屏均可读到两项完整值，长值可换行，原有标题操作、页签、资料及 Change 阅读仍可达
+
+#### Scenario: Compare an older pair of unrelated values
+- **WHEN** 用户查看旧任务 `T-b0590b18eeed`，其实际变更名是 `task-15a54db68325`
+- **THEN** 两行分别显示并可复制上述原值，旧卡片复制结果也仍是完整 Task ID
+
+#### Scenario: Clipboard access fails
+- **WHEN** 剪贴板不可用或写入被拒绝
+- **THEN** 用户得到对应操作的可感知失败提示，不误报成功，原值仍可查看，焦点和当前上下文不被切走

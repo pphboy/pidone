@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+import type { Task } from "../../src/shared/contracts";
+
+for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
+  test.describe(`${locale} ${width}`, () => {
+    test.use({ locale, permissions: ["clipboard-read", "clipboard-write"], hasTouch: true });
+    test("copies actual identifiers independently and preserves navigation", async ({ page, request }, info) => {
+      const response = await request.post("/__test/task-identifiers/setup");
+      expect(response.ok()).toBeTruthy();
+      const { semantic, legacy } = await response.json() as { semantic: Task; legacy: Task };
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/projects/P-000000000001");
+      const zh = locale === "zh-CN";
+      const card = page.locator(`[data-task-id="${semantic.id}"]`);
+      await expect(card.locator(".card-identity")).toHaveText(semantic.id);
+      await page.screenshot({ path: info.outputPath("semantic-board.png") });
+      const copyCard = card.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" });
+      await copyCard.hover();
+      await expect(card.locator(".identity-tip")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Tab");
+      await copyCard.focus();
+      expect(await copyCard.evaluate(el => el.matches(":focus-visible"))).toBe(true);
+      await expect(card.locator(".identity-tip")).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(card.locator('[role="status"]')).toContainText(zh ? "已复制" : "copied");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(semantic.id);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.goto(`/projects/P-000000000001?task=${encodeURIComponent(semantic.id)}`);
+      const detail = page.getByRole("dialog", { name: zh ? "Task 详情" : "Task details" });
+      await expect(detail.locator(".identity-row code")).toHaveText([semantic.id, semantic.changeName]);
+      await detail.getByRole("button", { name: zh ? "复制 Change Name" : "Copy Change Name" }).tap();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(semantic.changeName);
+      await expect(detail.locator(".identity-row").nth(1).locator('[role="status"]')).toContainText(zh ? "已复制" : "copied");
+      const heading = detail.locator(".dialog-heading h2");
+      await expect(heading).toHaveText(semantic.title);
+      expect(await heading.evaluate(el => getComputedStyle(el).whiteSpace)).toBe("normal");
+      const box = await detail.getByRole("button", { name: zh ? "复制 Change Name" : "Copy Change Name" }).boundingBox();
+      expect(box!.width).toBeGreaterThanOrEqual(width === 360 ? 40 : 32);
+      expect(box!.height).toBeGreaterThanOrEqual(width === 360 ? 40 : 32);
+      await detail.getByRole("button", { name: zh ? "查看 OpenSpec Change" : "View OpenSpec Change" }).click();
+      await expect(detail.locator("[data-change-reader]")).toBeVisible();
+      await page.screenshot({ path: info.outputPath("semantic-detail.png") });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.goto(`/projects/P-000000000001?task=${encodeURIComponent(legacy.id)}`);
+      await expect(detail.locator(".identity-row code")).toHaveText([legacy.id, legacy.changeName]);
+      await detail.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" }).click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(legacy.id);
+      await detail.getByRole("button", { name: zh ? "复制 Change Name" : "Copy Change Name" }).click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(legacy.changeName);
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } }));
+      await detail.getByRole("button", { name: zh ? "复制 Change Name" : "Copy Change Name" }).click();
+      await expect(detail.locator(".identity-row").nth(1).locator('[role="status"]')).toContainText(zh ? "无法复制" : "Could not copy");
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined }));
+      await detail.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" }).click();
+      await expect(detail.locator(".identity-row").nth(0).locator('[role="status"]')).toContainText(zh ? "无法复制" : "Could not copy");
+      await detail.getByRole("button", { name: zh ? "查看 OpenSpec Change" : "View OpenSpec Change" }).click();
+      await expect(detail.locator("[data-change-reader]")).toBeVisible();
+    });
+  });
+}

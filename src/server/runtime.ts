@@ -10,11 +10,12 @@ import { fetchSingleModelRequest } from "./model-transport.js";
 import { executionStrategySchema, roleSchema, sessionNameSchema } from "../shared/contracts.js";
 import type { ExecutionRole, ExecutionTeam } from "../shared/execution-presets.js";
 import { ExecutionSelectionError, resolveExecutionTeam } from "./execution-presets.js";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { isActionSlug, isSemanticChangeName, proposalTaskId } from "../shared/task-identity.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { firstQuestion, generateSessionName, leadingSkillEnd, sessionNameTimeoutMs } from "./session-name-generation.js";
 import { aborted } from "node:util";
-import { realpath, rename } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Actor, ModelResolution, RunHandoff } from "./agents.js";
@@ -88,7 +89,8 @@ import {
 } from "../shared/contracts.js";
 
 const scopeIdSchema = z.string().regex(/^msg-[a-f0-9]+$/);
-const draftNameSchema = z.string().regex(/^task-[a-f0-9]+$/);
+const actionSlugSchema = z.string().refine(isActionSlug, "请使用不超过 48 字符的小写英文动作短语，单连字符分词");
+const draftNameSchema = z.string().refine(value => isSemanticChangeName(value) || /^task-[a-f0-9]+$/.exec(value)?.[0] === value);
 
 function planDigest(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -708,20 +710,55 @@ export class Runtime {
   private taskDraft(sessionId: string, scopeId: string, changeName: string) {
     return join(this.config.dataDir, "sessions", sessionId, "planning", scopeId, changeName);
   }
+  private draftClaim(changeName: string) {
+    return join(this.config.dataDir, "planning-claims", changeName);
+  }
+  private async requireDraftClaim(sessionId: string, scopeId: string, changeName: string) {
+    const claim = this.draftClaim(changeName);
+    const draft = this.taskDraft(sessionId, scopeId, changeName);
+    try {
+      for (const path of [join(this.config.dataDir, "planning-claims"), claim, draft]) {
+        if (!(await lstat(path)).isDirectory() || await realpath(path) !== path) throw new Error("unsafe directory");
+      }
+      const recordPath = join(claim, "ready.json");
+      if (!(await lstat(recordPath)).isFile()) throw new Error("unsafe record");
+      const record = JSON.parse(await readFile(recordPath, "utf8"));
+      if (record.sessionId !== sessionId || record.scopeId !== scopeId || record.changeName !== changeName)
+        throw new Error("different owner");
+    } catch {
+      throw new AppError(409, "DRAFT_OWNERSHIP", "无法确认规划草稿的来源和归属");
+    }
+  }
   private proposalSnapshot(sessionId: string, proposalId: string) {
     return join(this.config.dataDir, "sessions", sessionId, "proposal-reviews", proposalId);
   }
-  async prepareTaskPlan(sessionId: string, scopeId: string, signal = new AbortController().signal) {
+  async prepareTaskPlan(sessionId: string, scopeId: string, actionSlug: string, signal = new AbortController().signal) {
     this.requireReviewedScope(sessionId, scopeId);
-    const changeName = newId("task");
+    actionSlugSchema.parse(actionSlug);
+    const changeName = `${actionSlug}-${randomBytes(4).toString("hex")}`;
+    if (this.store.reviewedChangeWasCreated(changeName))
+      throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task");
+    const claims = join(this.config.dataDir, "planning-claims");
+    await mkdir(claims, { recursive: true });
+    if (!(await lstat(claims)).isDirectory() || await realpath(claims) !== claims)
+      throw new AppError(409, "DRAFT_OWNERSHIP", "无法确认规划认领目录");
+    const claim = this.draftClaim(changeName);
+    try { await mkdir(claim); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        throw new AppError(409, "DRAFT_COLLISION", "这个 change 名称已被认领");
+      throw error;
+    }
     const cwd = this.taskDraft(sessionId, scopeId, changeName);
     const writeDirectory = await this.engineering.prepareDraft(cwd, changeName, signal);
     this.requireReviewedScope(sessionId, scopeId);
+    await writeFile(join(claim, "ready.json"), JSON.stringify({ sessionId, scopeId, changeName }), { flag: "wx" });
     return { changeName, cwd, writeDirectory };
   }
   async publishTaskProposal(sessionId: string, goal: Goal, scopeId: string, changeName: string, signal = new AbortController().signal) {
     draftNameSchema.parse(changeName);
     this.requireReviewedScope(sessionId, scopeId);
+    if (isSemanticChangeName(changeName)) await this.requireDraftClaim(sessionId, scopeId, changeName);
     const proposal = this.makeProposal(sessionId, goal);
     const snapshot = this.proposalSnapshot(sessionId, proposal.id);
     if (this.store.reviewedChangeWasCreated(changeName))
@@ -730,6 +767,7 @@ export class Runtime {
       this.taskDraft(sessionId, scopeId, changeName), snapshot, changeName, proposal.id, signal,
       await this.changeReaderOptions());
     this.requireReviewedScope(sessionId, scopeId);
+    if (isSemanticChangeName(changeName)) await this.requireDraftClaim(sessionId, scopeId, changeName);
     signal.throwIfAborted();
     if (this.store.reviewedChangeWasCreated(changeName))
       throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task，请为新任务准备独立 change");
@@ -1010,7 +1048,8 @@ export class Runtime {
     this.requireReviewedScope(sessionId, review.scopeId);
     if (this.store.reviewedChangeWasCreated(review.changeName))
       throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task");
-    if (this.taskConfirmations.has(proposalId))
+    const confirmationKey = proposalTaskId(proposal);
+    if (this.taskConfirmations.has(confirmationKey))
       throw new AppError(409, "TASK_CONFIRMATION_IN_PROGRESS", "正在为该目标准备工作区，请等待确认结果");
     const deliveryPolicy = deliveryPolicySchema.parse(approval === undefined ? undefined : { evidenceRequired: true, approval });
     const controller = new AbortController();
@@ -1021,11 +1060,11 @@ export class Runtime {
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
       return this.createConfirmedTask(sessionId, proposal, review, materials, deliveryPolicy, team, signal);
     });
-    this.taskConfirmations.set(proposalId, { controller, done });
+    this.taskConfirmations.set(confirmationKey, { controller, done });
     try {
       return await done;
     } finally {
-      this.taskConfirmations.delete(proposalId);
+      this.taskConfirmations.delete(confirmationKey);
     }
   }
   private async createConfirmedTask(
@@ -1033,9 +1072,9 @@ export class Runtime {
     deliveryPolicy: DeliveryPolicy, team: ExecutionTeam, signal: AbortSignal,
   ) {
     // Retrying a pending proposal must target the same branch and checkout.
-    const id = `T-${proposal.id.slice(2)}`;
+    const id = proposalTaskId(proposal);
     const verification = deliveryVerificationSchema.parse(proposal.verification);
-    const prepared = await this.engineering.prepareWorkspace(id, signal).catch((error: unknown) => {
+    const prepared = await this.engineering.prepareWorkspace(id, signal, undefined, isSemanticChangeName(review.changeName)).catch((error: unknown) => {
       if (error instanceof AppError) throw error;
       throw new AppError(409, "WORKTREE_PREPARE_FAILED", `无法准备任务工作区。\n${errorText(error)}`);
     });
@@ -1156,8 +1195,8 @@ export class Runtime {
         z.object({ scope: z.string().trim().min(1).max(5000) }),
         ({ scope }) => this.reviewTaskScope(sessionId, scope)),
       tool("prepare_task_plan", "按已确认的 Explore 范围准备 OpenSpec change 草稿",
-        z.object({ scopeId: scopeIdSchema }),
-        ({ scopeId }, signal) => this.prepareTaskPlan(sessionId, scopeId, signal)),
+        z.object({ scopeId: scopeIdSchema, actionSlug: actionSlugSchema }),
+        ({ scopeId, actionSlug }, signal) => this.prepareTaskPlan(sessionId, scopeId, actionSlug, signal)),
       tool("propose_task", "发布已写好且可实施的 OpenSpec 提案，在 Chat 等待用户创建任务",
         goalSchema.extend({ scopeId: scopeIdSchema, changeName: draftNameSchema }),
         ({ scopeId, changeName, ...goal }, signal) => this.publishTaskProposal(sessionId, goal, scopeId, changeName, signal)),

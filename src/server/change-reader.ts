@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Task } from "../shared/contracts.js";
+import { isSemanticChangeName } from "../shared/task-identity.js";
 import {
   changeReaderLimits,
   type ChangeDirectory,
@@ -133,6 +134,18 @@ function safeRelative(path: string) {
   catch { return false; }
 }
 
+/** New names must match the entire OpenSpec date-prefixed directory. Historical
+ * records may retain a nonstandard, explicitly recorded archive name. */
+export function matchesBoundArchive(name: string, changeName: string) {
+  return isSemanticChangeName(changeName)
+    ? name === `${name.slice(0, 10)}-${changeName}` && /^\d{4}-\d{2}-\d{2}$/.test(name.slice(0, 10))
+    : name.length > changeName.length + 1 && name.endsWith(`-${changeName}`);
+}
+
+export function matchesOpenSpecArchive(name: string, changeName: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(name.slice(0, 10)) && name === `${name.slice(0, 10)}-${changeName}`;
+}
+
 function relativeTrackingPath(candidate: string, root: string, worktree: string, changeName: string) {
   if (isWithin(root, candidate)) return relative(root, candidate).split(sep).join("/");
   if (!isWithin(worktree, candidate)) return;
@@ -143,7 +156,7 @@ function relativeTrackingPath(candidate: string, root: string, worktree: string,
   if (parts[0] !== "openspec" || parts[1] !== "changes") return;
   const suffix = parts[2] === changeName
     ? parts.slice(3)
-    : parts[2] === "archive" && parts[3]?.endsWith(`-${changeName}`)
+    : parts[2] === "archive" && parts[3] && matchesBoundArchive(parts[3], changeName)
       ? parts.slice(4)
       : undefined;
   if (!suffix?.length) return;
@@ -227,8 +240,7 @@ export async function taskChangeSource(task: TaskChangeRecord): Promise<TaskChan
       parts[2] === task.changeName) {
     source = "worktree";
   } else if (parts.length === 4 && parts[0] === "openspec" && parts[1] === "changes" &&
-      parts[2] === "archive" && parts[3]!.length > task.changeName.length + 1 &&
-      parts[3]!.endsWith(`-${task.changeName}`)) {
+      parts[2] === "archive" && matchesBoundArchive(parts[3]!, task.changeName)) {
     source = "archive";
   } else {
     throw sourceUnavailable();

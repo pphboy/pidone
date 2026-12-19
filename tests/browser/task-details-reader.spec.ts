@@ -51,13 +51,15 @@ for (const width of [1440, 360, 390]) {
       await expect(todoList.locator(".todo span")).toHaveText(markers.worktree.todos);
       await expect(todoList.locator(".todo.done")).toHaveCount(2);
       expect(prototypeRequests).toEqual([]);
-      await detail.getByRole("button", { name: "查看全文" }).click();
+      const openGoal = detail.getByRole("button", { name: "查看全文" });
+      await openGoal.click();
       const goal = detail.locator("[data-task-goal-full]");
       await expect(goal).toBeVisible();
       await roundTrip();
       await expect(goal).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(goal).toHaveCount(0);
+      await expect(openGoal).toBeFocused();
       if (width === 1440) {
         await page.setViewportSize({ width, height: 350 });
         const source = detail.locator(".task-content-panel");
@@ -147,7 +149,7 @@ for (const width of [1440, 360, 390]) {
       await page.keyboard.press("Escape");
       await expect(prototype).toBeFocused();
       await page.keyboard.press("Escape");
-      await expect(card).toBeFocused();
+      await expect(card.locator(".card-open")).toBeFocused();
       if (width === 1440) {
         await page.getByRole("button", { name: "任务演进", exact: true }).click();
         await page.locator(`.tree-task[data-task-id="${archive.task.id}"]`).click();

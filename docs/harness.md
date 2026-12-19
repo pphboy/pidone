@@ -110,7 +110,7 @@ Runtime 提供事实而非另一份角色 Prompt。`task_created`、`task_start`
 
 ## 结构化提问
 
-Main 和 TaskLead 的 `ask_user` 是会话绑定问题，Worker 不注册此工具；回答不是实施授权。参数、回答校验和等待状态以[共享契约](../src/shared/)及[规格](../openspec/specs/agent-harness/spec.md)为准。默认 Main 在探索及提案阶段分别读取包内 `openspec-explore`、`openspec-propose`，通过受管范围与计划入口交接；普通回答不会自动创建 Task 或变更目标。
+Main 和 TaskLead 的 `ask_user` 是会话绑定问题，Worker 不注册此工具；回答不是实施授权。参数、回答校验和等待状态以[共享契约](../src/shared/)及[规格](../openspec/specs/agent-harness/spec.md)为准。默认 Main 在探索及提案阶段分别读取包内 `openspec-explore`、`openspec-propose`，通过受管范围与计划入口交接；普通回答不会自动创建 Task 或变更目标。准备新计划时 Main 提供表达动作与对象的英文 `actionSlug`（小写、单连字符分词、最多 48 字符）；系统追加八位十六进制尾码，确认后的 Task ID 在完整 Change Name 前加 `T-`。已登记的历史提案仍沿用原身份规则。
 
 ## 旧内联 prompt 迁移
 

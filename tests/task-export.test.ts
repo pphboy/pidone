@@ -5,6 +5,7 @@ import { mkdir, readFile, stat, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { unzipSync, strFromU8 } from "fflate";
 import { Runtime } from "../src/server/runtime.js";
+import { loadSettings } from "../src/server/config.js";
 import { ModelActivityCollector } from "../src/server/model-activity.js";
 import { Store } from "../src/server/store.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
@@ -12,7 +13,7 @@ import { prepareAttachments, saveAttachmentFiles } from "../src/server/attachmen
 import { buildFixtureServer as buildServer } from "./project-server.js";
 import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
 import { controlledFactory } from "./fakes.js";
-import { tempDir, taskFixture, testConfig } from "./helpers.js";
+import { tempDir, taskFixture, testConfig, writeFixturePlan, gitProject } from "./helpers.js";
 import type { TaskView, Message, TaskMonitorView } from "../src/shared/contracts.js";
 
 it("downloads independent task directories with attributed history and offline materials", async () => {
@@ -211,6 +212,45 @@ it("downloads independent task directories with attributed history and offline m
     await app.close();
     store.close();
   }
+});
+
+it("exports only the confirmed version of a shared draft and the owning Main task", async () => {
+  const cfg = testConfig(await gitProject(), await tempDir(), 4310);
+  await loadSettings(cfg);
+  const store = new Store(":memory:");
+  const runtime = new Runtime(cfg, store, controlledFactory(cfg, store, async () => "").factory);
+  vi.spyOn(runtime.engineering, "prepareWorkspace").mockResolvedValue({ workspace: { worktree: cfg.project, baseSha: "base", baseBranch: "main" } });
+  vi.spyOn(runtime.engineering, "prepare").mockImplementation(async task => store.patchTask(task.id, { changeRoot: join(cfg.project, "change") }));
+  vi.spyOn(runtime.engineering, "requirePlan").mockResolvedValue();
+  const main = store.sessions()[0]!.id;
+  const goal = { title: "Version A1", goal: "Build feature A", criteria: ["works"] };
+  try {
+    const { questionId } = runtime.reviewTaskScope(main, goal.goal);
+    store.answerQuestion(main, questionId, "按此范围拟提案");
+    const draft = await runtime.prepareTaskPlan(main, questionId, "build-feature-a");
+    await writeFixturePlan(draft.writeDirectory);
+    const first = await runtime.publishTaskProposal(main, goal, questionId, draft.changeName);
+    const second = await runtime.publishTaskProposal(main, { ...goal, title: "Version A2" }, questionId, draft.changeName);
+    await runtime.confirm(main, second.proposalId);
+    const scopeB = runtime.reviewTaskScope(main, "Build feature B");
+    store.answerQuestion(main, scopeB.questionId, "按此范围拟提案");
+    const draftB = await runtime.prepareTaskPlan(main, scopeB.questionId, "build-feature-b");
+    await writeFixturePlan(draftB.writeDirectory);
+    const other = await runtime.publishTaskProposal(main, { ...goal, title: "Version B" }, scopeB.questionId, draftB.changeName);
+    await runtime.confirm(main, other.proposalId);
+    const aId = `T-${draft.changeName}`, bId = `T-${draftB.changeName}`;
+    expect(store.task(aId).changeName).toBe(draft.changeName);
+    expect(store.task(bId).changeName).toBe(draftB.changeName);
+    const files = unzipSync(await buffer(exportTasks(runtime, [aId, bId])));
+    const messages = (id: string): Message[] => JSON.parse(strFromU8(files[`${id}/messages.json`]!));
+    const a = messages(aId), b = messages(bId);
+    expect(a.some(m => m.proposal?.id === first.proposalId)).toBe(false);
+    expect(a.filter(m => m.proposal?.id === second.proposalId).map(m => m.role)).toEqual(["assistant", "user"]);
+    expect(a.some(m => m.proposal?.id === other.proposalId)).toBe(false);
+    expect(b.filter(m => m.proposal?.id === other.proposalId).map(m => m.role)).toEqual(["assistant", "user"]);
+    expect(b.some(m => m.proposal?.id === first.proposalId || m.proposal?.id === second.proposalId)).toBe(false);
+    expect(Object.keys(files).every(path => path.startsWith(aId + "/") || path.startsWith(bId + "/"))).toBe(true);
+  } finally { await runtime.close(); store.close(); }
 });
 
 it("lists protected optional paths as missing without interrupting a multi-task ZIP", async () => {

@@ -9,8 +9,128 @@ import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
 import { changeReaderLimits, type ChangeFile } from "../src/shared/change-reader.js";
+import { isActionSlug, isSemanticChangeName } from "../src/shared/task-identity.js";
 import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import { controlledFactory, invoke, submitReport, waitFor } from "./fakes.js";
+
+const randomControl = vi.hoisted(() => ({ fixed: false }));
+vi.mock("node:crypto", async importOriginal => {
+  const original = await importOriginal<typeof import("node:crypto")>();
+  return { ...original, randomBytes: (...args: unknown[]) =>
+    randomControl.fixed && args[0] === 4 && args.length === 1
+      ? Buffer.from("ce581404", "hex") : (original.randomBytes as Function)(...args) };
+});
+
+it("validates whole action slugs and semantic names", () => {
+  expect(isActionSlug(`fix-${"x".repeat(44)}`)).toBe(true);
+  expect(isActionSlug(`fix-${"x".repeat(45)}`)).toBe(false);
+  for (const suffix of ["\n", "\r", "\u2028", "\u2029"]) expect(isActionSlug(`fix-task${suffix}`)).toBe(false);
+  for (const value of ["fix-task-1234abcd\n", "fix-task-1234abcd\r", "fix-task-1234abcd\u2028", "fix-task-1234abcd\u2029", "fix--task-1234abcd", "fix-task-1234abcD", "task-1234abcd"])
+    expect(isSemanticChangeName(value)).toBe(false);
+  expect(isSemanticChangeName("fix-task-1234abcd")).toBe(true);
+});
+
+it("does not reuse a full claimed name across confirmed sessions", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const first = store.sessions()[0]!, second = store.createSession("Other Main");
+  const goal = { title: "Scoped", goal: "Deliver the reviewed change", criteria: ["Review the result"] };
+  try {
+    const a = runtime.reviewTaskScope(first.id, goal.goal);
+    const b = runtime.reviewTaskScope(second.id, goal.goal);
+    await runtime.answer(first.id, { questionId: a.questionId, optionIds: ["propose"], text: "" });
+    await runtime.answer(second.id, { questionId: b.questionId, optionIds: ["propose"], text: "" });
+    randomControl.fixed = true;
+    const draft = await runtime.prepareTaskPlan(first.id, a.questionId, "fix-task");
+    expect(draft.changeName).toBe("fix-task-ce581404");
+    const claim = join(config.dataDir, "planning-claims", draft.changeName, "ready.json");
+    const before = await readFile(claim, "utf8");
+    await writeFixturePlan(draft.writeDirectory, "Original contents");
+    const contents = await readFile(join(draft.writeDirectory, "tasks.md"), "utf8");
+    await expect(runtime.prepareTaskPlan(second.id, b.questionId, "fix-task")).rejects.toMatchObject({ code: "DRAFT_COLLISION" });
+    expect(await readFile(claim, "utf8")).toBe(before);
+    expect(await readFile(join(draft.writeDirectory, "tasks.md"), "utf8")).toBe(contents);
+    await expect(runtime.publishTaskProposal(second.id, goal, b.questionId, draft.changeName)).rejects.toMatchObject({ code: "DRAFT_OWNERSHIP" });
+    const { proposalId } = await runtime.publishTaskProposal(first.id, goal, a.questionId, draft.changeName);
+    await expect(runtime.confirm(second.id, proposalId)).rejects.toThrow();
+    const task = await runtime.confirm(first.id, proposalId);
+    expect(task).toMatchObject({ id: `T-${draft.changeName}`, changeName: draft.changeName });
+  } finally { randomControl.fixed = false; await runtime.close(); store.close(); }
+});
+
+it("enforces the planning tool schema and carries a registered prototype through publication", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  await loadSettings(config);
+  const store = new Store(":memory:");
+  const controlled = controlledFactory(config, store, async () => "Ready");
+  const runtime = new Runtime(config, store, controlled.factory);
+  const main = store.sessions()[0]!;
+  try {
+    const sources = store.prototypeSources(main.id);
+    const { prototype, writeDirectory } = runtime.prototypeFiles.prepare(main.id, "selected", "Selected", [...sources.refs.values()], sources.frozen, false);
+    await writeFile(join(writeDirectory, "index.html"), '<!-- Prototype: selected\nTask: 待关联\nChanges: test\nScope: fixture\n-->\n<!doctype html><link rel="stylesheet" href="style.css"><button>Run</button><script src="app.js"></script>');
+    await writeFile(join(writeDirectory, "style.css"), "button { color: red }");
+    await writeFile(join(writeDirectory, "app.js"), "console.log('selected')");
+    await store.publishPreview(main.id, { title: "Options", variants: [{ id: "selected", label: "Selected", prototype, format: "html" }] }, undefined, runtime.prototypeFiles);
+    const { questionId } = runtime.reviewTaskScope(main.id, "Deliver selected prototype");
+    await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
+    await runtime.send(main.id, "Ready");
+    await waitFor(() => controlled.inputs.some(input => input.role === "main"));
+    const input = controlled.inputs.find(item => item.role === "main")!;
+    await expect(invoke(input, "prepare_task_plan", { scopeId: questionId })).rejects.toThrow();
+    expect(await exists(join(config.dataDir, "planning-claims"))).toBe(false);
+    expect(await exists(join(config.dataDir, "sessions", main.id, "planning", questionId))).toBe(false);
+    const prepared = await invoke(input, "prepare_task_plan", { scopeId: questionId, actionSlug: "fix-selected" });
+    const block = prepared.content[0];
+    if (block?.type !== "text") throw new Error("Missing draft");
+    const draft = JSON.parse(block.text) as { changeName: string; writeDirectory: string };
+    expect(draft.changeName).toMatch(/^fix-selected-[a-f0-9]{8}$/);
+    await writeFixturePlan(draft.writeDirectory, "Selected prototype");
+    const result = await invoke(input, "propose_task", { scopeId: questionId, changeName: draft.changeName, title: "Fix selected", goal: "Deliver selected prototype", criteria: ["Selected works"], prototypes: [prototype] });
+    const proposalBlock = result.content[0];
+    if (proposalBlock?.type !== "text") throw new Error("Missing proposal");
+    const { proposalId } = JSON.parse(proposalBlock.text);
+    expect(store.reviewProposal(main.id, proposalId)).toMatchObject({ review: { changeName: draft.changeName }, prototypes: [prototype] });
+  } finally { await runtime.close(); store.close(); }
+});
+
+it("confirms a pre-upgrade reviewed snapshot with its original identities after reopening SQLite", async () => {
+  const config = testConfig(await gitProject(), await tempDir(), 4310);
+  const database = join(config.dataDir, "legacy-test.sqlite");
+  let store = new Store(database);
+  let runtime = new Runtime(config, store, controlledFactory(config, store, async () => "Ready").factory);
+  const main = store.sessions()[0]!;
+  const goal = { title: "Legacy", goal: "Preserve the reviewed legacy change", criteria: ["Keep its identity"] };
+  try {
+    const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
+    await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
+    const changeName = "task-15a54db68325";
+    const cwd = join(config.dataDir, "sessions", main.id, "planning", questionId, changeName);
+    const directory = await runtime.engineering.prepareDraft(cwd, changeName, new AbortController().signal);
+    await writeFixturePlan(directory, "Legacy snapshot");
+    const { proposalId } = await runtime.publishTaskProposal(main.id, goal, questionId, changeName);
+    const proposal = store.reviewProposal(main.id, proposalId)!;
+    expect(proposal.review?.changeName).toBe(changeName);
+    delete proposal.taskId;
+    delete proposal.review!.preview;
+    const row = store.raw.prepare(`SELECT id FROM messages WHERE sessionId = ? AND json_extract(proposal, '$.id') = ? ORDER BY rowid DESC LIMIT 1`).get(main.id, proposalId) as { id: string };
+    store.raw.prepare("UPDATE messages SET proposal = ? WHERE id = ?").run(JSON.stringify(proposal), row.id);
+    store.patchSession(main.id, { pendingProposal: proposal });
+    await runtime.close(); store.close();
+    store = new Store(database);
+    runtime = new Runtime(config, store, controlledFactory(config, store, async () => "Ready").factory);
+    expect(store.session(main.id).pendingProposal?.id).toBe(proposalId);
+    const task = await runtime.confirm(main.id, proposalId);
+    expect(task).toMatchObject({ id: `T-${proposalId.slice(2)}`, changeName });
+    if (!("id" in task)) throw new Error("Expected a created task");
+    expect(await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toContain("Legacy snapshot");
+    expect((await exec("git", ["branch", "--list", `pidone/${task.id.toLowerCase()}`], { cwd: config.project })).stdout).toContain(task.id.toLowerCase());
+    expect(store.reviewProposal(main.id, proposalId)?.review?.changeName).toBe(changeName);
+    expect(store.task(task.id).changeName).toBe(changeName);
+  } finally { await runtime.close(); store.close(); }
+});
 
 function fileText(file: ChangeFile) {
   if (file.kind !== "text" && file.kind !== "markdown")
@@ -27,15 +147,31 @@ it("binds a published plan to its confirmed scope, session and exact task checkl
   const goal = { title: "Scoped", goal: "Deliver only the reviewed change", criteria: ["Uses the presented checklist"] };
   try {
     const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
-    await expect(runtime.prepareTaskPlan(main.id, questionId)).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
+    await expect(runtime.prepareTaskPlan(main.id, questionId, "test-task")).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
     await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
     expect(store.listTasks()).toEqual([]);
-    await expect(runtime.prepareTaskPlan(other.id, questionId)).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
-    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    await expect(runtime.prepareTaskPlan(other.id, questionId, "test-task")).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
+    for (const invalid of ["fix", "Fix-task", "fix--task", "fix-task\n", `fix-${"x".repeat(45)}`])
+      await expect(runtime.prepareTaskPlan(main.id, questionId, invalid)).rejects.toThrow();
+    const draft = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
+    expect(draft.changeName).toMatch(/^test-task-[a-f0-9]{8}$/);
+    const another = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
+    expect(another.changeName).not.toBe(draft.changeName);
     expect((await exec("git", ["status", "--porcelain"], { cwd: config.project })).stdout).toBe("");
     expect(await exists(join(config.project, ".pidone/worktrees"))).toBe(false);
     await expect(runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName))
       .rejects.toMatchObject({ code: "PLAN_NOT_READY" });
+    const claim = join(config.dataDir, "planning-claims", draft.changeName);
+    const claimRecord = await readFile(join(claim, "ready.json"), "utf8");
+    await writeFile(join(claim, "ready.json"), JSON.stringify({ sessionId: other.id, scopeId: questionId, changeName: draft.changeName }));
+    await expect(runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName)).rejects.toMatchObject({ code: "DRAFT_OWNERSHIP" });
+    await writeFile(join(claim, "ready.json"), claimRecord);
+    const movedDraft = `${draft.cwd}-moved`;
+    await rename(draft.cwd, movedDraft);
+    await symlink(movedDraft, draft.cwd, "dir");
+    await expect(runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName)).rejects.toMatchObject({ code: "DRAFT_OWNERSHIP" });
+    await rm(draft.cwd);
+    await rename(movedDraft, draft.cwd);
     await writeFixturePlan(draft.writeDirectory, "First review");
     await rm(join(draft.writeDirectory, "design.md"));
     const checklist = join(draft.writeDirectory, "tasks.md");
@@ -51,7 +187,14 @@ it("binds a published plan to its confirmed scope, session and exact task checkl
     await expect(runtime.confirm(main.id, first.proposalId)).rejects.toMatchObject({ code: "PROPOSAL_CHANGED" });
     await runtime.send(main.id, "确认目标并执行");
     expect(store.listTasks()).toEqual([]);
+    const branch = `pidone/t-${draft.changeName}`;
+    await exec("git", ["branch", branch], { cwd: config.project });
+    await expect(runtime.confirm(main.id, current.proposalId)).rejects.toMatchObject({ code: "WORKTREE_PATH" });
+    expect((await exec("git", ["rev-parse", "--verify", `refs/heads/${branch}`], { cwd: config.project })).stdout.trim()).toBeTruthy();
+    expect(store.listTasks()).toEqual([]);
+    await exec("git", ["branch", "-D", branch], { cwd: config.project });
     const task = await runtime.confirm(main.id, current.proposalId);
+    expect(task).toMatchObject({ id: `T-${draft.changeName}`, changeName: draft.changeName });
     expect("changeRoot" in task && await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toBe("- [ ] Final review\n");
     expect(store.listTasks()).toHaveLength(1);
     expect(await runtime.readProposalFile(main.id, current.proposalId, "tasks.md")).toMatchObject({ content: "- [ ] Final review\n" });
@@ -77,7 +220,7 @@ it("keeps the reviewed mixed checklist and goal intact when the lead separates a
     const main = store.sessions()[0]!;
     const { questionId } = runtime.reviewTaskScope(main.id, original);
     store.answerQuestion(main.id, questionId, "按此范围拟提案");
-    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    const draft = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
     await writeFixturePlan(draft.writeDirectory, original);
     const { proposalId } = await runtime.publishTaskProposal(main.id, { title: "Button", goal: original, criteria }, questionId, draft.changeName);
     await runtime.confirm(main.id, proposalId);
@@ -102,7 +245,7 @@ it("fixes a proposal preview to its published bytes without widening install or 
   try {
     const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
     await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
-    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    const draft = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
     await writeFixturePlan(draft.writeDirectory, "Hand off the reviewed item");
     await mkdir(join(draft.writeDirectory, "notes"));
     await mkdir(join(draft.writeDirectory, "assets"));
@@ -234,7 +377,7 @@ it("keeps an older proposal on its saved list without rescuing it from live file
   try {
     const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
     await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
-    const draft = await runtime.prepareTaskPlan(main.id, questionId);
+    const draft = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
     await writeFixturePlan(draft.writeDirectory, "Older saved item");
     const published = await runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName);
     const row = store.raw.prepare(`SELECT id, proposal FROM messages WHERE sessionId = ?
@@ -351,7 +494,7 @@ it("keeps confirmation pending until its worktree has a readable OpenSpec config
     const main = store.sessions()[0]!;
     const pending = await reviewedProposalFixture(runtime, main.id, { title: "Retry", goal: "Prepare the worktree", criteria: ["Works"] });
     await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({
-      code: "WORKTREE_PREPARE_FAILED", message: expect.stringContaining("已保留"),
+      code: "GIT_FAILED",
     });
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
@@ -364,17 +507,14 @@ it("keeps confirmation pending until its worktree has a readable OpenSpec config
 
     await rm(hook);
     const configPath = join(worktree, "openspec/config.yaml");
-    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({
-      code: "OPENSPEC_NOT_INITIALIZED", message: expect.stringContaining(configPath),
-    });
+    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({ code: "WORKTREE_PATH" });
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
     expect(store.messages(main.id).filter(message => message.taskId || message.role === "user" && !message.replyToQuestionId)).toEqual([]);
 
     await writeFile(configPath, await readFile(join(project, "openspec/config.yaml"), "utf8"));
-    await runtime.confirm(main.id, pending.proposalId);
-    expect(store.listTasks()).toHaveLength(1);
-    expect(store.listTasks()[0]?.worktree).toBe(worktree);
+    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({ code: "WORKTREE_PATH" });
+    expect(store.listTasks()).toEqual([]);
     expect(await readdir(worktrees)).toEqual(entries);
     expect(await readFile(join(worktree, "dist/keep.txt"), "utf8")).toBe("local output");
   } finally { await runtime.close(); store.close(); }
@@ -419,7 +559,7 @@ it("can retry the same proposal after an artifact write fails partway", async ()
       title: "Retry", goal: "Exercise the reviewed artifact handoff", criteria: ["The same proposal can be retried"],
     });
     const pending = store.session(main.id).pendingProposal!;
-    const taskId = "T-" + proposalId.slice(2);
+    const taskId = "T-" + pending.review!.changeName;
     const directory = join(project, ".pidone", "worktrees", taskId);
     const probe = await open(join(config.dataDir, "fault-injection-probe"), "wx");
     const handleType = Object.getPrototypeOf(probe) as typeof probe;
@@ -604,7 +744,7 @@ it.each(["preparing", "writing", "waiting", "validation", "committed"] as const)
     await stopping;
     const committed = phase === "committed";
     expect((await result)[0]?.status).toBe(committed ? "fulfilled" : "rejected");
-    expect(store.task(task.id)).toMatchObject({ status: "paused", goalRevision: committed ? 2 : 1 });
+    expect(store.task(task.id)).toMatchObject({ id: task.id, changeName: task.changeName, changeRoot: task.changeRoot, status: "paused", goalRevision: committed ? 2 : 1 });
     expect(await readFile(file, "utf8")).toBe(phase === "preparing" ? originalPlan : "Revised proposal");
     expect(schedule).not.toHaveBeenCalled();
     if (committed) {

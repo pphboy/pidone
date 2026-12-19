@@ -199,7 +199,7 @@ try {
   }
   const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
   store.answerQuestion(main.id, questionId, "按此范围拟提案");
-  const plan = await runtime.prepareTaskPlan(main.id, questionId);
+  const plan = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
   if (caseName === "incident") {
     await cp(join(sourceData, "sessions", incident.originMainSessionId, "proposal-reviews", "P-" + incidentId.slice(2)),
       plan.writeDirectory, { recursive: true });

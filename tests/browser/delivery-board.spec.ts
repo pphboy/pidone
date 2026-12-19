@@ -358,12 +358,13 @@ test("four equal columns render real DTO fields and horizontal overflow stays on
     await target.scrollIntoViewIfNeeded();
     await expect(elapsed).toHaveAttribute("data-elapsed-seconds", "12");
     await page.screenshot({ path: info.outputPath("board-zh-390.png") });
-    await target.focus();
+    const openCard = target.locator(".card-open");
+    await openCard.focus();
     await page.keyboard.press("Enter");
     const details = page.getByRole("dialog", { name: "Task 详情" });
     await expect(details.locator("[data-initial-tab=review]")).toHaveAttribute("data-initial-review-revision", "3");
     await page.keyboard.press("Escape");
-    await expect(target).toBeFocused();
+    await expect(openCard).toBeFocused();
 
     await target.locator("button[data-tag='汇总']").click();
     await expect(target.locator("button[data-tag='汇总']")).toHaveAttribute("aria-pressed", "true");

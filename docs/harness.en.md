@@ -110,7 +110,7 @@ The default Main's prototype methods are in [Main instructions](../src/harness/m
 
 ## Structured questions
 
-`ask_user` is session-bound for Main and TaskLead; Worker does not register it. An answer is not implementation authorization. Parameters, answer validation and waiting state are defined by the [shared contracts](../src/shared/) and [specification](../openspec/specs/agent-harness/spec.md). Default Main reads bundled `openspec-explore` and `openspec-propose` at the exploration and proposal stages, handing off through managed scope and planning entry points. Ordinary answers do not automatically create a Task or change its goal.
+`ask_user` is session-bound for Main and TaskLead; Worker does not register it. An answer is not implementation authorization. Parameters, answer validation and waiting state are defined by the [shared contracts](../src/shared/) and [specification](../openspec/specs/agent-harness/spec.md). Default Main reads bundled `openspec-explore` and `openspec-propose` at the exploration and proposal stages, handing off through managed scope and planning entry points. Ordinary answers do not automatically create a Task or change its goal. When preparing a new plan, Main supplies an English `actionSlug` expressing the action and object (lowercase, single-hyphen-separated, at most 48 characters). The system adds an eight-digit hexadecimal suffix; the confirmed Task ID prefixes the complete Change Name with `T-`. Registered historical proposals retain their original identity rule.
 
 ## Legacy inline prompt migration
 

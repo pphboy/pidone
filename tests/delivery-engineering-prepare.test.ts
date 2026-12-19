@@ -70,6 +70,23 @@ afterEach(async () => {
 });
 
 describe("prepare a real delivery candidate", () => {
+  it("archives the exact semantic change even when a longer same-suffix archive exists", async () => {
+    const name = "fix-chat-focus-ce581404";
+    const semanticRoot = join(worktree, "openspec/changes", name);
+    await writeFixturePlan(semanticRoot);
+    await writeFile(join(semanticRoot, ".openspec.yaml"), "schema: spec-driven\n");
+    await mkdir(join(semanticRoot, "specs/validation-page"), { recursive: true });
+    await writeFile(join(semanticRoot, "specs/validation-page/spec.md"), [
+      "## ADDED Requirements", "", "### Requirement: Supply the validation page", "A validation page SHALL be present.",
+      "", "#### Scenario: Open the artifact", "- **WHEN** the user opens the file", "- **THEN** the page is available", "",
+    ].join("\n"));
+    const other = join(worktree, "openspec/changes/archive", `2026-01-02-revert-${name}`);
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, "marker"), "other change");
+    const result = await engineering["archiveForDelivery"]({ ...task, changeName: name, changeRoot: semanticRoot }, worktree, signal);
+    expect(result).toMatch(/^\d{4}-\d{2}-\d{2}-fix-chat-focus-ce581404$/);
+    expect(await readFile(join(other, "marker"), "utf8")).toBe("other change");
+  });
   it("reopens the exact two-parent candidate with target, source, synced spec and archive without applying or publishing", async () => {
     await taskCheck("source");
     await writeFile(join(project, "target.txt"), "Independently committed target artifact\n");

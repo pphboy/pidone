@@ -1,4 +1,5 @@
 import { sessionNameSchema, type StrategyDecision } from "../shared/contracts.js";
+import { proposalTaskId } from "../shared/task-identity.js";
 import { executionTeamSchema, type ExecutionTeam } from "../shared/execution-presets.js";
 import type { PreviewInput, PreviewSummary, VisualPreview, PreviewVariant } from "../shared/visual-preview.js";
 import { prepareVisualPreview } from "./visual-preview.js";
@@ -1369,6 +1370,8 @@ export class Store {
       const session = this.session(task.originMainSessionId);
       if (session.target !== "main" || session.pendingProposal?.id !== proposal.id)
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
+      if (this.reviewedChangeWasCreated(task.changeName) || this.raw.prepare("SELECT 1 FROM tasks WHERE changeName = ? OR id = ? LIMIT 1").get(task.changeName, task.id))
+        throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 或任务身份已被使用");
       beforeWrite?.();
       const confirmation = this.newMessage(session.id, "user", "创建任务", { proposal });
       const created = this.newMessage(session.id, "system",
@@ -1749,8 +1752,9 @@ export class Store {
   }
   reviewedChangeWasCreated(changeName: string) {
     return !!this.raw.prepare(`
-      SELECT 1 FROM messages WHERE role = 'user' AND json_extract(proposal, '$.review.changeName') = ? LIMIT 1
-    `).get(changeName);
+      SELECT 1 FROM messages WHERE role = 'user' AND json_extract(proposal, '$.review.changeName') = ?
+      UNION ALL SELECT 1 FROM tasks WHERE changeName = ? LIMIT 1
+    `).get(changeName, changeName);
   }
   sessionAttachments(sessionId: string): Attachment[] {
     return this.db
@@ -1902,7 +1906,7 @@ export class Store {
       .all() as { sessionId: string; proposal: string }[];
     for (const row of candidates) {
       const proposal = JSON.parse(row.proposal) as Proposal;
-      const taskId = proposal.taskId ?? "T-" + proposal.id.slice(2);
+      const taskId = proposalTaskId(proposal);
       for (const [path, digest] of Object.entries(
         proposal.prototypeDigests ?? {},
       )) {

@@ -88,7 +88,7 @@ export async function runTrial(options: {
     const main = store.sessions()[0]!;
     const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
     store.answerQuestion(main.id, questionId, "按此范围拟提案");
-    const plan = await runtime.prepareTaskPlan(main.id, questionId);
+    const plan = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
     const artifacts = trialArtifacts(goal, design, options.todos);
     for (const [file, text] of Object.entries(artifacts)) await writeFile(join(plan.writeDirectory, file), text);
     const proposal = await runtime.publishTaskProposal(main.id, goal, questionId, plan.changeName);
