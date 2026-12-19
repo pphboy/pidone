@@ -121,7 +121,7 @@ test("preparing tasks tick on the board, evolution sign and shared detail withou
   expect(apiReads.count, apiReads.paths.join(", ")).toBe(0);
 
   // The same Task opens from the board and keeps its status and log.
-  await card.click();
+  await card.locator(".card-open").click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   await expect(detail.getByRole("heading", { name: "准备期计时任务" })).toBeVisible();
   const detailValue = detailReadout(detail);
@@ -133,7 +133,7 @@ test("preparing tasks tick on the board, evolution sign and shared detail withou
   const cardAtDetail = await seconds(cardElapsed);
   expect(Math.abs(detailStart - cardAtDetail)).toBeLessThanOrEqual(1);
   await detail.getByRole("button", { name: "关闭详情" }).click();
-  await expect(card).toBeFocused();
+  await expect(card.locator(".card-open")).toBeFocused();
 
   // The evolution sign shows the same server projection as the board card.
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
@@ -257,12 +257,12 @@ test("failed and completed tasks keep their settled totals", async ({ page, requ
   await page.waitForTimeout(1200);
   expect(await seconds(failedElapsed)).toBe(failedSeconds);
 
-  await failedCard.click();
+  await failedCard.locator(".card-open").click();
   const failedDetail = page.getByRole("dialog", { name: "Task 详情" });
   await expect(failedDetail.locator(".drawer-meta .badge").first()).toHaveText("需处理");
   await expect.poll(() => seconds(detailReadout(failedDetail))).toBe(failedSeconds);
   await failedDetail.getByRole("button", { name: "关闭详情" }).click();
-  await expect(failedCard).toBeFocused();
+  await expect(failedCard.locator(".card-open")).toBeFocused();
 
   const doneCard = boardCard(page, f.done);
   const doneElapsed = readout(doneCard);
@@ -287,18 +287,24 @@ test("historical and never-started tasks stay empty and the detail distinguishes
   const legacyCard = boardCard(page, f.legacy);
   await expect(legacyCard).toBeVisible();
   await expect(readout(legacyCard)).toHaveCount(0);
-  await legacyCard.click();
+  await legacyCard.locator(".card-open").click();
   const legacyDetail = page.getByRole("dialog", { name: "Task 详情" });
   const legacyElapsed = detailReadout(legacyDetail);
   await expect(legacyElapsed).toHaveAttribute("data-elapsed-state", "not-recorded");
   await expect(legacyElapsed).toHaveAttribute("data-elapsed-running", "false");
   await expect(legacyElapsed).toContainText("未记录");
-  await expect(legacyDetail.locator("[data-elapsed-rule]")).toHaveAttribute("data-elapsed-rule", "historical");
+  const elapsedHelp = legacyDetail.getByRole("button", { name: /累计执行时长/ });
+  await page.keyboard.press("Tab");
+  await elapsedHelp.focus();
+  await expect(legacyDetail.getByRole("tooltip")).toContainText("没有可用的计时记录");
+  await page.keyboard.press("Escape");
+  await expect(legacyDetail.getByRole("tooltip")).toBeHidden();
+  await expect(legacyDetail).toBeVisible();
   await expect(legacyDetail.locator(".drawer-meta .badge").first()).toHaveText("需处理");
   await legacyDetail.getByRole("tab", { name: "团队", exact: true }).click();
   await expect(legacyDetail.getByRole("log", { name: "Task 执行日志" })).toContainText("历史任务执行日志");
   await legacyDetail.getByRole("button", { name: "关闭详情" }).click();
-  await expect(legacyCard).toBeFocused();
+  await expect(legacyCard.locator(".card-open")).toBeFocused();
 
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   await expect(evolutionCard(page, f.legacy)).toHaveCount(1);
@@ -308,12 +314,12 @@ test("historical and never-started tasks stay empty and the detail distinguishes
   await page.getByRole("button", { name: "任务看板", exact: true }).click();
   const freshCard = boardCard(page, f.fresh);
   await expect(readout(freshCard)).toHaveCount(0);
-  await freshCard.click();
+  await freshCard.locator(".card-open").click();
   const freshDetail = page.getByRole("dialog", { name: "Task 详情" });
   const freshElapsed = detailReadout(freshDetail);
   await expect(freshElapsed).toHaveAttribute("data-elapsed-state", "not-started");
   await expect(freshElapsed).toHaveAttribute("data-elapsed-running", "false");
   await expect(freshElapsed).toContainText("尚未开始");
   await freshDetail.getByRole("button", { name: "关闭详情" }).click();
-  await expect(freshCard).toBeFocused();
+  await expect(freshCard.locator(".card-open")).toBeFocused();
 });

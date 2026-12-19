@@ -3,8 +3,9 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as dwell } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { expect, type Browser } from "@playwright/test";
+import type { Browser } from "playwright";
 import type { DeliveryEvidenceInput } from "../../src/shared/delivery.js";
+import { loadSettings } from "../../src/server/config.js";
 import { Runtime } from "../../src/server/runtime.js";
 import { Store } from "../../src/server/store.js";
 import { freePort } from "../../src/server/preview.js";
@@ -54,10 +55,10 @@ async function recordCounter(browser: Browser, cwd: string, data: string) {
     // Record the same file the candidate serves. Save it before the source
     // checkpoint so the registration tool can read the pinned Git blob.
     await page.goto(pathToFileURL(join(cwd, "counter.html")).href);
-    await expect(page.locator("#count")).toHaveText("Count: 0");
+    assert.equal(await page.locator("#count").textContent(), "Count: 0");
     await dwell(400); // Hold both visible states long enough to read in the clip.
     await page.getByRole("button", { name: "Increase" }).click();
-    await expect(page.locator("#count")).toHaveText("Count: 1");
+    assert.equal(await page.locator("#count").textContent(), "Count: 1");
     await dwell(700);
   } finally { await context.close(); }
   await recording.saveAs(join(cwd, "counter.webm"));
@@ -72,12 +73,18 @@ function gate() {
 
 /** Real scoped HTTP/SSE, SQLite, Git, Preview and browser verification. Only
  * agent behavior is controlled. No delivery records or decisions are seeded. */
-export async function openDeliveryFixture(browser: Browser, { failMergedCheck = false } = {}) {
+export async function openDeliveryFixture(browser: Browser | undefined, { failMergedCheck = false, listen, interactive = false, reviewEntry }: {
+  failMergedCheck?: boolean;
+  listen?: { port: number; host: string };
+  interactive?: boolean;
+  reviewEntry?: () => string | undefined;
+} = {}) {
   const data = await tempDir();
   let project: string | undefined;
   let store: Store | undefined;
   let runtime: Runtime | undefined;
   let app: Awaited<ReturnType<typeof buildFixtureServer>> | undefined;
+  const videoBrowser = failMergedCheck ? undefined : browser;
   const start = gate();
   const revise = gate();
   const verifyMerged = gate();
@@ -99,7 +106,8 @@ export async function openDeliveryFixture(browser: Browser, { failMergedCheck = 
     const root = project = await gitProject();
     const head = async () => (await exec("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
     const base = await head();
-    const port = await freePort();
+    const port = listen?.port ?? await freePort();
+    const host = listen?.host ?? "127.0.0.1";
     const config = testConfig(root, data, port);
     const db = store = new Store(join(data, "workbench.sqlite"));
     const writeCounter = async (taskId: string, revision: number) => {
@@ -112,8 +120,8 @@ export async function openDeliveryFixture(browser: Browser, { failMergedCheck = 
         writeFile(join(cwd, "counter.md"), report(revision)), writeFile(join(cwd, "sample.csv"), sample(revision)),
         writeFile(join(task.changeRoot!, "tasks.md"), "# Tasks\n\n- [x] Verify the actual counter\n"),
       ]);
-      if (!failMergedCheck) {
-        if (revision === 1) await recordCounter(browser, cwd, data);
+      if (videoBrowser) {
+        if (revision === 1) await recordCounter(videoBrowser, cwd, data);
         else await rm(join(cwd, "counter.webm"));
       }
     };
@@ -159,11 +167,12 @@ export async function openDeliveryFixture(browser: Browser, { failMergedCheck = 
         };
         if (event.event === "delivery_review_request") {
           assert.ok(record);
+          assert.equal(event.version?.revision, record.revision);
           if (event.kind === "run") {
             await call("submit_delivery", { evidence: await captureRun(record.revision, "candidate") });
             return "Restarted and verified this candidate.";
           }
-          assert.equal(event.userRequest, reviewQuestion);
+          if (!interactive) assert.equal(event.userRequest, reviewQuestion);
           return reviewAnswer;
         }
         if (record?.synchronization) {
@@ -199,7 +208,7 @@ export async function openDeliveryFixture(browser: Browser, { failMergedCheck = 
         const guide = await call<{ materialId: string }>("register_delivery_material", { path: "counter.md" });
         const csv = await call<{ materialId: string }>("register_delivery_material", { path: "sample.csv" });
         let extra: DeliveryEvidenceInput | undefined;
-        if (revision === 1 && !failMergedCheck) {
+        if (revision === 1 && videoBrowser) {
           const video = await call<{ materialId: string }>("register_delivery_material", { path: "counter.webm" });
           extra = { kind: "video", title: "Counter recording v1", description: "The browser recording shows Increase changing Count from 0 to 1.", materialRef: video.materialId };
         } else if (revision > 1) {
@@ -227,10 +236,28 @@ export async function openDeliveryFixture(browser: Browser, { failMergedCheck = 
         throw error;
       }
     });
+    // Use an isolated model identity for configuration and confirmation, not
+    // the developer's Pi model catalog. Actual turns still use the fixture.
+    // Initialize the role file before concurrent default selection.
+    await loadSettings(config);
+    const settings = factory.factory.modelSettingsStore;
+    settings.save({ expectedRevision: settings.read().revision, protocol: "anthropic", modelId: "counter-fixture",
+      baseUrl: "http://127.0.0.1:9", apiKey: "offline-fixture" });
+    const connection = settings.read().models[0]!;
+    const resolveFixtureModel = factory.factory.resolveModel;
+    factory.factory.resolveModel = async (profile) => ({ ...await resolveFixtureModel(profile), connection });
     const active = runtime = new Runtime(config, db, factory.factory);
     app = await buildFixtureServer(config, db, { logger: false });
     attachFixtureRuntime(app, active);
-    const origin = await app.listen({ port, host: "127.0.0.1" });
+    if (reviewEntry) app.addHook("onRequest", async (request, reply) => {
+      if ((request.method !== "GET" && request.method !== "HEAD") || request.url !== "/") return;
+      reply.header("Cache-Control", "no-store");
+      const taskId = reviewEntry();
+      if (!taskId) return reply.code(503).type("text/plain").send("Preparing the review fixture.");
+      return reply.redirect(`${fixturePage}?${new URLSearchParams({ task: taskId, delivery: "1" })}`, 302);
+    });
+    await app.listen({ port, host });
+    const origin = `http://127.0.0.1:${port}`;
     const session = db.createSession("Counter Main");
     const { proposalId } = await reviewedProposalFixture(active, session.id, {
       title: reviewTitle, goal: "Build a Web counter with a downloadable sample and a Markdown guide.",

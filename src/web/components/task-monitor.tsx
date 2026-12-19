@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Clock3, FileCode2 } from "lucide-react";
+import { Activity, Check, Clock3, FileCode2 } from "lucide-react";
 import type {
   MonitorExecution,
   TaskMonitorView,
@@ -489,6 +489,23 @@ export function TaskMonitor({ task, onOpenMemory, selectedExecution, onCloseExec
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"usage" | "execution" | "resources">("usage");
   const [filter, setFilter] = useState("all");
+  const [hint, setHint] = useState<{ right: number; top: number } | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const showHint = (button: HTMLButtonElement) => {
+    const rect = button.getBoundingClientRect();
+    setHint({ right: window.innerWidth - rect.right, top: rect.bottom + 3 });
+  };
+  useLayoutEffect(() => {
+    if (!hint) return;
+    const hide = () => setHint(null);
+    const context = trigger.current?.closest(".drawer-context");
+    context?.addEventListener("scroll", hide);
+    window.addEventListener("resize", hide);
+    return () => {
+      context?.removeEventListener("scroll", hide);
+      window.removeEventListener("resize", hide);
+    };
+  }, [hint]);
   const executionOrigin = useRef<HTMLElement | null>(null);
   const executionId = selectedExecution?.id ?? null;
   useLayoutEffect(() => {
@@ -516,12 +533,20 @@ export function TaskMonitor({ task, onOpenMemory, selectedExecution, onCloseExec
       <Dialog.Root open={open} onOpenChange={(next) => { if (!next) close(); else { setOpen(true); setTab("usage"); } }}>
         <Dialog.Trigger asChild>
           <button
+            ref={trigger}
             type="button"
             className="task-monitor-trigger"
+            aria-label={t(m, "title")}
+            onPointerEnter={event => { if (event.pointerType !== "touch") showHint(event.currentTarget); }}
+            onPointerLeave={event => { if (!event.currentTarget.matches(":focus-visible")) setHint(null); }}
+            onFocus={event => { if (event.currentTarget.matches(":focus-visible")) showHint(event.currentTarget); }}
+            onBlur={() => setHint(null)}
           >
-            {t(m, "title")}
+            <Activity size={17} aria-hidden="true" />
           </button>
         </Dialog.Trigger>
+        <span className="task-monitor-hint" aria-hidden="true" hidden={!hint || open}
+          style={hint ?? undefined}>{t(m, "title")}</span>
         <Dialog.Portal>
           <Dialog.Overlay className="task-monitor-overlay" />
           <div className="task-monitor-stage">

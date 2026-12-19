@@ -1,4 +1,3 @@
-/* A v1: the review column is a bounded sibling of (not a replacement for) TaskLead Chat. */
 .delivery-review {
   display: flex;
   flex: 1 1 0;
@@ -30,7 +29,6 @@
 .dr-toolbar .select-control { width: auto; max-width: 100%; font-weight: 600; }
 .dr-version-meta { display: grid; flex: 1 1 120px; color: var(--aw-muted); font-size: 12px; }
 .dr-toolbar-actions { display: flex; gap: 6px; margin-inline-start: auto; }
-.dr-toolbar-actions:empty { display: none; }
 .dr-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -116,7 +114,6 @@
 }
 :is(.dr-icon, .dr-image-button):is(:hover, :focus-visible) .dr-tooltip { visibility: visible; }
 .dr-image-button .dr-tooltip { inset-block: auto 42px; inset-inline-end: 8px; }
-.dr-decision .dr-tooltip { inset-block: auto calc(100% + 4px); inset-inline: 0 auto; }
 .dr-recording { display: block; width: 100%; max-height: min(45dvh, 390px); background: var(--aw-well); border-radius: var(--aw-radius-md); }
 .dr-comparison-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; margin-block-start: 6px; }
 .dr-comparison-side { padding: 8px; border: 1px solid var(--aw-line); border-radius: var(--aw-radius-md); }
@@ -139,7 +136,6 @@
 .dr-decision-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .dr-decision-actions > p { flex: 1 1 115px; }
 .dr-decision-actions > .btn { min-height: var(--aw-field-height); }
-.dr-decision-actions > .dr-chat { margin-inline-end: auto; color: var(--aw-accent); }
 .dr-outcome { color: var(--aw-secondary); }
 .dr-feedback { display: grid; gap: 6px; }
 .dr-feedback label { font-weight: 650; }
@@ -171,5 +167,7 @@
   .dr-toolbar, .dr-decision { padding-block: 6px; }
   .dr-version-meta { flex-basis: 92px; }
   .dr-decision-actions .btn { white-space: normal; }
-  .dr-reader .dr-image { min-width: 470px; }
+  .dr-reader .dr-image { min-width: 0; }
 }
+/* Leave the live region mounted, without reserving empty chrome. */
+.dr-decision[data-empty="true"] { padding: 0; border: 0; }

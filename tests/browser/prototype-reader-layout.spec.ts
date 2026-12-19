@@ -1292,6 +1292,76 @@ test("task details rows, change selection and nested Escape keep the real readin
   }
 });
 
+test("Task reader reserves room for real content under a long shared header", async ({ page, request }, testInfo) => {
+  const setup = await request.post("/__test/prototype-reader/setup", { data: { extended: true } });
+  expect(setup.ok()).toBeTruthy();
+  const fixture = await setup.json() as Fixture;
+  const title = "Keep the task context while reading a reference with a narrow viewport and many tags ".repeat(2).slice(0, 120);
+  const tags = Array.from({ length: 10 }, (_, index) => `Interface and accessibility check ${index + 1}`);
+  const phase = "Checking the real project materials, preserving the active task, and verifying scroll and keyboard navigation. ".repeat(3).trim();
+  const pauseReason = "Continue reviewing the original goal and attachments before resuming.";
+  try {
+    await seedSession(page, fixture, false, "en");
+    await page.route(`**${fixtureApi}/tasks/${fixture.task.id}`, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), title, tags, phase, pauseReason } });
+    });
+    for (const { width, height } of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`${fixturePage}?task=${fixture.task.id}`);
+      const detail = page.getByRole("dialog", { name: "Task details" });
+      const prototype = detail.locator(".task-material-row-prototype button").last();
+      await expect(detail.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await expect(detail.locator(".identity-row code")).toHaveText(fixture.task.id);
+      await expect(detail.locator(".detail-tags [data-tag]")).toHaveText(tags);
+      await expect(detail.locator(".task-detail-phase")).toHaveText(phase);
+      await expect(detail.locator(".pause-reason")).toHaveText(pauseReason);
+      const run = detail.getByRole("button", { name: "Run details", exact: true });
+      await run.click();
+      await expect(page.getByRole("dialog", { name: "Run details" }).getByRole("tab", { name: "Token usage" })).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Escape");
+      await expect(run).toBeFocused();
+
+      await prototype.click();
+      const attachment = detail.locator(".prototype-attachment");
+      await expect(attachment.locator(".prototype-render")).toHaveAttribute("data-state", "ready");
+      const layout = await readLayout(page);
+      expect(layout.render.rect?.height, `prototype canvas at ${width}×${height}`).toBeGreaterThan(260);
+      assertWithinPane(layout, "preview");
+      const frame = attachment.frameLocator("iframe");
+      await frame.getByRole("button", { name: "切换阅读状态" }).click();
+      await expect(frame.locator("#reader-view")).toHaveText("详细阅读状态");
+      await testInfo.attach(`task-reader-layout-${width}`, { body: JSON.stringify({ viewport: layout.viewport, canvas: layout.render.rect }), contentType: "application/json" });
+      expect(await detail.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: testInfo.outputPath(`task-long-context-${width}.png`) });
+
+      // Scroll the existing metadata region with the keyboard, without
+      // replacing the attached prototype or moving the reader itself.
+      const context = detail.locator(".drawer-context");
+      await context.focus();
+      await expect(context).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(detail.locator(".pause-reason")).toBeInViewport({ ratio: 1 });
+      await run.focus();
+      await expect(run).toBeInViewport({ ratio: 1 });
+      expect((await attachment.locator(".prototype-render").boundingBox())?.height).toBeCloseTo(layout.render.rect!.height, 0);
+      await page.keyboard.press("Escape");
+      await expect(attachment).toHaveCount(0);
+      await expect(prototype).toBeFocused();
+
+      const change = detail.getByRole("button", { name: "View OpenSpec Change" });
+      await change.click();
+      const body = detail.locator("[data-change-reader-body]");
+      await expect(body).toContainText("WORKTREE-TODO-ONE");
+      expect((await body.boundingBox())?.height).toBeGreaterThan(260);
+      await page.keyboard.press("Escape");
+      await expect(change).toBeFocused();
+    }
+  } finally {
+    await request.post("/__test/prototype-reader/cleanup");
+  }
+});
+
 test("English narrow reader keeps long titles, paths, tools and failure recovery usable", async ({
   page,
   request,

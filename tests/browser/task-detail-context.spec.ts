@@ -1,20 +1,24 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Snapshot } from "../../src/shared/contracts";
 
 const project = "/projects/P-000000000001";
+const tags = ["设计验证", "Accessibility and keyboard", "LongTagWithoutBreaks".repeat(5), "布局", "Review"];
+const phase = "Compact header fixture phase";
+const pauseReason = "Review and Team must preserve this pause reason.";
 const copy = {
   "zh-CN": {
     board: "任务看板", evolution: "任务演进", detail: "Task 详情",
     goal: "查看全文", task: "任务", team: "团队", review: "验收", run: "运行详情", usage: "Token 用量",
     closeRun: "关闭运行详情", close: "关闭详情", filter: "筛选执行成员",
     log: "Task 执行日志", reader: "日志详情", next: "下一条日志", back: "返回团队日志",
-    chat: "与 TaskLead 对话", trash: "删除任务，移入回收站", unrecorded: "未记录",
+    chat: "与 TaskLead 对话", missing: "暂时找不到原 TaskLead 对话。你仍可查看成果。", trash: "删除任务，移入回收站", unrecorded: "未记录",
   },
   en: {
     board: "Task board", evolution: "Task evolution", detail: "Task details",
     goal: "View full goal", task: "Task", team: "Team", review: "Review", run: "Run details", usage: "Token usage",
     closeRun: "Close run details", close: "Close details", filter: "Filter execution members",
     log: "Task execution log", reader: "Log details", next: "Next log", back: "Back to team log",
-    chat: "Chat with TaskLead", trash: "Move task to trash", unrecorded: "Not recorded",
+    chat: "Chat with TaskLead", missing: "The original TaskLead conversation is unavailable. You can still review the evidence.", trash: "Move task to trash", unrecorded: "Not recorded",
   },
 } as const;
 
@@ -62,7 +66,7 @@ for (const { width, height, boardLanguage } of [
       await page.route(`**/api/projects/P-000000000001/tasks/${id}`, async route => {
         const response = await route.fetch();
         await route.fulfill({ response, json: {
-          ...await response.json(), title,
+          ...await response.json(), title, tags, phase, pauseReason,
           elapsed: { state: "recorded", revision: 1, accumulatedMs: 10_023_000, runningSince: null },
         } });
       });
@@ -96,7 +100,33 @@ for (const { width, height, boardLanguage } of [
         for (const name of [text.run, text.chat, text.trash, text.close]) {
           await expectReachable(detail.getByRole("button", { name, exact: true }));
         }
-        await expectNoHorizontalOverflow(page, detail);
+        const geometry = () => detail.evaluate(node => {
+          const box = (element: Element) => {
+            const { x, y, width, height } = element.getBoundingClientRect();
+            return [x, y, width, height];
+          };
+          return {
+            drawer: box(node),
+            header: [...node.querySelectorAll(".drawer-heading h2, .drawer-heading button, .task-detail-tabs button")].map(box),
+            bodyY: node.querySelector(".task-details-panels")!.getBoundingClientRect().y,
+          };
+        });
+        const compact = await geometry();
+        expect(compact.drawer[2]).toBe(Math.min(520, width));
+        for (const target of [2, 1, 0]) {
+          await tabs.nth(target).click();
+          expect(await geometry()).toEqual(compact);
+          await expect(detail.locator(".identity-row code")).toHaveText(id);
+          await expect(detail.locator(".detail-tags [data-tag]")).toHaveText(tags);
+          await expect(detail.locator(".task-detail-phase")).toHaveText(phase);
+          await expect(detail.locator(".pause-reason")).toHaveText(pauseReason);
+          await expectNoHorizontalOverflow(page, detail);
+          if (target === 2) {
+            await expect(detail.locator(".dr-placeholder")).toBeVisible();
+            await expect(detail.locator(".dr-toolbar")).toHaveCount(0);
+            await expect(detail.locator(".dr-decision")).toHaveCSS("height", "0px");
+          }
+        }
         return { card: opener, detail, run, text };
       };
 
@@ -120,6 +150,12 @@ for (const { width, height, boardLanguage } of [
       await latest.press("Enter");
       const reader = detail.getByRole("region", { name: text.reader });
       await expect(reader.locator(".task-team-reader-header")).toContainText(actorName);
+      expect((await detail.boundingBox())?.width).toBe(Math.min(1120, width));
+      await detail.getByRole("tab", { name: text.review, exact: true }).click();
+      expect((await detail.boundingBox())?.width).toBe(Math.min(520, width));
+      await detail.getByRole("tab", { name: text.team, exact: true }).click();
+      await expect(reader).toBeVisible();
+      expect((await detail.boundingBox())?.width).toBe(Math.min(1120, width));
       await expect(reader.getByRole("button", { name: text.next })).toBeDisabled();
       await expect(reader).not.toContainText(otherLabel);
       await expect(detail.locator(".task-team-log-heading").getByRole("button", { name: text.run, includeHidden: true })).toHaveCount(0);
@@ -134,17 +170,39 @@ for (const { width, height, boardLanguage } of [
       await expect(detail.getByRole("tab", { name: text.team, exact: true })).toHaveAttribute("aria-selected", "true");
       await expectNoHorizontalOverflow(page, detail);
       await page.screenshot({ path: info.outputPath(`evolution-${evolutionLanguage}-${width}.png`), animations: "disabled" });
-      await reader.getByRole("button", { name: text.back }).click();
+      await page.keyboard.press("Escape");
+      await expect(reader).toHaveCount(0);
+      expect((await detail.boundingBox())?.width).toBe(Math.min(520, width));
       await expect(filter).toHaveValue(actor);
       await expect(latest).toBeFocused();
       await detail.getByRole("button", { name: text.close }).click();
       await expect(evolution.card).toBeFocused();
 
-      // The archive fixture has a Change but neither a prototype nor a timing record.
+      // The archive has no timing record. Hide its session in the initial
+      // snapshot to also represent a legacy task with a missing conversation.
+      await page.route(`**/api${project}/snapshot`, async route => {
+        const response = await route.fetch();
+        const snapshot = await response.json() as Snapshot;
+        await route.fulfill({ response, json: { ...snapshot, sessions: snapshot.sessions.filter(row => row.taskId !== archiveId) } });
+      });
+      await page.reload();
       await page.getByRole("button", { name: text.board, exact: true }).click();
       await page.locator(`.task-card[data-task-id="${archiveId}"]`).click();
       await expect(detail.locator(".task-materials").getByRole("button")).toHaveCount(1);
       await expect(detail.locator("[data-elapsed-value]")).toHaveText(text.unrecorded);
+      const sessionPosts: string[] = [];
+      page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/sessions")) sessionPosts.push(req.url()); });
+      await detail.getByRole("tab", { name: text.review, exact: true }).click();
+      const chat = detail.getByRole("button", { name: text.chat, exact: true });
+      await expect(chat).toHaveAttribute("aria-expanded", "false");
+      await chat.click();
+      await expect(detail.getByText(text.missing, { exact: true })).toBeVisible();
+      await expect(detail.getByRole("textbox")).toHaveCount(0);
+      expect(sessionPosts).toEqual([]);
+      expect((await detail.boundingBox())?.width).toBe(Math.min(520, width));
+      await page.keyboard.press("Escape");
+      await expect(chat).toBeFocused();
+      await expect(detail.locator("[data-task-review-chat]")).toBeHidden();
       await expectReachable(run);
       await run.click();
       await expect(modal.getByRole("tab", { name: text.usage })).toHaveAttribute("aria-selected", "true");

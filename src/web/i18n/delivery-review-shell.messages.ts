@@ -3,6 +3,7 @@ import { defineMessages } from "./index";
 export const deliveryReviewShellMessages = defineMessages({
   tab: "验收",
   conversation: "原 TaskLead 对话",
+  hideConversation: "收起 TaskLead 对话",
   back: "返回成果",
   conversationUnavailable: "暂时找不到原 TaskLead 对话。你仍可查看成果。",
   open: "查看验收 v{version}",
@@ -17,6 +18,7 @@ export const deliveryReviewShellMessages = defineMessages({
 }, {
   tab: "Review",
   conversation: "Original TaskLead conversation",
+  hideConversation: "Hide TaskLead conversation",
   back: "Back to evidence",
   conversationUnavailable: "The original TaskLead conversation is unavailable. You can still review the evidence.",
   open: "Review v{version}",
