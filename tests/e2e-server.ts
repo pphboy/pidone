@@ -29,6 +29,7 @@ import { recordModelUsage } from "../src/server/model-usage.js";
 import { changeReaderLimits } from "../src/shared/change-reader.js";
 import { proposalTaskId } from "../src/shared/task-identity.js";
 import { FileMoves } from "../src/server/prototype-files.js";
+import { DeliveryStore } from "../src/server/delivery-store.js";
 
 initializeAgentProcessEnvironment();
 // PIDONE_E2E_PORT remains the Playwright override; PORT/HOST allow managed previews.
@@ -2351,27 +2352,62 @@ app.post<{ Params: { id: string } }>("/__test/completed-board/:id/deliver", asyn
 );
 app.post("/__test/plan", async () => planFixture());
 
-// Synthetic UI records only: production lifecycle and Git ownership are tested
-// separately. Both entries have independent, readable Change materials.
+// Synthetic board records only. Review navigation uses the real read routes,
+// but the fixture has no verified candidate, checks or reviewable Git changes.
 async function setupTaskIdentifiersFixture() {
   const semanticName = "restore-project-sidebar-state-after-quick-switch-1234abcd";
   const entries = [
-    { id: `T-${semanticName}`, changeName: semanticName, title: "恢复项目侧栏状态，支持快速切换后继续查看完整工作内容并保留所有阅读上下文和当前项目中的任务进度" },
-    { id: "T-b0590b18eeed", changeName: "task-15a54db68325", title: "历史任务：核对独立标识" },
-  ];
+    { id: `T-${semanticName}`, changeName: semanticName, title: "恢复项目侧栏状态，支持快速切换后继续查看完整工作内容并保留所有阅读上下文和当前项目中的任务进度", status: "queued" },
+    { id: "T-b0590b18eeed", changeName: "task-15a54db68325", title: "历史任务：核对独立标识", status: "queued" },
+    { id: "T-retain-running-checklist-f239178a", changeName: "retain-running-checklist-f239178a", title: "保留执行日志和检查项进度", status: "paused" },
+    { id: "T-25db622cd319", changeName: "task-922fb7bdfd72", title: "历史任务：查看执行进度", status: "paused" },
+    { id: "T-review-exported-rows-f239178b", changeName: "review-exported-rows-f239178b", title: "核对导出的行与送审摘要", status: "pending_review" },
+    { id: "T-5f93e00d72b1", changeName: "task-922fb7bdfd73", title: "历史任务：核对送审摘要", status: "pending_review" },
+    { id: "T-confirm-delivered-result-f239178c", changeName: "confirm-delivered-result-f239178c", title: "确认交付结果", status: "completed" },
+    { id: "T-4fd62b1ec770", changeName: "task-922fb7bdfd74", title: "历史任务：查看已完成结果", status: "completed" },
+  ] as const;
   const tasks: Task[] = [];
+  const existingTasks = new Map(store.listTasks().map(task => [task.id, task]));
+  const deliveries = new DeliveryStore(store.raw);
   for (const entry of entries) {
-    const existing = store.listTasks().find(task => task.id === entry.id);
+    const existing = existingTasks.get(entry.id);
     if (existing) { tasks.push(existing); continue; }
     const worktree = await tempDir();
     const changeRoot = join(worktree, "openspec", "changes", entry.changeName);
+    const inReview = entry.status === "pending_review";
+    const submittedAt = "2026-01-01T12:15:00.000Z";
     await writeFixturePlan(changeRoot, "核对任务标识与 Change 材料");
-    tasks.push(store.insertTask(taskFixture(store, {
-      ...entry, worktree, changeRoot, status: "paused", phase: "受控标识夹具",
+    const task = store.insertTask(taskFixture(store, {
+      ...entry, worktree, changeRoot, status: inReview ? "paused" : entry.status, phase: "受控标识夹具",
+      implementationStarted: entry.status !== "queued",
+      tags: entry.id === `T-${entry.changeName}` ? ["界面", "验收"] : [],
+      elapsed: { state: "recorded", revision: 1, accumulatedMs: 12_000, runningSince: null },
       artifacts: { tasks: [join(changeRoot, "tasks.md")] },
-    })));
+    }));
+    if (inReview) {
+      const sha = "1".repeat(40);
+      const candidate = deliveries.insert({
+        taskId: task.id, baseBranch: "main", sourceWorktree: worktree, sourceFingerprint: "fixture",
+        repository: { root, gitDir: join(root, ".git"), commonDir: join(root, ".git"), fingerprint: "fixture" },
+        integration: { goalRevision: task.goalRevision, verifiedSha: sha, sourceSha: sha, candidate: { targetSha: sha, mergeSha: sha } },
+        locator: "fixture",
+      }, `candidate-${task.id}`);
+      deliveries.update(candidate, {
+        taskId: task.id, revision: candidate.revision, goalRevision: task.goalRevision, candidateSha: sha,
+        phase: "pending_review", summary: "已核对导出的记录顺序和全文。", evidenceCount: 0, submittedAt,
+        verification: "non_application", usage: "仅用于核对看板与验收入口。", limitations: [], unverified: [], evidence: [],
+        decision: null, invalidation: null, application: null, synchronization: null, blockedReason: null, attentionMessageId: null, completedAt: null,
+      });
+      store.raw.prepare("UPDATE tasks SET status = 'pending_review' WHERE id = ?").run(task.id);
+    } else {
+      const session = store.createSession(task.title, task.id);
+      const actorId = `${task.id}-worker`;
+      store.putExecution({ id: actorId, taskId: task.id, sessionId: session.id, role: "worker", name: "看板核对", model: "fixture/model", thinkingLevel: "high", status: "completed", assignment: "核对卡片数据", result: null, createdAt: now(), updatedAt: now() });
+      store.event({ taskId: task.id, actorId, role: "worker", kind: "message", summary: "fixture output", data: { phase: "update", output: `保留原始日志：已核对完整标题、标签和执行记录${entry.status === "paused" ? `（引用 ${task.id}）` : "。"}` } });
+    }
+    tasks.push(store.task(task.id));
   }
-  return { semantic: tasks[0]!, legacy: tasks[1]! };
+  return { semantic: tasks[0]!, legacy: tasks[1]!, tasks };
 }
 app.post("/__test/task-identifiers/setup", async () => setupTaskIdentifiersFixture());
 // Creates two isolated Task sources plus the existing empty-plan fixture. The

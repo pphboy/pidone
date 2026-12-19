@@ -92,7 +92,6 @@ const taskDetailTabs = ["task", "team", "review"] as const;
 type TaskDetailTab = typeof taskDetailTabs[number];
 type ReviewContext = { revision: number | null; canRequest: boolean };
 const emptyReviewContext: ReviewContext = { revision: null, canRequest: false };
-const short = (id: string) => id.slice(0, 10);
 const thinkingLabel = (level: ThinkingLevel | null | undefined, locale: Locale) =>
   translate(locale, boardMessages, "thinking", { level: level ?? translate(locale, boardMessages, "notRecorded") });
 const clock = (value: string, locale: Locale) =>
@@ -466,7 +465,6 @@ function TaskCard({
         selectedTag={selectedTag}
         onSelect={onSelectTag}
       />
-      <div className="card-identity"><code>{/^T-[a-f0-9]+$/.test(task.id) ? short(task.id) : task.id}</code></div>
       <div className="card-meta">
         <span className={cn("badge", task.status)}>
           {taskCardStatusText(task, locale)}

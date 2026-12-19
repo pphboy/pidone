@@ -1,35 +1,138 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import type { Task } from "../../src/shared/contracts";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+
+const project = "/projects/P-000000000001";
+
+async function expectCompactCard(card: Locator, task: Task) {
+  await expect(card.locator(".card-open")).toHaveText(task.title);
+  await expect(card.locator(".card-identity")).toHaveCount(0);
+  await expect(card.locator(".task-tags [data-tag]")).toHaveText(task.tags ?? []);
+  const aboveStatus = task.tags?.length ? ".task-tags" : ".card-heading";
+  const meta = card.locator(`:scope > ${aboveStatus} + .card-meta`);
+  await expect(meta.locator(".badge")).toBeVisible();
+  await expect(meta.locator("[data-elapsed-seconds]")).toHaveAttribute("data-elapsed-seconds", "12");
+  const gap = await meta.evaluate(node => node.getBoundingClientRect().top - node.previousElementSibling!.getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(8);
+  const copy = card.locator(".identity-copy-button");
+  await expect(copy).toHaveText("");
+  await expect(copy.locator("svg")).toBeVisible();
+  // Raw log text may legitimately cite the original ID. Ensure no other part
+  // of the card displays an identifier, including the previous legacy prefix.
+  const ordinaryText = await card.evaluate(node => {
+    const content = node.cloneNode(true) as HTMLElement;
+    content.querySelector(".card-log-line")?.remove();
+    return content.textContent;
+  });
+  expect(ordinaryText).not.toContain(task.id.slice(-8));
+  expect(ordinaryText).not.toContain(task.id.slice(0, 10));
+}
 
 for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
   test.describe(`${locale} ${width}`, () => {
     test.use({ locale, permissions: ["clipboard-read", "clipboard-write"], hasTouch: true });
     test("copies actual identifiers independently and preserves navigation", async ({ page, request }, info) => {
       const response = await request.post("/__test/task-identifiers/setup");
-      expect(response.ok()).toBeTruthy();
-      const { semantic, legacy } = await response.json() as { semantic: Task; legacy: Task };
+      expect(response.ok(), await response.text()).toBeTruthy();
+      const { semantic, legacy, tasks } = await response.json() as { semantic: Task; legacy: Task; tasks: Task[] };
       await page.setViewportSize({ width, height: 800 });
-      await page.goto("/projects/P-000000000001");
+      await page.goto(project);
+      const boardUrl = page.url();
       const zh = locale === "zh-CN";
-      const card = page.locator(`[data-task-id="${semantic.id}"]`);
-      await expect(card.locator(".card-identity")).toHaveText(semantic.id);
-      await page.screenshot({ path: info.outputPath("semantic-board.png") });
-      const copyCard = card.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" });
-      await copyCard.hover();
-      await expect(card.locator(".identity-tip")).toBeVisible();
-      await page.mouse.move(0, 0);
-      await page.keyboard.press("Tab");
-      await copyCard.focus();
-      expect(await copyCard.evaluate(el => el.matches(":focus-visible"))).toBe(true);
-      await expect(card.locator(".identity-tip")).toBeVisible();
-      await page.keyboard.press("Enter");
-      await expect(card.locator('[role="status"]')).toContainText(zh ? "已复制" : "copied");
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(semantic.id);
-      await expect(page.getByRole("dialog")).toHaveCount(0);
-      await page.goto(`/projects/P-000000000001?task=${encodeURIComponent(semantic.id)}`);
+      const board = page.getByRole("region", { name: zh ? "任务看板" : "Task board", exact: true });
+      const search = page.getByRole("searchbox", { name: zh ? "搜索任务" : "Search tasks" });
+      const copyName = zh ? "复制 Task ID" : "Copy task ID";
+      const cardSelector = (task: Task) => `.task-card[data-task-id="${task.id}"]`;
+      const cardFor = (task: Task) => board.locator(cardSelector(task));
       const detail = page.getByRole("dialog", { name: zh ? "Task 详情" : "Task details" });
+      const card = cardFor(semantic);
+      const legacyCard = cardFor(legacy);
+      const columns = zh ? ["待开始", "进行中", "待审核", "已完成"] : ["Queued", "In progress", "In review", "Completed"];
+      const badges = zh ? ["待开始", "已暂停", "待审核", "已完成"] : ["Not started", "Paused", "In review", "Completed"];
+      const statuses = ["queued", "paused", "pending_review", "completed"];
+      for (const [index, status] of statuses.entries()) {
+        const pair = tasks.filter(task => task.status === status);
+        expect(pair.map(task => /^T-[a-f0-9]+$/.test(task.id))).toEqual([false, true]);
+        const column = board.getByRole("region", { name: columns[index], exact: true });
+        for (const task of pair) {
+          await expect(column.locator(cardSelector(task))).toBeVisible();
+          const target = cardFor(task);
+          await target.scrollIntoViewIfNeeded();
+          await expect(target).toBeInViewport({ ratio: 0.75 });
+          await expectCompactCard(target, task);
+          await expect(target.locator(".badge")).toHaveText(badges[index]!);
+          if (status === "pending_review") {
+            await expect(target.locator(".card-review-summary")).toHaveText(task.deliverySummary!.summary);
+            await expect(target.getByText(zh ? "0 份证据" : "Evidence items: 0")).toBeVisible();
+            await expect(target.locator("time")).toHaveAttribute("datetime", task.deliverySummary!.submittedAt);
+            await expect(target.getByTestId("card-log")).toHaveCount(0);
+          } else {
+            await expect(target.locator(".card-phase")).toHaveText(task.phase);
+            await expect(target.locator(".card-log-text")).toHaveText(`保留原始日志：已核对完整标题、标签和执行记录${status === "paused" ? `（引用 ${task.id}）` : "。"}`);
+            await expect(target.locator(".card-log-text")).toHaveCSS("white-space", "nowrap");
+            await expect(target.locator(".avatar-stack [title]")).toHaveAttribute("title", /看板核对 · fixture\/model/);
+            await expect(target.locator(".todo-count")).toHaveText("0 / 1");
+          }
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await card.locator(".card-open").evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeGreaterThan(1.5);
+      await expect(page.locator(".task-search input")).toHaveValue("");
+      await board.evaluate(node => { node.scrollLeft = 0; });
+      await card.scrollIntoViewIfNeeded();
+      await expect(card).toBeInViewport({ ratio: 0.75 });
+      const boardScreenshot = `task-board-${locale}-${width}.png`;
+      if (process.env.PIDONE_DELIVERY_OUTPUT_DIR) await mkdir(process.env.PIDONE_DELIVERY_OUTPUT_DIR, { recursive: true });
+      await page.screenshot({ path: process.env.PIDONE_DELIVERY_OUTPUT_DIR ? join(process.env.PIDONE_DELIVERY_OUTPUT_DIR, boardScreenshot) : info.outputPath(boardScreenshot), animations: "disabled" });
+
+      if (width === 360) await page.getByRole("button", { name: zh ? "展开任务搜索" : "Open task search" }).click();
+      for (const task of [semantic, legacy]) {
+        const target = cardFor(task);
+        await search.fill(task.id.slice(-8));
+        await expect(board.locator(".task-card")).toHaveCount(1);
+        await expectCompactCard(target, task);
+        const copyCard = target.getByRole("button", { name: copyName, exact: true });
+        const size = width === 360 ? 40 : 32;
+        const copyBox = (await copyCard.boundingBox())!;
+        expect(copyBox.width).toBeGreaterThanOrEqual(size);
+        expect(copyBox.height).toBeGreaterThanOrEqual(size);
+        const titleBox = (await target.locator(".card-open").boundingBox())!;
+        expect(copyBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+        if (task === semantic) {
+          await copyCard.hover();
+          await expect(target.locator(".identity-tip")).toHaveText(copyName);
+          await expect(target.locator(".identity-tip")).toBeVisible();
+          await page.mouse.move(0, 0);
+          await target.locator(".card-open").focus();
+          await page.keyboard.press("Tab");
+          await expect(copyCard).toBeFocused();
+          await expect(copyCard).toHaveCSS("outline-width", "2px");
+          await expect(copyCard).toHaveCSS("outline-style", "solid");
+          await expect(target.locator(".identity-tip")).toBeVisible();
+          await page.keyboard.press("Enter");
+        } else if (width === 360) await copyCard.tap();
+        else await copyCard.click();
+        await expect(target.locator('[role="status"]')).toContainText(zh ? "已复制" : "copied");
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(task.id);
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        expect(page.url()).toBe(boardUrl);
+      }
+      await legacyCard.locator(".card-open").press("Enter");
+      await expect(detail.locator(".identity-row code")).toHaveText([legacy.id]);
+      await page.keyboard.press("Escape");
+      await expect(detail).toBeHidden();
+      await search.fill("");
+      for (const task of tasks.filter(task => task.status === "pending_review")) {
+        await cardFor(task).locator(".card-open").click();
+        await expect(detail.locator("[data-initial-tab=review]")).toHaveAttribute("data-initial-review-revision", String(task.deliverySummary!.revision));
+        await expect(detail.locator(".dialog-heading h2")).toHaveText(task.title);
+        await expect(detail.getByText(task.deliverySummary!.summary, { exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(detail).toBeHidden();
+      }
+      await card.locator(".card-open").click();
       await expect(detail.locator(".identity-row code")).toHaveText([semantic.id]);
       await expect(detail.getByRole("button", { name: /复制 Change Name|Copy Change Name/i })).toHaveCount(0);
       await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
@@ -78,12 +181,9 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
       await expect(detail.locator("[data-change-reader]")).toBeVisible();
       await page.screenshot({ path: info.outputPath("semantic-detail.png") });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await page.goto("/projects/P-000000000001");
-      const legacyCard = page.locator(`[data-task-id="${legacy.id}"]`);
-      await legacyCard.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" }).click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(legacy.id);
-      await expect(page.getByRole("dialog")).toHaveCount(0);
-      await page.goto(`/projects/P-000000000001?task=${encodeURIComponent(legacy.id)}`);
+      await page.goto(`${project}?task=${encodeURIComponent(semantic.id)}`);
+      await expect(detail.locator(".identity-row code")).toHaveText([semantic.id]);
+      await page.goto(`${project}?task=${encodeURIComponent(legacy.id)}`);
       await expect(detail.locator(".identity-row code")).toHaveText([legacy.id]);
       await expect(detail.locator(".dialog-heading h2")).toHaveText(legacy.title);
       if (width === 1440) expect(await detail.locator(".dialog-heading h2").evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThan(1.5);
@@ -126,11 +226,12 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
       await detail.getByRole("button", { name: zh ? "查看 OpenSpec Change" : "View OpenSpec Change" }).click();
       await expect(detail.locator("[data-change-reader]")).toBeVisible();
       await expect(detail.locator("[data-change-reader]")).toContainText("核对任务标识与 Change 材料");
-      await page.goto("/projects/P-000000000001");
+      await page.goto(project);
       await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } }));
-      await legacyCard.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" }).click();
+      await legacyCard.getByRole("button", { name: copyName }).click();
       await expect(legacyCard.locator('[role="status"]')).toContainText(zh ? "无法复制" : "Could not copy");
       await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(page.url()).toBe(boardUrl);
     });
   });
 }
