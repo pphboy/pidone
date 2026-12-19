@@ -24,6 +24,7 @@ test.afterEach(async ({ request }) => {
 
 const boardCard = (page: Page, id: string) => page.locator(`.task-card[data-task-id="${id}"]`);
 const evolutionCard = (page: Page, id: string) => page.locator(`.tree-task[data-task-id="${id}"]`);
+const cardOpen = (card: Locator) => card.locator(".card-open");
 const compactReadout = (scope: Locator) => scope.locator('[data-role="task-elapsed"]');
 const detailReadout = (detail: Locator) =>
   detail.locator('[data-role="task-elapsed"][data-elapsed-variant="detail"]');
@@ -103,28 +104,65 @@ async function expectEmptyDetail(detail: Locator, locale: Locale, state: "not-st
     ? state === "not-started" ? "尚未开始" : "未记录"
     : state === "not-started" ? "Not started" : "Not recorded";
   await expect(readout.locator("[data-elapsed-value]")).toHaveText(copy);
-  const rule = detail.locator("[data-elapsed-rule]");
-  await expect(rule).toHaveAttribute("data-elapsed-rule", state === "not-recorded" ? "historical" : "current");
-  await expect(rule).toContainText(locale === "zh-CN"
-    ? state === "not-recorded" ? "没有可用的计时记录" : "后台开始准备即计时，暂停不计。"
-    : state === "not-recorded" ? "no timing record" : "Timing starts when background preparation begins; pauses are excluded.");
+  await expectTimingExplanation(detail, readout, locale, state === "not-recorded");
 }
 
 async function expectRecordedDetail(detail: Locator, locale: Locale) {
   const readout = detailReadout(detail);
   await expect(readout).toHaveAttribute("data-elapsed-state", "recorded");
-  await expect(readout.locator(".task-elapsed-caption"))
-    .toHaveText(locale === "zh-CN" ? "累计执行时长" : "Cumulative run time");
+  await expect(readout).toHaveAccessibleName(locale === "zh-CN" ? /^累计执行时长/ : /^Cumulative run time/);
   await expect(readout.locator("[data-elapsed-value]"))
     .toHaveText(locale === "zh-CN" ? /(小时|分|秒)/ : /(hr|min|sec)/);
-  await expect(readout.locator(".sr-only")).toContainText(locale === "zh-CN" ? "暂停不计" : "Pauses excluded");
-  await expect(detail.locator("[data-elapsed-rule]")).toHaveAttribute("data-elapsed-rule", "current");
-  await expect(detail.locator("[data-elapsed-rule]")).toContainText(locale === "zh-CN"
-    ? "后台开始准备即计时，暂停不计。"
-    : "Timing starts when background preparation begins; pauses are excluded.");
+  await expectTimingExplanation(detail, readout, locale, false);
   await expectWithin(readout, detail.locator(".drawer-meta"), "the labelled total stays inside the drawer meta");
   await expectNoOverlap(readout, detail.locator(".drawer-meta .badge").first(), "the total clears the status badge");
   await expectUnclipped(readout);
+}
+
+async function expectTimingExplanation(detail: Locator, readout: Locator, locale: Locale, historical: boolean) {
+  const rule = detail.locator(".task-timing-tooltip");
+  await expect(rule).toBeHidden();
+  const body = detail.locator(".task-details-panels");
+  const box = await bounds(body);
+  await readout.hover();
+  await expect(rule).toBeVisible();
+  await expect(rule).toContainText(locale === "zh-CN"
+    ? historical ? "没有可用的计时记录" : "后台开始准备即计时，暂停不计。"
+    : historical ? "no timing record" : "Timing starts when background preparation begins; pauses are excluded.");
+  expect(await bounds(body)).toEqual(box);
+  await detail.locator(".drawer-heading h2").hover();
+  await expect(rule).toBeHidden();
+}
+
+async function expectRunDetailsHint(page: Page, detail: Locator, locale: Locale, size: number) {
+  const label = locale === "zh-CN" ? "运行详情" : "Run details";
+  const run = detail.getByRole("button", { name: label, exact: true });
+  const hint = detail.locator(".task-monitor-hint");
+  const body = detail.locator(".task-details-panels");
+  const box = await bounds(body);
+  const { width, height } = await bounds(run);
+  expect([width, height]).toEqual([size, size]);
+  await run.hover();
+  await expect(hint).toHaveText(label);
+  await expect(hint).toBeVisible();
+  // Visibility alone does not account for clipping by an overflow:auto ancestor.
+  await expect(hint).toBeInViewport({ ratio: 0.99 });
+  expect(await bounds(body)).toEqual(box);
+  await page.mouse.move(0, 0);
+  await expect(hint).toBeHidden();
+  await detailReadout(detail).focus();
+  await page.keyboard.press("Tab");
+  await expect(run).toBeFocused();
+  await expect(hint).toBeVisible();
+  await expect(hint).toBeInViewport({ ratio: 0.99 });
+  await page.keyboard.press("Enter");
+  const monitor = page.getByRole("dialog", { name: label, exact: true });
+  const tokens = locale === "zh-CN" ? "Token 用量" : "Token usage";
+  await expect(monitor.getByRole("tab", { name: tokens, exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(monitor).toBeHidden();
+  await expect(run).toBeFocused();
+  expect(await bounds(body)).toEqual(box);
 }
 
 test("desktop keeps the same total readable on board, evolution and detail in both languages", async ({ page, request }) => {
@@ -151,20 +189,21 @@ test("desktop keeps the same total readable on board, evolution and detail in bo
   expect(await bounds(card)).toEqual(cardBox);
   await expectNoDocumentOverflow(page, 1440);
 
-  await card.click();
+  await cardOpen(card).click();
   const detail = page.getByRole("dialog", { name: detailName("zh-CN") });
   await expect(detail.getByRole("heading", { name: "准备期计时任务" })).toBeVisible();
   await expectRecordedDetail(detail, "zh-CN");
+  await expectRunDetailsHint(page, detail, "zh-CN", 32);
   expect(Math.abs((await seconds(detailReadout(detail))) - (await seconds(cardElapsed)))).toBeLessThanOrEqual(1);
   await expect(detail.locator(".drawer-meta .badge").first()).toHaveText("执行中");
   await detail.getByRole("tab", { name: "团队", exact: true }).click();
   await expect(detail.getByRole("log", { name: "Task 执行日志" })).toContainText("准备阶段日志");
   await closeDetail(detail, "zh-CN").click();
-  await expect(card).toBeFocused();
+  await expect(cardOpen(card)).toBeFocused();
 
   const zhLegacyCard = boardCard(page, f.legacy);
   await expect(compactReadout(zhLegacyCard)).toHaveCount(0);
-  await zhLegacyCard.click();
+  await cardOpen(zhLegacyCard).click();
   const zhLegacyDetail = page.getByRole("dialog", { name: detailName("zh-CN") });
   await expectEmptyDetail(zhLegacyDetail, "zh-CN", "not-recorded");
   const legacyRun = zhLegacyDetail.getByRole("button", { name: "运行详情", exact: true });
@@ -173,11 +212,11 @@ test("desktop keeps the same total readable on board, evolution and detail in bo
   await page.keyboard.press("Escape");
   await expect(legacyRun).toBeFocused();
   await closeDetail(zhLegacyDetail, "zh-CN").click();
-  await expect(zhLegacyCard).toBeFocused();
+  await expect(cardOpen(zhLegacyCard)).toBeFocused();
 
   const zhFreshCard = boardCard(page, f.fresh);
   await expect(compactReadout(zhFreshCard)).toHaveCount(0);
-  await zhFreshCard.click();
+  await cardOpen(zhFreshCard).click();
   const zhFreshDetail = page.getByRole("dialog", { name: detailName("zh-CN") });
   await expectEmptyDetail(zhFreshDetail, "zh-CN", "not-started");
   const freshRun = zhFreshDetail.getByRole("button", { name: "运行详情", exact: true });
@@ -186,7 +225,7 @@ test("desktop keeps the same total readable on board, evolution and detail in bo
   await page.keyboard.press("Escape");
   await expect(freshRun).toBeFocused();
   await closeDetail(zhFreshDetail, "zh-CN").click();
-  await expect(zhFreshCard).toBeFocused();
+  await expect(cardOpen(zhFreshCard)).toBeFocused();
 
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sign = evolutionCard(page, f.timed);
@@ -248,19 +287,19 @@ test("desktop keeps the same total readable on board, evolution and detail in bo
   const legacyCard = boardCard(page, f.legacy);
   await expect(legacyCard).toBeVisible();
   await expect(compactReadout(legacyCard)).toHaveCount(0);
-  await legacyCard.click();
+  await cardOpen(legacyCard).click();
   const legacyDetail = page.getByRole("dialog", { name: detailName("en") });
   await expectEmptyDetail(legacyDetail, "en", "not-recorded");
   await closeDetail(legacyDetail, "en").click();
-  await expect(legacyCard).toBeFocused();
+  await expect(cardOpen(legacyCard)).toBeFocused();
 
   const freshCard = boardCard(page, f.fresh);
   await expect(compactReadout(freshCard)).toHaveCount(0);
-  await freshCard.click();
+  await cardOpen(freshCard).click();
   const freshDetail = page.getByRole("dialog", { name: detailName("en") });
   await expectEmptyDetail(freshDetail, "en", "not-started");
   await closeDetail(freshDetail, "en").click();
-  await expect(freshCard).toBeFocused();
+  await expect(cardOpen(freshCard)).toBeFocused();
 });
 
 test("360px keeps the total readable and the board, evolution and detail unclipped in both languages", async ({ page, request }) => {
@@ -295,7 +334,7 @@ test("360px keeps the total readable and the board, evolution and detail unclipp
   expect(await bounds(card)).toEqual(cardBox);
   expect(await board.evaluate(node => [node.scrollLeft, node.scrollTop])).toEqual(boardScroll);
 
-  await card.click();
+  await cardOpen(card).click();
   const detail = page.getByRole("dialog", { name: detailName("zh-CN") });
   await expect(detail.getByRole("heading", { name: "准备期计时任务" })).toBeVisible();
   await expectRecordedDetail(detail, "zh-CN");
@@ -304,7 +343,7 @@ test("360px keeps the total readable and the board, evolution and detail unclipp
   await detail.getByRole("tab", { name: "团队", exact: true }).click();
   await expect(detail.getByRole("log", { name: "Task 执行日志" })).toContainText("准备阶段日志");
   await closeDetail(detail, "zh-CN").click();
-  await expect(card).toBeFocused();
+  await expect(cardOpen(card)).toBeFocused();
 
   await page.getByRole("button", { name: "任务演进", exact: true }).click();
   const sign = evolutionCard(page, f.timed);
@@ -356,31 +395,58 @@ test("360px keeps the total readable and the board, evolution and detail unclipp
   await expectUnclipped(englishCard.locator(".card-meta"));
   await expectNoDocumentOverflow(page, 360);
 
-  await englishCard.click();
+  await cardOpen(englishCard).click();
   const englishDetail = page.getByRole("dialog", { name: detailName("en") });
   await expectRecordedDetail(englishDetail, "en");
+  await expectRunDetailsHint(page, englishDetail, "en", 40);
   await expect(englishDetail.locator(".drawer-meta .badge").first()).toHaveText("Running");
   await expectNoDocumentOverflow(page, 360);
   await closeDetail(englishDetail, "en").click();
-  await expect(englishCard).toBeFocused();
+  await expect(cardOpen(englishCard)).toBeFocused();
 
   const legacyCard = boardCard(page, f.legacy);
   await legacyCard.scrollIntoViewIfNeeded();
   await expect(compactReadout(legacyCard)).toHaveCount(0);
-  await legacyCard.click();
+  await cardOpen(legacyCard).click();
   const legacyDetail = page.getByRole("dialog", { name: detailName("en") });
   await expectEmptyDetail(legacyDetail, "en", "not-recorded");
   await closeDetail(legacyDetail, "en").click();
-  await expect(legacyCard).toBeFocused();
+  await expect(cardOpen(legacyCard)).toBeFocused();
 
   const freshCard = boardCard(page, f.fresh);
   await freshCard.scrollIntoViewIfNeeded();
   await expect(compactReadout(freshCard)).toHaveCount(0);
-  await freshCard.click();
+  await cardOpen(freshCard).click();
   const freshDetail = page.getByRole("dialog", { name: detailName("en") });
   await expectEmptyDetail(freshDetail, "en", "not-started");
   await closeDetail(freshDetail, "en").click();
-  await expect(freshCard).toBeFocused();
+  await expect(cardOpen(freshCard)).toBeFocused();
+});
+
+test.describe("390px touch timing", () => {
+  test.use({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  test("taps show a timing note without opening Run details", async ({ page, request }) => {
+    const f = await setup(request);
+    await page.goto("/projects/P-000000000001");
+    await cardOpen(boardCard(page, f.fresh)).tap();
+    const detail = page.getByRole("dialog", { name: "Task 详情" });
+    const readout = detailReadout(detail);
+    const rule = detail.getByRole("tooltip");
+    await readout.tap();
+    await expect(rule).toContainText("后台开始准备即计时，暂停不计。");
+    await expectWithin(rule, detail, "the touch note stays within the viewport");
+    const run = detail.getByRole("button", { name: "运行详情", exact: true });
+    const { width, height } = await bounds(run);
+    expect([width, height]).toEqual([40, 40]);
+    const monitor = page.getByRole("dialog", { name: "运行详情" });
+    await expect(monitor).toHaveCount(0);
+    await readout.tap();
+    await expect(rule).toBeHidden();
+    await run.tap();
+    await expect(monitor.getByRole("tab", { name: "Token 用量" })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+    await expect(run).toBeFocused();
+  });
 });
 
 test("Chat split keeps the board, evolution and detail readable while seconds tick", async ({ page, request }) => {
@@ -414,7 +480,7 @@ test("Chat split keeps the board, evolution and detail readable while seconds ti
   expect(await bounds(card)).toEqual(cardBox);
   expect(await bounds(chat)).toEqual(chatBox);
 
-  await card.click();
+  await cardOpen(card).click();
   const detail = page.getByRole("dialog", { name: detailName("zh-CN") });
   await expect(detail.getByRole("heading", { name: "准备期计时任务" })).toBeVisible();
   await expectRecordedDetail(detail, "zh-CN");
@@ -422,7 +488,7 @@ test("Chat split keeps the board, evolution and detail readable while seconds ti
   await detail.getByRole("tab", { name: "团队", exact: true }).click();
   await expect(detail.getByRole("log", { name: "Task 执行日志" })).toContainText("准备阶段日志");
   await closeDetail(detail, "zh-CN").click();
-  await expect(card).toBeFocused();
+  await expect(cardOpen(card)).toBeFocused();
 
   await chooseLanguage(page, "en");
   await expect(split).toBeVisible();

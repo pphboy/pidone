@@ -115,11 +115,12 @@ test("split Chat retains detail tabs, keyboard navigation and close focus", asyn
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   const separator = page.getByRole("separator", { name: "调整左侧 Chat 宽度" });
   await expect(separator).toBeVisible();
-  const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
+  const card = page.locator(`.task-card[data-task-id="${setup.task.id}"] .card-open`);
   await card.click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   const task = detail.getByRole("tab", { name: "任务", exact: true });
   const team = detail.getByRole("tab", { name: "团队", exact: true });
+  const review = detail.getByRole("tab", { name: "验收", exact: true });
   await expect(task).toBeVisible();
   await expect(team).toBeVisible();
   await expect(task).toHaveAttribute("aria-selected", "true");
@@ -127,7 +128,11 @@ test("split Chat retains detail tabs, keyboard navigation and close focus", asyn
   await page.keyboard.press("ArrowRight");
   await expect(team).toBeFocused();
   await expect(team).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("End");
+  await expect(review).toBeFocused();
+  await expect(review).toHaveAttribute("aria-selected", "true");
+  expect((await detail.boundingBox())?.width).toBe(Math.min(520, page.viewportSize()!.width));
+  await page.keyboard.press("Home");
   await expect(task).toBeFocused();
   await expect(task).toHaveAttribute("aria-selected", "true");
   await detail.getByRole("button", { name: "关闭详情" }).click();
@@ -152,6 +157,11 @@ for (const long of [false, true]) test(`${long ? "long" : "short"} goal opens re
   const expandGoal = detail.getByRole("button", { name: "查看全文" });
   await expandGoal.click();
   await expect(detail.locator("[data-task-goal-full]")).toHaveText(goal);
+  expect((await detail.boundingBox())?.width).toBe(Math.min(1120, page.viewportSize()!.width));
+  await detail.getByRole("tab", { name: "验收", exact: true }).click();
+  expect((await detail.boundingBox())?.width).toBe(Math.min(520, page.viewportSize()!.width));
+  await detail.getByRole("tab", { name: "任务", exact: true }).click();
+  await expect(detail.locator("[data-task-goal-full]")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(detail.locator("[data-task-goal-full]")).toHaveCount(0);
   await expect(expandGoal).toBeFocused();
@@ -169,7 +179,7 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   if (!realZoom) await page.setViewportSize({ width: 960, height: 660 });
   await page.goto("/projects/P-000000000001");
   await expectBrowserZoom(page);
-  const card = page.locator(`.task-card[data-task-id="${setup.task.id}"]`);
+  const card = page.locator(`.task-card[data-task-id="${setup.task.id}"] .card-open`);
   await card.click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   const taskTab = detail.getByRole("tab", { name: "任务", exact: true });
@@ -232,7 +242,9 @@ test("compact detail keeps its filtered log and reading state across tabs and re
   await logTab.click();
   await expect(reader).toBeVisible();
   await expect(position).toHaveText(reading);
-  await reader.getByRole("button", { name: "返回团队日志" }).click();
+  await page.keyboard.press("Escape");
+  await expect(reader).toBeHidden();
+  await expect(detail).toBeVisible();
   await expect(filter).toHaveValue(setup.workers[0].id);
   await expect(opener).toBeFocused();
   // The original scrollTop must survive when the virtual prefix did not

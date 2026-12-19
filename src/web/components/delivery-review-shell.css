@@ -1,6 +1,4 @@
-/* A v1: evidence has the larger column; the original conversation gets its own scroll. */
-.task-details-sheet.task-details-review { width: min(800px, 100vw); }
-.task-details-sheet.task-details-review:has(.task-review-panel[data-side-chat="true"]) { width: min(1120px, 100vw); }
+/* Expanded Review keeps evidence primary and each column independently scrollable. */
 .task-review-panel { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .task-review-panel[data-side-chat="true"] { gap: 16px; }
 .task-review-panel[data-side-chat="true"] > .delivery-review { flex: 1.6 1 0; }
@@ -8,7 +6,7 @@
 .task-review-chat { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; min-width: 0; }
 .task-review-chat:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
 .task-review-chat-back { padding-block: 5px; border-bottom: 1px solid var(--aw-line); }
-.task-review-chat-back .btn { width: var(--aw-field-height); height: var(--aw-field-height); }
+.task-review-chat-back .btn { width: 40px; height: 40px; }
 .task-review-chat .review-chat-deck {
   position: relative; inset: auto; width: 100%; flex: 1; min-height: 0; max-height: none;
   z-index: auto; border: 0; border-radius: 0; box-shadow: none; transform: none;

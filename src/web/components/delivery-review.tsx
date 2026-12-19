@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient, queryOptions } from "@tanstack/react-query";
-import { ArrowUpRight, Download, Eye, FileText, Maximize2, MessageSquare, Play } from "lucide-react";
+import { ArrowUpRight, Download, Eye, FileText, Maximize2, Play } from "lucide-react";
 import {
   useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState,
   type FormEvent, type ReactNode, type Ref,
@@ -20,8 +20,6 @@ import { Button, DialogCloseButton, DialogHeader, DisclosureIcon, Select, useNat
 import "./delivery-review.css";
 
 export type DeliveryReviewHandle = {
-  /** Restore the most recent evidence focus after returning from the narrow Chat. */
-  focus(): void;
   /** If true, the Sheet should consume Escape instead of dismissing itself. */
   closeFeedback(): boolean;
 };
@@ -34,8 +32,8 @@ export type DeliveryReviewProps = {
   connected: boolean;
   /** Hide without unmounting while the original Chat (or a sibling tab) takes the space. */
   visible?: boolean;
-  /** Reveal the original TaskLead Chat. The shell owns its layout, focus and composer. */
-  onOpenChat?: () => void;
+  /** Keep independent reading positions for compact evidence and side-by-side evidence. */
+  besideChat?: boolean;
   /** Context stays live when hidden for narrow Chat. Ignore it outside the Review tab; memoize the callback. */
   onReviewContextChange?: (context: { revision: number | null; canRequest: boolean }) => void;
   scrollRef?: Ref<HTMLDivElement>;
@@ -284,7 +282,7 @@ export function DeliveryReview(props: DeliveryReviewProps) {
   return <TaskDeliveryReview key={props.task.id} {...props} />;
 }
 
-function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenChat, onReviewContextChange, scrollRef, ref }: DeliveryReviewProps) {
+function TaskDeliveryReview({ task, revision, connected, visible = true, besideChat = false, onReviewContextChange, scrollRef, ref }: DeliveryReviewProps) {
   const { t, locale } = useI18n();
   const query = useQueryClient();
   const list = useQuery(listOptions(task.id));
@@ -310,7 +308,8 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
   const feedbackToggle = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef<{ version: number | null; node: HTMLElement } | null>(null);
   const actionFocus = useRef<{ version: number; node: HTMLElement } | null>(null);
-  const scrolls = useRef(new Map<number, number>());
+  const scrolls = useRef(new Map<number, { compact?: number; wide?: number }>());
+  const scrollMode = besideChat ? "wide" : "compact";
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [feedback, setFeedback] = useState<number | null>(null);
   const [reader, setReader] = useState<{ version: number; item: ReaderItem; opener: HTMLElement } | null>(null);
@@ -364,8 +363,9 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
   const versionReady = !!version;
   useLayoutEffect(() => {
     if (!visible || selected === null || !versionReady || !body.current) return;
-    body.current.scrollTop = scrolls.current.get(selected) ?? 0;
-  }, [selected, versionReady, visible]);
+    const saved = scrolls.current.get(selected);
+    body.current.scrollTop = saved?.[scrollMode] ?? saved?.compact ?? 0;
+  }, [selected, versionReady, visible, scrollMode]);
 
   const clearFeedback = () => {
     if (!visible || !editing || busy) return false;
@@ -379,7 +379,7 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
       !last.node.matches(":disabled") ? last.node : body.current;
     target?.focus({ preventScroll: true });
   };
-  useImperativeHandle(ref, () => ({ focus: restoreFocus, closeFeedback: clearFeedback }));
+  useImperativeHandle(ref, () => ({ closeFeedback: clearFeedback }));
 
   async function refresh(target: number | null) {
     const listConfig = listOptions(task.id);
@@ -510,6 +510,12 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
     </>;
   }
 
+  const canOpenMaterial = version?.verification === "non_application" && !!version.evidence.length;
+  const showRun = (!primary || !canApprove) && activeRequests && version?.verification === "web";
+  const currentNotice = notice?.version === selected ? notice : null;
+  const sending = busy?.version === selected;
+  const readBeforeAct = connected && (blockForRead || (!!version && (list.isError || detail.isError)));
+  const showDecision = !!version || !connected || sending || !!currentNotice || readBeforeAct;
   const feedbackSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const active = document.activeElement;
@@ -517,10 +523,23 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
     void perform("request_changes", trigger);
   };
   const showReader = visible && reader !== null && reader.version === version?.revision;
+  useLayoutEffect(() => {
+    if (!showReader) return;
+    // This reader is a portal inside the Sheet; handle Escape before Radix
+    // dispatches to an outer layer (including immediately after opening).
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setReader(null);
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [showReader]);
   return <section className="delivery-review" data-delivery-review data-version={selected ?? undefined}
     aria-label={t(m, "review")} hidden={!visible} inert={!visible}
     onFocusCapture={(event) => { if (event.currentTarget.contains(event.target)) lastFocus.current = { version: selected, node: event.target }; }}>
-    <header className="dr-toolbar">
+    {(selected !== null || primary) && <header className="dr-toolbar">
       {selected !== null && <Select id={versionSelectId} aria-label={t(m, "pickVersion")} value={selected} onChange={(event) => choose(Number(event.currentTarget.value))}>
         {!versions.some(row => row.revision === selected) && <option value={selected}>{t(m, "version", { version: selected })}</option>}
         {versions.map((row) => <option value={row.revision} key={row.revision}>{t(m, row.revision === list.data?.currentRevision ? "currentVersion" : "historyVersion", { version: row.revision })}</option>)}
@@ -529,32 +548,35 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
         <span>{t(m, version.legacyRecovery ? "legacyRecovery" : task.deliveryPolicy?.approval === "human" ? "human" : "auto")}</span>
         <time dateTime={version.submittedAt}>{t(m, "submitted", { date: new Date(version.submittedAt).toLocaleString(locale) })}</time>
       </div>}
-      <div className="dr-toolbar-actions">
-        {version?.verification === "non_application" && !!version.evidence.length && <Button type="button" variant="outline" className="dr-icon"
+      {(canOpenMaterial || primary || showRun) && <div className="dr-toolbar-actions">
+        {canOpenMaterial && <Button type="button" variant="outline" className="dr-icon"
           aria-label={t(m, "openResult")} title="" onClick={() => scrollTo(document.getElementById(evidenceHeadingId))}>
           <FileText size={16} aria-hidden="true" /><span className="dr-tooltip" aria-hidden="true">{t(m, "openResult")}</span>
         </Button>}
         {primary && <RunLink url={primary} label={t(m, official ? "openOfficial" : "openRun")} />}
-        {(!primary || !canApprove) && activeRequests && version?.verification === "web" &&
+        {showRun &&
           <Button type="button" className="dr-icon" variant="outline" aria-label={t(m, "run")} title=""
             aria-disabled={!canRequest} onClick={(event) => void perform("run", event.currentTarget)}>
             <Play size={16} aria-hidden="true" /><span className="dr-tooltip" aria-hidden="true">{t(m, "run")}</span>
           </Button>}
-      </div>
-    </header>
+      </div>}
+    </header>}
     <div className="dr-scroll" data-delivery-scroll role="region" aria-label={t(m, "browseEvidence")} tabIndex={0} ref={captureBody}
-      onScroll={(event) => { if (visible && selected !== null) scrolls.current.set(selected, event.currentTarget.scrollTop); }}>
+      onScroll={(event) => {
+        if (!visible || selected === null) return;
+        scrolls.current.set(selected, { ...scrolls.current.get(selected), [scrollMode]: event.currentTarget.scrollTop });
+      }}>
       {content}
     </div>
-    <footer className="dr-decision" data-delivery-decision ref={footer} tabIndex={-1}>
+    <footer className="dr-decision" data-delivery-decision ref={footer} tabIndex={-1} data-empty={!showDecision}>
       <div className="dr-live" role="status">
         {!connected ? <p>{t(m, "disconnected")}</p> : null}
-        {connected && busy?.version === selected && selected !== null && <p>{t(m, "sending", { version: selected })}</p>}
-        {notice && notice.version === selected && <p>{t(m, notice.key, { version: notice.version })}
-          {notice.error != null && <> {presentError(locale, notice.error)}</>}
+        {connected && sending && <p>{t(m, "sending", { version: selected })}</p>}
+        {currentNotice && <p>{t(m, currentNotice.key, { version: currentNotice.version })}
+          {currentNotice.error != null && <> {presentError(locale, currentNotice.error)}</>}
         </p>}
       </div>
-      {connected && (blockForRead || (!!version && (list.isError || detail.isError))) &&
+      {readBeforeAct &&
         <div className="dr-decision-actions"><p>{t(m, "readBeforeAct", { version: selected! })}</p>
           <Reload onClick={() => void refresh(selected)} disabled={!!busy} />
         </div>}
@@ -573,9 +595,6 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
         {connected && (review?.blockedReason || (!settled && !list.isError && !detail.isError) || (settled && !canApprove && !blockForRead)) &&
           <p className="dr-decision-warning dr-original">{review?.blockedReason || t(m, settled ? "cannotApprove" : "checking")}</p>}
         <div className="dr-decision-actions">
-          {onOpenChat && <Button type="button" className="dr-icon dr-chat" aria-label={t(m, "chat")} title="" onClick={onOpenChat}>
-            <MessageSquare size={16} aria-hidden="true" /><span className="dr-tooltip" aria-hidden="true">{t(m, "chat")}</span>
-          </Button>}
           <Button type="button" size="default" variant="outline" ref={feedbackToggle} aria-disabled={!canRequestChanges}
             onClick={() => {
               if (!canRequestChanges || inFlight.current) return;
@@ -588,9 +607,6 @@ function TaskDeliveryReview({ task, revision, connected, visible = true, onOpenC
       </> : version ? <div className="dr-decision-actions dr-outcome">
         <p role="status">{t(m, !current ? "history" : status!)}</p>
         {!current && currentRevision != null && currentRevision !== selected && <Button type="button" size="small" variant="outline" onClick={() => choose(currentRevision, true)}>{t(m, "viewCurrent")}</Button>}
-        {current && onOpenChat && <Button type="button" className="dr-icon dr-chat" aria-label={t(m, "chat")} title="" onClick={onOpenChat}>
-          <MessageSquare size={16} aria-hidden="true" /><span className="dr-tooltip" aria-hidden="true">{t(m, "chat")}</span>
-        </Button>}
       </div> : null}
     </footer>
     <Dialog.Root open={showReader} onOpenChange={(open) => { if (!open) setReader(null); }}>

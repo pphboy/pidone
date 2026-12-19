@@ -78,17 +78,22 @@ test("finishing a deletion does not close a task the user opened later", async (
   await detail(page).getByRole("button", { name: "关闭详情", exact: true }).click();
 });
 
-test("header opens the selected task's TaskLead conversation", async ({ page, request }) => {
-  const { first, session } = await setup(request);
-  await page.goto("/projects/P-000000000001");
-  await card(page, first).click();
-  await detail(page).getByRole("button", { name: "与 TaskLead 对话" }).click();
-  await expect(detail(page)).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
-  await ensureSessions(page);
-  await page.getByRole("tab", { name: "Task 会话", exact: true }).click();
-  await expect(page.locator(`button[data-session-id="${session.id}"]`)).toHaveAttribute("aria-current", "true");
-});
+for (const tab of ["任务", "团队"]) {
+  test(`the ${tab} header opens the selected task's original TaskLead conversation`, async ({ page, request }) => {
+    const { first, session } = await setup(request);
+    await page.goto("/projects/P-000000000001");
+    await card(page, first).click();
+    const activeTab = detail(page).getByRole("tab", { name: tab, exact: true });
+    await activeTab.click();
+    await expect(activeTab).toHaveAttribute("aria-selected", "true");
+    await detail(page).getByRole("button", { name: "与 TaskLead 对话" }).click();
+    await expect(detail(page)).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+    await ensureSessions(page);
+    await page.getByRole("tab", { name: "Task 会话", exact: true }).click();
+    await expect(page.locator(`button[data-session-id="${session.id}"]`)).toHaveAttribute("aria-current", "true");
+  });
+}
 
 test("deleting the current task chat returns to Main without mixing drafts", async ({ page, request }) => {
   const { first, session } = await setup(request);
@@ -138,6 +143,10 @@ test("settings recycle bin inspects, copies, restores and confirms permanent del
   await expect(sheet.locator(".badge.trashed")).toHaveText("回收站");
   await expect(sheet.getByRole("button", { name: /删除任务/ })).toHaveCount(0);
   await expect(sheet.locator(".task-header-chat")).toBeDisabled();
+  await sheet.getByRole("tab", { name: "验收" }).click();
+  await expect(sheet.locator(".task-header-chat")).toBeDisabled();
+  await expect(sheet.locator(".task-header-chat")).toHaveAttribute("aria-expanded", "false");
+  await expect(sheet.locator("[data-task-review-chat]")).toHaveCount(0);
   await expect(sheet.getByRole("button", { name: /恢复/ })).toBeVisible();
   await expect(sheet.getByRole("button", { name: /彻底删除/ })).toBeVisible();
   await sheet.getByRole("button", { name: "关闭详情", exact: true }).click();

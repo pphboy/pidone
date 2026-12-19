@@ -75,10 +75,9 @@ import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-sett
 import { GlobalSettings } from "./components/global-settings";
 import { TaskMonitor } from "./components/task-monitor";
 import { LogIdentityAvatar } from "./components/task-log";
-import { TaskTeam } from "./components/task-team";
+import { TaskTeam, type TaskTeamHandle } from "./components/task-team";
 import { LanguageProvider, useI18n, translate, type Locale } from "./i18n";
 import { boardMessages } from "./i18n/board.messages";
-import { elapsedMessages } from "./i18n/elapsed.messages";
 import { presentError, presentRuntimeFact } from "./presentation";
 import "./styles.css";
 import "./workspace.css";
@@ -533,29 +532,31 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
   const [tab, setTab] = useState<TaskDetailTab>(reviewEntry ? "review" : "task");
   const [reviewVisited, setReviewVisited] = useState(!!reviewEntry);
   const [reviewLaunch, setReviewLaunch] = useState({ entry: reviewEntry, sequence: 0 });
-  const [reviewChatOpen, setReviewChatOpen] = useState(false);
+  const [reviewConversation, setReviewConversation] = useState<"unopened" | "open" | "closed">("unopened");
+  const reviewChatOpen = reviewConversation === "open";
   const [reviewContext, setReviewContext] = useState<ReviewContext>(emptyReviewContext);
   const updateReviewContext = useCallback((context: ReviewContext) => setReviewContext(context), []);
   const reviewBody = useRef<DeliveryReviewHandle>(null);
   const reviewPanel = useRef<HTMLDivElement>(null);
   const reviewChat = useRef<HTMLElement>(null);
   const reviewBack = useRef<HTMLButtonElement>(null);
-  const reviewFocus = useRef<"evidence" | "chat" | null>(null);
+  const focusReviewChat = useRef(false);
+  const headerChat = useRef<HTMLButtonElement>(null);
   const reviewTab = useRef<HTMLButtonElement>(null);
-  const evidenceVisible = tab === "review" && (reviewWide || !reviewChatOpen);
   const taskSession = data.sessions.find(row => row.target === "task" && row.taskId === task?.id);
   const currentReview = reviewLaunch.entry === reviewEntry && reviewContext.revision !== null && task?.status === "pending_review" && !task.deletedAt &&
     task.deliverySummary?.revision === reviewContext.revision && task.deliverySummary.phase === "pending_review";
-  const sideChat = reviewWide && ((!!taskSession && currentReview) || reviewChatOpen);
-  const compactChat = !reviewWide && reviewChatOpen;
-  const chatVisible = tab === "review" && (sideChat || compactChat);
+  const chatVisible = tab === "review" && reviewChatOpen && !task?.deletedAt;
+  const sideChat = chatVisible && reviewWide && !!taskSession;
+  const compactChat = chatVisible && !sideChat;
   const showReviewChat = () => {
-    setReviewChatOpen(true);
-    reviewFocus.current = "chat";
-    // When the wide Chat is already visible there is no layout change.
-    if (chatVisible) { reviewFocus.current = null; reviewChat.current?.focus({ preventScroll: true }); }
+    focusReviewChat.current = true;
+    setReviewConversation("open");
   };
-  const backToEvidence = () => { reviewFocus.current = "evidence"; setReviewChatOpen(false); };
+  const backToEvidence = () => {
+    setReviewConversation("closed");
+    headerChat.current?.focus({ preventScroll: true });
+  };
   const chooseTab = (name: TaskDetailTab) => {
     if (name === "review") setReviewVisited(true);
     setTab(name);
@@ -565,7 +566,7 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
   if (reviewLaunch.entry !== reviewEntry) {
     setReviewLaunch({ entry: reviewEntry, sequence: reviewLaunch.sequence + 1 });
     setReviewContext(emptyReviewContext);
-    setReviewChatOpen(false);
+    if (reviewChatOpen) setReviewConversation("closed");
     setReviewVisited(!!reviewEntry);
     setTab(reviewEntry ? "review" : "task");
   }
@@ -575,17 +576,18 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
     return () => cancelAnimationFrame(frame);
   }, [reviewEntry, task?.id]);
   useLayoutEffect(() => {
-    const target = reviewFocus.current;
-    if (tab !== "review" || !target) return;
-    if (target === "chat" && chatVisible) (compactChat ? reviewBack.current : reviewChat.current)?.focus({ preventScroll: true });
-    else if (target === "evidence" && !compactChat) reviewBody.current?.focus();
-    else return;
-    reviewFocus.current = null;
-  }, [tab, chatVisible, compactChat]);
+    if (!chatVisible) return;
+    // On open, or if a resize hid the focused pane, keep focus inside Review.
+    if (focusReviewChat.current || document.activeElement === document.body) {
+      (compactChat ? reviewBack.current : reviewChat.current)?.focus({ preventScroll: true });
+      focusReviewChat.current = false;
+    }
+  }, [chatVisible, compactChat]);
   const [reading, setReading] = useState<"goal" | "change" | PrototypeReference | null>(null);
   const [logReading, setLogReading] = useState(false);
   const [selectedExecution, setSelectedExecution] = useState<{ id: string; origin: HTMLElement } | null>(null);
   const changeReader = useRef<ChangeReaderHandle>(null);
+  const teamReader = useRef<TaskTeamHandle>(null);
   const readingOrigin = useRef<HTMLElement>(null);
   const readingHeading = useRef<HTMLHeadingElement>(null);
   const read = (next: NonNullable<typeof reading>, origin: HTMLElement) => {
@@ -686,7 +688,7 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
     }
   };
   const openChat = async () => {
-    if (!task) return;
+    if (!task || task.deletedAt) return;
     const session = await api<ChatSession>("/api/sessions", {
       taskId: task.id,
     });
@@ -694,6 +696,8 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
     await query.invalidateQueries({ queryKey: ["snapshot"] });
     ui.set({ sessionId: session.id, view: "chat", split: false, selectedTask: null });
   };
+  const chatLabel = tab === "review" && chatVisible ? t(reviewMessages, "hideConversation") : t(boardMessages, "talkLead");
+  const readerActive = (tab === "task" && !!reading) || (tab === "team" && logReading);
   return (
     <Sheet
       open={!!ui.selectedTask}
@@ -706,7 +710,14 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       headerActionsBeforeClose
       closeTooltip
       headerActions={task && <>
-        {tab !== "review" && <Button className="task-header-chat" aria-label={t(boardMessages, "talkLead")} data-tooltip={t(boardMessages, "talkLead")} disabled={!!task.deletedAt} onClick={() => void openChat()}><MessageSquare size={16} /></Button>}
+        <Button ref={headerChat} className="task-header-chat" aria-label={chatLabel} data-tooltip={chatLabel}
+          aria-expanded={tab === "review" ? chatVisible : undefined}
+          aria-controls={tab === "review" && reviewConversation !== "unopened" ? "task-review-conversation" : undefined}
+          disabled={!!task.deletedAt} onClick={() => {
+            if (tab !== "review") void openChat();
+            else if (chatVisible) backToEvidence();
+            else showReviewChat();
+          }}><MessageSquare size={16} aria-hidden="true" /></Button>
         {!task.deletedAt && <Button
           className="task-delete-trigger"
           aria-label={t(boardMessages, "deleteTask")}
@@ -717,16 +728,17 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
           <Trash2 size={15} />
         </Button>}
       </>}
-      className={cn("task-details-sheet", (tab === "task" && reading || tab === "team" && logReading) && "task-details-reading", tab === "review" && "task-details-review")}
+      className={cn("task-details-sheet", (readerActive || sideChat) && "task-details-expanded")}
       onEscapeKeyDown={event => {
         if (tab === "review") {
-          if (compactChat) { event.preventDefault(); backToEvidence(); }
-          else if (reviewBody.current?.closeFeedback()) event.preventDefault();
-          return;
+          if (reviewBody.current?.closeFeedback()) event.preventDefault();
+          else if (chatVisible) { event.preventDefault(); backToEvidence(); }
+        } else if (tab === "team" && teamReader.current?.closeReader()) {
+          event.preventDefault();
+        } else if (tab === "task" && reading) {
+          event.preventDefault();
+          if (!changeReader.current?.closeDirectory()) closeReading();
         }
-        if (tab !== "task" || !reading) return;
-        event.preventDefault();
-        if (!changeReader.current?.closeDirectory()) closeReading();
       }}
     >
       {error ? (
@@ -735,27 +747,24 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
         <div className="drawer-loading">{t(boardMessages, "readingTask")}</div>
       ) : (
         <>
-          <div className="task-detail-layout" data-initial-tab={reviewEntry ? "review" : undefined} data-initial-review-revision={reviewEntry?.revision}>
-          <div className="drawer-context">
+          <div className="task-detail-layout" data-reader-active={readerActive || undefined} data-initial-tab={reviewEntry ? "review" : undefined} data-initial-review-revision={reviewEntry?.revision}>
+          <div className="drawer-context" tabIndex={readerActive ? 0 : undefined}>
             <div className="task-identifiers">
-              <div className="identity-row"><span>{t(boardMessages, "taskIdLabel")}</span><code>{task.id}</code><IdentityCopy value={task.id} /></div>
+              <div className="identity-row"><span className="sr-only">{t(boardMessages, "taskIdLabel")}</span><code>{task.id}</code><IdentityCopy value={task.id} /></div>
+              <TaskTagList tags={task.tags} className="detail-tags" />
             </div>
             <div className="drawer-meta">
-              <span className={cn("badge", task.status)}>
-                {localizedStatus(task.status, locale)}
-              </span>
-              {task.deletedAt && <span className="badge trashed">{t(boardMessages, "trash")}</span>}
+              <div className="task-detail-execution">
+                <span className={cn("badge", task.status)}>{localizedStatus(task.status, locale)}</span>
+                {task.deletedAt && <span className="badge trashed">{t(boardMessages, "trash")}</span>}
+                {task.phase && <span className="task-detail-phase">{presentRuntimeFact(locale, task.phase)}</span>}
+              </div>
               <div className="task-detail-timing">
                 <TaskElapsed taskId={task.id} elapsed={task.elapsed} variant="detail" />
                 <TaskMonitor key={task.id} task={task} onOpenMemory={onOpenMemory} selectedExecution={selectedExecution} onCloseExecution={() => setSelectedExecution(null)} />
               </div>
             </div>
-            <TaskTagList tags={task.tags} className="detail-tags" />
-            <p hidden={tab === "review"}>{presentRuntimeFact(locale, task.phase)}</p>
-            <p hidden={tab === "review"} className="task-elapsed-rule" data-elapsed-rule={task.elapsed ? "current" : "historical"}>
-              {t(elapsedMessages, task.elapsed ? "rule" : "historicalRule")}
-            </p>
-            {tab !== "review" && task.pauseReason && (
+            {task.pauseReason && (
               <p className="pause-reason">{presentRuntimeFact(locale, task.pauseReason)}</p>
             )}
             {task.deletedAt && (
@@ -929,15 +938,14 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
             </section>}
             </div>
             <div className="task-team-panel" id="task-detail-panel-team" role="tabpanel" aria-labelledby="task-detail-tab-team" data-active={tab === "team"} aria-hidden={tab !== "team"} inert={tab !== "team"}>
-              <TaskTeam key={task.id} task={task} active={tab === "team"} reading={logReading}
+              <TaskTeam ref={teamReader} key={task.id} task={task} active={tab === "team"} reading={logReading}
                 onRead={() => setLogReading(true)} onCloseReader={() => setLogReading(false)} onOpenExecution={(id, origin) => setSelectedExecution({ id, origin })} />
             </div>
             <div ref={reviewPanel} className="task-review-panel" data-side-chat={sideChat} id="task-detail-panel-review" role="tabpanel" aria-labelledby="task-detail-tab-review" hidden={tab !== "review"}>
               {reviewVisited && <DeliveryReview key={reviewLaunch.sequence} ref={reviewBody} task={task} revision={reviewEntry?.revision}
-                connected={ui.eventsConnected} visible={evidenceVisible}
-                onOpenChat={task.deletedAt ? undefined : showReviewChat} onReviewContextChange={updateReviewContext} />}
-              {reviewVisited && <aside ref={reviewChat} className="task-review-chat" data-task-review-chat tabIndex={-1} aria-label={t(reviewMessages, "conversation")} hidden={!chatVisible}
-                onFocusCapture={() => { if (reviewWide) setReviewChatOpen(true); }}>
+                connected={ui.eventsConnected} visible={tab === "review" && !compactChat} besideChat={sideChat}
+                onReviewContextChange={updateReviewContext} />}
+              {reviewConversation !== "unopened" && <aside id="task-review-conversation" ref={reviewChat} className="task-review-chat" data-task-review-chat tabIndex={-1} aria-label={t(reviewMessages, "conversation")} hidden={!chatVisible}>
                 {compactChat && <div className="task-review-chat-back"><Button ref={reviewBack} data-review-back type="button" onClick={backToEvidence}
                   aria-label={t(reviewMessages, "back")} title={t(reviewMessages, "back")}><ArrowLeft size={16} aria-hidden="true" /></Button></div>}
                 {taskSession ? <Chat key={taskSession.id} data={data} visible={chatVisible} review={{

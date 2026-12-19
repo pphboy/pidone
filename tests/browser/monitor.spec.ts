@@ -42,7 +42,7 @@ async function setup(
 async function openTask(page: Page, taskId: string) {
   const card = page.locator(`.task-card[data-task-id="${taskId}"]`);
   await expect(card).toBeVisible();
-  await card.click();
+  await card.locator(".card-open").click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   await expect(detail).toBeVisible();
   return detail;
@@ -460,6 +460,15 @@ for (const width of [1280, 360]) {
     await detail.getByRole("tab", { name: "团队" }).click();
     const entry = detail.getByRole("button", { name: "运行详情" });
     const monitor = page.getByRole("dialog", { name: "运行详情" });
+    await expect(entry).toHaveText("");
+    await expect(entry.locator("svg.lucide-activity")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await entry.focus();
+    expect(await entry.evaluate(node => node.matches(":focus-visible"))).toBe(true);
+    const hint = detail.locator(".task-monitor-hint");
+    await expect(hint).toHaveText("运行详情");
+    await expect(hint).toBeVisible();
+    await expect(hint).toBeInViewport({ ratio: 1 });
 
     await entry.click();
     await page.keyboard.press("Escape");
@@ -491,7 +500,7 @@ for (const width of [1280, 360]) {
     await page.keyboard.press("Escape");
     await expect(entry).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(card).toBeFocused();
+    await expect(card.locator(".card-open")).toBeFocused();
   });
 }
 

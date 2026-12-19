@@ -12,7 +12,7 @@ import { AppError, type Store } from "../src/server/store.js";
 export const fixtureProjectId = "P-000000000001";
 export const fixtureApi = "/api/projects/" + fixtureProjectId;
 export const fixturePage = "/projects/" + fixtureProjectId;
-const attach = new WeakMap<FastifyInstance, (runtime: Runtime) => void>();
+const attach = new WeakMap<FastifyInstance, (runtime: Runtime, owned: boolean) => void>();
 /** Existing controlled fixtures may seed an already constructed Runtime. The
  * adapter is never shipped and uses precisely the production scoped routes. */
 export async function buildFixtureServer(config: ServerConfig, store: Store, options: {
@@ -20,9 +20,11 @@ export async function buildFixtureServer(config: ServerConfig, store: Store, opt
   snapshot?: () => Snapshot;
   onClose?: () => Promise<void>;
   additionalProjects?: ProjectAccess;
+  closeRemainingConnections?: boolean;
 } = {}) {
-  let active: Runtime | undefined, owned = false;
+  let active: Runtime | undefined, owned = false, closing = false;
   const runtime = () => {
+    if (closing) throw new AppError(409, "PROJECT_NOT_RUNNING", "Fixture Runtime is shutting down");
     if (!active) { active = new Runtime(config, store); owned = true; }
     return active;
   };
@@ -43,32 +45,56 @@ export async function buildFixtureServer(config: ServerConfig, store: Store, opt
     remove: id => { if(id !== fixtureProjectId && other) other.remove(id); else throw missing(); },
     acquire: (id, mutating): ProjectLease => {
       if (id !== fixtureProjectId) { if(other) return other.acquire(id,mutating); throw missing(); }
+      const current = runtime();
       const callbacks = new Set<() => void>();
-      let resolve!:()=>void;
-      const entry = { stop:()=>{for(const cb of callbacks)cb()},done:new Promise<void>(r=>resolve=r) };
+      let stopped = false;
+      let resolve!: () => void;
+      const entry = {
+        stop: () => {
+          stopped = true;
+          for (const cancel of callbacks) cancel();
+          callbacks.clear();
+        },
+        done: new Promise<void>(done => { resolve = done; }),
+      };
       requests.add(entry);
-      return { runtime: runtime(), runtimeId: "fixture", release: ()=>{ requests.delete(entry);resolve(); }, onStop: cb=>{
-        callbacks.add(cb);
-        return () => { callbacks.delete(cb); };
+      return { runtime: current, runtimeId: "fixture", release: () => { requests.delete(entry); resolve(); }, onStop: cancel => {
+        if (stopped) cancel(); else callbacks.add(cancel);
+        return () => { callbacks.delete(cancel); };
       } };
     },
     broadcast: (kind, source) => other?.broadcast(kind,source),
     close: async () => {
-      for(const request of requests) request.stop();
-      await Promise.all([...requests].map(r=>r.done));
-      await other?.close();
-      if(owned) await active?.close();
+      closing = true;
+      const pending = [...requests];
+      const drained = Promise.all(pending.map(request => request.done)).then(() => {});
+      // Match project shutdown: abort accepted work, cancel leases (including
+      // SSE), and wait for both handlers and responses before disposing Runtime.
+      try {
+        const shutdown = owned && active ? active.close(drained) : drained;
+        for (const request of pending) request.stop();
+        await shutdown;
+      } finally {
+        try { await other?.close(); }
+        finally {
+          // Fastify's HTTP idle sweep can miss Chromium's speculative TCP
+          // connections that never sent a request. Reap them after lease drain,
+          // even on a shutdown error, before Fastify waits for sockets to close.
+          if (options.closeRemainingConnections) app.server.closeAllConnections();
+        }
+      }
     },
   };
   const app = await buildServer({root:config.appRoot ?? config.dataDir,piDir:config.piDir,port:config.port,host:config.host},access,options);
-  attach.set(app, next => {
+  attach.set(app, (next, closeWithServer) => {
     if (active) throw new Error("Fixture runtime already initialized");
     active = next;
+    owned = closeWithServer;
   });
   return app;
 }
-export function attachFixtureRuntime(app: FastifyInstance, runtime: Runtime) {
+export function attachFixtureRuntime(app: FastifyInstance, runtime: Runtime, { closeWithServer = false } = {}) {
   const set = attach.get(app);
   if (!set) throw new Error("Not a fixture server");
-  set(runtime);
+  set(runtime, closeWithServer);
 }

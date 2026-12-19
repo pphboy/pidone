@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -69,7 +70,10 @@ const toolTitleKeys = new Map<string, keyof typeof m.zh>([
   ["delegate_worker", "readerDelegate"],
 ]);
 
+export type TaskTeamHandle = { closeReader(): boolean };
+
 export interface TaskTeamProps {
+  ref?: React.Ref<TaskTeamHandle>;
   task: TaskView;
   active: boolean;
   /**
@@ -87,6 +91,7 @@ export interface TaskTeamProps {
 }
 
 export function TaskTeam({
+  ref,
   task,
   active,
   reading,
@@ -462,7 +467,7 @@ export function TaskTeam({
   }, [onRead]);
 
   const closeReader = useCallback(() => {
-    if (!open) return;
+    if (!open) return false;
     // Return focus to the row this reader was opened from. Its merged record
     // may have grown since then, and the reader may have navigated away, so
     // resolve the current seq for that same key before falling back.
@@ -476,29 +481,9 @@ export function TaskTeam({
     navigated.current = null;
     setLocalReading(false);
     onCloseReader?.();
+    return true;
   }, [open, records, onCloseReader]);
-
-  // Escape returns from the body to the source before Radix can close the
-  // whole TaskDetails dialog. Native selects and nested controls keep their
-  // own Escape semantics.
-  useEffect(() => {
-    if (!open || !active) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      const node = root.current;
-      if (!node || !target || !node.contains(target)) return;
-      if (target.closest("select, input, textarea, [role='combobox'], [role='listbox']")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      closeReader();
-    };
-    // Window capture runs before Radix's document capture listener, so the
-    // reader closes one level without dismissing the whole TaskDetails.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, active, closeReader]);
+  useImperativeHandle(ref, () => ({ closeReader }), [closeReader]);
 
   const releaseOldWindow = () => {
     setOldWindow(null);

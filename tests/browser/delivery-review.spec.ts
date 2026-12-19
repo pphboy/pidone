@@ -7,13 +7,22 @@ import { openDeliveryFixture, reviewAnswer, reviewFeedback, reviewQuestion, revi
 
 const ui = {
   en: { dialog: "Task details", review: "Review", chat: "Original TaskLead conversation", version: "Delivery version", input: "Enter message",
-    openChat: "Chat with TaskLead", back: "Back to evidence", scroll: "Read delivery evidence", approve: "Approve and merge" },
+    openChat: "Chat with TaskLead", hideChat: "Hide TaskLead conversation", back: "Back to evidence", scroll: "Read delivery evidence", approve: "Approve and merge" },
   "zh-CN": { dialog: "Task 详情", review: "验收", chat: "原 TaskLead 对话", version: "交付版本", input: "输入消息",
-    openChat: "与 TaskLead 对话", back: "返回成果", scroll: "阅读交付证据", approve: "验收通过并合并" },
+    openChat: "与 TaskLead 对话", hideChat: "收起 TaskLead 对话", back: "返回成果", scroll: "阅读交付证据", approve: "验收通过并合并" },
 } as const;
 type Language = keyof typeof ui;
 type Fixture = Awaited<ReturnType<typeof openDeliveryFixture>>;
 const projectSnapshotKey = `pidone-ui:${fixtureProjectId}`;
+
+async function closeReview(page: Page, fixture: Fixture, info: TestInfo) {
+  try {
+    if (fixture.diagnostics.length) await info.attach("controlled-tasklead-diagnostics", { body: fixture.diagnostics.join("\n\n"), contentType: "text/plain" });
+  } finally {
+    try { await page.context().close(); }
+    finally { await test.step("Close delivery fixture", () => fixture.close()); }
+  }
+}
 
 async function screenshot(page: Page, info: TestInfo, taskId: string, revision: number, language: Language, stage: string) {
   await page.screenshot({ path: info.outputPath(`${taskId}-v${revision}-${language}-${page.viewportSize()!.width}-${stage}.png`) });
@@ -45,12 +54,23 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
   page.setDefaultTimeout(12_000);
   const f = await openDeliveryFixture(browser);
   const decisions: { url: string; kind: string }[] = [];
+  const requests: { url: string; body: unknown }[] = [];
   page.on("request", req => {
     if (req.method() === "POST" && /\/deliveries\/\d+\/decision$/.test(req.url()))
       decisions.push({ url: req.url(), kind: req.postDataJSON().decision });
+    if (req.method() === "POST" && /\/deliveries\/\d+\/request$/.test(req.url()))
+      requests.push({ url: req.url(), body: req.postDataJSON() });
   });
   const dialog = (lang: Language) => page.getByRole("dialog", { name: ui[lang].dialog, exact: true });
   const review = (lang: Language) => dialog(lang).getByRole("region", { name: ui[lang].review, exact: true });
+  const showChat = (lang: Language) => dialog(lang).getByRole("button", { name: ui[lang].openChat, exact: true });
+  const hideChat = (lang: Language) => dialog(lang).getByRole("button", { name: ui[lang].hideChat, exact: true });
+  const chatPane = (lang: Language) => dialog(lang).getByRole("complementary", { name: ui[lang].chat });
+  const expectCompactReview = async (lang: Language) => {
+    await expect(showChat(lang)).toHaveAttribute("aria-expanded", "false");
+    await expect(chatPane(lang)).toBeHidden();
+    expect((await dialog(lang).boundingBox())?.width).toBe(Math.min(520, page.viewportSize()!.width));
+  };
   const version = (lang: Language) => review(lang).getByLabel(ui[lang].version, { exact: true });
   const approve = (lang: Language) => review(lang).getByRole("button", { name: ui[lang].approve, exact: true });
   const readJson = async <T>(path: string): Promise<T> => {
@@ -130,17 +150,36 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
     await expect(pending.getByText(summary(1), { exact: true })).toBeVisible();
     await expect(pending.getByText("Evidence items: 7", { exact: true })).toBeVisible();
     await expect(pending.locator("time")).toHaveAttribute("datetime", first.version.submittedAt);
-    await pending.focus();
-    await page.keyboard.press("Enter");
+    const opener = pending.locator(".card-open");
+    await opener.press("Enter");
     await ready("en", 1);
-    const chat = dialog("en").getByRole("complementary", { name: ui.en.chat });
+    await expectCompactReview("en");
+    await screenshot(page, info, taskId, 1, "en", "compact");
+    const desktopScroll = review("en").getByRole("region", { name: ui.en.scroll });
+    const scrollTo = (scroll: ReturnType<Page["getByRole"]>, top: number) => scroll.evaluate((el, target) => new Promise<void>(resolve => {
+      el.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), { once: true });
+      el.scrollTop = target;
+    }), top);
+    await scrollTo(desktopScroll, 170);
+    await showChat("en").click();
+    const chat = chatPane("en");
     await expect(chat).toBeVisible();
+    expect((await dialog("en").boundingBox())?.width).toBe(Math.min(1120, page.viewportSize()!.width));
     const evidenceRect = (await review("en").boundingBox())!;
     const chatRect = (await chat.boundingBox())!;
     expect(evidenceRect.x + evidenceRect.width).toBeLessThanOrEqual(chatRect.x + 1);
     expect(Math.abs(evidenceRect.y - chatRect.y)).toBeLessThanOrEqual(1);
     await expect(approve("en")).toBeEnabled();
+    expect(evidenceRect.width / chatRect.width).toBeCloseTo(1.6, 1);
     await screenshot(page, info, taskId, 1, "en", "wide");
+    const reviewInput = chat.getByRole("textbox", { name: ui.en.input });
+    await reviewInput.fill(reviewQuestion);
+    await hideChat("en").click();
+    await expectCompactReview("en");
+    await expect(showChat("en")).toBeFocused();
+    await expect.poll(() => desktopScroll.evaluate(el => el.scrollTop)).toBe(170);
+    await showChat("en").press("Enter");
+    await expect(reviewInput).toHaveValue(reviewQuestion);
 
     const zoom = review("en").getByRole("button", { name: "Enlarge: Counter screenshot v1" });
     await zoom.click();
@@ -183,12 +222,11 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
     }
     await showApp(review("en").getByRole("link", { name: "Open preview" }).first(), "Count");
 
-    const reviewInput = chat.getByRole("textbox", { name: ui.en.input });
-    await reviewInput.fill(reviewQuestion);
     const sent = page.waitForResponse(res => res.url() === `${f.api}/tasks/${taskId}/deliveries/1/request` && res.request().method() === "POST");
     await chat.locator("form").getByRole("button", { name: "Send message" }).click();
     expect((await sent).status()).toBe(202);
     await expect(chat.getByText(reviewAnswer, { exact: true })).toBeVisible();
+    expect(requests).toEqual([{ url: `${f.api}/tasks/${taskId}/deliveries/1/request`, body: { kind: "message", content: reviewQuestion } }]);
     await expect(approve("en")).toBeEnabled();
     expect(decisions).toEqual([]);
     expect((await detail(1)).version.decision).toBeNull();
@@ -203,15 +241,20 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
     expect(await f.head()).toBe(f.base);
 
     await page.keyboard.press("Escape");
-    await expect(pending).toBeFocused();
+    await expectCompactReview("en");
+    await expect(showChat("en")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
     await expect(mainDraft).toHaveJSProperty("textContent", "Main draft must stay in the docked conversation.");
     await expect(attention(1)).toHaveCount(1);
     await expect(attention(1)).toContainText(summary(1));
     await mainReview(1).click();
     await ready("en", 1);
+    await expectCompactReview("en");
     await page.keyboard.press("Escape");
     await (await messageEntry(1, "en")).click();
     await ready("en", 1);
+    await expectCompactReview("en");
     await page.keyboard.press("Escape");
     await expect(dialog("en")).toBeHidden();
 
@@ -228,38 +271,48 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
       }
       if (width === 360) await (await messageEntry(1, lang)).click();
       await ready(lang, 1);
+      await expectCompactReview(lang);
       await noOverflow();
       if (width < 840) {
-        const aside = dialog(lang).getByRole("complementary", { name: ui[lang].chat });
-        await expect(aside.locator('.session-trigger')).toHaveCount(0);
-        const showChat = review(lang).getByRole("button", { name: ui[lang].openChat });
+        const aside = chatPane(lang);
         const scroll = review(lang).getByRole("region", { name: ui[lang].scroll });
-        await expect(aside).toBeHidden();
-        await showChat.focus();
-        await scroll.evaluate(el => new Promise<void>(resolve => {
-          el.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), { once: true });
-          el.scrollTop = 170;
-        }));
+        await showChat(lang).focus();
+        await scrollTo(scroll, 170);
         await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(170);
         await page.keyboard.press("Enter");
         const back = aside.getByRole("button", { name: ui[lang].back });
         await expect(back).toBeFocused();
+        await expect(aside.locator('.session-trigger')).toHaveCount(0);
+        await expect(review(lang)).toBeHidden();
         const composer = aside.getByRole("textbox", { name: ui[lang].input });
         await composer.fill(`Unsent TaskLead draft (${lang}, ${width}).`);
         await noOverflow();
         await screenshot(page, info, taskId, 1, lang, "narrow-chat");
         await back.focus();
         await page.keyboard.press("Enter");
-        await expect(showChat).toBeFocused();
-        await expect.soft.poll(() => scroll.evaluate(el => el.scrollTop), { timeout: 3_000 }).toBe(170);
+        await expect(showChat(lang)).toBeFocused();
+        await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(170);
         await noOverflow();
         await screenshot(page, info, taskId, 1, lang, "narrow-evidence");
         await page.keyboard.press("Enter");
         await expect(composer).toHaveValue(`Unsent TaskLead draft (${lang}, ${width}).`);
-        await back.click();
+        await page.keyboard.press("Escape");
+        await expectCompactReview(lang);
       } else {
-        await expect(dialog(lang).getByRole("complementary", { name: ui[lang].chat })).toBeVisible();
+        await showChat(lang).click();
+        await expect(chatPane(lang)).toBeVisible();
+        await expect(chatPane(lang).getByRole("textbox", { name: ui[lang].input })).toHaveValue("Unsent TaskLead draft (zh-CN, 390).");
+        await page.setViewportSize({ width: 839, height: 800 });
+        await expect(chatPane(lang).getByRole("button", { name: ui[lang].back })).toBeVisible();
+        await expect(review(lang)).toBeHidden();
+        expect((await dialog(lang).boundingBox())?.width).toBe(520);
+        await page.setViewportSize({ width: 840, height: 800 });
+        await expect(review(lang)).toBeVisible();
+        expect((await dialog(lang).boundingBox())?.width).toBe(840);
+        await page.setViewportSize({ width, height: 800 });
         await screenshot(page, info, taskId, 1, lang, "wide");
+        await hideChat(lang).click();
+        await expectCompactReview(lang);
       }
     }
     expect((await detail(1)).version.decision).toBeNull();
@@ -291,6 +344,11 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
       await expect(zh.getByRole("link", { name: "打开预览" })).toHaveCount(0);
     };
     await assertHistorical();
+    await expectCompactReview("zh-CN");
+    await showChat("zh-CN").click();
+    await expect(chatPane("zh-CN").getByText("此版本的对话只供阅读。", { exact: true })).toBeVisible();
+    await expect(chatPane("zh-CN").getByRole("textbox")).toHaveCount(0);
+    await hideChat("zh-CN").click();
     await screenshot(page, info, taskId, 1, "zh-CN", "history");
     await page.keyboard.press("Escape");
     // Click the original v1 callback, emitted through real SSE before v2
@@ -357,7 +415,7 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
     await expect(card("已完成")).toBeVisible();
     await expect(page.locator(".workspace-chat").getByRole("textbox", { name: ui["zh-CN"].input }))
       .toHaveJSProperty("textContent", "Main draft must stay in the docked conversation.");
-    await card("已完成").click();
+    await card("已完成").locator(".card-open").click();
     await dialog("zh-CN").getByRole("tab", { name: "验收" }).click();
     await ready("zh-CN", 2);
     await version("zh-CN").selectOption("1");
@@ -372,9 +430,7 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
       { url: `${f.api}/tasks/${taskId}/deliveries/2/decision`, kind: "approve" },
     ]);
   } finally {
-    if (f.diagnostics.length) await info.attach("controlled-tasklead-diagnostics", { body: f.diagnostics.join("\n\n"), contentType: "text/plain" });
-    await page.close();
-    await f.close();
+    await closeReview(page, f, info);
   }
 });
 
@@ -400,7 +456,7 @@ test("a failed post-merge command leaves a real delivery in progress, not comple
     const approve = review.getByRole("button", { name: ui.en.approve, exact: true });
 
     f.start.resolve();
-    await card("In review").click();
+    await card("In review").locator(".card-open").click();
     await expect(approve).toBeEnabled();
     const before = (await (await request.get(deliveryUrl)).json() as DeliveryDetail).version;
     expect(await f.head()).toBe(f.base);
@@ -439,8 +495,6 @@ test("a failed post-merge command leaves a real delivery in progress, not comple
     await writeFile(proofPath, JSON.stringify({ taskId, base: f.base, mergeSha, version: detail.version.phase, result: task.result, candidate, official: official[0] }, null, 2));
     await info.attach("post-merge-failure-proof", { path: proofPath, contentType: "application/json" });
   } finally {
-    if (f.diagnostics.length) await info.attach("controlled-tasklead-diagnostics", { body: f.diagnostics.join("\n\n"), contentType: "text/plain" });
-    await page.close();
-    await f.close();
+    await closeReview(page, f, info);
   }
 });
