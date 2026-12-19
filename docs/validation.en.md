@@ -217,6 +217,14 @@ Examples of dedicated real-model checks (inspect each script's prerequisites and
 - `pnpm exec tsx scripts/verify-model-settings.ts` is **legacy, not a current runnable UI acceptance entry**: it expects the old “完成” button and global role-model selection path. It used ccProfile and an isolated model library; sanitized evidence is in `.pidone/model-settings-acceptance/`. Use the controlled settings-scope checks above and obtain real-model evidence separately.
 - `pnpm exec tsx scripts/verify-multi-project.ts`: reads the saved Main/default connection (optionally `PIDONE_TEST_MODEL_ID`), checks real SDK project ownership in two isolated repositories without creating a formal Task; evidence is in `.pidone/multi-project-acceptance/`.
 
+### Task identifier naming
+
+Run `pnpm exec tsx scripts/verify-task-identifiers.ts` with Node 24, Git, OpenSpec CLI and an available saved Main connection; `PIDONE_TEST_MODEL_ID` optionally selects a connection. The script reads the daily model library without modifying it, copies the connection into an isolated library, prepares a synthetic board prototype in a fresh Git project, and asks two Main sessions for related add and fix scenarios. After confirming each scope, it checks the preparation tool's `actionSlug`, returned and published names, selected prototype retention and absence of created Tasks; it does not approve the final proposal. The run consumes real model tokens and writes `.pidone/task-identifiers-acceptance/<run>/evidence.json`. Do not publish raw databases, conversations or connection details.
+
+The [sanitized sample](task-identifiers-live-evidence.json) is real Pi SDK and upstream evidence, not a controlled test: the add and fix slugs were `add-task-status-filter` and `fix-board-status-filter`; each proposal retained one selected prototype and published its full returned name. In two earlier runs the fix scenario did not publish a proposal, so one successful run is not a reliability guarantee. The `title-` usage rows are the existing Chat first-prompt naming, one per session, not Task naming. The public tool record has no separate Task-naming tool, and `prepare_task_plan` validates the phrase and generates the suffix locally, without a separate naming model call; this sample did not attribute every network request. It does not check Task creation, collisions, history, archive or export.
+
+For the UI, build first and run `pnpm test:e2e tests/browser/task-identifiers.spec.ts`. This is a controlled browser and data fixture, not evidence of the real model behavior above.
+
 ### Session naming and memory handoff
 
 Run `pnpm exec vitest run tests/session-name-generation.test.ts tests/session-name-suggestion.test.ts tests/session-names-api.test.ts tests/store.test.ts tests/model-retry.test.ts tests/model-retry-sdk.test.ts` for controlled server checks. Build first; run first-send timing, ordinary regressions and on-demand suggestions separately:

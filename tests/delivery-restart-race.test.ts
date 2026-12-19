@@ -115,7 +115,7 @@ function scoped(service: Service, projectId: string) {
     const created = await service.json<Task>(`${api}/sessions/${session.id}/confirm`, {
       proposalId: proposal.id, ...(approval && { approval }),
     }, 202);
-    expect(created.id).toMatch(/^T-[a-f0-9]+$/);
+    expect(created.id).toMatch(/^T-test-task-[a-f0-9]{8}$/);
     return created.id;
   };
   const material = async (version: DeliveryVersion) => {
@@ -148,7 +148,7 @@ const rejects = async (response: Response, codes: string[]) => {
 // Reject only the candidate's synchronization to its task ref. Keep recording
 // main transactions after releasing the fault, so even a repeated attempt is visible.
 async function armSyncFault(repository: string, data: string, taskRef: string, sha: string) {
-  expect(taskRef).toMatch(/^refs\/heads\/pidone\/t-[a-f0-9]+$/);
+  expect(taskRef).toMatch(/^refs\/heads\/pidone\/t-test-task-[a-f0-9]{8}$/);
   expect(sha).toMatch(/^[a-f0-9]{40,64}$/);
   const directory = join(data, "transaction-hooks");
   const armed = join(directory, "armed");

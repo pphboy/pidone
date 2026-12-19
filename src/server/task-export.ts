@@ -3,6 +3,7 @@ import { basename, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import { Zip, ZipPassThrough } from "fflate";
 import type { Check, Message, Task, Todo } from "../shared/contracts.js";
+import { isSemanticChangeName, proposalTaskId } from "../shared/task-identity.js";
 import { attachmentPath } from "./attachments.js";
 import { existingWithin, within } from "./engineering.js";
 import type { Runtime } from "./runtime.js";
@@ -18,10 +19,15 @@ function mainMessagesByTask(store: Store, tasks: Task[]) {
     const byId = new Map(messages.map(m => [m.id, m]));
     const answers = new Map(messages.filter(m => m.replyToQuestionId).map(m => [m.replyToQuestionId, m]));
     const selected = new Map<string, Set<Message>>();
+    const confirmed = new Map(messages.filter(m => m.role === "user" && m.proposal && !m.proposal.taskId)
+      .map(m => [m.proposal!.id, m.proposal!]));
     for (const m of messages) {
       const explicitOwner = m.taskId ?? m.proposal?.taskId;
-      const task = explicitOwner ? byTask.get(explicitOwner) :
-        m.proposal && byTask.get("T-" + m.proposal.id.slice(2));
+      const approved = m.proposal && confirmed.get(m.proposal.id);
+      const candidate = approved && byTask.get(proposalTaskId(approved));
+      const task = explicitOwner ? byTask.get(explicitOwner) : candidate &&
+        (!isSemanticChangeName(candidate.changeName) || approved?.review?.changeName === candidate.changeName) ? candidate :
+        m.proposal && !isSemanticChangeName(m.proposal.review?.changeName ?? "") ? byTask.get(proposalTaskId(m.proposal)) : undefined;
       if (!task || (!explicitOwner && session.id !== task.originMainSessionId)) continue;
       const members = selected.get(task.id) ?? new Set<Message>();
       members.add(m);

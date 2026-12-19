@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import type { ServiceConfig } from "./config.js";
 import type { ProjectDirectories } from "../shared/projects.js";
 import { projectDirectorySchema } from "../shared/projects.js";
+import { isSemanticChangeName } from "../shared/task-identity.js";
 import { AppError, errorText } from "./store.js";
 import { samePath } from "./project-registry.js";
 import { repositoryGit, repositoryPreparation, verifyProjectRepository } from "./repository.js";
@@ -70,7 +71,10 @@ export async function inspectProjectDirectory(config: ServiceConfig, path: strin
   if (bare === "true") throw new AppError(400, "PROJECT_ROOT", "请选择有工作目录的 Git 仓库");
   if (!samePath(repository.gitDir, commonDir)) {
     const branch = await repository.git(["symbolic-ref", "--short", "HEAD"], 1);
-    if (/^pidone\/t-[a-f0-9]+$/i.test(branch) || /^T-[a-f0-9]+$/i.test(basename(root)))
+    const taskId = (value: string) => /^T-[a-f0-9]+$/i.test(value) ||
+      (value.startsWith("T-") && isSemanticChangeName(value.slice(2)));
+    const branchId = branch.startsWith("pidone/t-") ? `T-${branch.slice("pidone/t-".length)}` : "";
+    if (taskId(branchId) || taskId(basename(root)))
       throw new AppError(400, "PROJECT_ROOT", "Task Worktree 不能登记为项目");
   }
   if ((await protectedRoots(config)).some(path => inside(path, commonDir)))

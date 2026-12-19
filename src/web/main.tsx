@@ -95,9 +95,6 @@ const emptyReviewContext: ReviewContext = { revision: null, canRequest: false };
 const short = (id: string) => id.slice(0, 10);
 const thinkingLabel = (level: ThinkingLevel | null | undefined, locale: Locale) =>
   translate(locale, boardMessages, "thinking", { level: level ?? translate(locale, boardMessages, "notRecorded") });
-function copy(value: string) {
-  void navigator.clipboard?.writeText(value);
-}
 const clock = (value: string, locale: Locale) =>
   new Date(value).toLocaleTimeString(locale, {
     hour: "2-digit",
@@ -403,6 +400,35 @@ function App({ project }: { project: ProjectSummary }) {
   );
 }
 
+function IdentityCopy({ value, kind }: { value: string; kind: "task" | "change" }) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"success" | "failure" | null>(null);
+  const label = t(boardMessages, kind === "task" ? "copyTaskId" : "copyChangeName");
+  const operation = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    setStatus(null);
+    return () => { operation.current++; clearTimeout(timer.current); };
+  }, [value, kind]);
+  return <span className="identity-copy">
+    <button type="button" className="identity-copy-button" aria-label={label} onClick={async e => {
+      e.stopPropagation();
+      const current = ++operation.current;
+      clearTimeout(timer.current);
+      setStatus(null);
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.writeText(value);
+        if (operation.current !== current) return;
+        setStatus("success");
+        timer.current = setTimeout(() => { if (operation.current === current) setStatus(null); }, 2000);
+      } catch { if (operation.current === current) setStatus("failure"); }
+    }}><Copy size={15} aria-hidden="true" /></button>
+    <span className="identity-tip" aria-hidden="true">{label}</span>
+    <span className={cn("identity-feedback", status)} role="status" aria-live="polite">{status && t(boardMessages, status === "success" ? "identityCopied" : "identityCopyFailed", { label: kind === "task" ? "Task ID" : "Change Name" })}</span>
+  </span>;
+}
+
 function TaskCard({
   task,
   search,
@@ -428,32 +454,11 @@ function TaskCard({
     <article
       className="task-card"
       data-task-id={task.id}
-      role="button"
-      tabIndex={0}
-      aria-label={t(boardMessages, inReview ? "viewReview" : "viewTask", { title: task.title })}
-      onClick={() => onOpen(task)}
-      onKeyDown={(e) => {
-        if (
-          e.target === e.currentTarget &&
-          (e.key === "Enter" || e.key === " ")
-        ) {
-          e.preventDefault();
-          onOpen(task);
-        }
-      }}
+      onClick={(e) => { if (e.target === e.currentTarget) onOpen(task); }}
     >
       <div className="card-heading">
-        <h2>{task.title}</h2>
-        <Button
-          aria-label={t(boardMessages, "copyTask")}
-          title={t(boardMessages, "copyTask")}
-          onClick={(e) => {
-            e.stopPropagation();
-            copy(task.id);
-          }}
-        >
-          <Copy size={12} />
-        </Button>
+        <h2><button type="button" className="card-open" aria-label={t(boardMessages, inReview ? "viewReview" : "viewTask", { title: task.title })} onClick={() => onOpen(task)}>{task.title}</button></h2>
+        <IdentityCopy value={task.id} kind="task" />
       </div>
       <TaskTags
         tags={task.tags}
@@ -461,8 +466,8 @@ function TaskCard({
         selectedTag={selectedTag}
         onSelect={onSelectTag}
       />
+      <div className="card-identity"><code>{/^T-[a-f0-9]+$/.test(task.id) ? short(task.id) : task.id}</code></div>
       <div className="card-meta">
-        <code>{short(task.id)}</code>
         <span className={cn("badge", task.status)}>
           {taskCardStatusText(task, locale)}
         </span>
@@ -721,8 +726,11 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
         <>
           <div className="task-detail-layout" data-initial-tab={reviewEntry ? "review" : undefined} data-initial-review-revision={reviewEntry?.revision}>
           <div className="drawer-context">
+            <div className="task-identifiers">
+              <div className="identity-row"><span>{t(boardMessages, "taskIdLabel")}</span><code>{task.id}</code><IdentityCopy value={task.id} kind="task" /></div>
+              <div className="identity-row"><span>{t(boardMessages, "changeNameLabel")}</span><code>{task.changeName}</code><IdentityCopy value={task.changeName} kind="change" /></div>
+            </div>
             <div className="drawer-meta">
-              <span className="detail-task-id">{short(task.id)}</span><button className="detail-copy" aria-label={t(boardMessages, "copyTaskId")} onClick={() => copy(task.id)} title={t(boardMessages, "copyTaskId")}><Copy size={14} /></button>
               <span className={cn("badge", task.status)}>
                 {localizedStatus(task.status, locale)}
               </span>

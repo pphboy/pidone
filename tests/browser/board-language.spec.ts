@@ -10,7 +10,7 @@ test("board and task details display both languages",  async ({ page, request })
     await page.goto("/projects/P-000000000001");
     await expect(page.getByRole("region", { name: "In progress" })).toBeVisible();
     const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
-    await expect(card).toHaveAttribute("aria-label", `View task ${task.title}`);
+    await expect(card.getByRole("button", { name: `View task ${task.title}` })).toBeVisible();
     await card.click();
     const detail = page.getByRole("dialog", { name: "Task details" });
     await expect(detail.getByRole("heading", { name: task.title })).toBeVisible();
@@ -22,7 +22,7 @@ test("board and task details display both languages",  async ({ page, request })
     await page.getByRole("tab", { name: "Language" }).click();
     await page.getByRole("combobox", { name: "Language" }).selectOption("zh-CN");
     await page.keyboard.press("Escape");
-    await expect(card).toHaveAttribute("aria-label", `查看任务 ${task.title}`);
+    await expect(card.getByRole("button", { name: `查看任务 ${task.title}` })).toBeVisible();
     await card.click();
     const chineseDetail = page.getByRole("dialog", { name: "Task 详情" });
     await expect(chineseDetail.getByRole("heading", { name: task.title })).toBeVisible();

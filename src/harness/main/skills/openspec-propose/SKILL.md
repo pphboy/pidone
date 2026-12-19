@@ -13,7 +13,8 @@ metadata:
 
 ## 准备会话草稿
 
-- 以范围卡的 `question.id` 为 `scopeId`，调用 `prepare_task_plan`。服务端从项目已提交的 OpenSpec 配置准备规划根，并通过 OpenSpec CLI 建好 change。
+- 根据已确认范围，用用户语言概括动作与结果作为简短任务标题；不要用原型版本或会话名代替工作内容。提炼对应的简短英文 `actionSlug`，如“修复会话栏切换后焦点丢失”对应 `fix-chat-sidebar-focus`。它须以小写英文动词开头，至少两个小写字母或数字词段，单连字符分隔，最多 48 个 ASCII 字符。
+- 以范围卡的 `question.id` 为 `scopeId`，连同必填 `actionSlug` 调用 `prepare_task_plan`。服务端校验短语并追加随机尾码，从项目已提交的 OpenSpec 配置准备规划根，通过 OpenSpec CLI 建好 change；使用返回的完整名称，不自行改写。
 - 使用返回的 `cwd`、`changeName`、`writeDirectory`。在该 `cwd` 运行 `openspec context --json`，以工具给出的草稿作为本次规划根。项目实现和测试来自原项目，提案工件写入会话草稿。
 - 同一范围内修订已存在的提案时，沿用已有 change 及规划根。同一范围有多个独立候选 Task 时，逐个准备和发布。范围发生实质变化时，先重新发布范围卡。
 

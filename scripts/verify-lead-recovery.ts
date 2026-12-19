@@ -71,7 +71,7 @@ async function prepareInterruptedTask() {
     const main = store.sessions()[0]!;
     const {questionId} = runtime.reviewTaskScope(main.id, goal.goal);
     store.answerQuestion(main.id, questionId, "按此范围拟提案");
-    const plan = await runtime.prepareTaskPlan(main.id, questionId);
+    const plan = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
     await writeFixturePlan(plan.writeDirectory, todos.join("\n- [ ] "));
     await writeFile(join(plan.writeDirectory, "design.md"), "# Design\n\n" + goal.criteria.join("\n"));
     const proposal = await runtime.publishTaskProposal(main.id, goal, questionId, plan.changeName);

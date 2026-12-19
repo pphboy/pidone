@@ -106,7 +106,7 @@ export async function writeFixturePlan(changeRoot: string, description = "Verify
 export async function reviewedProposalFixture(runtime: Runtime, sessionId: string, goal: Goal) {
   const { questionId } = runtime.reviewTaskScope(sessionId, goal.goal);
   runtime.store.answerQuestion(sessionId, questionId, "按此范围拟提案");
-  const { changeName, writeDirectory } = await runtime.prepareTaskPlan(sessionId, questionId);
+  const { changeName, writeDirectory } = await runtime.prepareTaskPlan(sessionId, questionId, "test-task");
   await writeFixturePlan(writeDirectory);
   return runtime.publishTaskProposal(sessionId, goal, questionId, changeName);
 }

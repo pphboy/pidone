@@ -308,3 +308,37 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
 .message-state p { margin: 4px 0; }
 .message-error { margin: 0; padding: 4px 8px 10px 46px; color: var(--aw-danger); font-size: 12px; }
 .message-more { width: 100%; padding: 9px; border: 0; border-radius: 6px; background: var(--aw-well); color: var(--aw-accent); cursor: pointer; }
+
+/* Task identity stays secondary to the title; the open button covers the card
+   while independently interactive tags and copy controls sit above it. */
+.workbench .task-card { position: relative; min-width: 0; }
+.card-heading h2 { flex: 1; min-width: 0; }
+.card-open { text-align: left; font: inherit; color: inherit; overflow-wrap: anywhere; }
+.card-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.card-open:focus-visible::after { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
+.task-card .identity-copy, .task-card .task-tags, .task-card button:not(.card-open) { position: relative; z-index: 1; }
+.card-identity { margin-top: 6px; color: var(--aw-secondary); font: 12px/1.4 var(--aw-mono); overflow-wrap: anywhere; }
+.task-details-sheet .drawer-heading { height: auto; min-height: var(--aw-dialog-header-height); flex-basis: auto; padding-block: 8px; }
+.task-details-sheet .drawer-heading .dialog-heading > h2 { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.task-details-sheet .identity-copy-button::after { content: none !important; }
+.identity-copy { position: relative; flex: none; display: inline-flex; }
+.identity-copy-button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--aw-radius-md); color: var(--aw-secondary); }
+.identity-copy-button:hover, .identity-copy-button:focus-visible { background: var(--aw-selected); color: var(--aw-accent); }
+.identity-copy-button:focus-visible { outline: 2px solid var(--aw-focus); }
+.identity-tip { display: none; position: absolute; z-index: 10; right: 0; top: 100%; width: max-content; padding: 4px 7px; border-radius: 4px; background: var(--aw-ink); color: var(--aw-canvas); font-size: 12px; pointer-events: none; }
+.identity-copy-button:is(:hover, :focus-visible) + .identity-tip { display: block; }
+.identity-copy:has(.identity-feedback:not(:empty)) .identity-tip { display: none; }
+.identity-feedback:not(:empty) { pointer-events: none; position: absolute; z-index: 11; right: 0; top: 100%; width: max-content; max-width: min(260px, 75vw); padding: 6px 8px; border-radius: 4px; background: var(--aw-success-bg); color: var(--aw-success); font-size: 12px; }
+.identity-feedback.failure { background: var(--aw-danger-bg); color: var(--aw-danger); }
+.task-detail-layout .drawer-context { max-height: 45%; }
+.task-identifiers { border-block: 1px solid var(--aw-line); padding: 4px 0; margin-bottom: 8px; }
+.identity-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.identity-row > span:first-child { flex: none; width: 86px; color: var(--aw-muted); font-size: 12px; }
+.identity-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 12px/1.5 var(--aw-mono); user-select: all; }
+@media (max-width: 430px) {
+ .identity-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 6px; padding: 3px 0; }
+ .identity-row > span:first-child { width: auto; }
+ .identity-row code { grid-column: 1; }
+ .identity-row .identity-copy { grid-column: 2; grid-row: 1 / 3; }
+ .identity-copy-button { width: 40px; height: 40px; }
+}

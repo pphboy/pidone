@@ -115,6 +115,8 @@ The project matrix supports search and source/scope filters; selecting does not 
 
 ## Tasks and communication
 
+The board prioritizes the full task title and displays the complete action phrase and suffix in new task IDs. The card copy button copies the complete ID. In task details, the actual Task ID and Change Name appear separately under the title, each with its own copy button. If copying fails, retry or select the value manually. Proposals drafted after the update share an action phrase and random suffix, for example Task ID `T-fix-chat-sidebar-focus-ce581404` and Change Name `fix-chat-sidebar-focus-ce581404`. Existing tasks and proposals are not renamed. An older Task ID such as `T-b0590b18eeed` can still have the independent Change Name `task-15a54db68325`; historical links remain valid.
+
 Describe a change in Main chat. Review the scope, choose **Draft proposal for this scope**, then **View proposal**. The proposal viewer displays the published snapshot, including its checklist and available artifacts, not later draft edits. Prototypes can be tried, viewed as read-only source or exported without confirming the task. A changed scope requires renewed confirmation.
 
 Choose **Create and run** to confirm implementation and schedule execution. The optional **Require human review before merge** is initially unchecked and independent of the team: both modes require verification and evidence; unchecked permits automatic merge, checked waits for approval. Web verification is the default; only confirmed non-application work is accepted as files, documentation or command-line output. PiDone prepares a separate Git worktree and validates the handoff before showing the task. Returning to chat does not confirm or reject the proposal.

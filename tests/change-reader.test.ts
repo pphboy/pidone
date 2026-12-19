@@ -351,6 +351,24 @@ it("reads the recorded archive and invalidates stale versions when the source mo
   }
 });
 
+it("isolates semantic archives from same-suffix changes and keeps bound historical archives readable", async () => {
+  const f = await setup();
+  try {
+    const name = "fix-chat-focus-ce581404";
+    const parent = join(f.worktree, "openspec", "changes", "archive");
+    const exact = join(parent, `2026-01-02-${name}`);
+    const other = join(parent, `2026-01-02-revert-${name}`);
+    await seedChange(exact);
+    await seedChange(other);
+    const task = { ...f.task, changeName: name, changeRoot: exact, artifacts: { tasks: [join(exact, "tasks.md")] } };
+    expect((await taskChangeSource(task)).root).toBe(exact);
+    await expect(taskChangeSource({ ...task, changeRoot: other })).rejects.toMatchObject({ code: "CHANGE_SOURCE_UNAVAILABLE" });
+    const historical = join(parent, `old-custom-${f.changeName}`);
+    await seedChange(historical);
+    expect((await taskChangeSource({ ...f.task, changeRoot: historical })).root).toBe(historical);
+  } finally { await f.close(); }
+});
+
 it("rejects a recorded root outside the Task workspace and never falls back", async () => {
   const f = await setup();
   try {

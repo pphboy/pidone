@@ -17,7 +17,7 @@ import type { ServerConfig } from "./config.js";
 import { verifyProjectRepository, requireOpenSpecConfig, type ProjectRepository, type ProjectGit } from "./repository.js";
 import type { Execution, ProposalPreview, ProposalPreviewFile, ProposalReview, Task, Todo } from "../shared/contracts.js";
 import { changeSnapshotLimits } from "../shared/change-reader.js";
-import { changeFileDigest, listChangeDirectory, readChangeEntry, type ChangeReaderOptions } from "./change-reader.js";
+import { changeFileDigest, listChangeDirectory, readChangeEntry, matchesBoundArchive, matchesOpenSpecArchive, type ChangeReaderOptions } from "./change-reader.js";
 
 type PlanLocation = Pick<Task, "id" | "worktree" | "changeName" | "changeRoot" | "artifacts">;
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -627,7 +627,7 @@ export class Engineering {
     if (!await git(check, 1))
       throw new AppError(409, "WORKTREE_PATH", "现有 Git 规则未能忽略 .pidone/worktrees/，请核对项目的忽略规则后重试");
   }
-  async prepareWorkspace(taskId: string, signal: AbortSignal, legacyWorktree?: string) {
+  async prepareWorkspace(taskId: string, signal: AbortSignal, legacyWorktree?: string, requireNew = false) {
     const { root, git } = await this.projectRepository(taskId, signal);
     const baseBranch = await git(["symbolic-ref", "--short", "HEAD"]);
     const baseSha = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
@@ -675,7 +675,12 @@ export class Engineering {
     }
     await this.ignoreTaskWorktrees(git);
     const existingRef = await git(["rev-parse", "--verify", "--quiet", ref], 1);
-    if (await exists(worktree)) {
+    const occupied = await lstat(worktree).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    if (requireNew && (existingRef || occupied || await registration())) throw conflicting();
+    if (occupied) {
       if (existingRef !== baseSha) throw conflicting();
       await verify();
       return { workspace };
@@ -701,12 +706,16 @@ export class Engineering {
       if (!existingRef && await git(["rev-parse", "--verify", "--quiet", ref], 1, cleanupSignal) === baseSha)
         await git(["branch", "-d", "--", branch], undefined, cleanupSignal);
     };
+    let added = false;
     try {
       await git(existingRef
         ? ["worktree", "add", worktree, branch]
         : ["worktree", "add", "-b", branch, worktree, baseSha]);
+      added = true;
       await verify();
     } catch (error) {
+      // A failed strict add cannot prove that any resulting resource is ours.
+      if (requireNew && !added) throw error;
       // Git may have written the branch or checkout before returning an error.
       try {
         await discard();
@@ -1104,7 +1113,7 @@ export class Engineering {
   private async requireArchivedPlan(task: Task, signal: AbortSignal) {
     const { worktree, changeRoot, mergeSha } = task;
     if (!worktree || !changeRoot || !mergeSha || dirname(changeRoot) !== join(worktree, "openspec/changes/archive") ||
-        !basename(changeRoot).endsWith(`-${task.changeName}`))
+        !matchesBoundArchive(basename(changeRoot), task.changeName))
       throw new AppError(409, "PLAN_NOT_READY", "无法确认本任务已归档的计划工件");
     await existingWithin(worktree, changeRoot);
     if (await this.git(task.id, worktree, ["diff", "--name-only", mergeSha, "--", changeRoot], signal))
@@ -1615,7 +1624,7 @@ export class Engineering {
     if (integration) {
       const { goalRevision, verifiedSha, sourceSha, candidate: { targetSha: previousTarget, archiveName } } = integration;
       if (goalRevision !== task.goalRevision || ![verifiedSha, sourceSha, previousTarget].every(sha => fullCommitId.test(sha)) ||
-          archiveName !== undefined && (typeof archiveName !== "string" || /[\\/\\\\]/.test(archiveName) || !archiveName.endsWith(`-${task.changeName}`)))
+          archiveName !== undefined && (typeof archiveName !== "string" || /[\\/\\\\]/.test(archiveName) || !matchesBoundArchive(archiveName, task.changeName)))
         throw legacyUnconfirmed("旧整合记录不属于当前目标或引用无效");
       if (!await this.isAncestor(task, project, task.baseSha, verifiedSha, signal)) throw legacyUnconfirmed("记录的来源不包含任务基线");
       if (archiveName ? await git(["show", "-s", "--format=%P", sourceSha]) !== verifiedSha : sourceSha !== verifiedSha)
@@ -1646,7 +1655,7 @@ export class Engineering {
     if (head !== mergeSha && head !== integration?.verifiedSha) throw legacyUnconfirmed("任务分支不在已记录的旧整合或来源提交");
     if (!integration?.candidate.archiveName) {
       const archiveName = basename(task.changeRoot ?? "");
-      if (!archiveName.endsWith(`-${task.changeName}`) ||
+      if (!matchesBoundArchive(archiveName, task.changeName) ||
           !sameGitPath(join(task.worktree, "openspec/changes/archive", archiveName), task.changeRoot ?? "") ||
           !await this.legacyArchiveExists(git, mergeSha, archiveName))
         throw legacyUnconfirmed("无法在实际整合提交核实此任务的 OpenSpec 归档");
@@ -1823,7 +1832,7 @@ export class Engineering {
       ["validate", task.changeName, "--type", "change", "--strict", "--no-interactive"], signal);
     const archived = await this.cli(task.id, workspace, ["archive", task.changeName, "--yes", "--json"], signal);
     const folders = (await readdir(join(workspace, "openspec/changes/archive")))
-      .filter(name => name.endsWith(`-${task.changeName}`));
+      .filter(name => matchesOpenSpecArchive(name, task.changeName));
     if (folders.length !== 1)
       throw new AppError(409, "ARCHIVE_UNKNOWN", "无法唯一确认归档位置");
     this.store.event({

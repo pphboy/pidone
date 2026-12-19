@@ -263,7 +263,7 @@ it("moves only log on successful confirmation, rolls back failed writes and deli
       ...goal,
       prototypes: [b],
     });
-    const taskId = "T-" + proposal.proposalId.slice(2);
+    const taskId = "T-" + f.store.session(f.session).pendingProposal!.review!.changeName;
     const target = join(
       f.config.dataDir,
       "tasks",
@@ -426,8 +426,8 @@ it("keeps an unrelated prototype out of the Task input and does not treat it as 
     await f.publish([ref]);
     const read = vi.spyOn(f.runtime.prototypeFiles, "read");
     const { proposalId } = await reviewedProposalFixture(f.runtime, f.session, goal);
+    const id = "T-" + f.store.session(f.session).pendingProposal!.review!.changeName;
     await f.runtime.confirm(f.session, proposalId);
-    const id = "T-" + proposalId.slice(2);
     await waitFor(() => finishRefused);
     await f.runtime.pause(id, "Fixture inspection finished");
     expect(read).not.toHaveBeenCalled();
@@ -456,7 +456,7 @@ it("restores a draft after restart if its directory moved before its SQLite conf
     await writeFile(join(f.config.dataDir, ref.path, "style.css"), "p { color: green }");
     const { target } = f.runtime.prototypeFiles.attach(
       ref,
-      "T-" + proposalId.slice(2),
+      "T-" + f.store.session(f.session).pendingProposal!.review!.changeName,
       pending.prototypeDigests![ref.path],
       new FileMoves(),
     );
@@ -522,6 +522,47 @@ it("starts from the goal card's attachment list and identifies a missing attachm
     expect(await readFile(join(f.config.dataDir, attached!.path, "style.css"))).toEqual(reviewedStyle);
     expect((await reviewedGet("files/style.css", "null")).body).toBe(reviewedStyle.toString());
     expect(history).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it("recovers a moved prototype using the exact newer proposal identity, with legacy fallback", async () => {
+  const f = await fixture();
+  try {
+    const ref = await f.draft("recovery");
+    await f.publish([ref]);
+    const { questionId } = f.runtime.reviewTaskScope(f.session, goal.goal);
+    f.store.answerQuestion(f.session, questionId, "按此范围拟提案");
+    const draft = await f.runtime.prepareTaskPlan(f.session, questionId, "recover-prototype-ownership");
+    const { writeFixturePlan } = await import("./helpers.js");
+    await writeFixturePlan(draft.writeDirectory);
+    const first = await f.runtime.publishTaskProposal(f.session, { ...goal, prototypes: [ref] }, questionId, draft.changeName);
+    const second = await f.runtime.publishTaskProposal(f.session, { ...goal, title: "Newer", prototypes: [ref] }, questionId, draft.changeName);
+    expect(second.proposalId).not.toBe(first.proposalId);
+    const pending = f.store.session(f.session).pendingProposal!;
+    const taskId = `T-${draft.changeName}`;
+    expect(taskId.length).toBeGreaterThan(30);
+    const { FileMoves } = await import("../src/server/prototype-files.js");
+    const moved = f.runtime.prototypeFiles.attach(ref, taskId, pending.prototypeDigests![ref.path], new FileMoves());
+    expect(moved.target.path).toContain(`tasks/${taskId}/`);
+    const db = new Store(f.dbPath);
+    try {
+      db.recoverPrototypeMoves(f.runtime.prototypeFiles);
+      expect(existsSync(join(f.config.dataDir, ref.path))).toBe(true);
+      expect(existsSync(join(f.config.dataDir, moved.target.path))).toBe(false);
+      expect(db.session(f.session).pendingProposal?.id).toBe(second.proposalId);
+    } finally { db.close(); }
+    const legacy = f.runtime.proposal(f.session, { ...goal, prototypes: [ref] });
+    const legacyPending = f.store.session(f.session).pendingProposal!;
+    expect(legacyPending.review).toBeUndefined();
+    const legacyId = `T-${legacy.proposalId.slice(2)}`;
+    const oldMove = f.runtime.prototypeFiles.attach(ref, legacyId, legacyPending.prototypeDigests![ref.path], new FileMoves());
+    const reopened = new Store(f.dbPath);
+    try {
+      reopened.recoverPrototypeMoves(f.runtime.prototypeFiles);
+      expect(existsSync(join(f.config.dataDir, ref.path))).toBe(true);
+      expect(existsSync(join(f.config.dataDir, oldMove.target.path))).toBe(false);
+      expect(reopened.session(f.session).pendingProposal?.id).toBe(legacy.proposalId);
+    } finally { reopened.close(); }
   } finally { await f.close(); }
 });
 

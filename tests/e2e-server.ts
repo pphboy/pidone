@@ -12,7 +12,7 @@ import { Runtime } from "../src/server/runtime.js";
 import { buildFixtureServer as buildServer } from "./project-server.js";
 import { ServiceLogs } from "../src/server/logs.js";
 import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
-import type { Execution, MessageType, Proposal, TaskEvent } from "../src/shared/contracts.js";
+import type { Execution, MessageType, Proposal, Task, TaskEvent } from "../src/shared/contracts.js";
 import { normalizeTagList, tagListSchema } from "../src/shared/contracts.js";
 import { evolutionFixture, singleEvolutionFixture } from "./evolution-fixture.js";
 import { createServer } from "node:http";
@@ -27,6 +27,7 @@ import type { ModelSave } from "../src/shared/model-settings.js";
 import { initializeAgentProcessEnvironment } from "../src/server/agent-environment.js";
 import { recordModelUsage } from "../src/server/model-usage.js";
 import { changeReaderLimits } from "../src/shared/change-reader.js";
+import { proposalTaskId } from "../src/shared/task-identity.js";
 import { FileMoves } from "../src/server/prototype-files.js";
 
 initializeAgentProcessEnvironment();
@@ -124,7 +125,7 @@ const fixture = controlledFactory(
       }
       if (text.includes('"purpose":"task-scope"') && text.includes('"event":"question_answer"')) {
         const { question } = JSON.parse(text);
-        const prepared = await invoke(input, "prepare_task_plan", { scopeId: question.id }, signal);
+        const prepared = await invoke(input, "prepare_task_plan", { scopeId: question.id, actionSlug: "test-task" }, signal);
         const block = prepared.content[0];
         if (block?.type !== "text") throw new Error("Missing draft plan");
         const { changeName, writeDirectory } = JSON.parse(block.text);
@@ -1126,6 +1127,7 @@ async function reviewedPrototypeReaderProposal(
         const { changeName, writeDirectory } = await runtime.prepareTaskPlan(
           sessionId,
           questionId,
+          "test-task",
         );
         await writeFixturePlan(writeDirectory);
         await writeFile(
@@ -1441,7 +1443,7 @@ async function seedExecutionHandoff() {
     const goal = { title, goal: "Read the proposal before handing off this task.", criteria: ["Verify the implementation"] };
     const { questionId } = current.reviewTaskScope(session.id, goal.goal);
     current.store.answerQuestion(session.id, questionId, "按此范围拟提案");
-    const { changeName, writeDirectory } = await current.prepareTaskPlan(session.id, questionId);
+    const { changeName, writeDirectory } = await current.prepareTaskPlan(session.id, questionId, "test-task");
     await writeFixturePlan(writeDirectory);
     await writeFile(join(writeDirectory, "design.md"), ["# Design", ...Array.from({ length: 32 }, (_, index) =>
       `## Review detail ${index + 1}\n\nThis paragraph keeps the design long enough to verify the reader’s scroll anchor.`)].join("\n\n"));
@@ -1466,7 +1468,9 @@ app.get<{ Params: { projectId: string; taskId: string } }>("/__test/execution-ha
 // Simulate an existing unowned checkout; production workspace ownership validation rejects it.
 app.post<{ Body: { proposalId: string; blocked: boolean } }>("/__test/proposal/workspace-conflict", async ({ body }) => {
   if (!/^P-[a-zA-Z0-9]+$/.test(body.proposalId)) throw new Error("Invalid proposal id");
-  const path = join(root, ".pidone", "worktrees", `T-${body.proposalId.slice(2)}`);
+  const proposal = store.sessions().map(session => store.reviewProposal(session.id, body.proposalId)).find(Boolean);
+  if (!proposal) throw new Error("Missing reviewed proposal");
+  const path = join(root, ".pidone", "worktrees", proposalTaskId(proposal));
   if (body.blocked) await mkdir(path, { recursive: true });
   else await rm(path, { recursive: true, force: true });
   return { ok: true };
@@ -2346,6 +2350,30 @@ app.post<{ Params: { id: string } }>("/__test/completed-board/:id/deliver", asyn
   }),
 );
 app.post("/__test/plan", async () => planFixture());
+
+// Synthetic UI records only: production lifecycle and Git ownership are tested
+// separately. Both entries have independent, readable Change materials.
+async function setupTaskIdentifiersFixture() {
+  const semanticName = "restore-project-sidebar-state-after-quick-switch-1234abcd";
+  const entries = [
+    { id: `T-${semanticName}`, changeName: semanticName, title: "恢复项目侧栏状态，支持快速切换后继续查看完整工作内容" },
+    { id: "T-b0590b18eeed", changeName: "task-15a54db68325", title: "历史任务：核对独立标识" },
+  ];
+  const tasks: Task[] = [];
+  for (const entry of entries) {
+    const existing = store.listTasks().find(task => task.id === entry.id);
+    if (existing) { tasks.push(existing); continue; }
+    const worktree = await tempDir();
+    const changeRoot = join(worktree, "openspec", "changes", entry.changeName);
+    await writeFixturePlan(changeRoot, "核对任务标识与 Change 材料");
+    tasks.push(store.insertTask(taskFixture(store, {
+      ...entry, worktree, changeRoot, status: "paused", phase: "受控标识夹具",
+      artifacts: { tasks: [join(changeRoot, "tasks.md")] },
+    })));
+  }
+  return { semantic: tasks[0]!, legacy: tasks[1]! };
+}
+app.post("/__test/task-identifiers/setup", async () => setupTaskIdentifiersFixture());
 // Creates two isolated Task sources plus the existing empty-plan fixture. The
 // production read-only routes decide worktree vs archive from each Task record.
 app.post("/__test/change/setup", async () => {
@@ -3108,6 +3136,10 @@ app.post<{ Body: { sessionId: string } }>(
 // This server exposes powerful test controls; never bind it to a network interface.
 const host = process.env.HOST ?? "127.0.0.1";
 if (host !== "127.0.0.1" && host !== "localhost") throw new Error("E2E server requires loopback HOST");
+if (process.env.PIDONE_TASK_IDENTIFIERS_PREVIEW === "1") {
+  const seeded = await setupTaskIdentifiersFixture();
+  console.log(`Task identifiers fixture: /projects/P-000000000001 ${seeded.semantic.id} ${seeded.legacy.id}`);
+}
 if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
   const seeded = await setupEvolution();
   store.patchTask(seeded.fresh, { implementationStarted: true });

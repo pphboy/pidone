@@ -1,0 +1,102 @@
+{
+  "status": "passed",
+  "node": "v24.20.0",
+  "kind": "real Main and Pi SDK; proposal only",
+  "cases": [
+    {
+      "scenario": "add",
+      "title": "为任务看板添加状态筛选",
+      "actionSlug": "add-task-status-filter",
+      "toolReturnedChangeName": "add-task-status-filter-80903ea1",
+      "publishedChangeName": "add-task-status-filter-80903ea1",
+      "scopeConfirmed": true,
+      "noTaskCreated": true,
+      "proposalFiles": [
+        "design.md",
+        "proposal.md",
+        "specs/board-filter/spec.md",
+        "tasks.md",
+        ".openspec.yaml"
+      ],
+      "selectedPrototypeCount": 1,
+      "chatTitleUsageRowsCumulative": 1,
+      "publicToolNames": [
+        "read",
+        "bash",
+        "read",
+        "read",
+        "read",
+        "list_tasks",
+        "review_task_scope",
+        "read",
+        "prepare_task_plan",
+        "bash",
+        "read",
+        "write",
+        "bash",
+        "read",
+        "write",
+        "write",
+        "bash",
+        "read",
+        "read",
+        "write",
+        "read",
+        "bash",
+        "propose_task"
+      ]
+    },
+    {
+      "scenario": "fix",
+      "title": "修复任务看板切换状态后残留旧卡片的问题",
+      "actionSlug": "fix-board-status-filter",
+      "toolReturnedChangeName": "fix-board-status-filter-643ec1d9",
+      "publishedChangeName": "fix-board-status-filter-643ec1d9",
+      "scopeConfirmed": true,
+      "noTaskCreated": true,
+      "proposalFiles": [
+        "design.md",
+        "proposal.md",
+        "specs/board-status-filter/spec.md",
+        "tasks.md",
+        ".openspec.yaml"
+      ],
+      "selectedPrototypeCount": 1,
+      "chatTitleUsageRowsCumulative": 2,
+      "publicToolNames": [
+        "read",
+        "bash",
+        "list_tasks",
+        "search_memory",
+        "read",
+        "read",
+        "read",
+        "bash",
+        "review_task_scope",
+        "read",
+        "prepare_task_plan",
+        "bash",
+        "read",
+        "bash",
+        "write",
+        "bash",
+        "read",
+        "write",
+        "write",
+        "bash",
+        "write",
+        "bash",
+        "propose_task"
+      ]
+    }
+  ],
+  "model": "gpt-6.3-astra",
+  "protocol": "openai",
+  "sha256": {
+    "src/server/runtime.ts": "83feda6cb265ec2933b4022629cc3790499f76ab6a2cb99efa7e8007d929bac2",
+    "src/server/agents.ts": "1950ccd6937b4065ed94110b812861506dbd67a79fb433b1a59e596d3952c913",
+    "src/harness/main/instructions.md": "03db66217c9599c7de47dbb6ea6292b528397104453735d106e0eab1704c48b4",
+    "src/harness/main/skills/openspec-propose/SKILL.md": "e1f1216c418e78b2b9632a934091c6b4f07147b38d58a36c07ca4227056fa998",
+    "scripts/verify-task-identifiers.ts": "e120cf9611c5812b50ea5858b7b98d7058f61a0f4a773fc682d5172e1eb8611f"
+  }
+}
