@@ -2352,12 +2352,13 @@ app.post<{ Params: { id: string } }>("/__test/completed-board/:id/deliver", asyn
 app.post("/__test/plan", async () => planFixture());
 
 // Synthetic UI records only: production lifecycle and Git ownership are tested
-// separately. Both entries have independent, readable Change materials.
+// separately. Each entry has independent, readable Change materials.
 async function setupTaskIdentifiersFixture() {
   const semanticName = "restore-project-sidebar-state-after-quick-switch-1234abcd";
   const entries = [
     { id: `T-${semanticName}`, changeName: semanticName, title: "恢复项目侧栏状态，支持快速切换后继续查看完整工作内容并保留所有阅读上下文和当前项目中的任务进度" },
     { id: "T-b0590b18eeed", changeName: "task-15a54db68325", title: "历史任务：核对独立标识" },
+    { id: "T-hide-change-name-align-icons-398e9a", changeName: "hide-change-name-align-icons-398e9a", title: "隐藏变更名并对齐图标" },
   ];
   const tasks: Task[] = [];
   for (const entry of entries) {
@@ -2371,7 +2372,7 @@ async function setupTaskIdentifiersFixture() {
       artifacts: { tasks: [join(changeRoot, "tasks.md")] },
     })));
   }
-  return { semantic: tasks[0]!, legacy: tasks[1]! };
+  return { semantic: tasks[0]!, legacy: tasks[1]!, compact: tasks[2]! };
 }
 app.post("/__test/task-identifiers/setup", async () => setupTaskIdentifiersFixture());
 // Creates two isolated Task sources plus the existing empty-plan fixture. The
@@ -3138,7 +3139,7 @@ const host = process.env.HOST ?? "127.0.0.1";
 if (host !== "127.0.0.1" && host !== "localhost") throw new Error("E2E server requires loopback HOST");
 if (process.env.PIDONE_TASK_IDENTIFIERS_PREVIEW === "1") {
   const seeded = await setupTaskIdentifiersFixture();
-  console.log(`Task identifiers fixture: /projects/P-000000000001 ${seeded.semantic.id} ${seeded.legacy.id}`);
+  console.log(`Task identifiers fixture: /projects/P-000000000001 ${seeded.semantic.id} ${seeded.legacy.id} ${seeded.compact.id}`);
 }
 if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
   const seeded = await setupEvolution();
