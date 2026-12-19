@@ -1,6 +1,7 @@
 import { defineMessages } from "./index";
 
 export const workspaceMessages = defineMessages({
+  backHome: "返回项目首页", discardHomeAttachments: "返回项目首页将丢失本页未发送的附件。仍要离开吗？",
   project: "当前项目：{project}", localWorkbench: "本地工作台", local: "本地",
   workers: "{count} 个 Worker 正在工作", workersUnavailable: "Worker 状态不可用",
   navigation: "工作区导航", chat: "Chat", files: "项目文件", splitBoard: "与任务看板并排", splitEvolution: "与任务演进并排", splitFiles: "与项目文件并排", splitMemory: "与记忆库并排", exitSplit: "退出并排",
@@ -15,6 +16,7 @@ export const workspaceMessages = defineMessages({
   evolutionNoOutput: "暂无公开输出",
   queued: "待开始", pending_review: "待审核", pausing: "正在暂停", paused: "已暂停", failed: "需处理", delivered: "已交付"
 }, {
+  backHome: "Back to project home", discardHomeAttachments: "Returning to project home will discard unsent attachments on this page. Leave anyway?",
   project: "Current project: {project}", localWorkbench: "Local workbench", local: "Local",
   workers: "{count} Workers active", workersUnavailable: "Worker status unavailable",
   navigation: "Workspace navigation", chat: "Chat", files: "Project files", splitBoard: "Split with task board", splitEvolution: "Split with task evolution", splitFiles: "Split with project files", splitMemory: "Split with memory library", exitSplit: "Exit split view",

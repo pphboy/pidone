@@ -28,6 +28,8 @@ Open [http://127.0.0.1:4310](http://127.0.0.1:4310). To use another port, run `n
 2. **Open a project.** Add the root of a local Git repository or open a registered project. Project-local external Skills are also discovered; discovery or loading does not authorize a role. Explicitly assign Skills to Main, TaskLead, or Worker in the project. See [Skills settings](https://github.com/pphboy/pidone/blob/main/docs/usage.en.md#project-skills-and-agent-settings). Projects can open in separate browser tabs. Before creating a Task, the repository needs a usable branch, an initial commit, and a committed `openspec/config.yaml`.
 3. **Create your first task.** Describe the change to Main. Review the scope, select **Draft proposal for this scope**, then **View proposal**. When the plan is ready, select **Create and run**. Follow progress on the task board and open the delivered result from the original Main conversation. Task details show the complete, copyable Task ID; see [Tasks and communication](docs/usage.en.md#tasks-and-communication).
 
+From a workbench or project status page, select the PiDone brand to return home in this tab; the adjacent project name opens the project dialog. Unsent attachments are protected by a warning before same-tab navigation; text drafts restore in the same project and session. See [project navigation](docs/usage.en.md#project-dashboard-and-lifecycle).
+
 Model settings are shared across projects for the current OS user; usage is tracked per project. Existing supported Pi model configurations can still be used when global model settings have not been enabled. Without model configuration, you can still manage projects and view history. You can also ask Main to start, stop, or restart an existing project.
 
 <details>

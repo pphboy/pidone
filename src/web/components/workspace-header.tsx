@@ -5,7 +5,8 @@ import { useUI } from "../state";
 import { Avatar, cn } from "./ui";
 import { ModelSettingsButton } from "./model-settings";
 import { MessageCenter } from "./message-center";
-import { ProjectSwitcher } from "./project-manager";
+import { ProjectSwitcher, allowProjectNavigation } from "./project-manager";
+import { isProjectHome } from "../project-context";
 import { projectMessages } from "../i18n/projects.messages";
 import { useI18n } from "../i18n";
 import { workspaceMessages as m } from "../i18n/workspace.messages";
@@ -17,7 +18,11 @@ export function WorkspaceHeader({ project, path, settings = true, pendingIds = [
     <header className="project-header">
       <div className="project-header-inner">
         <div className="project-identity">
-          <div className="brand"><img className="brand-logo" src={logo} alt="" /><span>PiDone</span></div>
+          {isProjectHome ? <div className="brand"><img className="brand-logo" src={logo} alt="" /><span>PiDone</span></div> :
+            <a className="brand brand-home" href="/" aria-label={`PiDone — ${t(m, "backHome")}`}
+              onClick={event => { if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !allowProjectNavigation(t(m, "discardHomeAttachments"))) event.preventDefault(); }}>
+              <img className="brand-logo" src={logo} alt="" /><span>PiDone</span><span className="brand-home-tip" aria-hidden="true">{t(m, "backHome")}</span>
+            </a>}
           <span className="project-slash" aria-hidden="true">/</span>
           {project ? <ProjectSwitcher name={project} path={path} /> : <span className="current-project"><Folder size={13} aria-hidden="true"/><span>{t(projectMessages,"title")}</span></span>}
           <span className="local-status" title={t(m, "localWorkbench")}><i /><span>{t(m, "local")}</span></span>

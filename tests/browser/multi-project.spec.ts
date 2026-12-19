@@ -17,11 +17,15 @@ const chat=async(page:Page)=>{
   const input=page.getByRole("textbox",{name:"输入消息"});
   await expect(input).toBeVisible();return input;
 };
-async function openHomeAfterSkippingSetup(page: Page, name = "全局设置", skip = "稍后设置") {
+async function openHomeAfterSkippingSetup(page: Page, name = "欢迎使用 PiDone", skip = "稍后设置") {
   await page.goto("/");
   const setup = page.getByRole("dialog", { name, exact: true });
-  await setup.getByRole("button", { name: skip, exact: true }).click();
-  await expect(setup).toHaveCount(0);
+  const home = page.getByRole("heading", { name: name === "Welcome to PiDone" ? "Project control panel" : "项目控制面板", exact: true });
+  await expect(setup.or(home)).toBeVisible();
+  if (await setup.isVisible()) {
+    await setup.getByRole("button", { name: skip, exact: true }).click();
+    await expect(setup).toHaveCount(0);
+  }
 }
 async function addViaUI(page:Page,path:string){
   await page.getByRole("button",{name:"添加项目",exact:true}).click();
@@ -88,6 +92,22 @@ test("B project panel adds, switches and controls two independent runtimes and d
   expect(idOf(page)).toBe(a);
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
+  const homeLink = page.getByRole("link", {name:"PiDone — 返回项目首页"});
+  await page.locator(".session-trigger").click();
+  await page.locator(".session-picker").getByRole("button",{name:"新建 Main 会话"}).click();
+  await expect(aDraft).toHaveText("");
+  await aDraft.fill("second session draft");
+  const cancelDialog = page.waitForEvent("dialog");
+  const cancelClick = homeLink.click();
+  const cancelled = await cancelDialog;
+  expect(cancelled.type()).toBe("confirm");
+  expect(cancelled.message()).toContain("附件");
+  await cancelled.dismiss();
+  await cancelClick;
+  expect(idOf(page)).toBe(a);
+  await expect(aDraft).toHaveText("second session draft");
+  await page.locator(".session-trigger").click();
+  await page.locator(`button[data-session-id="${sharedSession}"]`).click();
   await expect(aDraft).toHaveText("draft only in A");
   await expect(page.getByRole("button",{name:"移除附件 A-only.txt"})).toBeVisible();
   await page.getByRole("button",{name:"移除附件 A-only.txt"}).click();
@@ -125,6 +145,71 @@ test("B project panel adds, switches and controls two independent runtimes and d
   })) as [string,string];
   await expect.poll(async()=> (await(await request.get(api(a)+"/tasks/"+at)).json()).status).toBe("running");
   await expect.poll(async()=> (await(await request.get(api(b)+"/tasks/"+bt)).json()).status).toBe("running");
+  // Text-only drafts must not trigger an attachment warning.
+  const textDialogs: string[] = [];
+  const textListener = (dialog: import('@playwright/test').Dialog) => { textDialogs.push(dialog.message()); void dialog.dismiss(); };
+  page.on("dialog", textListener);
+  await homeLink.click();
+  await expect(page).toHaveURL(/\/$/);
+  expect(textDialogs).toEqual([]);
+  page.off("dialog", textListener);
+  await page.goBack();
+  await expect(aDraft).toHaveText("draft only in A");
+  // Place the pending attachment in sharedSession, then leave it in the background.
+  await page.getByLabel("选择附件",{exact:true}).setInputFiles({name:"pending.txt",mimeType:"text/plain",buffer:Buffer.from("pending")});
+  await page.locator(".session-trigger").click();
+  const sessionButtons = page.locator('.session-picker button[data-session-id]');
+  const secondId = await sessionButtons.evaluateAll((buttons, shared) => buttons.map(b => b.getAttribute('data-session-id')).find(id => id !== shared), sharedSession);
+  expect(secondId).toBeTruthy();
+  await page.locator(`button[data-session-id="${secondId}"]`).click();
+  await expect(aDraft).toHaveText("second session draft");
+  const dialogs: {type:string; message:string}[] = [];
+  let decision: "dismiss" | "accept" = "dismiss";
+  page.on("dialog", dialog => { dialogs.push({type:dialog.type(), message:dialog.message()}); void dialog[decision](); });
+  const writes: string[] = [];
+  const collectWrite = (req: import('@playwright/test').Request) => { if (!["GET", "HEAD", "OPTIONS"].includes(req.method())) writes.push(req.method()+" "+new URL(req.url()).pathname); };
+  page.on("request", collectWrite);
+  const originalUrl = page.url();
+  for (const options of [{modifiers:["ControlOrMeta"] as ("ControlOrMeta")[]}, {button:"middle" as const}]) {
+    const opened=context.waitForEvent("page");
+    await homeLink.click(options);
+    const newPage=await opened;
+    await expect(newPage).toHaveURL(/\/$/);
+    await expect(aDraft).toHaveText("second session draft");
+    expect(page.url()).toBe(originalUrl);
+    expect(dialogs).toHaveLength(0);
+    await newPage.close();
+  }
+  await homeLink.click();
+  expect(dialogs).toHaveLength(1);
+  expect(dialogs[0]).toMatchObject({type:"confirm"});
+  expect(dialogs[0]!.message).toContain("附件");
+  expect(page.url()).toBe(originalUrl);
+  await expect(aDraft).toHaveText("second session draft");
+  await expect(page.locator(".workbench-split")).toBeVisible();
+  await page.locator(".session-trigger").click();
+  await page.locator(`button[data-session-id="${sharedSession}"]`).click();
+  await expect(aDraft).toHaveText("draft only in A");
+  await expect(page.getByRole("button",{name:"移除附件 pending.txt"})).toBeVisible();
+  await page.locator(".session-trigger").click();
+  await page.locator(`button[data-session-id="${secondId}"]`).click();
+  decision = "accept";
+  await homeLink.click();
+  await expect(page).toHaveURL(/\/$/);
+  expect(dialogs).toHaveLength(2);
+  expect(dialogs[1]!.type).toBe("confirm");
+  expect(dialogs[1]!.message).toContain("附件");
+  page.off("request", collectWrite);
+  expect(writes.filter(w => /messages|upload|attachments|\/start|\/stop/.test(w))).toEqual([]);
+  expect((await(await request.get(api(a)+"/tasks/"+at)).json()).status).toBe("running");
+  expect((await(await request.get(api(a))).json()).status).toBe("running");
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp("/projects/"+a+"$"));
+  await expect(page.getByRole("textbox",{name:"输入消息"})).toHaveText("second session draft");
+  await page.locator(".session-trigger").click();
+  await page.locator(`button[data-session-id="${sharedSession}"]`).click();
+  await expect(page.getByRole("textbox",{name:"输入消息"})).toHaveText("draft only in A");
+  await expect(page.getByRole("button",{name:"移除附件 pending.txt"})).toHaveCount(0);
   await openManager(page);
   await expect(row(page,a)).toContainText("个执行中");
   await row(page,a).getByRole("button",{name:"停止 Runtime"}).click();
@@ -136,6 +221,11 @@ test("B project panel adds, switches and controls two independent runtimes and d
   await confirm.getByRole("button",{name:"停止 Runtime"}).click();
   await expect(page.getByRole("heading",{name:"已停止",exact:true})).toBeVisible();
   await page.reload();
+  await expect(page.getByRole("heading",{name:"已停止",exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"PiDone — 返回项目首页"}).click();
+  await expect(page).toHaveURL(/\/$/);
+  expect((await(await request.get(api(a))).json()).status).toBe("stopped");
+  await page.goBack();
   await expect(page.getByRole("heading",{name:"已停止",exact:true})).toBeVisible();
   expect((await(await request.get(api(b)+"/tasks/"+bt)).json()).status).toBe("running");
   await other.close();
@@ -271,7 +361,7 @@ test("English narrow directory browsing and duplicate feedback remain accessible
   await request.post("/api/projects",{data:{path:target}});
   await page.addInitScript(()=>localStorage.setItem("pidone.language","en"));
   await page.setViewportSize({width:360,height:780});
-  await openHomeAfterSkippingSetup(page, "Global settings", "Set up later");
+  await openHomeAfterSkippingSetup(page, "Welcome to PiDone", "Set up later");
   await expect(page.getByRole("heading",{name:"Project control panel"})).toBeVisible();
   await page.getByRole("button",{name:"Add project"}).click();
   const dialog=page.getByRole("dialog",{name:"Add local project"});
