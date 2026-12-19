@@ -11,7 +11,7 @@ import { executionStrategySchema, roleSchema, sessionNameSchema } from "../share
 import type { ExecutionRole, ExecutionTeam } from "../shared/execution-presets.js";
 import { ExecutionSelectionError, resolveExecutionTeam } from "./execution-presets.js";
 import { createHash, randomBytes } from "node:crypto";
-import { isActionSlug, isSemanticChangeName, proposalTaskId } from "../shared/task-identity.js";
+import { ACTION_SLUG_MAX_LENGTH, isActionSlug, isSemanticChangeName, proposalTaskId } from "../shared/task-identity.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { firstQuestion, generateSessionName, leadingSkillEnd, sessionNameTimeoutMs } from "./session-name-generation.js";
 import { aborted } from "node:util";
@@ -89,7 +89,7 @@ import {
 } from "../shared/contracts.js";
 
 const scopeIdSchema = z.string().regex(/^msg-[a-f0-9]+$/);
-const actionSlugSchema = z.string().refine(isActionSlug, "请使用不超过 48 字符的小写英文动作短语，单连字符分词");
+const actionSlugSchema = z.string().refine(isActionSlug, `请使用不超过 ${ACTION_SLUG_MAX_LENGTH} 个 ASCII 字符的小写英文动作短语，单连字符分词（计入长度）`);
 const draftNameSchema = z.string().refine(value => isSemanticChangeName(value) || /^task-[a-f0-9]+$/.exec(value)?.[0] === value);
 
 function planDigest(content: string): string {
@@ -735,7 +735,7 @@ export class Runtime {
   async prepareTaskPlan(sessionId: string, scopeId: string, actionSlug: string, signal = new AbortController().signal) {
     this.requireReviewedScope(sessionId, scopeId);
     actionSlugSchema.parse(actionSlug);
-    const changeName = `${actionSlug}-${randomBytes(4).toString("hex")}`;
+    const changeName = `${actionSlug}-${randomBytes(3).toString("hex")}`;
     if (this.store.reviewedChangeWasCreated(changeName))
       throw new AppError(409, "PROPOSAL_ALREADY_CREATED", "这个 change 已交接给 Task");
     const claims = join(this.config.dataDir, "planning-claims");

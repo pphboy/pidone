@@ -210,7 +210,7 @@ Agent 只会在系统提示中获得所选 Skills 的原生名称、描述和路
 
 ## 任务执行与后续沟通
 
-看板以完整任务标题为主，新任务的 Task ID 显示完整动作短语和尾码；卡片复制按钮复制完整 ID。打开任务详情后，标题下显示并可复制完整的真实 Task ID，复制失败时可重试或手动选择原值。升级后新拟的提案共用动作短语和随机尾码，例如 Task ID `T-fix-chat-sidebar-focus-ce581404` 对应 Change Name `fix-chat-sidebar-focus-ce581404`。旧任务和已有提案不改名，例如旧任务 `T-b0590b18eeed` 的 Change Name 可以是 `task-15a54db68325`；历史链接继续使用。
+看板以完整任务标题为主，新任务的 Task ID 显示完整动作短语和尾码；卡片复制按钮复制完整 ID。打开任务详情后，标题下显示并可复制完整的真实 Task ID，复制失败时可重试或手动选择原值。新草稿用简短的英文动作短语（含连字符最多 32 个 ASCII 字符），系统追加 6 位小写十六进制随机尾码作为 Change Name；确认后在完整变更名前加 `T-` 得到 Task ID。例如 `hide-change-name-align-icons-398e9a` 对应 `T-hide-change-name-align-icons-398e9a`，两者最长分别为 39 和 41 字符。旧任务和已有提案不改名，无论是原 8 位尾码，还是如 `T-b0590b18eeed` 对应 `task-15a54db68325` 的独立标识；历史链接及归档仍可使用。
 
 在 Main Chat 直接发出新增功能、修改源码或修复需求。Main 探索现状并给出范围，点「按此范围拟提案」后由 Main 编写 OpenSpec change。只打算讨论时，可以继续发消息。当前范围内的细节调整由 Main 发布新版提案，范围实质变化时重新确认 Explore。
 

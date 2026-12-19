@@ -13,21 +13,27 @@ import { isActionSlug, isSemanticChangeName } from "../src/shared/task-identity.
 import { exec, fixtureProposalSchema, tempDir, taskFixture, testConfig, gitProject, writeFixturePlan, reviewedProposalFixture } from "./helpers.js";
 import { controlledFactory, invoke, submitReport, waitFor } from "./fakes.js";
 
-const randomControl = vi.hoisted(() => ({ fixed: false }));
+const randomControl = vi.hoisted(() => ({ suffix: undefined as string | undefined }));
 vi.mock("node:crypto", async importOriginal => {
   const original = await importOriginal<typeof import("node:crypto")>();
   return { ...original, randomBytes: (...args: unknown[]) =>
-    randomControl.fixed && args[0] === 4 && args.length === 1
-      ? Buffer.from("ce581404", "hex") : (original.randomBytes as Function)(...args) };
+    randomControl.suffix && args[0] === 3 && args.length === 1
+      ? Buffer.from(randomControl.suffix, "hex") : (original.randomBytes as Function)(...args) };
 });
 
 it("validates whole action slugs and semantic names", () => {
-  expect(isActionSlug(`fix-${"x".repeat(44)}`)).toBe(true);
-  expect(isActionSlug(`fix-${"x".repeat(45)}`)).toBe(false);
-  for (const suffix of ["\n", "\r", "\u2028", "\u2029"]) expect(isActionSlug(`fix-task${suffix}`)).toBe(false);
-  for (const value of ["fix-task-1234abcd\n", "fix-task-1234abcd\r", "fix-task-1234abcd\u2028", "fix-task-1234abcd\u2029", "fix--task-1234abcd", "fix-task-1234abcD", "task-1234abcd"])
+  expect(isActionSlug("restore-project-sidebar-on-login")).toBe(true);
+  expect(isActionSlug("restore-project-sidebar-on-switch")).toBe(false);
+  for (const suffix of ["\n", "\r", "\u2028", "\u2029"]) {
+    expect(isActionSlug(`fix-task${suffix}`)).toBe(false);
+    expect(isSemanticChangeName(`fix-task-1234ab${suffix}`)).toBe(false);
+    expect(isSemanticChangeName(`fix-task-1234abcd${suffix}`)).toBe(false);
+  }
+  for (const value of ["fix--task-1234abcd", "fix-task-1234aB", "task-1234abcd", "fix-task-1234abc",
+    "restore-project-sidebar-on-switch-1234ab", `fix-${"x".repeat(45)}-1234abcd`])
     expect(isSemanticChangeName(value)).toBe(false);
-  expect(isSemanticChangeName("fix-task-1234abcd")).toBe(true);
+  expect(isSemanticChangeName("restore-project-sidebar-on-login-1234ab")).toBe(true);
+  expect(isSemanticChangeName(`fix-${"x".repeat(44)}-1234abcd`)).toBe(true);
 });
 
 it("does not reuse a full claimed name across confirmed sessions", async () => {
@@ -42,14 +48,17 @@ it("does not reuse a full claimed name across confirmed sessions", async () => {
     const b = runtime.reviewTaskScope(second.id, goal.goal);
     await runtime.answer(first.id, { questionId: a.questionId, optionIds: ["propose"], text: "" });
     await runtime.answer(second.id, { questionId: b.questionId, optionIds: ["propose"], text: "" });
-    randomControl.fixed = true;
+    randomControl.suffix = "ce5814";
     const draft = await runtime.prepareTaskPlan(first.id, a.questionId, "fix-task");
-    expect(draft.changeName).toBe("fix-task-ce581404");
+    expect(draft.changeName).toBe("fix-task-ce5814");
+    const otherPhrase = await runtime.prepareTaskPlan(first.id, a.questionId, "fix-sidebar");
+    expect(otherPhrase.changeName).toBe("fix-sidebar-ce5814");
     const claim = join(config.dataDir, "planning-claims", draft.changeName, "ready.json");
     const before = await readFile(claim, "utf8");
     await writeFixturePlan(draft.writeDirectory, "Original contents");
     const contents = await readFile(join(draft.writeDirectory, "tasks.md"), "utf8");
     await expect(runtime.prepareTaskPlan(second.id, b.questionId, "fix-task")).rejects.toMatchObject({ code: "DRAFT_COLLISION" });
+    expect(await exists(join(config.dataDir, "sessions", second.id, "planning", b.questionId))).toBe(false);
     expect(await readFile(claim, "utf8")).toBe(before);
     expect(await readFile(join(draft.writeDirectory, "tasks.md"), "utf8")).toBe(contents);
     await expect(runtime.publishTaskProposal(second.id, goal, b.questionId, draft.changeName)).rejects.toMatchObject({ code: "DRAFT_OWNERSHIP" });
@@ -57,7 +66,17 @@ it("does not reuse a full claimed name across confirmed sessions", async () => {
     await expect(runtime.confirm(second.id, proposalId)).rejects.toThrow();
     const task = await runtime.confirm(first.id, proposalId);
     expect(task).toMatchObject({ id: `T-${draft.changeName}`, changeName: draft.changeName });
-  } finally { randomControl.fixed = false; await runtime.close(); store.close(); }
+    randomControl.suffix = "398e9a";
+    const secondDraft = await runtime.prepareTaskPlan(second.id, b.questionId, "fix-task");
+    expect(secondDraft.changeName).toBe("fix-task-398e9a");
+    await writeFixturePlan(secondDraft.writeDirectory, "Independent contents");
+    const secondProposal = await runtime.publishTaskProposal(second.id, goal, b.questionId, secondDraft.changeName);
+    const secondTask = await runtime.confirm(second.id, secondProposal.proposalId);
+    expect(secondTask).toMatchObject({ id: `T-${secondDraft.changeName}`, changeName: secondDraft.changeName });
+    expect(store.listTasks().map(task => task.id).sort()).toEqual([`T-${secondDraft.changeName}`, `T-${draft.changeName}`]);
+    expect("changeRoot" in secondTask && await readFile(join(secondTask.changeRoot!, "tasks.md"), "utf8")).toContain("Independent contents");
+    expect("changeRoot" in task && await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toBe(contents);
+  } finally { randomControl.suffix = undefined; await runtime.close(); store.close(); }
 });
 
 it("enforces the planning tool schema and carries a registered prototype through publication", async () => {
@@ -80,13 +99,14 @@ it("enforces the planning tool schema and carries a registered prototype through
     await waitFor(() => controlled.inputs.some(input => input.role === "main"));
     const input = controlled.inputs.find(item => item.role === "main")!;
     await expect(invoke(input, "prepare_task_plan", { scopeId: questionId })).rejects.toThrow();
+    await expect(invoke(input, "prepare_task_plan", { scopeId: questionId, actionSlug: "restore-project-sidebar-on-switch" })).rejects.toThrow(/32.*ASCII/);
     expect(await exists(join(config.dataDir, "planning-claims"))).toBe(false);
     expect(await exists(join(config.dataDir, "sessions", main.id, "planning", questionId))).toBe(false);
     const prepared = await invoke(input, "prepare_task_plan", { scopeId: questionId, actionSlug: "fix-selected" });
     const block = prepared.content[0];
     if (block?.type !== "text") throw new Error("Missing draft");
     const draft = JSON.parse(block.text) as { changeName: string; writeDirectory: string };
-    expect(draft.changeName).toMatch(/^fix-selected-[a-f0-9]{8}$/);
+    expect(draft.changeName).toMatch(/^fix-selected-[a-f0-9]{6}$/);
     await writeFixturePlan(draft.writeDirectory, "Selected prototype");
     const result = await invoke(input, "propose_task", { scopeId: questionId, changeName: draft.changeName, title: "Fix selected", goal: "Deliver selected prototype", criteria: ["Selected works"], prototypes: [prototype] });
     const proposalBlock = result.content[0];
@@ -96,7 +116,10 @@ it("enforces the planning tool schema and carries a registered prototype through
   } finally { await runtime.close(); store.close(); }
 });
 
-it("confirms a pre-upgrade reviewed snapshot with its original identities after reopening SQLite", async () => {
+it.each([
+  { changeName: "task-15a54db68325", semantic: false },
+  { changeName: "hide-change-name-align-task-header-icons-398e9a4f", semantic: true },
+])("confirms a pre-upgrade reviewed snapshot for $changeName after reopening SQLite", async ({ changeName, semantic }) => {
   const config = testConfig(await gitProject(), await tempDir(), 4310);
   const database = join(config.dataDir, "legacy-test.sqlite");
   let store = new Store(database);
@@ -106,10 +129,15 @@ it("confirms a pre-upgrade reviewed snapshot with its original identities after 
   try {
     const { questionId } = runtime.reviewTaskScope(main.id, goal.goal);
     await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
-    const changeName = "task-15a54db68325";
     const cwd = join(config.dataDir, "sessions", main.id, "planning", questionId, changeName);
     const directory = await runtime.engineering.prepareDraft(cwd, changeName, new AbortController().signal);
     await writeFixturePlan(directory, "Legacy snapshot");
+    if (semantic) {
+      await expect(runtime.publishTaskProposal(main.id, goal, questionId, changeName)).rejects.toMatchObject({ code: "DRAFT_OWNERSHIP" });
+      const claim = join(config.dataDir, "planning-claims", changeName);
+      await mkdir(claim, { recursive: true });
+      await writeFile(join(claim, "ready.json"), JSON.stringify({ sessionId: main.id, scopeId: questionId, changeName }));
+    }
     const { proposalId } = await runtime.publishTaskProposal(main.id, goal, questionId, changeName);
     const proposal = store.reviewProposal(main.id, proposalId)!;
     expect(proposal.review?.changeName).toBe(changeName);
@@ -123,7 +151,7 @@ it("confirms a pre-upgrade reviewed snapshot with its original identities after 
     runtime = new Runtime(config, store, controlledFactory(config, store, async () => "Ready").factory);
     expect(store.session(main.id).pendingProposal?.id).toBe(proposalId);
     const task = await runtime.confirm(main.id, proposalId);
-    expect(task).toMatchObject({ id: `T-${proposalId.slice(2)}`, changeName });
+    expect(task).toMatchObject({ id: `T-${semantic ? changeName : proposalId.slice(2)}`, changeName });
     if (!("id" in task)) throw new Error("Expected a created task");
     expect(await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toContain("Legacy snapshot");
     expect((await exec("git", ["branch", "--list", `pidone/${task.id.toLowerCase()}`], { cwd: config.project })).stdout).toContain(task.id.toLowerCase());
@@ -151,12 +179,13 @@ it("binds a published plan to its confirmed scope, session and exact task checkl
     await runtime.answer(main.id, { questionId, optionIds: ["propose"], text: "" });
     expect(store.listTasks()).toEqual([]);
     await expect(runtime.prepareTaskPlan(other.id, questionId, "test-task")).rejects.toMatchObject({ code: "SCOPE_REVIEW_REQUIRED" });
-    for (const invalid of ["fix", "Fix-task", "fix--task", "fix-task\n", `fix-${"x".repeat(45)}`])
-      await expect(runtime.prepareTaskPlan(main.id, questionId, invalid)).rejects.toThrow();
-    const draft = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
-    expect(draft.changeName).toMatch(/^test-task-[a-f0-9]{8}$/);
-    const another = await runtime.prepareTaskPlan(main.id, questionId, "test-task");
-    expect(another.changeName).not.toBe(draft.changeName);
+    for (const invalid of ["fix", "Fix-task", "fix--task", "fix/task", "fix-task\n", "restore-project-sidebar-on-switch"])
+      await expect(runtime.prepareTaskPlan(main.id, questionId, invalid)).rejects.toThrow(/32.*ASCII/);
+    expect(await exists(join(config.dataDir, "planning-claims"))).toBe(false);
+    expect(await exists(join(config.dataDir, "sessions", main.id, "planning", questionId))).toBe(false);
+    const draft = await runtime.prepareTaskPlan(main.id, questionId, "restore-project-sidebar-on-login");
+    expect(draft.changeName).toMatch(/^restore-project-sidebar-on-login-[a-f0-9]{6}$/);
+    expect(draft.changeName).toHaveLength(39);
     expect((await exec("git", ["status", "--porcelain"], { cwd: config.project })).stdout).toBe("");
     expect(await exists(join(config.project, ".pidone/worktrees"))).toBe(false);
     await expect(runtime.publishTaskProposal(main.id, goal, questionId, draft.changeName))
@@ -195,6 +224,7 @@ it("binds a published plan to its confirmed scope, session and exact task checkl
     await exec("git", ["branch", "-D", branch], { cwd: config.project });
     const task = await runtime.confirm(main.id, current.proposalId);
     expect(task).toMatchObject({ id: `T-${draft.changeName}`, changeName: draft.changeName });
+    expect("id" in task && task.id).toHaveLength(41);
     expect("changeRoot" in task && await readFile(join(task.changeRoot!, "tasks.md"), "utf8")).toBe("- [ ] Final review\n");
     expect(store.listTasks()).toHaveLength(1);
     expect(await runtime.readProposalFile(main.id, current.proposalId, "tasks.md")).toMatchObject({ content: "- [ ] Final review\n" });

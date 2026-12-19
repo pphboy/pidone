@@ -257,11 +257,11 @@ TaskLead 预压缩用例在普通生成开始前核对动态，分别验证正�
 
 ### 任务标识命名
 
-真实 Main 样例使用 `pnpm exec tsx scripts/verify-task-identifiers.ts`（Node 24、Git、OpenSpec CLI 和已保存的有效 Main 连接；可用 `PIDONE_TEST_MODEL_ID` 选择连接）。脚本只读日常模型库，将连接复制到本次隔离库，在新 Git 项目中准备合成看板原型，分别给两个 Main 会话提出同主题新增和修复需求并确认范围。它检查准备工具的 `actionSlug`、返回名称与发布名称一致、提案保留选中原型且没有创建 Task；不替用户确认最终提案。结果保存在 `.pidone/task-identifiers-acceptance/<本次目录>/evidence.json`，过程会消耗真实模型 Token。不要公开原始数据库、对话或连接信息。
+真实 Main 样例使用 `pnpm exec tsx scripts/verify-task-identifiers.ts`（Node 24、Git、OpenSpec CLI 和已保存的有效 Main 连接；可用 `PIDONE_TEST_MODEL_ID` 选择连接）。脚本只读日常模型库，将连接复制到本次隔离库，在新 Git 项目中准备合成看板原型，分别给两个 Main 会话提出同主题新增和修复需求并确认范围。它检查 `actionSlug` 合法且最多 32 字符，从准备工具结束结果解析带 6 位小写十六进制尾码的变更名，并与发布工具参数和已评审名称分别严格比较；它也检查提案保留选中原型且没有创建 Task，不替用户确认最终提案。结果保存在 `.pidone/task-identifiers-acceptance/<本次目录>/evidence.json`，过程会消耗真实模型 Token。不要公开原始数据库、对话或连接信息。
 
-[脱敏样例](task-identifiers-live-evidence.json) 是一次真实 Pi SDK 和上游运行，不是受控测试：新增 `add-task-status-filter`，修复 `fix-board-status-filter`，两者分别保留一个选中原型并发布各自完整名称。此前两次相同流程的修复场景未发布提案，不能将单次成功解释为稳定性保证。记录中的 `title-` 用量行属于已有 Chat 首问自动命名，每会话各一行；它不是 Task 命名。公开工具记录未出现额外任务命名工具，代码中 `prepare_task_plan` 校验短语并在本地生成随机尾码，而不是发出独立命名模型请求；该样例未做网络请求逐笔归因。它不验证 Task 创建、冲突、历史兼容、归档或导出。
+[历史脱敏样例](task-identifiers-live-evidence.json) 来自旧 48 字符／8 位尾码规则下的一次真实 Pi SDK 和上游运行，不是当前短命名的证据，也不是受控测试：新增 `add-task-status-filter`，修复 `fix-board-status-filter`，两者分别保留一个选中原型并发布各自完整名称。此前两次相同流程的修复场景未发布提案，不能将单次成功解释为稳定性保证。记录中的 `title-` 用量行属于已有 Chat 首问自动命名，每会话各一行；它不是 Task 命名。公开工具记录未出现额外任务命名工具，代码中 `prepare_task_plan` 校验短语并在本地生成随机尾码，而不是发出独立命名模型请求；该样例未做网络请求逐笔归因。它不验证 Task 创建、冲突、历史兼容、归档或导出。
 
-界面另先构建并运行 `pnpm test:e2e tests/browser/task-identifiers.spec.ts`；这是受控浏览器和数据夹具，不是上述真实模型行为证据。
+界面另先构建并运行 `pnpm test:e2e tests/browser/task-identifiers.spec.ts`；这是受控浏览器和数据夹具：读回看板和详情复制的新 ID，核对旧长 ID 直链、完整复制与 Change 内容，并保留更早的独立标识覆盖；不是上述真实模型行为证据。
 
 ### 会话命名
 
