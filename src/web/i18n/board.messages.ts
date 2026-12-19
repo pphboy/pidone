@@ -1,6 +1,6 @@
 import { defineMessages } from "./index";
 export const boardMessages = defineMessages({
-  taskIdLabel: "Task ID", changeNameLabel: "Change Name", copyChangeName: "复制 Change Name", identityCopied: "已复制 {label}", identityCopyFailed: "无法复制 {label}，请重试或手动复制。",
+  taskIdLabel: "Task ID", identityCopied: "已复制 {label}", identityCopyFailed: "无法复制 {label}，请重试或手动复制。",
   detailSections: "任务详情分区", taskTab: "任务", logsTab: "执行日志", teamTab: "团队", taskGoal: "任务目标", confirmedPrototypes: "已确认原型", expandGoal: "查看全文", collapseGoal: "收起全文", expandTodos: "查看全部待办", collapseTodos: "收起待办",
   materials: "资料", changeMaterial: "OpenSpec Change", openChange: "查看 OpenSpec Change", openPrototype: "试用原型：{title}", backToTask: "返回任务", todoDone: "已完成", todoPending: "未完成",
   pending_review: "待审核", pending_reviewEmpty: "等待人工验收的交付会出现在这里。", reviewEvidenceCount: "{count} 份证据", reviewSubmitted: "{time} 提交", viewReview: "验收 {title}",
@@ -8,7 +8,7 @@ export const boardMessages = defineMessages({
   viewTask: "查看任务 {title}", queued: "待开始", active: "进行中", completed: "已完成", running: "执行中", paused: "已暂停", thinking: "思考强度：{level}",
   noOutput: "暂无执行输出", closeNotice: "关闭提示", connecting: "正在连接本地工作台…", connectionFailed: "连接未完成：{error}", serverHint: "请确认 PiDone Server 正在运行。", filteredEmpty: "当前筛选下没有任务。", queuedEmpty: "在 Main 中确认目标后，任务会出现在这里。", activeEmpty: "任务执行时，进展会显示在这里。", completedEmpty: "已验证的交付会保留在这里。", waitingTeam: "等待团队就绪", planning: "计划整理中", notRecorded: "未记录", taskDetails: "Task 详情", readingTask: "正在读取 Task…", deleteTask: "删除任务，移入回收站", moveTrash: "移入回收站，可在设置中恢复", copyTaskId: "复制 Task ID", trash: "回收站", talkLead: "与 TaskLead 对话", deletedAt: "已于 {date} 移入回收站", deleting: "正在停止任务并移入回收站…", restoring: "正在恢复任务…", purging: "正在永久删除任务管理记录…", purgeConfirm: "永久删除确认", purgeWarning: "的任务管理记录将永久删除，无法恢复；对话、附件与工程文件保留，也不会释放磁盘空间。", cancel: "取消", purge: "永久删除任务", restore: "恢复", deleteForever: "彻底删除", progress: "进度 / Todos", noTodos: "TaskLead 正在整理计划，尚无可追踪检查项。", submitted: "已提交结果", workerFailed: "执行失败", copyWorker: "复制 Worker ID", deletedNotice: "已移入回收站，可在设置中恢复", restoredNotice: "任务已恢复，仍保持原执行状态", purgedNotice: "任务管理记录已永久删除；对话、附件与工程文件保留"
 }, {
-  taskIdLabel: "Task ID", changeNameLabel: "Change Name", copyChangeName: "Copy Change Name", identityCopied: "{label} copied", identityCopyFailed: "Could not copy {label}. Try again or copy it manually.",
+  taskIdLabel: "Task ID", identityCopied: "{label} copied", identityCopyFailed: "Could not copy {label}. Try again or copy it manually.",
   detailSections: "Task detail sections", taskTab: "Task", logsTab: "Execution log", teamTab: "Team", taskGoal: "Task goal", confirmedPrototypes: "Confirmed prototypes", expandGoal: "View full goal", collapseGoal: "Collapse goal", expandTodos: "Show all todos", collapseTodos: "Collapse todos",
   materials: "Materials", changeMaterial: "OpenSpec Change", openChange: "View OpenSpec Change", openPrototype: "Try prototype: {title}", backToTask: "Back to task", todoDone: "Completed", todoPending: "Not completed",
   pending_review: "In review", pending_reviewEmpty: "Deliveries awaiting your review appear here.", reviewEvidenceCount: "Evidence items: {count}", reviewSubmitted: "Submitted {time}", viewReview: "Review {title}",
