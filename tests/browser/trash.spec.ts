@@ -44,7 +44,7 @@ test("task details are the only delete entry and keep the card until the server 
   await page.goto("/projects/P-000000000001");
   await expect(card(page, first)).toBeVisible();
   expect(await page.locator(".task-card [aria-label*='删除']").count()).toBe(0);
-  await card(page, first).getByRole("button", { name: "复制任务 ID" }).click();
+  await card(page, first).getByRole("button", { name: "复制 Task ID" }).click();
   await expect(card(page, first)).toBeVisible();
 
   await request.post("/__test/trash/hold", { data: { taskId: first.id } });
@@ -53,6 +53,7 @@ test("task details are the only delete entry and keep the card until the server 
   await expect(sheet.locator(".drawer-heading h2")).toHaveText(first.title);
   await sheet.getByRole("button", { name: /删除任务/ }).click();
   await expect(sheet.getByText("正在停止任务并移入回收站…")).toBeVisible();
+  await expect(sheet.locator(".task-delete-trigger")).toBeDisabled();
   await expect(sheet).toBeVisible();
   await expect(card(page, first)).toBeVisible();
 
@@ -75,6 +76,18 @@ test("finishing a deletion does not close a task the user opened later", async (
   await expect(card(page, first)).toHaveCount(0);
   await expect(detail(page).locator(".drawer-heading h2")).toHaveText(other.title);
   await detail(page).getByRole("button", { name: "关闭详情", exact: true }).click();
+});
+
+test("header opens the selected task's TaskLead conversation", async ({ page, request }) => {
+  const { first, session } = await setup(request);
+  await page.goto("/projects/P-000000000001");
+  await card(page, first).click();
+  await detail(page).getByRole("button", { name: "与 TaskLead 对话" }).click();
+  await expect(detail(page)).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+  await ensureSessions(page);
+  await page.getByRole("tab", { name: "Task 会话", exact: true }).click();
+  await expect(page.locator(`button[data-session-id="${session.id}"]`)).toHaveAttribute("aria-current", "true");
 });
 
 test("deleting the current task chat returns to Main without mixing drafts", async ({ page, request }) => {
@@ -124,6 +137,7 @@ test("settings recycle bin inspects, copies, restores and confirms permanent del
   await expect(sheet.locator(".drawer-heading h2")).toHaveText(first.title);
   await expect(sheet.locator(".badge.trashed")).toHaveText("回收站");
   await expect(sheet.getByRole("button", { name: /删除任务/ })).toHaveCount(0);
+  await expect(sheet.locator(".task-header-chat")).toBeDisabled();
   await expect(sheet.getByRole("button", { name: /恢复/ })).toBeVisible();
   await expect(sheet.getByRole("button", { name: /彻底删除/ })).toBeVisible();
   await sheet.getByRole("button", { name: "关闭详情", exact: true }).click();

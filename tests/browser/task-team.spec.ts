@@ -1682,13 +1682,9 @@ test("team rows hover softly without a duplicate tooltip and keep geometry, sele
     await expect(commandRow.locator(".task-team-log-open")).toBeFocused();
     await expect(detail.locator(".task-team-member").first()).toHaveAccessibleName(/Merged Lead/);
     const copyTaskId = detail.getByRole("button", { name: "复制 Task ID" });
-    const copyChangeName = detail.getByRole("button", { name: "复制 Change Name" });
     await copyTaskId.hover();
     await expect(copyTaskId.locator("+ .identity-tip")).toBeVisible();
-    await expect(copyChangeName.locator("+ .identity-tip")).toBeHidden();
-    await copyChangeName.hover();
-    await expect(copyChangeName.locator("+ .identity-tip")).toBeVisible();
-    await expect(copyTaskId.locator("+ .identity-tip")).toBeHidden();
+    await expect(detail.locator(".identity-row")).toHaveCount(1);
   } finally {
     await request.post("/__test/live/merged/cleanup");
   }

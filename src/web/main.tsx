@@ -400,16 +400,16 @@ function App({ project }: { project: ProjectSummary }) {
   );
 }
 
-function IdentityCopy({ value, kind }: { value: string; kind: "task" | "change" }) {
+function IdentityCopy({ value }: { value: string }) {
   const { t } = useI18n();
   const [status, setStatus] = useState<"success" | "failure" | null>(null);
-  const label = t(boardMessages, kind === "task" ? "copyTaskId" : "copyChangeName");
+  const label = t(boardMessages, "copyTaskId");
   const operation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     setStatus(null);
     return () => { operation.current++; clearTimeout(timer.current); };
-  }, [value, kind]);
+  }, [value]);
   return <span className="identity-copy">
     <button type="button" className="identity-copy-button" aria-label={label} onClick={async e => {
       e.stopPropagation();
@@ -425,7 +425,7 @@ function IdentityCopy({ value, kind }: { value: string; kind: "task" | "change" 
       } catch { if (operation.current === current) setStatus("failure"); }
     }}><Copy size={15} aria-hidden="true" /></button>
     <span className="identity-tip" aria-hidden="true">{label}</span>
-    <span className={cn("identity-feedback", status)} role="status" aria-live="polite">{status && t(boardMessages, status === "success" ? "identityCopied" : "identityCopyFailed", { label: kind === "task" ? "Task ID" : "Change Name" })}</span>
+    <span className={cn("identity-feedback", status)} role="status" aria-live="polite">{status && t(boardMessages, status === "success" ? "identityCopied" : "identityCopyFailed", { label: "Task ID" })}</span>
   </span>;
 }
 
@@ -458,7 +458,7 @@ function TaskCard({
     >
       <div className="card-heading">
         <h2><button type="button" className="card-open" aria-label={t(boardMessages, inReview ? "viewReview" : "viewTask", { title: task.title })} onClick={() => onOpen(task)}>{task.title}</button></h2>
-        <IdentityCopy value={task.id} kind="task" />
+        <IdentityCopy value={task.id} />
       </div>
       <TaskTags
         tags={task.tags}
@@ -694,12 +694,13 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       heading={task?.title}
       headerClassName="drawer-heading"
       headerActionsBeforeClose
+      closeTooltip
       headerActions={task && <>
-        {tab !== "review" && <Button className="task-header-chat" aria-label={t(boardMessages, "talkLead")} title={t(boardMessages, "talkLead")} disabled={!!task.deletedAt} onClick={() => void openChat()}><MessageSquare size={16} /></Button>}
+        {tab !== "review" && <Button className="task-header-chat" aria-label={t(boardMessages, "talkLead")} data-tooltip={t(boardMessages, "talkLead")} disabled={!!task.deletedAt} onClick={() => void openChat()}><MessageSquare size={16} /></Button>}
         {!task.deletedAt && <Button
           className="task-delete-trigger"
           aria-label={t(boardMessages, "deleteTask")}
-          title={t(boardMessages, "moveTrash")}
+          data-tooltip={t(boardMessages, "moveTrash")}
           disabled={!!pending}
           onClick={() => void removeTask()}
         >
@@ -727,8 +728,7 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
           <div className="task-detail-layout" data-initial-tab={reviewEntry ? "review" : undefined} data-initial-review-revision={reviewEntry?.revision}>
           <div className="drawer-context">
             <div className="task-identifiers">
-              <div className="identity-row"><span>{t(boardMessages, "taskIdLabel")}</span><code>{task.id}</code><IdentityCopy value={task.id} kind="task" /></div>
-              <div className="identity-row"><span>{t(boardMessages, "changeNameLabel")}</span><code>{task.changeName}</code><IdentityCopy value={task.changeName} kind="change" /></div>
+              <div className="identity-row"><span>{t(boardMessages, "taskIdLabel")}</span><code>{task.id}</code><IdentityCopy value={task.id} /></div>
             </div>
             <div className="drawer-meta">
               <span className={cn("badge", task.status)}>

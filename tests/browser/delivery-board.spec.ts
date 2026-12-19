@@ -363,6 +363,15 @@ test("four equal columns render real DTO fields and horizontal overflow stays on
     await page.keyboard.press("Enter");
     const details = page.getByRole("dialog", { name: "Task 详情" });
     await expect(details.locator("[data-initial-tab=review]")).toHaveAttribute("data-initial-review-revision", "3");
+    const header = details.locator(".drawer-heading");
+    await expect(header.locator(".task-header-chat")).toHaveCount(0);
+    const actions = header.locator(".task-delete-trigger, .sheet-close");
+    await expect(actions).toHaveCount(2);
+    const titleBox = (await header.locator("h2").boundingBox())!;
+    for (const action of await actions.all()) {
+      const box = (await action.boundingBox())!;
+      expect(Math.abs(titleBox.y + titleBox.height / 2 - box.y - box.height / 2)).toBeLessThanOrEqual(2);
+    }
     await page.keyboard.press("Escape");
     await expect(openCard).toBeFocused();
 

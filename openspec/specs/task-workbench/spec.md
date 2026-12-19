@@ -2292,6 +2292,14 @@ Task 详情 SHALL 在标题右侧提供进入现有 TaskLead Chat 的入口；�
 
 任务目标 SHALL 在摘要下方提供「查看全文」文字入口。任务资料 SHALL 以左侧类型图标、对齐的名称和右侧统一箭头构成整行按钮。团队日志 SHALL 保留整行阅读入口，将箭头置于时间旁，并在阅读区头部紧凑排列返回、标题与前后导航，保留当前筛选上下文。
 
+对话、移入回收站、关闭 SHALL 按下述场景与整个标题垂直居中。
+
+#### Scenario: Align the title actions across shared detail views
+- **WHEN** 用户从看板或任务演进打开任务详情，在简中或英文的桌面与 360px 窄屏下查看短标题或多行标题
+- **THEN** 可用操作依次为对话、移入回收站、关闭，按 A v1 使用等距、等大、同热区的纯图标，常态同色且透明无框；三者中心在同一水平线上并与标题块纵向中心对齐；长标题只在左列换行，按钮不换行、不挤压，页面不横溢
+- **AND** 悬停或键盘聚焦时有相应提示，键盘焦点可见，仅移入回收站操作在这两种状态下用警示色区分，移出并失焦后恢复常态
+- **AND** 验收页仍不显示顶部对话入口；已删除任务不显示移入回收站入口，对话入口如显示则禁用；管理操作在途时仍防止重复提交
+
 #### Scenario: Inspect or act on the selected task
 - **WHEN** 用户检查 Task、预览其附件、进入对话、打开运行详情或关闭详情
 - **THEN** 入口始终使用当前 Task，不复制会话消息；没有原型时不显示空原型区
@@ -2968,16 +2976,17 @@ Skills 页 SHALL 以单一清单展示 PiDone 自管及已加载的全局外部�
 
 ### Requirement: Inspect and separately copy real task identifiers
 
-任务详情 SHALL 在标题下分别列出完整的 Task ID 和 Change Name，以任务实际保存的两个值为准，不从其一推断另一项。两行各有独立的纯图标复制操作，看板卡片保留一键复制完整 Task ID 的纯图标操作。每次复制 SHALL 仅写入所选字段的原始值，按实际结果向用户反馈成功或失败；操作支持中英文可访问名称、悬停和键盘焦点提示、可见焦点与触屏热区。复制 MUST NOT 触发卡片打开、页签切换、会话切换或其他导航。
+新旧任务详情标题下的标识区 SHALL 只列出任务实际保存的完整 Task ID 和对应纯图标复制操作，MUST NOT 提供独立的 Change Name 标签、值、复制入口或占位。看板卡片保留一键复制完整 Task ID 的纯图标操作。每次复制 SHALL 仅写入所选任务的原始 Task ID，按实际结果向用户反馈成功或失败；操作支持中英文可访问名称、悬停和键盘焦点提示、可见焦点与触屏热区。复制 MUST NOT 触发卡片打开、页签切换、会话切换或其他导航。
 
 #### Scenario: Copy from a card and a detail header
-- **WHEN** 用户从卡片复制 ID，再打开详情，以键盘或触屏分别复制标识
-- **THEN** 卡片和详情 ID 复制读回 `T-fix-chat-sidebar-focus-ce581404`，变更名读回 `fix-chat-sidebar-focus-ce581404`，无标签、空白或路径，成功提示对应刚操作的字段
-- **AND** 详情在桌面和 360px 窄屏均可读到两项完整值，长值可换行，原有标题操作、页签、资料及 Change 阅读仍可达
+- **WHEN** 用户从卡片复制 ID，再打开详情，以键盘或触屏复制 Task ID
+- **THEN** 卡片和详情复制读回的均为 `T-fix-chat-sidebar-focus-ce581404`，无标签、空白或路径，成功提示对应刚操作的入口
+- **AND** 详情在桌面和 360px 窄屏均可读到完整 ID，长值可换行；标识区只有 Task ID 一项，原有标题操作、页签、资料及 Change 阅读仍可达
 
 #### Scenario: Compare an older pair of unrelated values
-- **WHEN** 用户查看旧任务 `T-b0590b18eeed`，其实际变更名是 `task-15a54db68325`
-- **THEN** 两行分别显示并可复制上述原值，旧卡片复制结果也仍是完整 Task ID
+- **WHEN** 用户通过历史链接查看旧任务 `T-b0590b18eeed`，其实际变更名是 `task-15a54db68325`
+- **THEN** 标识区仅显示并可复制 `T-b0590b18eeed`，旧卡片复制结果也仍是完整 Task ID
+- **AND** 不改写或推算原变更名，用户仍可从「资料 → OpenSpec Change」阅读该任务的原变更
 
 #### Scenario: Clipboard access fails
 - **WHEN** 剪贴板不可用或写入被拒绝

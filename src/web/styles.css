@@ -2460,21 +2460,6 @@ details[open] > summary > .disclosure-icon,
   margin-inline: calc(-1 * var(--drawer-inset));
   padding-inline-start: var(--drawer-inset);
 }
-.task-delete-trigger {
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  color: #8a95a0;
-  border: 1px solid #dfe5ea;
-  border-radius: 5px;
-  background: var(--aw-canvas);
-}
-.task-delete-trigger:hover:not(:disabled),
-.task-delete-trigger:focus-visible {
-  color: #a3544a;
-  border-color: #d9b0a9;
-  background: #fff7f5;
-}
 .trash-meta {
   color: var(--aw-attention) !important;
 }
@@ -2652,7 +2637,7 @@ details[open] > summary > .disclosure-icon,
 .task-prototypes > .prototype-list > h3 { display: none; }
 .task-goal h3 { font-size: 13px; margin: 0 0 6px; }
 .task-goal p { margin: 0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.task-header-chat, .task-delete-trigger, .detail-copy { min-width: 32px; min-height: 32px; display: inline-grid; place-items: center; }
+.detail-copy { min-width: 32px; min-height: 32px; display: inline-grid; place-items: center; }
 .detail-task-id { font-family: var(--aw-mono); color: var(--aw-muted); }
 .drawer-meta { flex-wrap: wrap; gap: 4px 8px; }
 .task-detail-layout .trash-confirm button { min-width: 32px; min-height: 32px; }
@@ -2683,7 +2668,7 @@ details[open] > summary > .disclosure-icon,
 }
 .task-details-sheet button:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: 2px; }
 .task-details-sheet button[aria-label] { position: relative; }
-.task-details-sheet button[aria-label]:not([title]):not(.task-team-log-open):is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; z-index: 5; right: 0; top: 100%; width: max-content; max-width: 220px; padding: 4px 7px; border-radius: 4px; color: var(--aw-canvas); background: var(--aw-ink); font-size: 12px; font-weight: normal; pointer-events: none; }
+.task-details-sheet button[aria-label]:not([title]):not([data-tooltip]):not(.task-team-log-open):is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; z-index: 5; right: 0; top: 100%; width: max-content; max-width: 220px; padding: 4px 7px; border-radius: 4px; color: var(--aw-canvas); background: var(--aw-ink); font-size: 12px; font-weight: normal; pointer-events: none; }
 .task-details-sheet .detail-copy::after { left: 0; right: auto !important; }
 .drawer-loading {
   padding: 50px 10px;

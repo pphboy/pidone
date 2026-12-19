@@ -75,7 +75,8 @@ for (const { width, height, boardLanguage } of [
         await expect(page.locator("html")).toHaveAttribute("lang", language);
         await page.getByRole("button", { name: copy[language][entry], exact: true }).click();
         const card = page.locator(`${entry === "board" ? ".task-card" : ".tree-task"}[data-task-id="${id}"]`);
-        await card.click();
+        const opener = entry === "board" ? card.locator(".card-open") : card;
+        await opener.click();
         const text = copy[language];
         const detail = page.getByRole("dialog", { name: text.detail });
         await expect(detail.getByRole("heading", { name: title })).toBeVisible();
@@ -96,7 +97,7 @@ for (const { width, height, boardLanguage } of [
           await expectReachable(detail.getByRole("button", { name, exact: true }));
         }
         await expectNoHorizontalOverflow(page, detail);
-        return { card, detail, run, text };
+        return { card: opener, detail, run, text };
       };
 
       const board = await enter(boardLanguage, "board");

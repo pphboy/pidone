@@ -2356,7 +2356,7 @@ app.post("/__test/plan", async () => planFixture());
 async function setupTaskIdentifiersFixture() {
   const semanticName = "restore-project-sidebar-state-after-quick-switch-1234abcd";
   const entries = [
-    { id: `T-${semanticName}`, changeName: semanticName, title: "恢复项目侧栏状态，支持快速切换后继续查看完整工作内容" },
+    { id: `T-${semanticName}`, changeName: semanticName, title: "恢复项目侧栏状态，支持快速切换后继续查看完整工作内容并保留所有阅读上下文和当前项目中的任务进度" },
     { id: "T-b0590b18eeed", changeName: "task-15a54db68325", title: "历史任务：核对独立标识" },
   ];
   const tasks: Task[] = [];

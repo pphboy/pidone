@@ -80,7 +80,7 @@ export function DialogHeader({ title, className, children }: {
 
 export function DialogCloseButton({ label, className, title, ...props }: React.ComponentPropsWithRef<"button"> & { label: string }) {
   return (
-    <button {...props} type="button" className={cn("dialog-close", className)} aria-label={label} title={title ?? label}>
+    <button {...props} type="button" className={cn("dialog-close", className)} aria-label={label} title={title === "" ? undefined : title ?? label}>
       <X size={15} aria-hidden="true" />
     </button>
   );
@@ -93,6 +93,7 @@ export function Sheet({
   heading,
   headerActions,
   headerActionsBeforeClose = false,
+  closeTooltip = false,
   headerClassName,
   children,
   wide = false,
@@ -107,6 +108,7 @@ export function Sheet({
   heading?: string;
   headerActions?: React.ReactNode;
   headerActionsBeforeClose?: boolean;
+  closeTooltip?: boolean;
   headerClassName?: string;
   children: React.ReactNode;
   wide?: boolean;
@@ -150,7 +152,7 @@ export function Sheet({
             : <h2 title={heading}>{heading}</h2>}>
             {headerActionsBeforeClose && headerActions}
             <DialogPrimitive.Close asChild>
-              <DialogCloseButton className="sheet-close" label={t(m, "closeDetails")} title={t(m, "close")} />
+              <DialogCloseButton className="sheet-close" label={t(m, "closeDetails")} title={closeTooltip ? "" : t(m, "close")} data-tooltip={closeTooltip ? t(m, "close") : undefined} />
             </DialogPrimitive.Close>
             {!headerActionsBeforeClose && headerActions}
           </DialogHeader>
