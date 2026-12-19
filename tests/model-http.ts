@@ -27,6 +27,14 @@ export const sessionNamingFixture = {
   titleUsage: { input: 7, output: 3 },
 } as const;
 
+export const sessionSuggestionFixture = {
+  model: "offline-session-suggestion",
+  name: "受控演示 · 已手动命名的历史会话：为工作台的会话列表整理更紧凑、清楚且可用键盘操作的名称",
+  prompt: "怎么在窄栏用键盘编辑会话名，同时保留正在发送的草稿？",
+  title: "窄栏会话名与键盘编辑",
+  usage: { input: 7, output: 3 },
+} as const;
+
 export function anthropicInterruptedText(text: string) {
   return anthropicResponse({ type: "text", text: "" }, [{ type: "text_delta", text }],
     { type: "overloaded_error", message: "overloaded, try again later" });

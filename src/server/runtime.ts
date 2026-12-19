@@ -6,12 +6,13 @@ import { homedir } from "node:os";
 import { MemoryService } from "./memory.js";
 import { memoryCreateSchema, memoryScopeSchema, memoryTypeSchema } from "../shared/memory.js";
 import { modelDiagnostic } from "./model-credentials.js";
+import { fetchSingleModelRequest } from "./model-transport.js";
 import { executionStrategySchema, roleSchema, sessionNameSchema } from "../shared/contracts.js";
 import type { ExecutionRole, ExecutionTeam } from "../shared/execution-presets.js";
 import { ExecutionSelectionError, resolveExecutionTeam } from "./execution-presets.js";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { firstQuestion, generateSessionName } from "./session-name-generation.js";
+import { firstQuestion, generateSessionName, leadingSkillEnd, sessionNameTimeoutMs } from "./session-name-generation.js";
 import { aborted } from "node:util";
 import { realpath, rename } from "node:fs/promises";
 import { z } from "zod";
@@ -960,6 +961,7 @@ export class Runtime {
         sessionId,
         "user",
         `暂不${proposal.taskId ? "修改目标" : "创建任务"}：${proposal.title}`,
+        {}, {}, { isProposalRejection: true },
       );
       this.store.patchSession(sessionId, { pendingProposal: null });
       this.tellMain(
@@ -1574,14 +1576,15 @@ export class Runtime {
       // reading an unvalidated path or inspecting the SDK's private format.
       const firstMain = session.target === "main" && !this.store.session(sessionId).sdkSessionFile &&
         !this.conversations.get(sessionId)?.size && !this.store.messages(sessionId).some(m => m.role === "user");
+      const skillEnd = session.target === "main" ? leadingSkillEnd(content, references) : 0;
       message = this.store.message(sessionId, "user", content, {
         taskId: session.taskId,
         attachments: files,
-      });
+      }, {}, skillEnd ? { leadingSkillEnd: skillEnd } : undefined);
       if (firstMain) {
         try {
           if (!this.store.sessionNameIsManual(sessionId)) {
-            titleQuestion = firstQuestion(content, references);
+            titleQuestion = firstQuestion(content, skillEnd);
             const temporary = Array.from(titleQuestion || message.attachments.map(file => file.name.trim()).find(Boolean) || "")
               .slice(0, 28).join("").trim();
             if (sessionNameSchema.safeParse(temporary).success) this.store.setAutomaticSessionName(sessionId, temporary);
@@ -1775,6 +1778,46 @@ export class Runtime {
     // The SDK chooses steering or a fresh turn after input processing.
     await this.runLeadTurn(scope, actor, text, { images, check, behavior: "steer" });
   }
+  async suggestSessionName(sessionId: string, requestSignal: AbortSignal): Promise<{ name: string }> {
+    const first = this.store.firstMainQuestion(sessionId);
+    const user = first && firstQuestion(first.content, first.leadingSkillEnd);
+    if (!user) throw new AppError(409, "SESSION_NAME_NO_QUESTION", "首条公开用户消息没有可用于生成名称的正文");
+
+    const deadline = AbortSignal.timeout(sessionNameTimeoutMs);
+    const signal = AbortSignal.any([requestSignal, this.titleAbort.signal, deadline]);
+    const failed = (status: number) => new AppError(status, "SESSION_NAME_SUGGESTION_FAILED", "未能生成会话名称，请重试或手动命名");
+    try {
+      // Resolve the current configuration, not a potentially pinned Main actor.
+      signal.throwIfAborted();
+      const resolution = this.factory.resolveModel("main", undefined, undefined, undefined, signal);
+      // Shared catalog initialization is not owned by this request. Stop waiting
+      // for it on disconnect/stop; the resolver checks again before using it.
+      const prepared = await Promise.race([
+        resolution.catch(() => { throw failed(503); }),
+        aborted(signal, resolution).then((): never => { throw signal.reason; }),
+      ]);
+      signal.throwIfAborted();
+      const transport = (prepared.connection && this.factory.modelTransport.fetchFor(prepared.connection, { singleRequest: true }))
+        ?? fetchSingleModelRequest;
+      let requestKey: string | undefined;
+      const fetch: typeof globalThis.fetch = (input, init) => {
+        // A redirect would send a second request and could move credentials or the first question.
+        const request = new Request(input, { ...init, redirect: "error" });
+        requestKey = request.headers.get("x-api-key") ?? request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+        return transport(request);
+      };
+      const name = await generateSessionName({ prepared, model: prepared.model, fetch, signal, user, store: this.store,
+        usageOwner: { sessionId, executionId: null },
+      });
+      if (!name || modelDiagnostic(name, prepared.connection?.apiKey, requestKey) !== name) throw failed(502);
+      return { name };
+    } catch (error) {
+      if (requestSignal.aborted || this.titleAbort.signal.aborted) throw failed(499);
+      if (deadline.aborted) throw failed(504);
+      // Never pass SDK diagnostics or arbitrary upstream content to callers.
+      throw failed(error instanceof AppError && error.code === "SESSION_NAME_SUGGESTION_FAILED" ? error.status : 502);
+    }
+  }
   private nameOnMainResponse(sessionId: string, call: ConversationCall, prepared: ModelResolution, first: string): NonNullable<RunHandoff["onMainResponseHeaders"]> {
     let question: string | undefined = first;
     return ({ model, apiKey, fetch, sdkSessionId, executionId }) => {
@@ -1787,9 +1830,9 @@ export class Runtime {
       if (model.provider !== prepared.model.provider || model.id !== prepared.model.id ||
           model.api !== prepared.model.api || model.baseUrl !== prepared.model.baseUrl) return;
       const controller = call.naming = new AbortController();
-      const signal = AbortSignal.any([controller.signal, this.titleAbort.signal]);
+      const signal = AbortSignal.any([controller.signal, this.titleAbort.signal, AbortSignal.timeout(sessionNameTimeoutMs)]);
       this.trackOperation(generateSessionName({ prepared, model, apiKey, fetch, signal, user, store: this.store,
-        sdkSessionId, executionId,
+        usageOwner: { sessionId: sdkSessionId, executionId },
       }).then(title => {
         if (title && !signal.aborted) this.store.setAutomaticSessionName(sessionId, title);
       }).catch(() => {}).finally(() => { call.naming = undefined; }));

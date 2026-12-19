@@ -257,15 +257,20 @@ TaskLead 预压缩用例在普通生成开始前核对动态，分别验证正�
 
 ### 会话命名
 
-受控服务端检查运行 `pnpm exec vitest run tests/session-name-generation.test.ts tests/session-names-api.test.ts tests/store.test.ts tests/model-retry.test.ts tests/model-retry-sdk.test.ts`。浏览器先构建，再用独立于普通夹具的命名场景：
+受控服务端检查运行 `pnpm exec vitest run tests/session-name-generation.test.ts tests/session-name-suggestion.test.ts tests/session-names-api.test.ts tests/store.test.ts tests/model-retry.test.ts tests/model-retry-sdk.test.ts`。浏览器先构建；首问时序、普通回归和候选用例分别运行：
 
 ```sh
 pnpm build
 PIDONE_NAMING_PREVIEW=1 pnpm test:e2e tests/browser/chat-session-naming-timing.spec.ts --workers=1
 pnpm test:e2e tests/browser/chat-session-rename.spec.ts tests/browser/chat-session-copy.spec.ts tests/browser/global-model-settings.spec.ts --workers=1
+PIDONE_NAME_SUGGESTION_PREVIEW=1 pnpm test:e2e tests/browser/chat-session-suggestion.spec.ts --workers=1
 ```
 
-时序用例从 Web 新建 Main 并发送首问，实际 Pi SDK 连接隔离的回环上游。上游固定延迟后刷出 HTTP 200 成功响应头，再分别等到既定时点发送首段正文、结束 Main 流；标题独立返回，不解锁 Main。用例核对响应头前无命名请求、首段正文前名称可见、忙时列表/顶栏/搜索一致、编辑内容与焦点保留、排序不变、刷新保留及归属 Main 的用量。第二条浏览器命令补测手动改名、复制 ID、双语、窄栏和模型配置；其中直接测试 SSE 名称更新的用例只验证渲染，不作为自动命名触发证据。
+候选用例使用生产前端构建、真实候选路由与回环 HTTP 模型夹具，不模拟候选 API 的成功。验证历史手动名称、确认前不落库、取消、请求次数及用量、失败重试、丢弃迟到结果，并检查保存不会影响查询、排序、当前会话、草稿、附件或在途回复。命令输出给出本次隔离结果目录；候选桌面截图为 `candidate-desktop-zh.png`，原位编辑截图为 `rename-desktop-*.png`、`rename-split-320-*.png`、`rename-mobile-360-*.png`。复制用例另有三种尺寸下的浏览态截图。
+
+候选的本地预览：构建后用 `PIDONE_NAME_SUGGESTION_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts`（端口占用时换可用端口；受管预览沿用分配的 `PORT` 和回环 `HOST`）。打开 `/projects/P-000000000001`，进入 **Chat → 会话列表**，选中名称以「受控演示 · 已手动命名的历史会话」开头的 Main 行。点 ✨，看到候选「窄栏会话名与键盘编辑」后先点叉，核对原名不变；再生成，修改并点勾，检查顶栏、搜索和刷新后的列表。也可点铅笔检查完整原名预填。用「与任务看板并排」后在分隔线上按左箭头调到最小 320px，或用浏览器的 360px 触屏模式复验。预览只使用独立的临时仓库、数据和合成上游，不消耗付费模型用量；验证后停止服务，不向网络开放。
+
+时序用例从 Web 新建 Main 并发送首问，实际 Pi SDK 连接隔离的回环上游。上游固定延迟后刷出 HTTP 200 成功响应头，再分别等到既定时点发送首段正文、结束 Main 流；标题独立返回，不解锁 Main。用例核对响应头前无命名请求、首段正文前名称可见、忙时列表/顶栏/搜索一致、编辑内容与焦点保留、排序不变、刷新保留及归属 Main 的用量。普通回归命令补测手动改名、复制 ID、双语、窄栏和模型配置；其中直接测试 SSE 名称更新的用例只验证渲染，不作为自动命名触发证据。
 
 改前对照：用 `git worktree add --detach <临时目录> 08b45326c7cbf6a2e695ded2460d613b0e2b47a6` 单独检出；只从新版本复制 `tests/e2e-server.ts`、`tests/model-http.ts` 和 `tests/browser/chat-session-naming-timing.spec.ts` 到该副本，不覆盖产品源码。使用相同依赖、Node 与 Playwright Chromium，分别构建；在改前副本将同一个时序用例命令加上 `PIDONE_NAMING_CAPTURE=1`，允许旧的 User/Assistant 载荷和晚标题。比较两次独立输出的 `session-naming-timing.json`：同一次浏览器点击「发送消息」作为零点，记录上游实际刷出成功响应头、首段正文在浏览器可见、自动标题在顶栏可见、忙态消失，并另记上游结束写流时刻。使用相同输入、延迟计划和浏览器环境，不把上游与浏览器两个时点混为一谈，不将单次测量当作固定速度承诺。
 

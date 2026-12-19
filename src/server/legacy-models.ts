@@ -34,17 +34,18 @@ export async function readPiModelDefaults(piDir: string, prefix = ""): Promise<z
 }
 
 export async function resolveLegacyModel(
-  models: () => Promise<ModelRuntime>, provider: string | undefined, modelId: string | undefined, prefix = "",
+  models: () => Promise<ModelRuntime>, provider: string | undefined, modelId: string | undefined, prefix = "", signal?: AbortSignal,
 ) {
   if (!provider || !modelId)
     throw new AppError(400, "MODEL_CONFIGURATION_REQUIRED", `${prefix}请先配置默认模型`);
   const modelRuntime = await models();
+  signal?.throwIfAborted();
   const model = modelRuntime.getModel(provider, modelId);
   if (!model)
     throw new AppError(400, "MODEL_CONFIGURATION_REQUIRED", `${prefix}Pi 没有找到已配置模型 ${provider}/${modelId}`);
   if (!supportedModelApis.has(model.api))
     throw new AppError(400, "MODEL_INTERFACE_UNSUPPORTED", `${prefix}仅支持 Anthropic 和 OpenAI 兼容接口，请打开模型设置`);
-  if (!await modelRuntime.checkAuth(model.provider))
+  if (!await modelRuntime.checkAuth(model.provider, { signal }))
     throw new AppError(400, "MODEL_CONFIGURATION_REQUIRED", `${prefix}模型缺少认证配置，请打开模型设置`);
   return { model, modelRuntime };
 }

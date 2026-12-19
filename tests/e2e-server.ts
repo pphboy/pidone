@@ -20,7 +20,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { previewHttpsProxy } from "../scripts/https-preview-proxy.js";
 import { once } from "node:events";
 import Database from "better-sqlite3";
-import { anthropicInterruptedText, anthropicTextResponse, anthropicToolResponse, sessionNamingFixture } from "./model-http.js";
+import { anthropicInterruptedText, anthropicTextResponse, anthropicToolResponse, sessionNamingFixture, sessionSuggestionFixture } from "./model-http.js";
 import { AppError } from "../src/server/store.js";
 import { ModelSettingsStore } from "../src/server/model-settings.js";
 import type { ModelSave } from "../src/shared/model-settings.js";
@@ -420,6 +420,10 @@ let modelMode: "success" | "auth" | "slow" = "success";
 // controlled actors. This upstream uses real HTTP and the normal SDK/Runtime.
 const namingEnabled = process.env.PIDONE_NAMING_PREVIEW === "1";
 const namingKey = "offline-naming-fixture-key";
+const suggestionEnabled = process.env.PIDONE_NAME_SUGGESTION_PREVIEW === "1";
+const suggestionStats: { matchedQuestion: boolean; authenticated: boolean; state: "waiting" | "completed" | "cancelled" }[] = [];
+let nextSuggestion: "default" | "hold" | "fail" = "default";
+let releaseSuggestion: (() => void) | undefined;
 const namingStats = {
   main: [] as { received: number; successHeadersFlushed?: number; firstTextWritten?: number; streamEnded?: number; matchedPrompt: boolean }[],
   titles: [] as { received: number; streamEnded?: number; userOnly: boolean; legacyAssistant: boolean; toolsPresent: boolean; maxTokens: number }[],
@@ -451,8 +455,42 @@ const modelServer = createServer(async (request, reply) => {
   }
   if (request.method === "POST" && path.startsWith("/model-list/")) listFixtureStats.tests++;
   const timingCall = namingEnabled && request.method === "POST" && path === "/session-naming/v1/messages";
+  const suggestionCall = suggestionEnabled && request.method === "POST" && path === "/session-suggestion/v1/messages";
   let raw = "";
-  for await (const chunk of request) { if (timingCall) raw += chunk; }
+  for await (const chunk of request) { if (timingCall || suggestionCall) raw += chunk; }
+  if (suggestionCall) {
+    const c = sessionSuggestionFixture;
+    const body = JSON.parse(raw) as { model: string; messages: { role: string; content: { type: string; text: string }[] }[]; tools?: unknown[] };
+    const [message] = body.messages;
+    const entry: typeof suggestionStats[number] = {
+      matchedQuestion: !body.tools?.length && body.messages.length === 1 && message?.role === "user" &&
+        message.content.length === 1 && message.content[0]?.type === "text" && message.content[0].text === `User:\n${c.prompt}`,
+      authenticated: request.headers["x-api-key"] === namingKey && body.model === c.model,
+      state: "waiting",
+    };
+    suggestionStats.push(entry);
+    const mode = nextSuggestion;
+    nextSuggestion = "default";
+    const finish = () => {
+      if (reply.destroyed || reply.writableEnded) return;
+      entry.state = "completed";
+      if (mode === "fail" || !entry.authenticated) {
+        reply.writeHead(400, { "Content-Type": "application/json" });
+        reply.end(JSON.stringify({ error: { type: "invalid_request_error", message: "PRIVATE_FIXTURE_DIAGNOSTIC" } }));
+      } else {
+        reply.writeHead(200, { "Content-Type": "text/event-stream" });
+        reply.end(anthropicTextResponse(c.title, "end_turn", c.usage));
+      }
+    };
+    const timer = mode === "hold" ? undefined : setTimeout(finish, 650);
+    if (mode === "hold") releaseSuggestion = finish;
+    reply.once("close", () => {
+      clearTimeout(timer);
+      if (releaseSuggestion === finish) releaseSuggestion = undefined;
+      if (entry.state === "waiting") entry.state = "cancelled";
+    });
+    return;
+  }
   if (timingCall) {
     const c = sessionNamingFixture;
     const body = JSON.parse(raw) as { model: string; system: { text: string }[]; messages: { role: string; content: { type: string; text: string }[] }[]; tools?: unknown[]; max_tokens: number };
@@ -1346,6 +1384,33 @@ if (namingEnabled) {
   models.save({ expectedRevision: models.read().revision, protocol: "anthropic", modelId: sessionNamingFixture.model,
     baseUrl: `${handoffModelEndpoint}/session-naming`, apiKey: namingKey });
   app.get("/__test/session-naming/stats", async () => namingStats);
+}
+if (suggestionEnabled) {
+  if (namingEnabled) throw new Error("Run name suggestion and first-send timing fixtures separately");
+  const c = sessionSuggestionFixture;
+  const models = fixture.factory.modelSettingsStore;
+  models.save({ expectedRevision: models.read().revision, protocol: "anthropic", modelId: c.model,
+    baseUrl: `${handoffModelEndpoint}/session-suggestion`, apiKey: namingKey });
+  const seed = () => {
+    const historical = store.createSession("历史会话原名");
+    store.message(historical.id, "user", c.prompt);
+    store.message(historical.id, "assistant", "已讨论窄栏布局与键盘入口。");
+    const main = store.renameSession(historical.id, c.name);
+    const other = store.createSession("受控演示 · 另一条 Main（无首问）");
+    const task = store.insertTask(taskFixture(store, { title: "受控演示 · Task 只手动改名", status: "paused" }));
+    return { main, other, task: store.createSession(task.title, task.id) };
+  };
+  const seeded = seed();
+  app.get("/__test/session-suggestion/preview", () => seeded);
+  app.post("/__test/session-suggestion/setup", () => seed());
+  app.get("/__test/session-suggestion/stats", () => suggestionStats);
+  app.post<{ Body: { mode: "hold" | "fail" | "release" } }>("/__test/session-suggestion/control", request => {
+    const { mode } = request.body;
+    if (mode === "release") releaseSuggestion?.();
+    else nextSuggestion = mode;
+    return { mode };
+  });
+  console.log("Name suggestion fixture: /projects/P-000000000001 → Chat → 会话列表 → 受控演示 · 已手动命名的历史会话");
 }
 // Seed two isolated registered projects for the real proposal and preset routes.
 // No task is inserted here: browser confirmation uses the production Runtime.

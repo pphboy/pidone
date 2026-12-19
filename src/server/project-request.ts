@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { projectIdSchema } from "../shared/projects.js";
 import { AppError } from "./store.js";
 import type { ProjectAccess, ProjectLease } from "./project-runtime.js";
@@ -13,6 +13,25 @@ export function projectLease(request: FastifyRequest): ProjectLease {
   return request.projectLease;
 }
 export const projectRuntime = (request: FastifyRequest) => projectLease(request).runtime;
+
+/** Cancel short HTTP work on owner shutdown or a disconnect, including after the request body has arrived. */
+export async function untilRequestCloses<T>(request: FastifyRequest, reply: FastifyReply,
+  onStop: ProjectLease["onStop"], run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const close = () => { if (!reply.raw.writableFinished) abort(); };
+  const offStop = onStop(abort);
+  request.raw.once("aborted", abort);
+  reply.raw.once("close", close);
+  if (request.raw.aborted) abort();
+  if (reply.raw.destroyed) close();
+  try { return await run(controller.signal); }
+  finally {
+    offStop();
+    request.raw.off("aborted", abort);
+    reply.raw.off("close", close);
+  }
+}
 
 /** One explicit immutable handle for the handler and the entire response stream. */
 export function bindProjectRequests(app: FastifyInstance, access: ProjectAccess) {

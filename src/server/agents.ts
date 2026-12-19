@@ -236,10 +236,12 @@ export class AgentFactory {
       };
     return this.managedRuntime.value;
   }
-  async resolveModel(profileName: string, role?: Role, configuration?: ModelConfiguration, selected?: ExecutionModel): Promise<ModelResolution> {
+  async resolveModel(profileName: string, role?: Role, configuration?: ModelConfiguration, selected?: ExecutionModel, signal?: AbortSignal): Promise<ModelResolution> {
+    signal?.throwIfAborted();
     const modelRole = role ?? (profileName === "main" || profileName === "taskLead" ? profileName : "worker");
     const roleName = { main: "Main", taskLead: "TaskLead", worker: "Worker" }[modelRole];
     const profile = await roleConfig(this.config, profileName);
+    signal?.throwIfAborted();
     let global: ModelConfiguration;
     try {
       global = configuration ?? this.modelSettingsStore.read();
@@ -258,6 +260,7 @@ export class AgentFactory {
       if (!connection || (selected && !executionModelsEqual(selected, managedExecutionModel(connection)))) throw unavailable();
       try {
         const modelRuntime = await this.managedModels(global);
+        signal?.throwIfAborted();
         const model = modelRuntime.getModel(managedProviderId(connection), connection.modelId);
         if (!model) throw unavailable();
         return {
@@ -273,9 +276,10 @@ export class AgentFactory {
     // the role's current defaults or fall through to a managed connection.
     try {
       const defaults = selected ? {} : await readPiModelDefaults(this.config.piDir, `${roleName}：`);
+      signal?.throwIfAborted();
       const provider = selected?.provider ?? profile.provider ?? this.override?.provider ?? defaults.defaultProvider;
       const modelId = selected?.modelId ?? profile.model ?? this.override?.model ?? defaults.defaultModel;
-      const { model: original, modelRuntime } = await resolveLegacyModel(() => this.models(), provider, modelId, `${roleName}：`);
+      const { model: original, modelRuntime } = await resolveLegacyModel(() => this.models(), provider, modelId, `${roleName}：`, signal);
       const model = original.contextWindow > 0 ? original : { ...original, contextWindow: context.defaultWindow };
       const resolution = { profile, defaults, modelRuntime, model, context,
         key: `legacy:${this.legacyRuntime?.revision ?? "external"}:${policyKey}:${model.provider}/${model.id}:${JSON.stringify(model)}` };
