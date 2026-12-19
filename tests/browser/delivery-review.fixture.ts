@@ -89,19 +89,21 @@ export async function openDeliveryFixture(browser: Browser | undefined, { failMe
   const revise = gate();
   const verifyMerged = gate();
   const diagnostics: string[] = [];
-  const close = async () => {
+  let shutdown: Promise<void> | undefined;
+  const close = () => shutdown ??= (async () => {
     // Release controlled turns even on assertion failure before stopping children.
     start.resolve(); revise.resolve(); verifyMerged.resolve();
-    try { await runtime?.close(); }
-    finally {
-      try { await app?.close(); }
+    try {
+      if (app) await app.close();
+      else await runtime?.close();
+    } finally {
+      try { store?.close(); }
       finally {
-        store?.close();
         await Promise.all([data, project].filter((path): path is string => !!path)
           .map(path => rm(path, { recursive: true, force: true })));
       }
     }
-  };
+  })();
   try {
     const root = project = await gitProject();
     const head = async () => (await exec("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
@@ -247,8 +249,8 @@ export async function openDeliveryFixture(browser: Browser | undefined, { failMe
     const resolveFixtureModel = factory.factory.resolveModel;
     factory.factory.resolveModel = async (profile) => ({ ...await resolveFixtureModel(profile), connection });
     const active = runtime = new Runtime(config, db, factory.factory);
-    app = await buildFixtureServer(config, db, { logger: false });
-    attachFixtureRuntime(app, active);
+    app = await buildFixtureServer(config, db, { logger: false, closeRemainingConnections: true });
+    attachFixtureRuntime(app, active, { closeWithServer: true });
     if (reviewEntry) app.addHook("onRequest", async (request, reply) => {
       if ((request.method !== "GET" && request.method !== "HEAD") || request.url !== "/") return;
       reply.header("Cache-Control", "no-store");

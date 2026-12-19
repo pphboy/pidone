@@ -15,6 +15,15 @@ type Language = keyof typeof ui;
 type Fixture = Awaited<ReturnType<typeof openDeliveryFixture>>;
 const projectSnapshotKey = `pidone-ui:${fixtureProjectId}`;
 
+async function closeReview(page: Page, fixture: Fixture, info: TestInfo) {
+  try {
+    if (fixture.diagnostics.length) await info.attach("controlled-tasklead-diagnostics", { body: fixture.diagnostics.join("\n\n"), contentType: "text/plain" });
+  } finally {
+    try { await page.context().close(); }
+    finally { await test.step("Close delivery fixture", () => fixture.close()); }
+  }
+}
+
 async function screenshot(page: Page, info: TestInfo, taskId: string, revision: number, language: Language, stage: string) {
   await page.screenshot({ path: info.outputPath(`${taskId}-v${revision}-${language}-${page.viewportSize()!.width}-${stage}.png`) });
 }
@@ -421,9 +430,7 @@ test("a real Web delivery is reviewed, revised, and approved through version-bou
       { url: `${f.api}/tasks/${taskId}/deliveries/2/decision`, kind: "approve" },
     ]);
   } finally {
-    if (f.diagnostics.length) await info.attach("controlled-tasklead-diagnostics", { body: f.diagnostics.join("\n\n"), contentType: "text/plain" });
-    await page.close();
-    await f.close();
+    await closeReview(page, f, info);
   }
 });
 
@@ -488,8 +495,6 @@ test("a failed post-merge command leaves a real delivery in progress, not comple
     await writeFile(proofPath, JSON.stringify({ taskId, base: f.base, mergeSha, version: detail.version.phase, result: task.result, candidate, official: official[0] }, null, 2));
     await info.attach("post-merge-failure-proof", { path: proofPath, contentType: "application/json" });
   } finally {
-    if (f.diagnostics.length) await info.attach("controlled-tasklead-diagnostics", { body: f.diagnostics.join("\n\n"), contentType: "text/plain" });
-    await page.close();
-    await f.close();
+    await closeReview(page, f, info);
   }
 });
