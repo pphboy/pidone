@@ -135,6 +135,36 @@ it("does not hold Main streaming, final settlement, or a later stopped turn behi
   expect(f.store.messages(f.session).some(m => m.content === "数据库迁移")).toBe(false);
 });
 
+it("cancels idle Main title work and severs the real SDK history binding on deletion", async () => {
+  const f = await fixture();
+  const other = f.store.createSession("Other Main");
+  await f.runtime.send(f.session, "Original conversation sentinel");
+  const first = await f.request(0);
+  flushHeaders(first);
+  const naming = await f.request(1);
+  first.response.end(anthropicTextResponse("Original answer sentinel"));
+  await f.idle(f.session);
+  expect(f.store.session(f.session).sdkSessionFile).toBeTruthy();
+  expect(f.runtime.mainLayer.agents.has(f.session)).toBe(true);
+  const candidate = f.runtime.suggestSessionName(f.session, new AbortController().signal).catch(error => error);
+  const suggestion = await f.request(2);
+  expect(f.runtime.deleteMainSession(f.session)).toEqual({ deletedSessionId: f.session, nextMainSessionId: other.id });
+  await Promise.all([naming.closed, suggestion.closed]);
+  expect(await candidate).toMatchObject({ code: "SESSION_NOT_FOUND" });
+  expect(f.runtime.mainLayer.agents.has(f.session)).toBe(false);
+  expect(f.store.setAutomaticSessionName(f.session, "Late title")).toBe(false);
+  expect(f.store.executions().some(execution => execution.sessionId === f.session)).toBe(false);
+  expect(JSON.stringify(f.store.eventList())).not.toContain("Original answer sentinel");
+  await f.restart();
+  await expect(f.runtime.send(f.session, "old ID")).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
+  await f.runtime.send(other.id, "Another independent conversation");
+  const next = await f.request(3);
+  expect(JSON.stringify(next.body)).not.toContain("Original conversation sentinel");
+  reply(next, "Independent answer");
+  reply(await f.request(4), "Independent conversation");
+  await f.idle(other.id);
+});
+
 it("names a first turn that ends on a question card without public assistant text", async () => {
   const f = await fixture();
   await f.runtime.send(f.session, "讨论数据迁移方式");

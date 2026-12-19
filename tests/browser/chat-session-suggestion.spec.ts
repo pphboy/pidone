@@ -65,6 +65,7 @@ test.describe('on-demand Main name', () => {
       await openSessions(page);
       const rows = page.locator('.session-picker [data-session-row]');
       await expect(rows.first()).toHaveAttribute('data-session-row', newer.id);
+      await row(page, main.id).locator('.session-row-open').hover();
       await expect(suggest(page, main.id)).toHaveAccessibleName(`为 ${fixture.name} 自动命名`);
       await expect(suggest(page, main.id)).toHaveAttribute('data-tip', '自动命名');
       expect(await stats(request)).toHaveLength(calls); // Opening doesn't prefetch.
@@ -91,6 +92,7 @@ test.describe('on-demand Main name', () => {
       expect(writes).toBe(0);
 
       await search(page).fill(lookup);
+      await row(page, main.id).locator('.session-row-open').hover();
       await button.click();
       await expect(editor(page)).toHaveValue(fixture.title);
       await editor(page).fill(` ${fixture.title} · 自选 `);
@@ -139,6 +141,7 @@ test.describe('on-demand Main name', () => {
     await expect(row(page, task.id).locator('.session-row-suggest')).toHaveCount(0);
     await page.getByRole('tab', { name: 'Main 讨论' }).click();
     await setMode(request, 'fail');
+    await row(page, main.id).locator('.session-row-open').hover();
     await suggest(page, main.id).click();
     await expect(row(page, main.id).getByRole('alert')).toContainText('请再次点自动命名重试');
     await expect(row(page, main.id).getByRole('alert')).not.toContainText('PRIVATE_FIXTURE_DIAGNOSTIC');
@@ -159,6 +162,7 @@ test.describe('on-demand Main name', () => {
     await openSessions(page);
     // Moving focus alone keeps the preview, but the result must not take it back.
     await setMode(request, 'hold');
+    await row(page, main.id).locator('.session-row-open').hover();
     await suggest(page, main.id).click();
     await expect.poll(async () => (await stats(request)).at(-1)?.state).toBe('waiting');
     await search(page).focus();
@@ -184,6 +188,7 @@ test.describe('on-demand Main name', () => {
         } finally { delivered(); }
       });
       try {
+        await row(page, main.id).locator('.session-row-open').hover();
         await suggest(page, main.id).click();
         expect(await upstreamResponse).toBe(200);
         await expect(suggest(page, main.id)).toHaveAttribute('aria-busy', 'true');

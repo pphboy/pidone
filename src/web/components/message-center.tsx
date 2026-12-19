@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CheckCheck, ChevronRight, CircleHelp, ClipboardList, FileText, History, Inbox, Info, PackageCheck, X } from "lucide-react";
 import type { MessageCenterItem, MessageCenterPage } from "../../shared/contracts";
-import { api } from "../api";
+import { api, filterDeletedMessageCenterPage } from "../api";
 import { useI18n, defineMessages } from "../i18n";
 import { alertSummary, reviewAlertEvidence, reviewAlertVersion } from "../alerts";
 import { openMessageTarget } from "../message-navigation";
@@ -24,7 +24,8 @@ export function MessageCenter({ pendingIds }: { pendingIds: string[] }) {
     setSaveFailed(!result.saved);
   };
   const trigger = useRef<HTMLButtonElement>(null), heading = useRef<HTMLHeadingElement>(null), root = useRef<HTMLDivElement>(null);
-  const list = useInfiniteQuery({ queryKey: ["message-center"], enabled: open, initialPageParam: null as string | null, queryFn: ({ pageParam }) => api<MessageCenterPage>(`/api/message-center${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`), getNextPageParam: page => page.nextCursor ?? undefined });
+  const query = useQueryClient();
+  const list = useInfiniteQuery({ queryKey: ["message-center"], enabled: open, initialPageParam: null as string | null, queryFn: async ({ pageParam, signal }) => filterDeletedMessageCenterPage(query, await api<MessageCenterPage>(`/api/message-center${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`, undefined, { signal })), getNextPageParam: page => page.nextCursor ?? undefined });
   useEffect(() => { if (open) heading.current?.focus(); }, [open]);
   useEffect(() => {
     const failed = (event: Event) => { const id = (event as CustomEvent<string>).detail; setUnavailable(id); };

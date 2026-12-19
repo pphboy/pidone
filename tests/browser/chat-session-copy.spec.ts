@@ -28,21 +28,21 @@ test('real clipboard copies Main and Task IDs without navigation, including keyb
   await expect(picker.locator('.session-picker-head')).not.toContainText('复制');
   await search.fill('copy main');
   await page.mouse.move(0, 0);
-  await expect(copy(page, main.id)).toHaveCSS('opacity', '1');
-  await expect(copy(page, other.id)).toHaveCSS('opacity', '0');
+  await expect(copy(page, main.id)).toBeHidden();
+  await expect(copy(page, other.id)).toBeHidden();
   await row(page, other.id).hover();
-  await expect(copy(page, other.id)).toHaveCSS('opacity', '1');
-  await expect(copy(page, main.id)).toHaveCSS('opacity', '1');
+  await expect(copy(page, other.id)).toBeVisible();
+  await expect(copy(page, main.id)).toBeHidden();
   await expect(copy(page, other.id)).toHaveText('');
   await page.mouse.move(0, 0);
-  await expect(copy(page, other.id)).toHaveCSS('opacity', '0');
+  await expect(copy(page, other.id)).toBeHidden();
   for (const id of [main.id, other.id]) {
     await row(page, id).hover();
     await copy(page, id).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
     await expect(copy(page, id)).toHaveClass(/copied/);
     await page.mouse.move(0, 0);
-    await expect(copy(page, id)).toHaveCSS('opacity', '1');
+    await expect(copy(page, id)).toBeHidden();
     await expect(picker.locator('.session-copy-status')).toHaveText('会话 ID 已复制');
     await expect(picker).toBeVisible();
     await expect(search).toHaveValue('copy main');
@@ -50,19 +50,17 @@ test('real clipboard copies Main and Task IDs without navigation, including keyb
   }
   await expect(copy(page, main.id)).not.toHaveClass(/copied/);
   await expect(copy(page, other.id)).not.toHaveClass(/copied/, { timeout: 5000 });
-  await expect(copy(page, main.id)).toHaveCSS('opacity', '1');
-  // The last copy button retains keyboard focus after the acknowledgement.
-  await expect(copy(page, other.id)).toHaveCSS('opacity', '1');
+  await expect(copy(page, main.id)).toBeHidden();
+  await expect(copy(page, other.id)).toBeHidden();
   await search.focus();
-  await expect(copy(page, other.id)).toHaveCSS('opacity', '0');
   await search.fill('');
   await page.getByRole('tab', { name: 'Task 会话' }).click();
   await page.mouse.move(0, 0);
-  await expect(copy(page, task.id)).toHaveCSS('opacity', '0');
-  await expect(copy(page, taskOther.id)).toHaveCSS('opacity', '0');
+  await expect(copy(page, task.id)).toBeHidden();
+  await expect(copy(page, taskOther.id)).toBeHidden();
   await row(page, task.id).hover();
-  await expect(copy(page, task.id)).toHaveCSS('opacity', '1');
-  await expect(copy(page, taskOther.id)).toHaveCSS('opacity', '0');
+  await expect(copy(page, task.id)).toBeVisible();
+  await expect(copy(page, taskOther.id)).toBeHidden();
   await copy(page, task.id).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(task.id);
   await row(page, task.id).locator('.session-row-open').click();
@@ -73,9 +71,9 @@ test('real clipboard copies Main and Task IDs without navigation, including keyb
   await row(page, task.id).locator('.session-row-open').focus();
   await page.keyboard.press('Tab');
   await expect(copy(page, task.id)).toBeFocused();
-  await expect(copy(page, task.id)).toHaveCSS('opacity', '1');
+  await expect(copy(page, task.id)).toBeVisible();
   await expect(copy(page, task.id)).toHaveText('');
-  await expect(copy(page, taskOther.id)).toHaveCSS('opacity', '0');
+  await expect(copy(page, taskOther.id)).toBeHidden();
   expect(await copy(page, task.id).evaluate(el => getComputedStyle(el).outlineStyle)).toBe('solid');
   await page.keyboard.press('Enter');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(task.id);
@@ -163,33 +161,29 @@ test('long names stay separate in desktop, 320px split and 360px chat; touch tar
     await expect(r).toBeVisible();
     await expect(neighborRow).toBeVisible();
     await view.mouse.move(0, 0);
-    await expect(r.locator('.session-row-open')).toHaveAttribute('title', name);
-    await expect(actions).toHaveCount(3);
+    const fullTime = await time.evaluate(el => new Date(el.getAttribute('datetime')!).toLocaleString('zh-CN'));
+    await expect(r.locator('.session-row-open')).toHaveAttribute('title', `${name} · ${fullTime}`);
+    await expect(time).toBeVisible();
+    const compactTime = (await r.locator('.session-row-time').boundingBox())!;
+    expect(await r.locator('.session-row-line').evaluate(el => el.getBoundingClientRect().height)).toBe(mode === 'mobile' ? 46 : 40);
+    await expect(view.locator('.session-row-actions:visible')).toHaveCount(0);
+    expect(await r.locator('.session-row-actions').evaluate(el => el.getBoundingClientRect().width)).toBe(0);
+    const idleTitle = (await n.boundingBox())!;
+    await view.screenshot({ path: info.outputPath(`${mode}-default.png`) });
+    if (mode === 'mobile') await r.locator('.session-row-time').tap(); else await r.locator('.session-row-open').hover();
+    await expect(view.locator('.session-row-actions:visible')).toHaveCount(1);
+    await expect(time).toBeHidden();
+    await expect(neighborActions.first()).toBeHidden();
+    await expect(actions).toHaveCount(4);
     const hit = mode === 'mobile' ? 36 : 28;
-    const boxes = await Promise.all([n, dot, time, current, ...await actions.all()].map(el => el.boundingBox()));
+    const boxes = await Promise.all([n, dot, current, ...await actions.all()].map(el => el.boundingBox()));
+    expect(idleTitle.width - boxes[0]!.width).toBeCloseTo(4 * hit - compactTime.width, 0);
     for (const action of await actions.all()) {
-      await expect(action).toHaveCSS('opacity', '1');
       await expect(action).toHaveText('');
-      const dimensions = (await action.boundingBox())!;
-      expect(dimensions).toMatchObject({ width: hit, height: hit, y: boxes[4]!.y });
+      expect(await action.boundingBox()).toMatchObject({ width: hit, height: hit, y: boxes[3]!.y });
       expect(await action.locator('svg').boundingBox()).toMatchObject({ width: 14, height: 14 });
     }
-    const neighborBoxes = await Promise.all((await neighborActions.all()).map(el => el.boundingBox()));
-    expect(neighborBoxes.map(box => box!.x)).toEqual(boxes.slice(4).map(box => box!.x));
-    expect((await neighborRow.locator('time').boundingBox())!.x).toBe(boxes[2]!.x);
-    for (const button of await neighborActions.all()) await expect(button).toHaveCSS('opacity', mode === 'mobile' ? '1' : '0');
-    if (mode !== 'mobile') {
-      await neighborRow.hover();
-      for (const button of await neighborActions.all()) await expect(button).toHaveCSS('opacity', '1');
-      expect(await Promise.all((await neighborActions.all()).map(el => el.boundingBox()))).toEqual(neighborBoxes);
-      await view.mouse.move(0, 0);
-      await neighborRow.locator('.session-row-open').focus();
-      await view.keyboard.press('Tab');
-      await expect(neighborActions.first()).toBeFocused();
-      for (const button of await neighborActions.all()) await expect(button).toHaveCSS('opacity', '1');
-      await view.getByLabel('搜索会话', { exact: true }).focus();
-    }
-    await view.screenshot({ path: info.outputPath(`${mode}.png`) });
+    await view.screenshot({ path: info.outputPath(`${mode}-expanded.png`) });
     await expect(dot).toBeVisible();
     for (let i = 0; i < boxes.length - 1; i++) expect(boxes[i]!.x + boxes[i]!.width).toBeLessThanOrEqual(boxes[i + 1]!.x + 1);
     const metrics = await n.evaluate(el => ({ overflow: el.scrollWidth > el.clientWidth, whiteSpace: getComputedStyle(el).whiteSpace, ellipsis: getComputedStyle(el).textOverflow }));
@@ -236,8 +230,8 @@ test('English accessible name and announcement', async ({ page, request, context
   await page.goto('/projects/P-000000000001');
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('button', { name: 'Chat' }).click();
   await openSessions(page);
-  await expect(copy(page, session.id)).toHaveAccessibleName('Copy session ID for English copy');
   await row(page, session.id).hover();
+  await expect(copy(page, session.id)).toHaveAccessibleName('Copy session ID for English copy');
   await copy(page, session.id).click();
   await expect(page.locator('.session-picker .session-copy-status')).toContainText('Session ID copied');
 });

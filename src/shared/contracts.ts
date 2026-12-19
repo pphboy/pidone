@@ -267,6 +267,11 @@ export interface ChatSession {
   createdAt: string;
   updatedAt: string;
 }
+export interface SessionDeletionResult {
+  deletedSessionId: string;
+  nextMainSessionId: string;
+}
+
 export const compactionLabels = {
   compaction_start: "正在压缩上下文",
   compaction_done: "上下文已压缩",
@@ -599,6 +604,7 @@ export const sessionNameSchema = z.string().trim().refine((name) => {
   return length >= 1 && length <= 100;
 }, "INVALID_SESSION_NAME");
 export const renameSessionInput = z.object({ name: sessionNameSchema }).strict();
+export const deleteSessionInput = z.object({ confirmed: z.literal(true) }).strict();
 export const createSessionInput = z.object({
   name: z.string().max(100).optional(),
   taskId: z.string().optional(),

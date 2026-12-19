@@ -5,6 +5,7 @@ import {
   useQueryClient,
   queryOptions,
   replaceEqualDeep,
+  type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
 import type {
@@ -12,8 +13,10 @@ import type {
   ChatSession,
   Execution,
   Message,
+  MessageCenterPage,
   MainSettings,
   Snapshot,
+  SessionDeletionResult,
   Task,
   TaskElapsed,
   TaskEvent,
@@ -24,7 +27,7 @@ import type {
   EvolutionView,
 } from "../shared/contracts";
 import type { DeliveryList, DeliveryOperationAccepted, DeliveryRequestInput } from "../shared/delivery";
-import { useUI } from "./state";
+import { clearDeletedSession, useUI } from "./state";
 import { mergeChatHistory } from "./chat-history";
 import { projectApiPath, refreshProjectStatus } from "./project-context";
 import { handleAlertEvent, setAlertCursor } from "./alert-runtime";
@@ -77,14 +80,45 @@ export const readTaskDeliveries = (taskId: string, signal?: AbortSignal) =>
 export const requestVersionedReview = (taskId: string, revision: number, input: DeliveryRequestInput) =>
   api<DeliveryOperationAccepted>(`${taskDeliveriesPath(taskId)}/${revision}/request`, input);
 
-export const useSnapshot = () =>
-  useQuery({
+export function useSnapshot() {
+  const query = useQueryClient();
+  return useQuery({
     queryKey: ["snapshot"],
-    queryFn: () => api<Snapshot>("/api/snapshot"),
+    queryFn: async ({ signal }) => {
+      const atRequest = query.getQueryData<Snapshot>(["snapshot"]);
+      const incoming = await api<Snapshot>("/api/snapshot", undefined, { signal });
+      signal.throwIfAborted();
+      const before = query.getQueryData<Snapshot>(["snapshot"]);
+      const remaining = new Set(incoming.sessions.map(row => row.id));
+      // Reconnect may have missed the event entirely. Only an authoritative,
+      // non-older snapshot can establish that a previously known Main is gone.
+      if (atRequest && before && incoming.lastSeq >= before.lastSeq) {
+        const previous = new Set(before.sessions.map(row => row.id));
+        for (const row of atRequest.sessions) {
+          if (row.target === "main" && previous.has(row.id) && !remaining.has(row.id)) {
+            const next = nearestMain(before, row.id, id => remaining.has(id) && !isDeletedSession(query, id));
+            recordSessionDeletion(query, row.id, next ?? availableMain(query, undefined, incoming));
+          }
+        }
+        const selected = useUI.getState().sessionId;
+        // A confirmed replacement can be newer than our cached list. If it
+        // also disappeared before this authoritative read, use a survivor.
+        if (selected && !previous.has(selected) && !remaining.has(selected) &&
+            [...(deletedSessions.get(query)?.values() ?? [])].includes(selected)) {
+          recordSessionDeletion(query, selected, availableMain(query, undefined, incoming));
+        }
+      }
+      // A create response can append a fresh session while this read is in
+      // flight. A response based on the older list must not hide that row.
+      const requested = new Set(atRequest?.sessions.map(row => row.id));
+      const appended = before?.sessions.filter(row => row.target === "main" && !remaining.has(row.id) && !requested.has(row.id)) ?? [];
+      return filterDeletedSessions(query, appended.length ? { ...incoming, sessions: [...incoming.sessions, ...appended] } : incoming);
+    },
     staleTime: 1000,
     structuralSharing: (previous, incoming) =>
       mergeSnapshotElapsed(previous as Snapshot | undefined, incoming as Snapshot),
   });
+}
 export const evolutionQueryOptions = (enabled: boolean) => queryOptions({
   queryKey: ["evolution"],
   queryFn: () => api<EvolutionView>("/api/evolution"),
@@ -116,6 +150,7 @@ export const useMessages = (id: string | null) =>
     enabled: !!id,
   });
 export function cacheAcceptedMessage(query: QueryClient, message: Message) {
+  if (isDeletedSession(query, message.sessionId)) return;
   query.setQueryData<Message[]>(["messages", message.sessionId], rows =>
     rows?.some(row => row.id === message.id) ? rows : [...(rows ?? []), message]);
 }
@@ -447,7 +482,71 @@ export function applyPurgeEvent(query: QueryClient, event: TaskEvent) {
   observedElapsed.delete(id);
   void query.invalidateQueries({ queryKey: ["trash"] });
 }
+// Session IDs are never reused. Remember deletion facts for this project client
+// so late reads, replayed events and superseded writes cannot restore them.
+const deletedSessions = new WeakMap<QueryClient, Map<string, string | null>>();
+export const isDeletedSession = (query: QueryClient, id: string) => deletedSessions.get(query)?.has(id) ?? false;
+const filterDeletedSessions = (query: QueryClient, snapshot: Snapshot): Snapshot => ({
+  ...snapshot,
+  sessions: snapshot.sessions.filter(row => !isDeletedSession(query, row.id)),
+  busySessionIds: snapshot.busySessionIds.filter(id => !isDeletedSession(query, id)),
+});
+function nearestMain(snapshot: Snapshot | undefined, id: string, available: (id: string) => boolean) {
+  const order = snapshot?.sessions.filter(row => row.target === "main")
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? [];
+  const position = order.findIndex(row => row.id === id);
+  if (position < 0) return undefined;
+  return [...order.slice(position + 1), ...order.slice(0, position).reverse()].find(row => available(row.id))?.id;
+}
+export function availableMain(query: QueryClient, preferred?: string | null, snapshot = query.getQueryData<Snapshot>(["snapshot"])) {
+  const main = snapshot?.sessions.filter(row => row.target === "main" && !isDeletedSession(query, row.id)) ?? [];
+  return main.find(row => row.id === preferred)?.id ?? main[0]?.id ?? null;
+}
+export function filterDeletedMessageCenterPage(query: QueryClient, page: MessageCenterPage): MessageCenterPage {
+  return {
+    ...page,
+    pending: page.pending.filter(item => !isDeletedSession(query, item.sessionId)),
+    history: page.history.filter(item => !isDeletedSession(query, item.sessionId)),
+  };
+}
+function recordSessionDeletion(query: QueryClient, id: string, next: string | null) {
+  let known = deletedSessions.get(query);
+  if (!known) deletedSessions.set(query, known = new Map());
+  if (known.has(id)) return;
+  known.set(id, next);
+  clearDeletedSession(id, next);
+  const sessionQuery = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey[1] === id && ["messages", "visual-preview", "memory-proposals"].includes(String(queryKey[0])) };
+  void query.cancelQueries(sessionQuery);
+  query.removeQueries(sessionQuery);
+  void query.cancelQueries({ queryKey: ["message-center"] });
+  query.setQueryData<InfiniteData<MessageCenterPage>>(["message-center"], current => current && ({
+    ...current, pages: current.pages.map(page => filterDeletedMessageCenterPage(query, page)),
+  }));
+  void query.invalidateQueries({ queryKey: ["message-center"] });
+}
+export function applySessionDeletion(query: QueryClient, { deletedSessionId: id, nextMainSessionId }: SessionDeletionResult) {
+  if (isDeletedSession(query, id)) return;
+  const before = query.getQueryData<Snapshot>(["snapshot"]);
+  let next: string | null = nextMainSessionId;
+  const known = deletedSessions.get(query);
+  while (next && known?.has(next)) next = known.get(next) ?? null;
+  // The server's next Main may have been created by another client since our
+  // last snapshot. Do not replace a valid server choice with a stale neighbor.
+  if (!next || next === id) {
+    next = nearestMain(before, id, candidate => !isDeletedSession(query, candidate))
+      ?? before?.sessions.find(row => row.target === "main" && row.id !== id && !isDeletedSession(query, row.id))?.id ?? null;
+  }
+  // Cancel first: Query cancellation can restore the pre-fetch cache value.
+  void query.cancelQueries({ queryKey: ["snapshot"] });
+  recordSessionDeletion(query, id, next);
+  query.setQueryData<Snapshot>(["snapshot"], current => current && filterDeletedSessions(query, current));
+  void query.invalidateQueries({ queryKey: ["snapshot"] });
+}
 export function cacheSession(query: QueryClient, session: ChatSession) {
+  if (isDeletedSession(query, session.id)) return;
+  // Do not let a read that began before this create response erase the row.
+  if (session.target === "main") void query.cancelQueries({ queryKey: ["snapshot"] });
   query.setQueryData<Snapshot>(["snapshot"], (current) =>
     current
       ? {
@@ -522,6 +621,9 @@ export function useEvents(after: number | undefined, runtimeId: string) {
     };
     events.addEventListener("change", (message) => {
       const event = JSON.parse(message.data) as TaskEvent;
+      const deletion = event.data.sessionDeleted as SessionDeletionResult | undefined;
+      if (deletion) { applySessionDeletion(query, deletion); return; }
+      if (event.sessionId && isDeletedSession(query, event.sessionId)) return;
       if (applyTeamNotification(query, event)) return;
       applyPurgeEvent(query, event);
       applyRecycleEvent(query, event);
@@ -571,6 +673,7 @@ export function useEvents(after: number | undefined, runtimeId: string) {
     });
     events.addEventListener("reply_activity", (message) => {
       const activity = JSON.parse(message.data) as ReplyActivity;
+      if (isDeletedSession(query, activity.sessionId)) return;
       if (activity.message) {
         const finalMessage = activity.message;
         query.setQueryData<Message[]>(["messages", activity.sessionId], (current) =>
@@ -599,6 +702,7 @@ export function useEvents(after: number | undefined, runtimeId: string) {
     });
     events.addEventListener("delta", (message) => {
       const event = JSON.parse(message.data) as TextDelta;
+      if (isDeletedSession(query, event.sessionId)) return;
       const state = useUI.getState();
       if (event.segment) {
         const active = state.replyActivities[event.sessionId];

@@ -2292,6 +2292,9 @@ app.get<{ Params: { id: string } }>("/__test/chat/:id/inputs", (request) =>
     sessionId: run.input.sessionId, taskId: run.input.taskId, role: run.input.role, cwd: run.input.cwd, text: run.text,
   })),
 );
+app.post<{ Params: { id: string } }>("/__test/chat/:id/completion", request => {
+  return store.message(request.params.id, "assistant", "Session deletion fixture — previous completion", { type: "completion" });
+});
 app.post<{ Body: { status: "paused" | "completed" } }>("/__test/chat/task", async (request) => {
   const task = store.insertTask(taskFixture(store, {
     // A task worktree must not be the project root: project-file access protects all task worktrees.
@@ -3173,6 +3176,15 @@ app.post<{ Body: { sessionId: string } }>(
 // This server exposes powerful test controls; never bind it to a network interface.
 const host = process.env.HOST ?? "127.0.0.1";
 if (host !== "127.0.0.1" && host !== "localhost") throw new Error("E2E server requires loopback HOST");
+if (process.env.PIDONE_SESSION_PICKER_PREVIEW === "1") {
+  const selected = store.createSession("会话列表：桌面、键盘和触屏操作的验收记录");
+  const deletable = store.createSession("会话列表：可永久删除的空闲 Main 会话");
+  for (const name of ["会话列表：同一项目内保留独立草稿", "会话列表：核对超长标题在 320px 并排栏中单行显示且仍可读取名称和完整时间", "会话列表：保留项目的任务交付与共享文件"])
+    store.createSession(name);
+  const entry = `/projects/P-000000000001?chat=${selected.id}`;
+  app.get("/__test/session-picker/preview", (_request, reply) => reply.redirect(entry));
+  console.log(`Session picker fixture: /__test/session-picker/preview → ${entry}; deletion target ${deletable.id}`);
+}
 if (process.env.PIDONE_TASK_IDENTIFIERS_PREVIEW === "1") {
   const seeded = await setupTaskIdentifiersFixture();
   console.log(`Task identifiers fixture: /projects/P-000000000001 ${seeded.semantic.id} ${seeded.legacy.id} ${seeded.compact.id}`);

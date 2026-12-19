@@ -76,19 +76,20 @@ it("preserves stored results and existing masks on replay and task reads", () =>
 
 it("delivers each chat chunk immediately and isolates snapshots by stream", () => {
   const store = new Store(":memory:");
+  const one = store.createSession("One").id, two = store.createSession("Two").id;
   const chunk = (id: string, text: string) => store.delta({
     sessionId: id, actorId: "test-actor", segment: { id, anchorUserMessageId: "input", createdAt: now() }, text,
   });
   const live: string[] = [];
-  store.onDelta(event => { if (event.sessionId === "one") live.push(event.text); });
+  store.onDelta(event => { if (event.sessionId === one) live.push(event.text); });
   try {
-    chunk("one", "Ma");
-    expect(store.currentChatText("one")?.text).toBe("Ma");
-    chunk("two", "Task");
-    chunk("one", "in / Chat");
+    chunk(one, "Ma");
+    expect(store.currentChatText(one)?.text).toBe("Ma");
+    chunk(two, "Task");
+    chunk(one, "in / Chat");
     expect(live).toEqual(["Ma", "in / Chat"]);
-    expect(store.currentChatText("one")?.text).toBe("Main / Chat");
-    expect(store.currentChatText("two")?.text).toBe("Task");
+    expect(store.currentChatText(one)?.text).toBe("Main / Chat");
+    expect(store.currentChatText(two)?.text).toBe("Task");
   } finally { store.close(); }
 });
 

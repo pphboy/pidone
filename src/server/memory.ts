@@ -153,9 +153,24 @@ export class MemoryService {
     this.project.prepare("INSERT INTO memory_proposals VALUES (?,?,?,?,?,?,?)").run(proposal.id, sessionId, operation, before && JSON.stringify(before), after && JSON.stringify(after), expiresAt, "pending");
     return proposal;
   }
+  discardSessionProposals(sessionId: string): void {
+    this.project.prepare("DELETE FROM memory_proposals WHERE sessionId = ?").run(sessionId);
+  }
+  discardOrphanedProposals(sessionExists: (id: string) => boolean): void {
+    const sessions = this.project.prepare("SELECT DISTINCT sessionId FROM memory_proposals").all() as { sessionId: string }[];
+    for (const { sessionId } of sessions) if (!sessionExists(sessionId)) this.discardSessionProposals(sessionId);
+  }
   pendingProposals(sessionId: string): MemoryProposal[] {
     const rows = this.project.prepare("SELECT id FROM memory_proposals WHERE sessionId=? AND status='pending' AND expiresAt>? ORDER BY rowid DESC").all(sessionId, new Date().toISOString()) as Array<{ id: string }>;
     return rows.map(row => this.proposal(row.id));
+  }
+  hasActionableProposal(sessionId: string): boolean {
+    return this.pendingProposals(sessionId).some(proposal => {
+      if (!proposal.before) return true;
+      const current = this.db(proposal.before.scope).prepare("SELECT version FROM memory_entries WHERE id = ?")
+        .get(proposal.before.id) as { version: number } | undefined;
+      return current?.version === proposal.before.version;
+    });
   }
   proposal(id: string): MemoryProposal {
     const row = this.project.prepare("SELECT * FROM memory_proposals WHERE id=?").get(id) as { id: string; sessionId: string; operation: MemoryProposal["operation"]; beforeEntry: string | null; afterEntry: string | null; expiresAt: string; status: MemoryProposal["status"] } | undefined;
