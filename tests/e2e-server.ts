@@ -2365,6 +2365,7 @@ async function setupTaskIdentifiersFixture() {
     { id: "T-5f93e00d72b1", changeName: "task-922fb7bdfd73", title: "历史任务：核对送审摘要", status: "pending_review" },
     { id: "T-confirm-delivered-result-f239178c", changeName: "confirm-delivered-result-f239178c", title: "确认交付结果", status: "completed" },
     { id: "T-4fd62b1ec770", changeName: "task-922fb7bdfd74", title: "历史任务：查看已完成结果", status: "completed" },
+    { id: "T-hide-change-name-align-icons-398e9a", changeName: "hide-change-name-align-icons-398e9a", title: "隐藏变更名并对齐图标", status: "queued" },
   ] as const;
   const tasks: Task[] = [];
   const existingTasks = new Map(store.listTasks().map(task => [task.id, task]));
@@ -2407,7 +2408,7 @@ async function setupTaskIdentifiersFixture() {
     }
     tasks.push(store.task(task.id));
   }
-  return { semantic: tasks[0]!, legacy: tasks[1]!, tasks };
+  return { semantic: tasks[0]!, legacy: tasks[1]!, compact: tasks[8]!, tasks };
 }
 app.post("/__test/task-identifiers/setup", async () => setupTaskIdentifiersFixture());
 // Creates two isolated Task sources plus the existing empty-plan fixture. The
@@ -3174,7 +3175,7 @@ const host = process.env.HOST ?? "127.0.0.1";
 if (host !== "127.0.0.1" && host !== "localhost") throw new Error("E2E server requires loopback HOST");
 if (process.env.PIDONE_TASK_IDENTIFIERS_PREVIEW === "1") {
   const seeded = await setupTaskIdentifiersFixture();
-  console.log(`Task identifiers fixture: /projects/P-000000000001 ${seeded.semantic.id} ${seeded.legacy.id}`);
+  console.log(`Task identifiers fixture: /projects/P-000000000001 ${seeded.semantic.id} ${seeded.legacy.id} ${seeded.compact.id}`);
 }
 if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
   const seeded = await setupEvolution();

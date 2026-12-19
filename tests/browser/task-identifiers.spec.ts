@@ -26,7 +26,7 @@ async function expectCompactCard(card: Locator, task: Task) {
     content.querySelector(".card-log-line")?.remove();
     return content.textContent;
   });
-  expect(ordinaryText).not.toContain(task.id.slice(-8));
+  expect(ordinaryText).not.toContain(task.id.slice(-6));
   expect(ordinaryText).not.toContain(task.id.slice(0, 10));
 }
 
@@ -36,7 +36,8 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
     test("copies actual identifiers independently and preserves navigation", async ({ page, request }, info) => {
       const response = await request.post("/__test/task-identifiers/setup");
       expect(response.ok(), await response.text()).toBeTruthy();
-      const { semantic, legacy, tasks } = await response.json() as { semantic: Task; legacy: Task; tasks: Task[] };
+      const { semantic, legacy, compact, tasks } = await response.json() as { semantic: Task; legacy: Task; compact: Task; tasks: Task[] };
+      expect(compact.id).toBe("T-hide-change-name-align-icons-398e9a");
       await page.setViewportSize({ width, height: 800 });
       await page.goto(project);
       const boardUrl = page.url();
@@ -52,11 +53,12 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
       const columns = zh ? ["待开始", "进行中", "待审核", "已完成"] : ["Queued", "In progress", "In review", "Completed"];
       const badges = zh ? ["待开始", "已暂停", "待审核", "已完成"] : ["Not started", "Paused", "In review", "Completed"];
       const statuses = ["queued", "paused", "pending_review", "completed"];
+      await expect(board.locator(".task-card")).toHaveCount(9);
       for (const [index, status] of statuses.entries()) {
-        const pair = tasks.filter(task => task.status === status);
-        expect(pair.map(task => /^T-[a-f0-9]+$/.test(task.id))).toEqual([false, true]);
+        const columnTasks = tasks.filter(task => task.status === status);
+        expect(columnTasks.map(task => /^T-[a-f0-9]+$/.test(task.id))).toEqual(status === "queued" ? [false, true, false] : [false, true]);
         const column = board.getByRole("region", { name: columns[index], exact: true });
-        for (const task of pair) {
+        for (const task of columnTasks) {
           await expect(column.locator(cardSelector(task))).toBeVisible();
           const target = cardFor(task);
           await target.scrollIntoViewIfNeeded();
@@ -88,9 +90,9 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
       await page.screenshot({ path: process.env.PIDONE_DELIVERY_OUTPUT_DIR ? join(process.env.PIDONE_DELIVERY_OUTPUT_DIR, boardScreenshot) : info.outputPath(boardScreenshot), animations: "disabled" });
 
       if (width === 360) await page.getByRole("button", { name: zh ? "展开任务搜索" : "Open task search" }).click();
-      for (const task of [semantic, legacy]) {
+      for (const task of [semantic, legacy, compact]) {
         const target = cardFor(task);
-        await search.fill(task.id.slice(-8));
+        await search.fill(task.id.slice(task === compact ? -6 : -8));
         await expect(board.locator(".task-card")).toHaveCount(1);
         await expectCompactCard(target, task);
         const copyCard = target.getByRole("button", { name: copyName, exact: true });
@@ -100,6 +102,7 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
         expect(copyBox.height).toBeGreaterThanOrEqual(size);
         const titleBox = (await target.locator(".card-open").boundingBox())!;
         expect(copyBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+        await page.evaluate(() => navigator.clipboard.writeText("before board copy"));
         if (task === semantic) {
           await copyCard.hover();
           await expect(target.locator(".identity-tip")).toHaveText(copyName);
@@ -119,6 +122,20 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
         await expect(page.getByRole("dialog")).toHaveCount(0);
         expect(page.url()).toBe(boardUrl);
       }
+      await cardFor(compact).locator(".card-open").click();
+      await expect(detail.locator(".identity-row")).toHaveCount(1);
+      await expect(detail.locator(".identity-row code")).toHaveText([compact.id]);
+      await expect(detail.getByRole("button", { name: /复制 Change Name|Copy Change Name/i })).toHaveCount(0);
+      const copyCompactDetail = detail.getByRole("button", { name: copyName, exact: true });
+      await expect(copyCompactDetail).toHaveText("");
+      await expect(copyCompactDetail.locator("svg")).toBeVisible();
+      await page.evaluate(() => navigator.clipboard.writeText("before compact detail copy"));
+      await copyCompactDetail.tap();
+      await expect(detail.locator('.identity-row [role="status"]')).toContainText(zh ? "已复制" : "copied");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(compact.id);
+      await page.keyboard.press("Escape");
+      await expect(detail).toBeHidden();
+      await search.fill(legacy.id.slice(-8));
       await legacyCard.locator(".card-open").press("Enter");
       await expect(detail.locator(".identity-row code")).toHaveText([legacy.id]);
       await page.keyboard.press("Escape");
@@ -171,7 +188,8 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
       const idLayout = await detail.locator(".identity-row code").evaluate(el => ({ height: el.getBoundingClientRect().height, line: parseFloat(getComputedStyle(el).lineHeight), select: getComputedStyle(el).userSelect }));
       if (width === 360) expect(idLayout.height / idLayout.line).toBeGreaterThan(1.5);
       expect(idLayout.select).not.toBe("none");
-      await detail.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" }).tap();
+      await page.evaluate(() => navigator.clipboard.writeText("before old detail copy"));
+      await detail.getByRole("button", { name: copyName, exact: true }).tap();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(semantic.id);
       await expect(detail.locator(".identity-row").nth(0).locator('[role="status"]')).toContainText(zh ? "已复制" : "copied");
       const box = await detail.getByRole("button", { name: zh ? "复制 Task ID" : "Copy task ID" }).boundingBox();
@@ -179,6 +197,7 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1440, 360]) {
       expect(box!.height).toBeGreaterThanOrEqual(width === 360 ? 40 : 32);
       await detail.getByRole("button", { name: zh ? "查看 OpenSpec Change" : "View OpenSpec Change" }).click();
       await expect(detail.locator("[data-change-reader]")).toBeVisible();
+      await expect(detail.locator("[data-change-reader]")).toContainText("核对任务标识与 Change 材料");
       await page.screenshot({ path: info.outputPath("semantic-detail.png") });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.goto(`${project}?task=${encodeURIComponent(semantic.id)}`);
