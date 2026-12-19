@@ -2,7 +2,7 @@ import { projectApiPath } from "../project-context";
 import React, { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { workspaceMessages } from "../i18n/workspace.messages";
 import { currentChatReply, orderChatHistory } from "../chat-history";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -29,9 +29,11 @@ import {
   Square,
   SquarePen,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { Button, DialogCloseButton, DialogHeader, cn } from "./ui";
+import { useSessionRowInteraction } from "./session-row-interaction";
 import { SessionAvatar } from "./session-avatar";
 import { ChatEditor } from "./chat-editor";
 import { ChatMarkdown } from "./chat-markdown";
@@ -47,6 +49,9 @@ import { isModelConfigurationError, useModelConfiguration } from "./model-settin
 import {
   api,
   ApiError,
+  applySessionDeletion,
+  availableMain,
+  isDeletedSession,
   cacheSession,
   cacheAcceptedMessage,
   refreshTaskDeliveries,
@@ -78,6 +83,7 @@ import type {
   MainSettings,
   Message,
   Snapshot,
+  SessionDeletionResult,
   Task,
   ThinkingLevel,
 } from "../../shared/contracts";
@@ -380,6 +386,15 @@ function SessionPicker({
   const focusFrame = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<unknown>();
+  const [deletedNotice, setDeletedNotice] = useState(false);
+  const deletionRequest = useRef<string | null>(null);
+  const cancelDeleteButton = useRef<HTMLButtonElement>(null);
+  const interaction = useSessionRowInteraction(listRef, visible, !!editing || !!confirming);
+  const resetInteraction = useEffectEvent(interaction.close);
+  useLayoutEffect(() => { if (!visible) resetInteraction(); }, [visible]);
   const composingSearch = useRef(false);
   const composingName = useRef(false);
   const stopWaiting = () => {
@@ -403,6 +418,7 @@ function SessionPicker({
   }, [session.id, visible]);
   const startEdit = (id: string, value: string, source: "rename" | "suggest", focus: boolean) => {
     clearSuggestion();
+    interaction.close();
     composingName.current = false;
     focusEditor.current = focus;
     setRenameError("");
@@ -424,11 +440,18 @@ function SessionPicker({
       }
     });
   };
+  const returnToAction = (previous: Element | null, id: string, action: "rename" | "suggest" | "delete") =>
+    focusIfUnchanged(previous, () => {
+      const button = document.getElementById(`${action}-${id}`);
+      if (!button) return searchRef.current;
+      flushSync(() => interaction.returnTo(id));
+      return button;
+    });
   const endEdit = (edit: NonNullable<typeof editing>, previous: Element | null) => {
     composingName.current = false;
     setEditing(null);
     setRenameError("");
-    focusIfUnchanged(previous, () => document.getElementById(`${edit.source}-${edit.id}`) ?? searchRef.current);
+    returnToAction(previous, edit.id, edit.source);
   };
   const cancelRename = () => {
     if (!editing || saving) return;
@@ -485,6 +508,62 @@ function SessionPicker({
       onSavingChange(false);
     }
   };
+  const startDelete = (id: string) => {
+    if (editing || confirming || deletionRequest.current) return;
+    clearSuggestion();
+    interaction.close();
+    setDeleteError(undefined);
+    setDeletedNotice(false);
+    setConfirming(id);
+  };
+  useLayoutEffect(() => {
+    if (confirming) {
+      cancelDeleteButton.current?.focus({ preventScroll: true });
+      cancelDeleteButton.current?.closest("[data-session-row]")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [confirming]);
+  const cancelDelete = () => {
+    if (!confirming || deletionRequest.current) return;
+    const previous = document.activeElement;
+    setConfirming(null);
+    setDeleteError(undefined);
+    returnToAction(previous, confirming, "delete");
+  };
+  const confirmDelete = async (id: string) => {
+    if (confirming !== id || deletionRequest.current) return;
+    const previous = document.activeElement;
+    deletionRequest.current = id;
+    setDeleting(true);
+    setDeleteError(undefined);
+    try {
+      const result = await api<SessionDeletionResult>(`/api/sessions/${encodeURIComponent(id)}/delete`, { confirmed: true });
+      if (result.deletedSessionId !== id || !result.nextMainSessionId) throw new Error();
+      applySessionDeletion(queryClient, result);
+      setDeletedNotice(true);
+      setConfirming(null);
+      focusIfUnchanged(previous, () => searchRef.current);
+    } catch (error) {
+      if (isDeletedSession(queryClient, id)) {
+        setConfirming(null);
+        focusIfUnchanged(previous, () => searchRef.current);
+      } else {
+        setDeleteError(error);
+        focusIfUnchanged(previous, () => cancelDeleteButton.current ?? searchRef.current);
+        void queryClient.invalidateQueries({ queryKey: ["snapshot"] });
+      }
+    } finally {
+      deletionRequest.current = null;
+      setDeleting(false);
+    }
+  };
+  const deleteReason = deleteError instanceof ApiError ? ({
+    SESSION_DELETE_NOT_MAIN: "uiDeleteMainOnly",
+    SESSION_DELETE_LAST_MAIN: "uiDeleteLastMain",
+    SESSION_DELETE_BUSY: "uiDeleteBusy",
+    SESSION_DELETE_PENDING_ACTION: "uiDeletePendingAction",
+    SESSION_DELETE_TASK_DEPENDENCY: "uiDeleteTaskDependency",
+    SESSION_NOT_FOUND: "uiDeleteMissing",
+  } as const as Record<string, keyof typeof uiMessages.en>)[deleteError.code ?? ""] : undefined;
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState(false);
   const copySequence = useRef(0);
@@ -515,9 +594,25 @@ function SessionPicker({
       (row.taskId ?? "").toLowerCase().includes(query),
     matchingRows = sessions.filter(matches),
     rows = sessions
-      .filter((row) => (query || row.target === category) && (matches(row) || row.id === editing?.id))
+      .filter((row) => (query || row.target === category) && (matches(row) || row.id === editing?.id || row.id === confirming))
       .sort((a, b) => query && a.target !== b.target ? (a.target === "main" ? -1 : 1) : b.updatedAt.localeCompare(a.updatedAt)),
     categoryLabel = category === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions");
+  useEffect(() => {
+    if (confirming && !sessions.some(row => row.id === confirming)) {
+      setConfirming(null);
+      setDeleteError(undefined);
+      if (document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true });
+    }
+    if (editing && !sessions.some(row => row.id === editing.id)) {
+      setEditing(null);
+      setRenameError("");
+      if (document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true });
+    }
+  }, [confirming, editing, sessions]);
+  const clearRowModes = () => {
+    interaction.close();
+    if (!deletionRequest.current) { setConfirming(null); setDeleteError(undefined); }
+  };
   // A deletion or a live name change can remove the pending row from the results.
   const pendingRowVisible = rows.some((row) => row.id === pendingSuggestionId);
   useLayoutEffect(() => {
@@ -533,15 +628,17 @@ function SessionPicker({
   }, []);
   useEffect(() => { if (!search) setCategory(session.target); }, [session.id]);
   const updateSearch = (value: string) => {
+    clearRowModes();
     clearSuggestion();
     setSearch(value);
     if (!value.trim()) setCategory(session.target);
   };
   const selectCategory = (target: ChatSession["target"]) => {
-    if (target !== category) clearSuggestion();
+    if (target !== category) { clearRowModes(); clearSuggestion(); }
     setCategory(target);
   };
   const selectSession = (id: string) => {
+    clearRowModes();
     clearSuggestion();
     onSelect(id);
   };
@@ -550,13 +647,15 @@ function SessionPicker({
       id="chat-sessions"
       className="session-picker"
       onKeyDown={(event) => {
-        if (editing && event.key === "Escape") {
-          event.stopPropagation();
-          if (!event.nativeEvent.isComposing && !composingName.current && event.nativeEvent.keyCode !== 229) {
-            event.preventDefault();
-            cancelRename();
-          }
-        }
+        if (event.key !== "Escape") return;
+        const transient = interaction.owner?.input === "touch" || interaction.owner?.input === "pen";
+        if (!editing && !confirming && !transient) return;
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing || composingName.current || event.nativeEvent.keyCode === 229) return;
+        event.preventDefault();
+        if (editing) cancelRename();
+        else if (confirming) cancelDelete();
+        else interaction.close();
       }}
       aria-label={t(uiMessages, "uiSessionList")}
     >
@@ -658,16 +757,37 @@ function SessionPicker({
         aria-label={query ? t(uiMessages, "uiSessionList") : undefined}
         aria-labelledby={query ? undefined : `session-tab-${category}`}
         tabIndex={0}
+        onScroll={interaction.scroll}
       >
         {rows.map((row, index) => {
           const current = row.id === session.id;
+          const expanded = interaction.owner?.id === row.id;
+          const busy = busySessionIds.includes(row.id);
+          const fullTime = new Date(row.updatedAt).toLocaleString(locale);
+          const details = `${row.name} · ${fullTime}`;
           const generating = pendingSuggestionId === row.id;
           const localError = suggestionError?.id === row.id ? suggestionError : undefined;
           return (
             <React.Fragment key={row.id}>
               {query && (index === 0 || rows[index - 1]!.target !== row.target) && <h3 className="session-result-heading">{row.target === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions")}</h3>}
-              <div className={cn("session-row", current && "selected")} data-session-row={row.id}>
-                {editing?.id === row.id ? <>
+              <div className={cn("session-row", current && "selected")} data-session-row={row.id} data-expanded={expanded || undefined}>
+                {confirming === row.id ? <>
+                  <div className="session-row-line session-delete-confirm" role="group" aria-label={t(uiMessages, "uiDeleteSession", { name: row.name })} aria-busy={deleting}>
+                    <SessionAvatar session={row} />
+                    <div className="session-delete-target">
+                      <span className="session-row-name" title={details}>{row.name}</span>
+                      <p id={`delete-warning-${row.id}`} role="alert">{t(uiMessages, "uiDeleteWarning")}</p>
+                    </div>
+                    <div className="session-delete-actions">
+                      <SessionRowAction className="session-delete-button" label={t(uiMessages, "uiConfirmDelete", { name: row.name })}
+                        hint={t(uiMessages, "uiConfirmDeleteHint")} aria-disabled={deleting} aria-describedby={`delete-warning-${row.id}`}
+                        onClick={() => void confirmDelete(row.id)}><Check size={14} aria-hidden="true" /></SessionRowAction>
+                      <SessionRowAction ref={cancelDeleteButton} label={t(uiMessages, "uiCancelDelete", { name: row.name })}
+                        hint={t(uiMessages, "uiCancelDeleteHint")} aria-disabled={deleting} onClick={cancelDelete}><X size={14} aria-hidden="true" /></SessionRowAction>
+                    </div>
+                  </div>
+                  {!!deleteError && <p className="session-row-feedback" role="alert">{deleteReason ? t(uiMessages, deleteReason) : t(uiMessages, "uiDeleteFailed", { error: presentError(locale, deleteError) })}</p>}
+                </> : editing?.id === row.id ? <>
                   <div className="session-row-line session-rename-editor">
                     <SessionAvatar session={row} />
                     <div className="session-rename-field" data-invalid={!!renameError}>
@@ -691,20 +811,23 @@ function SessionPicker({
                 </> : <>
                   <div className="session-row-line">
                     <button type="button" className="session-row-open" data-session-id={row.id} aria-current={current ? "true" : undefined}
-                      title={row.name} disabled={saving} onClick={() => selectSession(row.id)}>
+                      data-session-details={details} title={details} disabled={saving}
+                      aria-label={[row.name, fullTime, busy ? t(uiMessages, "uiResponding") : null].filter(Boolean).join(" · ")}
+                      onContextMenu={event => event.preventDefault()}
+                      onClick={event => { if (!interaction.skipOpen(event.currentTarget, event.detail)) selectSession(row.id); }}>
                       <SessionAvatar session={row} />
                       <span className="session-row-name">{row.name}</span>
                       <span className="session-row-meta">
-                        <span className="session-row-busy">
-                          {busySessionIds.includes(row.id) && <i className="thinking-dot" role="img" aria-label={t(uiMessages, "uiResponding")} />}
-                        </span>
-                        <time dateTime={row.updatedAt} title={new Date(row.updatedAt).toLocaleString(locale)}>{sessionTime(row.updatedAt, locale)}</time>
-                        <span className="session-current">
-                          {current && <><Check size={14} aria-hidden="true" /><span className="sr-only">{t(uiMessages, "uiCurrentSession")}</span></>}
-                        </span>
+                        {busy && <span className="session-row-busy"><i className="thinking-dot" role="img" aria-label={t(uiMessages, "uiResponding")} /></span>}
+                        {current && <span className="session-current"><Check size={14} aria-hidden="true" /></span>}
                       </span>
                     </button>
-                    <div className="session-row-actions">
+                    <button type="button" className="session-row-time" tabIndex={-1} hidden={expanded} title={fullTime}
+                      aria-label={t(uiMessages, "uiShowSessionActions", { name: row.name, time: fullTime })}
+                      onClick={() => { if (!editing && !confirming) interaction.reveal(row.id); }}>
+                      <time dateTime={row.updatedAt}>{sessionTime(row.updatedAt, locale)}</time>
+                    </button>
+                    <div className="session-row-actions" hidden={!expanded}>
                       <SessionRowAction className={cn("session-row-copy", copiedId === row.id && "copied")}
                         label={t(uiMessages, "uiCopySessionId", { name: row.name })} hint={t(uiMessages, copiedId === row.id ? "uiSessionIdCopied" : "uiCopyIdHint")}
                         onClick={() => void copySessionId(row.id)}>
@@ -713,14 +836,16 @@ function SessionPicker({
                       <SessionRowAction id={`rename-${row.id}`} className="session-row-rename"
                         label={t(uiMessages, "uiRenameSession", { name: row.name })} hint={t(uiMessages, "uiRenameHint")} disabled={saving}
                         onClick={() => startEdit(row.id, row.name, "rename", true)}><Pencil size={14} aria-hidden="true" /></SessionRowAction>
-                      {row.target === "main" && <SessionRowAction id={`suggest-${row.id}`} className="session-row-suggest"
+                      {row.target === "main" && <><SessionRowAction id={`suggest-${row.id}`} className="session-row-suggest"
                         label={t(uiMessages, generating ? "uiSuggestingName" : "uiSuggestName", { name: row.name })}
                         hint={t(uiMessages, generating ? "uiSuggestingNameHint" : "uiSuggestNameHint")}
                         disabled={saving || !!editing} aria-disabled={generating} aria-busy={generating}
                         aria-describedby={localError ? `suggest-error-${row.id}` : undefined}
                         onClick={(event) => void suggestName(row.id, event.currentTarget)}>
                         {generating ? <LoaderCircle size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
-                      </SessionRowAction>}
+                      </SessionRowAction>
+                      <SessionRowAction id={`delete-${row.id}`} className="session-delete-button" label={t(uiMessages, "uiDeleteSession", { name: row.name })}
+                        hint={t(uiMessages, "uiDeleteHint")} disabled={!!deleting} onClick={() => startDelete(row.id)}><Trash2 size={14} aria-hidden="true" /></SessionRowAction></>}
                     </div>
                   </div>
                   {localError && <p className="session-row-feedback" id={`suggest-error-${row.id}`} role="alert">
@@ -751,6 +876,9 @@ function SessionPicker({
         {copiedId ? t(uiMessages, "uiSessionIdCopied") : ""}
       </div>
       {copyError && <p className="session-copy-error" role="alert">{t(uiMessages, "uiSessionIdCopyFailed")}</p>}
+      <div className="sr-only" role="status">{deletedNotice ? t(uiMessages, "uiSessionDeleted") : ""}</div>
+      {interaction.tip && createPortal(<div className="session-details-tip" aria-hidden="true" data-above={interaction.tip.above}
+        style={{ top: interaction.tip.top, left: interaction.tip.left ?? undefined, right: interaction.tip.right ?? undefined }}>{interaction.tip.text}</div>, document.body)}
     </aside>
   );
 }
@@ -995,7 +1123,9 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
     references = ui.references[sessionId] ?? [],
     files = ui.files[sessionId] ?? [];
   const error = ui.chatErrors[sessionId];
-  const setError = (value: string | import("../state").ChatError, id = sessionId, code?: string) => ui.chatError(id, value, code);
+  const setError = (value: string | import("../state").ChatError, id = sessionId, code?: string) => {
+    if (!isDeletedSession(query, id)) ui.chatError(id, value, code);
+  };
   useLayoutEffect(() => setInputExpanded(false), [sessionId]);
   useLayoutEffect(() => {
     const editor = input.current;
@@ -1078,6 +1208,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       });
     },
     onSuccess: (result, value) => {
+      if (isDeletedSession(query, value.sessionId)) return;
       if (result?.message?.sessionId === value.sessionId) cacheAcceptedMessage(query, result.message);
       ui.sent(
         value.sessionId,
@@ -1090,6 +1221,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       void query.invalidateQueries({ queryKey: ["snapshot"] });
     },
     onError: (error, value) => {
+      if (isDeletedSession(query, value.sessionId)) return;
       const configurationError = error instanceof ApiError && isModelConfigurationError(error.code);
       const message: import("../state").ChatError =
         configurationError || (error instanceof ApiError && error.status < 500)
@@ -1126,7 +1258,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       cacheSession(query, next);
       if (commandDraft) {
         const state = useUI.getState();
-        if (state.drafts[commandDraft.sessionId] === commandDraft.content &&
+        if (!isDeletedSession(query, commandDraft.sessionId) && state.drafts[commandDraft.sessionId] === commandDraft.content &&
           !(state.references[commandDraft.sessionId] ?? []).length && !(state.files[commandDraft.sessionId] ?? []).length)
           ui.editDraft(commandDraft.sessionId, "", []);
       }
@@ -1292,7 +1424,8 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
     try {
       if (task && taskRunning) {
         await api(`/api/tasks/${task.id}/pause`, {});
-        ui.set({ sessionId: task.originMainSessionId });
+        if (useUI.getState().sessionId === session.id)
+          ui.set({ sessionId: availableMain(query, task.originMainSessionId) });
       } else await api(`/api/sessions/${session.id}/stop`, {});
       ui.clearStream(session.id);
     } catch (error) {

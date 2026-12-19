@@ -286,6 +286,19 @@ PIDONE_NAME_SUGGESTION_PREVIEW=1 pnpm test:e2e tests/browser/chat-session-sugges
 
 独立真实模型样本运行 `pnpm exec tsx scripts/verify-session-naming.ts`。脚本只读复用 `~/.pidone` 模型库中 Main 的有效连接（可用 `PIDONE_TEST_MODEL_ID` 指定连接 ID），复制到隔离库，在新 Git 项目实际创建两个合成 Skill、仅对 Main 启用并通过会话候选核实，再发送带确认引用范围的中文首问。此检查会消耗模型 Token，含一次独立命名请求。脱敏结果保存在 `.pidone/session-naming-acceptance/<本次目录>/evidence.json`：分别记录实际提供方成功响应头、首段公开正文、标题和首轮空闲时点，检查 HTTP 重读和一次原连接的 Main 用量；仍要人工核对标题准确概括「Chat 手动改名与首问自动命名的协同」，而非照抄 Skill 前缀。真实提供方可能缓发头或限制并发，不要求单次样本一定先于正文或首轮结束，也不作为浏览器对照。日常使用的手动优先、费用和停止/失败边界见[使用指南](usage.md#chat-输入与参考材料)。
 
+### 会话列表与永久删除
+
+```sh
+pnpm exec vitest run tests/main-session-delete.test.ts tests/i18n.test.ts
+pnpm build
+pnpm test:e2e tests/browser/chat-sessions-v3.spec.ts tests/browser/chat-session-actions-v5.spec.ts tests/browser/chat-session-copy.spec.ts tests/browser/chat-session-delete.spec.ts
+pnpm exec tsx scripts/verify-main-session-restart.ts test-results/main-session-restart.json
+```
+
+浏览器回归使用隔离项目和实际工作台，检查默认零行展开、桌面与 320px 并排及窄屏、键盘和触屏切换，以及原行确认、草稿隔离和实时更新。复制用例在本次 Playwright 输出目录保存各尺寸的默认与展开截图。重启检查使用生产 CLI 和 Chromium：真实提交删除后停止服务，再用同一隔离项目和数据库启动新进程。JSON 记录旧链接、列表、搜索、消息中心及旧 ID 的读写结果。若只运行重启命令，请先构建；输出文件的父目录须存在，省略路径则输出到终端。这些检查不使用日常项目或付费模型。
+
+手动试用：构建后以 `PIDONE_SESSION_PICKER_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts` 在可用端口启动，打开 `/__test/session-picker/preview`。只用「可永久删除的空闲 Main 会话」等夹具数据；测试服务只供本机或受管回环预览。日常使用见[永久删除 Main 会话](usage.md#永久删除-main-会话)。
+
 ### Worker 命名与结果对应
 
 `PIDONE_TEST_MODEL_ID=<本机连接 ID> pnpm exec tsx scripts/verify-worker-observability.ts` 只读复用所选模型配置，在独立 Git 仓库、数据库和回环端口运行中文示例任务。脚本不向模型提供名称或目标，不代为委派。它等待独立分工结算，并从团队摘要和逐执行详情核对两个确实并行的 Worker 的身份、目标和非空结果。此检查会消耗模型 Token；脱敏结果在 `.pidone/worker-names-acceptance/<本次目录>/evidence.json`，仍需检查命名和目标的语言、可辨识度及结果相关性。该证据只验证 Worker，不代表示例 Task 的正式交付。产品的活动接线、恢复与交互由受控 SDK、API 和浏览器测试分别验证。

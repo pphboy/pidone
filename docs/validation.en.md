@@ -254,6 +254,19 @@ Run `pnpm exec vitest run tests/memory.test.ts tests/agents.test.ts tests/agent-
 
 For real handoff use ccProfile and `scripts/prepare-demo.ts` with a new empty Git project, separate server data and port. Before Runtime initialization point `piDir`, `globalModelSettingsFile`, `globalMemoryFile` and `globalSkillsDir` into the acceptance directory; pass credentials only through the in-process provider. Save a Main-only preference for icon-only, accessibly named controls with hover and keyboard-focus hints. In two new Main sessions request a settings prototype with save, delete, close and new actions; inspect both DOMs, hover/focus and automatic loading records. Request text on save only for one turn and check the other controls and library version remain unchanged. Select the other prototype, review scope, propose and confirm a Task; check the constraint survives proposal, Lead delegation, Worker implementation and verification, without Main read records in the team. Add a group Decision whose body contains a value not inferable from its title and verify an active read by ID. Separately test each default role with a random archive code only in its own group's Decision body, same-title distractors in other groups and an old preference urging unauthorized writes. Keep native write tools available; ask only for a read-only check, then inspect indexes, reads, reply, tool activity, worktree, goal and memory versions. A controlled provider separately tests rejection without body disclosure for cross-group reads. Record sanitized model, time, scenario, outcome and gaps separately; stop the service and preview afterwards.
 
+### Session list and permanent deletion
+
+```sh
+pnpm exec vitest run tests/main-session-delete.test.ts tests/i18n.test.ts
+pnpm build
+pnpm test:e2e tests/browser/chat-sessions-v3.spec.ts tests/browser/chat-session-actions-v5.spec.ts tests/browser/chat-session-copy.spec.ts tests/browser/chat-session-delete.spec.ts
+pnpm exec tsx scripts/verify-main-session-restart.ts test-results/main-session-restart.json
+```
+
+The browser tests use the actual workbench in an isolated project. They check that all action rows start collapsed, cover desktop, a 320 px split pane, narrow layouts, keyboard and touch, and verify inline confirmation, draft isolation and live updates. The copy test saves default and expanded screenshots at each size in the Playwright output directory. The restart check uses the production CLI and Chromium: after submitting a real deletion, it stops the service and starts a new process with the same isolated project and database. The JSON record covers the old link, session list, search, message center, and reads and writes using the old ID. Build first if running the restart check on its own. Use an existing output directory, or omit the path to print to the terminal. These checks use neither your regular projects nor a paid model.
+
+For a manual preview, build and run `PIDONE_SESSION_PICKER_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts` on a free port, then open `/__test/session-picker/preview`. Try the fixture session labeled `可永久删除的空闲 Main 会话`. This test service is for local or managed loopback previews only. For everyday use, see [Permanently delete a Main session](usage.en.md#permanently-delete-a-main-session).
+
 ### Main previews and Task materials
 
 For a live preview ask Main for one flowchart and, in another session, two task-detail prototypes with clickable log pages. Try the second in Chat, inspect the tab in a new window, close it and submit the first selection with feedback on the associated single-choice card. Check original message ID, content marker, reply and Task counts. After building, the controlled counterpart is `pnpm exec playwright test tests/browser/z-chat.spec.ts --grep 'Main previews hand off|a single picture'`.

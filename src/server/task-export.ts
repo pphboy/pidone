@@ -109,19 +109,22 @@ async function* taskEntries(
   const missing: string[] = [];
   const taskMessages = store.sessions().filter(s => s.taskId === task.id).flatMap(s => store.messages(s.id));
   const messages = mainMessages.concat(taskMessages).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const messageIds = new Set(messages.map(m => m.id));
   const executions = store.executions(task.id);
   const checks = store.checks(task.id).map(checkForExport);
   const checksById = new Map(checks.map(check => [check.id, check]));
-  const events = store.taskExportEvents(task.id).filter(e => {
-    const m = e.data.message as Message | undefined;
-    const snapshot = e.data.task as Task | undefined;
-    return (!m || messageIds.has(m.id)) && (!snapshot || snapshot.id === task.id);
-  }).map(event => {
-    const original = event.data.check as Check | undefined;
-    const check = original && checksById.get(original.id);
-    return check ? { ...event, data: { ...event.data, check } } : event;
-  });
+  const liveMessages = () => messages.filter(m => store.hasSession(m.sessionId));
+  const readEvents = (visible: Message[]) => {
+    const messageIds = new Set(visible.map(m => m.id));
+    return store.taskExportEvents(task.id).filter(e => {
+      const m = e.data.message as Message | undefined;
+      const snapshot = e.data.task as Task | undefined;
+      return (!m || messageIds.has(m.id)) && (!snapshot || snapshot.id === task.id);
+    }).map(event => {
+      const original = event.data.check as Check | undefined;
+      const check = original && checksById.get(original.id);
+      return check ? { ...event, data: { ...event.data, check } } : event;
+    });
+  };
   let checklist = { artifacts: task.artifacts, todos: [] as Todo[] };
   try {
     checklist = await runtime.engineering.readChecklist(task);
@@ -157,11 +160,12 @@ async function* taskEntries(
     }
   }
 
-  for (const e of events) {
+  for (const e of readEvents(liveMessages())) {
     const snapshot = e.data.task as Task | undefined;
     for (const id of snapshot?.attachmentIds ?? []) attachmentIds.add(id);
   }
   for (const m of messages) {
+    if (!store.hasSession(m.sessionId)) continue;
     for (const file of m.attachments) attachmentIds.add(file.id);
     for (const id of m.proposal?.attachmentIds ?? []) attachmentIds.add(id);
     if (m.preview) {
@@ -202,9 +206,11 @@ async function* taskEntries(
       yield entry(path, await dataFile(join(config.dataDir, "reports", task.id, basename(path))));
     } catch (error) { recordMissing(check.id, error); }
   }
+  // An export can be waiting on filesystem I/O when a source Main is deleted.
+  // Serialize the current replay projection, never the earlier Main body copy.
   yield entry("task.json", json({ ...task, artifacts: artifactPaths, todos: checklist.todos,
-    executions, events, checks }));
-  yield entry("messages.json", json(messages));
+    executions, events: readEvents(liveMessages()), checks }));
+  yield entry("messages.json", json(liveMessages()));
   const monitor = await runtime.monitor(task.id);
   yield entry("monitor.json", json({ ...monitor, delivery: { ...monitor.delivery, checks } }));
   if (missing.length) yield entry("missing-files.txt", Buffer.from(filter.redact(missing.join("\n") + "\n")));

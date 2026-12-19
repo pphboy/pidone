@@ -39,6 +39,7 @@ export class MemoryHistory {
 
   record(actor: Actor, evidence: MemoryEvidence) {
     if ((actor.role === "main") !== (actor.taskId === null)) return;
+    if (!actor.taskId && !this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(actor.sessionId)) return;
     if (actor.taskId && !this.db.prepare("SELECT 1 FROM tasks WHERE id=?").get(actor.taskId)) return;
     const stamp = new Date().toISOString();
     const payload = JSON.stringify(evidence);

@@ -262,7 +262,9 @@ export class Runtime {
   private closing?: Promise<void>;
   private detachedOperations = new Set<Promise<unknown>>();
   private readonly titleAbort = new AbortController();
-  private taskConfirmations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
+  private taskConfirmations = new Map<string, { sessionId: string; controller: AbortController; done: Promise<Task> }>();
+  private readonly mainOperations = new Map<string, number>();
+  private readonly mainNaming = new Map<string, Set<AbortController>>();
   private readonly taskSkillWarnings = new Map<string, string>();
   private mutations = new Map<string, { controller: AbortController; done: Promise<Task> }>();
   private conversations = new Map<string, Set<ConversationCall>>();
@@ -287,6 +289,7 @@ export class Runtime {
     this.factory.memory = this.memory;
     this.prototypeFiles = new PrototypeFiles(config.dataDir);
     try {
+      this.memory.discardOrphanedProposals(id => store.hasSession(id));
       store.recoverPrototypeMoves(this.prototypeFiles);
       this.runner = new CommandRunner(store);
       this.engineering = new Engineering(config, store, this.runner);
@@ -333,8 +336,53 @@ export class Runtime {
       lastSeq: this.store.lastSeq,
     };
   }
+  deleteMainSession(sessionId: string) {
+    // Reservations are registered before the first await of input/confirmation,
+    // and release only after the conversation or next owner has taken over.
+    // All checks and the SQLite commit run in the same synchronous turn.
+    return this.store.deleteMainSession(sessionId, () => {
+      const slot = this.mainLayer.agents.get(sessionId);
+      if (this.mainOperations.has(sessionId) || this.conversations.has(sessionId) ||
+          (slot && this.pinned(slot)) || this.questionWaiterFor(sessionId) ||
+          [...this.taskConfirmations.values()].some(confirmation => confirmation.sessionId === sessionId))
+        throw new AppError(409, "SESSION_DELETE_BUSY", "会话正在处理输入或回复");
+      if (this.memory.hasActionableProposal(sessionId))
+        throw new AppError(409, "SESSION_DELETE_PENDING_ACTION", "请先处理此会话的待确认记忆提案");
+    }, () => {
+      for (const controller of this.mainNaming.get(sessionId) ?? []) controller.abort();
+      this.mainNaming.delete(sessionId);
+      const slot = this.mainLayer.agents.get(sessionId);
+      this.mainLayer.agents.delete(sessionId);
+      // Cleanup cannot undo a committed deletion. None of these objects can
+      // be addressed by session ID once the Store row is gone.
+      try { slot?.actor?.dispose(); }
+      catch (error) { console.error("Deleted Main actor cleanup failed:", errorText(error)); }
+      // Proposals are in a separate database. If cleanup cannot finish now,
+      // they are unreachable and the next Runtime startup retries it.
+      try { this.memory.discardSessionProposals(sessionId); }
+      catch (error) { console.error("Deleted Main memory cleanup failed:", errorText(error)); }
+    });
+  }
+  private reserveMainOperation(sessionId: string) {
+    this.mainOperations.set(sessionId, (this.mainOperations.get(sessionId) ?? 0) + 1);
+    return () => {
+      const remaining = this.mainOperations.get(sessionId)! - 1;
+      if (remaining) this.mainOperations.set(sessionId, remaining);
+      else this.mainOperations.delete(sessionId);
+    };
+  }
+  private startMainNaming(sessionId: string) {
+    const controllers = this.mainNaming.get(sessionId) ?? new Set<AbortController>();
+    const controller = new AbortController();
+    controllers.add(controller);
+    this.mainNaming.set(sessionId, controllers);
+    return { controller, release: () => {
+      controllers.delete(controller);
+      if (!controllers.size && this.mainNaming.get(sessionId) === controllers) this.mainNaming.delete(sessionId);
+    } };
+  }
   get hasActivity() {
-    return this.taskConfirmations.size > 0 || this.mutations.size > 0 ||
+    return this.mainOperations.size > 0 || this.taskConfirmations.size > 0 || this.mutations.size > 0 ||
       this.conversations.size > 0 || this.actorPreparations.size > 0 ||
       this.removals.size > 0 || this.detachedOperations.size > 0 ||
       this.runner.hasActivity || this.previews.hasActivity ||
@@ -777,6 +825,7 @@ export class Runtime {
     });
   }
   async readProposalChange(sessionId: string, proposalId: string): Promise<ChangeDirectory> {
+    this.store.session(sessionId);
     const proposal = this.store.reviewProposal(sessionId, proposalId);
     if (!proposal?.review)
       throw new AppError(404, "PROPOSAL_NOT_FOUND", "找不到这份提案");
@@ -820,6 +869,7 @@ export class Runtime {
     };
   }
   async readProposalFile(sessionId: string, proposalId: string, path: string): Promise<ChangeFile> {
+    this.store.session(sessionId);
     const notFound = () => new AppError(404, "PROPOSAL_FILE_NOT_FOUND", "找不到这份提案的工件");
     const proposal = this.store.reviewProposal(sessionId, proposalId);
     if (!proposal?.review) throw notFound();
@@ -851,6 +901,7 @@ export class Runtime {
       ...await this.changeReaderOptions(),
       sourceParent: this.config.dataDir,
     });
+    this.store.session(sessionId);
     if (read.file.kind === "unavailable") return read.file;
     if (!read.bytes || changeFileDigest(read.bytes) !== file.digest)
       throw new AppError(409, "PROPOSAL_CHANGED", `评审工件已变化：${path}`);
@@ -1060,7 +1111,7 @@ export class Runtime {
         throw new AppError(409, "PROPOSAL_CHANGED", "当前目标摘要已变化，请刷新后确认");
       return this.createConfirmedTask(sessionId, proposal, review, materials, deliveryPolicy, team, signal);
     });
-    this.taskConfirmations.set(confirmationKey, { controller, done });
+    this.taskConfirmations.set(confirmationKey, { sessionId, controller, done });
     try {
       return await done;
     } finally {
@@ -1171,7 +1222,10 @@ export class Runtime {
     return [
       ...this.memoryTools("main"),
       tool("propose_memory", "提出记忆新增、修改或删除，必须由用户确认后执行", z.object({ operation: z.enum(["create", "update", "delete"]), id: z.string().optional(), after: memoryCreateSchema.optional() }).strict(),
-        ({ operation, id, after }) => this.memory.propose(sessionId, operation, id ? this.memory.get(id) : null, after ?? null, new Date(Date.now() + 30 * 60_000).toISOString())),
+        ({ operation, id, after }) => {
+          this.store.session(sessionId);
+          return this.memory.propose(sessionId, operation, id ? this.memory.get(id) : null, after ?? null, new Date(Date.now() + 30 * 60_000).toISOString());
+        }),
       tool(
         "send_message",
         "向当前 Main 会话发送一条完整公开消息；需要用户关注时选择 attention，普通沟通选择 normal",
@@ -1457,7 +1511,7 @@ export class Runtime {
   async chatCandidates(sessionId: string, kind: "file" | "skill", query: string) {
     const session = this.store.session(sessionId);
     const task = session.taskId ? this.store.task(session.taskId) : undefined;
-    return this.prepareActor(task ? `lead:${task.id}` : `main:${sessionId}`, async () => {
+    const result = await this.prepareActor(task ? `lead:${task.id}` : `main:${sessionId}`, async () => {
       if (kind === "file") {
         const scope = task ? this.taskLayer.scopes.get(task.id) : undefined;
         const slot = scope?.leadSlot;
@@ -1478,6 +1532,8 @@ export class Runtime {
         : undefined;
       return skillCandidates(accepted ?? await this.taskResources(task.id, "taskLead"), query);
     });
+    this.store.session(sessionId);
+    return result;
   }
   private async lease(slot: ActorSlot, forget: () => void): Promise<ActorLease> {
     const releaseUse = await this.factory.resources.use(slot.resources);
@@ -1492,6 +1548,7 @@ export class Runtime {
   }
   private acquireMain(sessionId: string, validate?: (model: ModelResolution["model"]) => void) {
     return this.prepareActor(`main:${sessionId}`, async () => {
+      this.store.session(sessionId);
       let slot = this.mainLayer.agents.get(sessionId);
       const fresh = await this.factory.resources.snapshot("main");
       const prepared = slot && this.pinned(slot) ? slot.prepared : await this.factory.resolveModel("main");
@@ -1572,8 +1629,10 @@ export class Runtime {
     )
       return this.confirm(sessionId, session.pendingProposal.id);
     if (session.taskId) this.leadInputs.set(session.taskId, (this.leadInputs.get(session.taskId) ?? 0) + 1);
+    const release = session.target === "main" ? this.reserveMainOperation(sessionId) : undefined;
     try { return await this.sendNormal(session, content, inputs, references); }
     finally {
+      release?.();
       if (session.taskId) {
         const remaining = (this.leadInputs.get(session.taskId) ?? 1) - 1;
         if (remaining) this.leadInputs.set(session.taskId, remaining);
@@ -1822,8 +1881,9 @@ export class Runtime {
     const user = first && firstQuestion(first.content, first.leadingSkillEnd);
     if (!user) throw new AppError(409, "SESSION_NAME_NO_QUESTION", "首条公开用户消息没有可用于生成名称的正文");
 
+    const { controller, release } = this.startMainNaming(sessionId);
     const deadline = AbortSignal.timeout(sessionNameTimeoutMs);
-    const signal = AbortSignal.any([requestSignal, this.titleAbort.signal, deadline]);
+    const signal = AbortSignal.any([requestSignal, this.titleAbort.signal, deadline, controller.signal]);
     const failed = (status: number) => new AppError(status, "SESSION_NAME_SUGGESTION_FAILED", "未能生成会话名称，请重试或手动命名");
     try {
       // Resolve the current configuration, not a potentially pinned Main actor.
@@ -1848,14 +1908,16 @@ export class Runtime {
       const name = await generateSessionName({ prepared, model: prepared.model, fetch, signal, user, store: this.store,
         usageOwner: { sessionId, executionId: null },
       });
+      signal.throwIfAborted();
       if (!name || modelDiagnostic(name, prepared.connection?.apiKey, requestKey) !== name) throw failed(502);
       return { name };
     } catch (error) {
+      this.store.session(sessionId); // Deletion wins over a late naming response.
       if (requestSignal.aborted || this.titleAbort.signal.aborted) throw failed(499);
       if (deadline.aborted) throw failed(504);
       // Never pass SDK diagnostics or arbitrary upstream content to callers.
       throw failed(error instanceof AppError && error.code === "SESSION_NAME_SUGGESTION_FAILED" ? error.status : 502);
-    }
+    } finally { release(); }
   }
   private nameOnMainResponse(sessionId: string, call: ConversationCall, prepared: ModelResolution, first: string): NonNullable<RunHandoff["onMainResponseHeaders"]> {
     let question: string | undefined = first;
@@ -1865,16 +1927,17 @@ export class Runtime {
       // Consume the opportunity synchronously, including if a manual name
       // was saved after send. A retry or continuation cannot re-open it.
       question = undefined;
-      if (this.closed || call.cancelled || this.store.sessionNameIsManual(sessionId)) return;
+      if (this.closed || call.cancelled || !this.store.hasSession(sessionId) || this.store.sessionNameIsManual(sessionId)) return;
       if (model.provider !== prepared.model.provider || model.id !== prepared.model.id ||
           model.api !== prepared.model.api || model.baseUrl !== prepared.model.baseUrl) return;
-      const controller = call.naming = new AbortController();
+      const { controller, release } = this.startMainNaming(sessionId);
+      call.naming = controller;
       const signal = AbortSignal.any([controller.signal, this.titleAbort.signal, AbortSignal.timeout(sessionNameTimeoutMs)]);
       this.trackOperation(generateSessionName({ prepared, model, apiKey, fetch, signal, user, store: this.store,
         usageOwner: { sessionId: sdkSessionId, executionId },
       }).then(title => {
         if (title && !signal.aborted) this.store.setAutomaticSessionName(sessionId, title);
-      }).catch(() => {}).finally(() => { call.naming = undefined; }));
+      }).catch(() => {}).finally(() => { release(); call.naming = undefined; }));
     };
   }
   private tellMain(
@@ -1885,7 +1948,7 @@ export class Runtime {
     userMessageId?: string,
     titleQuestion?: string,
   ) {
-    if (this.closed) { preparedLease?.release(); return; }
+    if (this.closed || !this.store.hasSession(sessionId)) { preparedLease?.release(); return; }
     const supplement = !!userMessageId && !!this.conversations.get(sessionId)?.size;
     this.startConversation(sessionId, null, async (call) => {
       const lease = preparedLease ?? await this.acquireMain(sessionId);
@@ -2184,6 +2247,7 @@ export class Runtime {
       ? this.store.currentDelivery(session.taskId) : undefined;
     const reviewControl = reviewing && this.store.deliveryControlRevision(session.taskId!);
     const bound = !!session.taskId && this.store.taskExecutionTeam(session.taskId) !== undefined;
+    const release = session.target === "main" ? this.reserveMainOperation(sessionId) : undefined;
     let lease: ActorLease | undefined;
     try {
       if (session.target === "main") await this.factory.resolveModel("main");
@@ -2227,7 +2291,7 @@ export class Runtime {
         lease = undefined;
       }
       return { accepted: true, message };
-    } finally { lease?.release(); }
+    } finally { release?.(); lease?.release(); }
   }
   private deliverAnswer(
     sessionId: string,
@@ -2311,7 +2375,7 @@ export class Runtime {
     error: unknown,
     taskId: string | null = null,
   ) {
-    if (this.closed || (error instanceof Error && error.name === "AbortError"))
+    if (this.closed || !this.store.hasSession(sessionId) || (error instanceof Error && error.name === "AbortError"))
       return;
     this.store.message(sessionId, "system", `操作未完成：${errorText(error)}`, {
       taskId,
@@ -2339,18 +2403,22 @@ export class Runtime {
       if (call.actor) actors.add(call.actor);
     }
     if (scope?.lead) actors.add(scope.lead);
-    await Promise.all([...actors].map((actor) => actor.abort()));
-    this.store.event({
-      sessionId,
-      kind: "system",
-      summary: session.target === "main"
-        ? "当前 Main 执行已停止，后台 Task 不受影响"
-        : "当前对话执行已停止，Task 状态保持不变",
-    });
+    const release = session.target === "main" ? this.reserveMainOperation(sessionId) : undefined;
+    try {
+      await Promise.all([...actors].map((actor) => actor.abort()));
+      this.store.event({
+        sessionId,
+        kind: "system",
+        summary: session.target === "main"
+          ? "当前 Main 执行已停止，后台 Task 不受影响"
+          : "当前对话执行已停止，Task 状态保持不变",
+      });
+    } finally { release?.(); }
   }
   private notify(taskId: string, event: string, details: Record<string, unknown> = {}) {
-    const task = this.store.task(taskId),
-      origin = this.store.session(task.originMainSessionId);
+    const task = this.store.task(taskId);
+    if (!this.store.hasSession(task.originMainSessionId)) return;
+    const origin = this.store.session(task.originMainSessionId);
     // Background facts stay durable in Task records; they do not start a Main
     // that is waiting for the user's answer in that conversation. lead_request
     // has no other record, so persist it for later review.
@@ -4251,6 +4319,7 @@ export class Runtime {
     const controller = previous && !previous.controller.signal.aborted
       ? previous.controller : new AbortController();
     const { signal } = controller;
+    const releaseMain = this.reserveMainOperation(sessionId);
     const authorization = authorize?.(signal);
     let updating = false;
     let verifiedHandoffPlan: string | undefined;
@@ -4513,6 +4582,7 @@ export class Runtime {
       }
       throw error;
     }).finally(() => {
+      releaseMain();
       goalResources?.release();
     });
     this.mutations.set(taskId, { controller, done: guarded });

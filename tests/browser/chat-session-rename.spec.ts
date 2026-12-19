@@ -144,7 +144,7 @@ test('Task rename preserves Main draft attachment and running response', async (
     await expect(page.locator('.deck-context b')).toHaveText('task renamed');
     await expect(page.locator('.deck-recipient')).toHaveText(`TaskLead · ${setup.task.id.slice(0, 10)}`);
     await page.getByRole('navigation').getByRole('button', { name: '任务看板', exact: true }).click();
-    await expect(page.locator('.task-card').getByRole('heading', { name: setup.task.title, exact: true })).toBeVisible();
+    await expect(page.locator('.task-card').getByRole('button', { name: `查看任务 ${setup.task.title}`, exact: true })).toBeVisible();
   } finally { await request.post(`${api}/sessions/${main.id}/stop`); }
 });
 
@@ -189,7 +189,9 @@ test('rename responsive desktop, split and bilingual touch', async ({ page, requ
     const before = await geometry();
     expect(before.every(Boolean)).toBe(true);
     const rename = row.locator('.session-row-rename');
-    await expect(rename).toHaveCSS('opacity', '1');
+    await expect(rename).toBeHidden();
+    if (touch) await row.locator('.session-row-time').tap(); else await row.locator('.session-row-open').hover();
+    await expect(rename).toBeVisible();
     if (touch) await rename.tap(); else await rename.click();
     const input = row.locator('.session-rename-field input');
     await expect(input).toBeFocused();
@@ -236,7 +238,7 @@ test('rename responsive desktop, split and bilingual touch', async ({ page, requ
   const desktop = await browser.newContext({ baseURL: page.url(), viewport: { width: 1280, height: 760 } });
   try {
     const en = await desktop.newPage(); await initialize(en, 'en');
-    await expect(en.getByRole('button', { name: `Rename ${name}` })).toHaveAttribute('data-tip', 'Rename');
+    await expect(en.locator(`[data-session-row="${session.id}"] .session-row-rename`)).toHaveAttribute('data-tip', 'Rename');
     await checkEditor(en, 'rename-desktop-en.png');
     await en.getByRole('button', { name: 'Close session list' }).click();
     await en.locator('.split-toggle').click();

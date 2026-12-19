@@ -24,6 +24,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
   ChatSession,
+  SessionDeletionResult,
   SkillUsageRecord,
   Attachment,
   Check,
@@ -337,6 +338,8 @@ export class Store {
         CREATE TABLE IF NOT EXISTS task_execution_teams (taskId TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, team TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, target TEXT NOT NULL, taskId TEXT, sdkSessionFile TEXT, pendingProposal TEXT, pendingQuestionId TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
         CREATE UNIQUE INDEX IF NOT EXISTS task_session ON sessions(taskId) WHERE target = 'task';
+        CREATE TABLE IF NOT EXISTS consumed_reviewed_changes (name TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS accepted_task_prototypes (path TEXT PRIMARY KEY, reference TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sessionId TEXT NOT NULL, role TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'normal', content TEXT NOT NULL, proposal TEXT, question TEXT, replyToQuestionId TEXT, delivery TEXT, taskId TEXT, createdAt TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, taskId TEXT, sessionId TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, thinkingLevel TEXT, status TEXT NOT NULL, assignment TEXT NOT NULL, result TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS worker_assignments (taskId TEXT NOT NULL, goalRevision INTEGER NOT NULL, workItemId TEXT NOT NULL, executionId TEXT UNIQUE, name TEXT NOT NULL, objective TEXT NOT NULL, assignment TEXT NOT NULL, ownedPaths TEXT NOT NULL, dependencies TEXT NOT NULL, acceptanceCriteria TEXT NOT NULL, expectedArtifacts TEXT NOT NULL, PRIMARY KEY(taskId, goalRevision, workItemId));
@@ -451,7 +454,7 @@ export class Store {
   }
   delta(event: TextDelta) {
     const { text } = event;
-    if (!text) return;
+    if (!text || !this.hasSession(event.sessionId)) return;
     if (event.segment) {
       const previous = this.activeChatText.get(event.sessionId);
       const snapshot = previous?.segment?.id === event.segment.id ? previous.text + text : text;
@@ -470,6 +473,7 @@ export class Store {
     return [...this.activeReplyActivities.values()];
   }
   replyActivity(event: ReplyActivity) {
+    if (!this.hasSession(event.sessionId)) return;
     const live = this.activeChatText.get(event.sessionId);
     if (live && (live.segment?.id !== event.segment?.id || event.message || event.status !== "running"))
       this.activeChatText.delete(event.sessionId);
@@ -478,6 +482,7 @@ export class Store {
     for (const fn of this.replyActivityListeners) fn(event);
   }
   attachReplyActivity(messageId: string, sessionId: string, activity: Omit<ReplyActivity, "message">) {
+    this.session(sessionId);
     this.db.update(messages).set({ replyActivity: activity })
       .where(and(eq(messages.id, messageId), eq(messages.sessionId, sessionId), eq(messages.role, "assistant"))).run();
     return this.messages(sessionId).find((message) => message.id === messageId);
@@ -539,6 +544,13 @@ export class Store {
       .get();
   }
   event(input: NewEvent): TaskEvent {
+    if (input.sessionId) this.session(input.sessionId);
+    const message = input.data?.message as Partial<Message> | undefined;
+    const nestedSessionId = message?.sessionId ?? (input.data?.execution as Partial<Execution> | undefined)?.sessionId;
+    if (nestedSessionId && nestedSessionId !== input.sessionId) this.session(nestedSessionId);
+    if (message?.id && !message.sessionId && !input.sessionId && !this.raw.prepare(
+      "SELECT 1 FROM messages JOIN sessions ON sessions.id = messages.sessionId WHERE messages.id = ?",
+    ).get(message.id)) throw new AppError(404, "SESSION_NOT_FOUND", "找不到这个会话");
     return this.publish(this.insertEvent(input));
   }
   // Commit the public projection and the dependency decision together. No
@@ -1522,8 +1534,11 @@ export class Store {
     return this.db
       .select()
       .from(sessions)
-      .orderBy(asc(sessions.createdAt))
+      .orderBy(asc(sessions.createdAt), sql`rowid`)
       .all();
+  }
+  hasSession(id: string): boolean {
+    return !!this.raw.prepare("SELECT 1 FROM sessions WHERE id = ?").get(id);
   }
   session(id: string): ChatSession {
     const value = this.db
@@ -1533,6 +1548,83 @@ export class Store {
       .get();
     if (!value) throw new AppError(404, "SESSION_NOT_FOUND", "找不到这个会话");
     return value;
+  }
+  deleteMainSession(id: string, checkActivity: () => void, afterCommit: () => void): SessionDeletionResult {
+    const { result, event } = this.raw.transaction(() => {
+      if (this.session(id).target !== "main")
+        throw new AppError(409, "SESSION_DELETE_NOT_MAIN", "只能删除 Main 会话");
+      const main = this.sessions().filter(session => session.target === "main")
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      if (main.length <= 1)
+        throw new AppError(409, "SESSION_DELETE_LAST_MAIN", "必须保留至少一个 Main 会话");
+      checkActivity();
+      if (this.raw.prepare("SELECT 1 FROM executions WHERE sessionId = ? AND role = 'main' AND status = 'running'").get(id))
+        throw new AppError(409, "SESSION_DELETE_BUSY", "会话正在处理输入或回复");
+      if (this.pendingMainActions().some(item => item.sessionId === id))
+        throw new AppError(409, "SESSION_DELETE_PENDING_ACTION", "请先处理此会话的待确认事项或问题");
+      // A recoverable task in the bin still needs its original Main; only
+      // completion or permanent task removal ends the notification dependency.
+      if (this.raw.prepare("SELECT 1 FROM tasks WHERE originMainSessionId = ? AND status <> 'completed'").get(id))
+        throw new AppError(409, "SESSION_DELETE_TASK_DEPENDENCY", "仍有未完成的 Task 依赖此会话接收通知");
+      const index = main.findIndex(session => session.id === id);
+      const result = { deletedSessionId: id, nextMainSessionId: (main[index + 1] ?? main[index - 1])!.id };
+
+      // These accepted references used to have a second life in confirmed
+      // cards, including after Task purge. Keep the facts, not the cards.
+      this.raw.prepare(`INSERT OR IGNORE INTO consumed_reviewed_changes (name)
+        SELECT json_extract(proposal, '$.review.changeName') FROM messages WHERE sessionId = ?
+          AND role = 'user' AND json_type(proposal, '$.review.changeName') = 'text'`).run(id);
+      this.raw.prepare(`INSERT OR IGNORE INTO accepted_task_prototypes (path, reference)
+        SELECT json_extract(ref.value, '$.path'), ref.value FROM messages, json_each(proposal, '$.prototypes') ref
+        WHERE sessionId = ? AND role = 'user' AND json_extract(ref.value, '$.path') LIKE 'tasks/%'`).run(id);
+
+      this.removeSessionReplay(id);
+      this.raw.prepare("DELETE FROM visual_previews WHERE messageId IN (SELECT id FROM messages WHERE sessionId = ?)").run(id);
+      const removeAttachment = this.raw.prepare("DELETE FROM attachments WHERE id = ?");
+      for (const file of this.sessionAttachments(id)) {
+        if (!this.isSharedTaskAttachment(file.id, id)) removeAttachment.run(file.id);
+      }
+      this.raw.prepare("DELETE FROM messages WHERE sessionId = ? AND id NOT IN (SELECT messageId FROM attachments)").run(id);
+      // Only attachment foreign keys need the original message ID. No
+      // restorable text, activity, proposal, answer, or preview is left there.
+      this.raw.prepare(`UPDATE messages SET role = 'system', type = 'normal', content = '', createdAt = '',
+        proposal = NULL, question = NULL, replyToQuestionId = NULL, anchorUserMessageId = NULL, preview = NULL,
+        delivery = NULL, reviewAttention = NULL, replyActivity = NULL, taskId = NULL, leadingSkillEnd = NULL,
+        isProposalRejection = 0 WHERE sessionId = ?`).run(id);
+      this.raw.prepare("DELETE FROM memory_history WHERE sessionId = ? AND taskId IS NULL").run(id);
+      this.raw.prepare("DELETE FROM executions WHERE sessionId = ? AND role = 'main' AND taskId IS NULL").run(id);
+      this.db.delete(sessions).where(eq(sessions.id, id)).run();
+      const event = this.insertEvent({ kind: "system", summary: "Main 会话已删除", data: { sessionDeleted: result } });
+      return { result, event };
+    }).immediate();
+    this.activeChatText.delete(id);
+    for (const [key, activity] of this.activeReplyActivities) {
+      if (activity.sessionId === id) this.activeReplyActivities.delete(key);
+    }
+    afterCommit();
+    try { this.publish(event); }
+    catch (error) { console.error("Main deletion notification failed:", errorText(error)); }
+    return result;
+  }
+  private removeSessionReplay(id: string) {
+    // Both the session column and the serialized message were used to associate
+    // changes with a conversation. Match both, including old copies with only
+    // the message ID. Keep only independent Task facts in any mixed event.
+    const rows = this.raw.prepare(`SELECT seq, taskId, sessionId, kind, data FROM events WHERE sessionId = @id
+      OR json_extract(data, '$.message.sessionId') = @id
+      OR json_extract(data, '$.message.id') IN (SELECT id FROM messages WHERE sessionId = @id)
+      OR json_extract(data, '$.execution.sessionId') = @id`).all({ id }) as
+      (Pick<TaskEvent, "seq" | "taskId" | "sessionId" | "kind"> & { data: string })[];
+    const remove = this.raw.prepare("DELETE FROM events WHERE seq = ?");
+    const retain = this.raw.prepare("UPDATE events SET sessionId = ?, summary = ?, data = ? WHERE seq = ?");
+    for (const row of rows) {
+      const { task, check, integration, result, deliveryRevision, hideFromLog } = JSON.parse(row.data) as TaskEvent["data"];
+      const facts = row.taskId && {
+        task, check, integration, ...(row.kind === "delivery" && { result, deliveryRevision }),
+      };
+      if (!facts || !Object.values(facts).some(value => value !== undefined)) remove.run(row.seq);
+      else retain.run(row.sessionId === id ? null : row.sessionId, "Task 记录已更新", JSON.stringify({ ...facts, hideFromLog }), row.seq);
+    }
   }
   firstMainQuestion(sessionId: string) {
     const session = this.session(sessionId);
@@ -1672,7 +1764,8 @@ export class Store {
       if (proposal.taskId) {
         const task = this.db.select().from(tasks).where(eq(tasks.id, proposal.taskId)).get();
         if (!task || task.deletedAt || task.status === "completed" || task.goalRevision !== proposal.baseRevision) continue;
-      } else if (proposal.review) {
+      } else {
+        if (!proposal.review) continue;
         const scope = this.currentScopeQuestion(session.id);
         if (!scope?.confirmed || scope.id !== proposal.review.scopeId || this.reviewedChangeWasCreated(proposal.review.changeName)) continue;
       }
@@ -1753,8 +1846,9 @@ export class Store {
   reviewedChangeWasCreated(changeName: string) {
     return !!this.raw.prepare(`
       SELECT 1 FROM messages WHERE role = 'user' AND json_extract(proposal, '$.review.changeName') = ?
-      UNION ALL SELECT 1 FROM tasks WHERE changeName = ? LIMIT 1
-    `).get(changeName, changeName);
+      UNION ALL SELECT 1 FROM tasks WHERE changeName = ?
+      UNION ALL SELECT 1 FROM consumed_reviewed_changes WHERE name = ? LIMIT 1
+    `).get(changeName, changeName, changeName);
   }
   sessionAttachments(sessionId: string): Attachment[] {
     return this.db
@@ -1785,8 +1879,29 @@ export class Store {
       .innerJoin(messages, eq(attachments.messageId, messages.id))
       .where(eq(attachments.id, id))
       .get();
-    if (!file) throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该附件");
+    if (!file || (!this.hasSession(file.sessionId) && !this.isSharedTaskAttachment(id)))
+      throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该附件");
     return file;
+  }
+  sessionAttachment(sessionId: string, id: string): Attachment {
+    const file = this.attachment(id);
+    if (file.sessionId !== sessionId)
+      throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该会话的附件");
+    return file;
+  }
+  private isSharedTaskAttachment(id: string, removedSessionId?: string): boolean {
+    // Persisted tasks and their goal revisions, including in the bin, are
+    // independent of the originating conversation.
+    if (this.raw.prepare(`SELECT 1 FROM tasks, json_each(tasks.attachmentIds) ref WHERE ref.value = @id
+      UNION ALL SELECT 1 FROM events JOIN tasks ON tasks.id = events.taskId,
+        json_each(events.data, '$.task.attachmentIds') ref
+      WHERE json_extract(events.data, '$.task.id') = tasks.id AND ref.value = @id LIMIT 1`).get({ id })) return true;
+    // A currently actionable card in another Main may have legally inherited
+    // the material when published. Its stale/rejected predecessors grant no access.
+    return this.pendingMainActions().some(item => item.sessionId !== removedSessionId &&
+      (item.kind === "proposal" || item.kind === "goal") &&
+      (this.raw.prepare("SELECT 1 FROM messages, json_each(proposal, '$.attachmentIds') WHERE messages.id = ? AND value = ?")
+        .get(item.id, id) !== undefined));
   }
   // Shared by ordinary messages and questions so a short transaction writes
   // the message, its attachment rows, the session stamp and one event together.
@@ -1799,6 +1914,7 @@ export class Store {
     sessionPatch: Partial<ChatSession> = {},
     inputMetadata?: MessageInputMetadata,
   ) {
+    this.session(message.sessionId);
     if (message.anchorUserMessageId && (message.role !== "assistant" ||
         !this.raw.prepare("SELECT 1 FROM messages WHERE id=? AND sessionId=? AND role='user'")
           .get(message.anchorUserMessageId, message.sessionId)))
@@ -1887,6 +2003,7 @@ export class Store {
   }
 
   visualPreview(sessionId: string, messageId: string): VisualPreview {
+    this.session(sessionId);
     const row = this.db
       .select({ summary: messages.preview, variants: visualPreviews.variants })
       .from(visualPreviews)
@@ -1940,10 +2057,11 @@ export class Store {
       SELECT item.value AS ref FROM tasks, json_each(tasks.prototypes) item
       WHERE json_extract(item.value,'$.path')=? UNION ALL
       SELECT item.value AS ref FROM messages, json_each(messages.proposal,'$.prototypes') item
-      WHERE json_extract(item.value,'$.path')=? LIMIT 1
+      WHERE json_extract(item.value,'$.path')=? UNION ALL
+      SELECT reference FROM accepted_task_prototypes WHERE path = ? LIMIT 1
     `,
       )
-      .get(path, path) as { ref: string } | undefined;
+      .get(path, path, path) as { ref: string } | undefined;
     return result && (JSON.parse(result.ref) as PrototypeReference);
   }
 
@@ -2353,6 +2471,7 @@ export class Store {
     });
   }
   putExecution(value: Execution, startsImplementation = false) {
+    if (value.role === "main") this.session(value.sessionId);
     const pending: TaskEvent[] = [];
     this.db.transaction(() => {
       this.db.insert(executions).values(value)

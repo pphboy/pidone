@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, RotateCcw, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, useTrash } from "../api";
+import { api, availableMain, useTrash } from "../api";
 import { useUI } from "../state";
 import { localizedStatus } from "../task-status";
 import { useI18n, type Locale } from "../i18n";
@@ -91,7 +91,7 @@ export function TrashSettings({ enabled }: { enabled: boolean }) {
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       if (leavesChat && useUI.getState().sessionId === chat?.id)
-        ui.set({ sessionId: task.originMainSessionId });
+        ui.set({ sessionId: availableMain(query, task.originMainSessionId) });
       setConfirming(null);
       ui.notify(m.zh.purged);
     } catch (caught) {

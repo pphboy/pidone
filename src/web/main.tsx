@@ -38,12 +38,12 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Sheet, cn, useNativeSelectEscape } from "./components/ui";
-import { api, serviceApi, cacheSession, readTask, readTaskDeliveries, useEvents, useSnapshot, useTask } from "./api";
+import { api, availableMain, isDeletedSession, serviceApi, cacheSession, readTask, readTaskDeliveries, useEvents, useSnapshot, useTask } from "./api";
 import { currentProjectId, isProjectPreview, isProjectHome, projectPage, projectStatusKey, projectsKey, serviceClient } from "./project-context";
 import type { ProjectSummary } from "../shared/projects";
 import { ProjectManagerContent, ProjectPreparationNotice, allowProjectNavigation, presentProjectError } from "./components/project-manager";
 import { projectMessages } from "./i18n/projects.messages";
-import { useUI } from "./state";
+import { clearDeletedSession, useUI } from "./state";
 import { openReviewAttention, registerMessageNavigation, registerReviewNavigation, type ReviewDestination } from "./message-navigation";
 import type { Message } from "../shared/contracts";
 import {
@@ -196,7 +196,7 @@ function App({ project }: { project: ProjectSummary }) {
       const current = useUI.getState();
       if (current.sessionId !== initialSession || current.view !== initialView || current.selectedTask !== initialTask)
         throw new DOMException("Superseded", "AbortError");
-      if (!messages.some(row => row.id === messageId)) return false;
+      if (isDeletedSession(query, sessionId) || !messages.some(row => row.id === messageId)) return false;
       query.setQueryData(["messages", sessionId], messages);
       return await new Promise<boolean>((resolve, reject) => {
         const abort = () => {
@@ -255,18 +255,30 @@ function App({ project }: { project: ProjectSummary }) {
   useEvents(cursor.current, project.runtimeId!);
   const data = snapshot.data;
   useEffect(() => {
-    if (
-      !restoredSelection.current &&
-      data &&
-      (!ui.sessionId || !data.sessions.some((s) => s.id === ui.sessionId))
-    ) {
-      if (chatLink && ui.sessionId === chatLink) ui.notify(t(projectMessages, "objectUnavailable"));
-      ui.set({
-        sessionId: data.sessions.find((s) => s.target === "main")?.id ?? null,
-      });
+    if (data) {
+      const state = useUI.getState();
+      const ordered = data.sessions.filter(row => row.target === "main").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(row => row.id);
+      const remaining = new Set(ordered);
+      for (const [i, id] of state.knownMainSessionIds.entries()) {
+        if (remaining.has(id)) continue;
+        const prior = state.knownMainSessionIds;
+        const next = [...prior.slice(i + 1), ...prior.slice(0, i).reverse()].find(key => remaining.has(key)) ?? ordered[0] ?? null;
+        clearDeletedSession(id, next);
+      }
+      if (state.knownMainSessionIds.join() !== ordered.join()) state.set({ knownMainSessionIds: ordered });
+      if (!restoredSelection.current && (!state.sessionId || !data.sessions.some(row => row.id === state.sessionId))) {
+        if (chatLink && state.sessionId === chatLink) state.notify(t(projectMessages, "objectUnavailable"));
+        if (useUI.getState().sessionId === state.sessionId) state.set({ sessionId: ordered[0] ?? null });
+      }
+      restoredSelection.current = true;
     }
-    if (data) restoredSelection.current = true;
-  }, [data?.sessions, ui.sessionId]);
+    const target = sourceRef.current;
+    if (target && isDeletedSession(query, target.sessionId)) {
+      target.done(false);
+      sourceRef.current = null;
+      setSource(null);
+    }
+  }, [data?.sessions, query]);
   useEffect(() => {
     if (!data || !reviewLink.requested) return;
     const { destination } = reviewLink;
@@ -612,7 +624,7 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       if (leavesDeletedChat && useUI.getState().sessionId === chat?.id)
-        ui.set({ sessionId: deleted.originMainSessionId });
+        ui.set({ sessionId: availableMain(query, deleted.originMainSessionId) });
       if (useUI.getState().selectedTask === deleted.id)
         ui.set({ selectedTask: null });
       ui.notify(boardMessages.zh.deletedNotice);
@@ -664,7 +676,7 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       if (leavesChat && useUI.getState().sessionId === chat?.id)
-        ui.set({ sessionId: origin });
+        ui.set({ sessionId: availableMain(query, origin) });
       if (useUI.getState().selectedTask === id) ui.set({ selectedTask: null });
       ui.notify(boardMessages.zh.purgedNotice);
     } catch (error) {

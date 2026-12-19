@@ -94,6 +94,7 @@ test("Main first-send naming follows successful headers without waiting for the 
   const search = page.getByLabel("搜索会话");
   await search.fill(temporaryTitle);
   await sessionRow.hover();
+  await sessionRow.locator(".session-row-open").hover();
   await sessionRow.locator(".session-row-rename").click();
   const editor = page.getByLabel("会话名称");
   await editor.fill("尚未保存的编辑内容");

@@ -10,6 +10,7 @@ import {
   confirmInput,
   createSessionInput,
   renameSessionInput,
+  deleteSessionInput,
   messageInput,
   attachmentLimits,
   imageMimeTypes,
@@ -218,6 +219,13 @@ export function registerRuntimeRoutes(app: FastifyInstance, projects: ProjectAcc
     const { name } = renameSessionInput.parse(request.body);
     return projectRuntime(request).store.renameSession(id, name);
   });
+  app.post("/sessions/:id/delete", (request, reply) => {
+    const { id } = idParams.parse(request.params);
+    emptyQuery.parse(request.query);
+    deleteSessionInput.parse(request.body);
+    reply.header("Cache-Control", "no-store");
+    return projectRuntime(request).deleteMainSession(id);
+  });
   const invalidSuggestionRequest = () => new AppError(400, "INVALID_INPUT", "名称候选请求不接受输入参数");
   app.post("/sessions/:id/name/suggestion", {
     errorHandler(error: Error & { statusCode?: number }, request, reply) {
@@ -290,14 +298,14 @@ export function registerRuntimeRoutes(app: FastifyInstance, projects: ProjectAcc
           attachmentId: z.string().regex(/^A-[a-f0-9]+$/),
         })
         .parse(request.params);
-      store.session(id);
-      const file = store.attachment(attachmentId);
-      if (file.sessionId !== id)
-        throw new AppError(404, "ATTACHMENT_NOT_FOUND", "找不到该会话的附件");
+      const file = store.sessionAttachment(id, attachmentId);
       requireReadableAttachments(runtime.config.dataDir, [file]);
       const bytes = await readFile(await existingWithin(runtime.config.dataDir,
         attachmentPath(runtime.config.dataDir, file.id)));
+      // The owner may have been removed while the file read was in flight.
+      store.sessionAttachment(id, attachmentId);
       return reply
+        .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header(
           "Content-Disposition",
@@ -353,7 +361,7 @@ export function registerRuntimeRoutes(app: FastifyInstance, projects: ProjectAcc
     const { id } = idParams.parse(request.params);
     store.session(id);
     void runtime.trackOperation(runtime.stopSession(id)
-      .catch((error) => store.message(id, "system", errorText(error))));
+      .catch((error) => { if (store.hasSession(id)) store.message(id, "system", errorText(error)); }));
     return reply.code(202).send({ accepted: true });
   });
   app.post("/tasks/export", (request, reply) => {

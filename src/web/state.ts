@@ -18,6 +18,7 @@ interface UIState {
   split: boolean;
   sidebarWidth: number;
   sessionId: string | null;
+  knownMainSessionIds: string[];
   drafts: Record<string, string>;
   references: Record<string, ChatReference[]>;
   questionDrafts: Record<string, QuestionDraft>;
@@ -46,6 +47,29 @@ interface UIState {
   delta(id: string, value: string, snapshot?: boolean): void;
   clearStream(id: string): void;
 }
+export function clearDeletedSession(id: string, next: string | null) {
+  const state = useUI.getState();
+  const without = <T,>(record: Record<string, T>, ...keys: string[]) => {
+    if (!keys.some(key => key in record)) return record;
+    const rest = { ...record };
+    for (const key of keys) delete rest[key];
+    return rest;
+  };
+  const segment = state.replyActivities[id]?.segment?.id;
+  state.set({
+    ...(state.sessionId === id ? { sessionId: next } : {}),
+    knownMainSessionIds: state.knownMainSessionIds.filter(key => key !== id),
+    drafts: without(state.drafts, id),
+    references: without(state.references, id),
+    files: without(state.files, id),
+    chatErrors: without(state.chatErrors, id),
+    questionDrafts: without(state.questionDrafts, ...Object.keys(state.questionDrafts).filter(key => key.startsWith(`${id}:`))),
+    streams: without(state.streams, id, ...(segment ? [segment] : [])),
+    replyActivities: without(state.replyActivities, id),
+    pendingReplyMessages: without(state.pendingReplyMessages, id),
+  });
+}
+
 export const useUI = create<UIState>()(
   persist(
     (set) => ({
@@ -54,6 +78,7 @@ export const useUI = create<UIState>()(
       split: false,
       sidebarWidth: 380,
       sessionId: null,
+      knownMainSessionIds: [],
       drafts: {},
       references: {},
       questionDrafts: {},
@@ -148,10 +173,11 @@ export const useUI = create<UIState>()(
         const saved = persisted as (Partial<UIState> & { splitWork?: unknown; standaloneChat?: unknown }) | undefined;
         const work = saved?.splitWork;
         const validWork = work === "board" || work === "evolution" || work === "files" || work === "memory" ? work : null;
-        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : saved?.standaloneChat === true ? { view: "chat" as const } : {}) };
+        return { ...current, sessionId: saved?.sessionId ?? current.sessionId, knownMainSessionIds: saved?.knownMainSessionIds ?? [], drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : saved?.standaloneChat === true ? { view: "chat" as const } : {}) };
       },
       partialize: (state) => ({
         sessionId: state.sessionId,
+        knownMainSessionIds: state.knownMainSessionIds,
         drafts: state.drafts,
         references: state.references,
         sidebarWidth: state.sidebarWidth,
