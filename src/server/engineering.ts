@@ -627,7 +627,7 @@ export class Engineering {
     if (!await git(check, 1))
       throw new AppError(409, "WORKTREE_PATH", "现有 Git 规则未能忽略 .pidone/worktrees/，请核对项目的忽略规则后重试");
   }
-  async prepareWorkspace(taskId: string, signal: AbortSignal, legacyWorktree?: string, requireNew = false) {
+  async prepareWorkspace(taskId: string, signal: AbortSignal, legacyWorktree?: string, proposalId?: string) {
     const { root, git } = await this.projectRepository(taskId, signal);
     const baseBranch = await git(["symbolic-ref", "--short", "HEAD"]);
     const baseSha = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
@@ -648,6 +648,8 @@ export class Engineering {
     };
     const expected = (entry: string[] | undefined) =>
       entry?.includes(`branch ${ref}`) && (legacyWorktree !== undefined || entry.includes(`HEAD ${baseSha}`));
+    const lockReason = proposalId && `PiDone task confirmation ${proposalId}`;
+    const ownsLock = (entry: string[] | undefined) => !!lockReason && !!entry?.includes(`locked ${lockReason}`);
     const verifyDirectory = async (commandSignal: AbortSignal) => {
       if (await realpath(worktree) !== worktree) throw conflicting();
       const [actualRoot, actualMetadata, actualRef] = (await this.git(taskId, worktree,
@@ -679,17 +681,20 @@ export class Engineering {
       if (error.code === "ENOENT") return false;
       throw error;
     });
-    if (requireNew && (existingRef || occupied || await registration())) throw conflicting();
-    if (occupied) {
+    const registered = lockReason ? await registration() : undefined;
+    const retryCheckout = ownsLock(registered) && occupied && existingRef === baseSha && expected(registered);
+    if (lockReason && (existingRef || occupied || registered) && !retryCheckout) throw conflicting();
+    if (occupied && !retryCheckout) {
       if (existingRef !== baseSha) throw conflicting();
       await verify();
       return { workspace };
     }
     if (existingRef && existingRef !== baseSha) throw conflicting();
 
-    const discard = async () => {
+    const discard = async (requireLock = false) => {
       const cleanupSignal = new AbortController().signal;
       const entry = await registration(cleanupSignal);
+      if (requireLock && !ownsLock(entry)) throw conflicting();
       if (entry) {
         if (!expected(entry)) throw conflicting();
         if (await exists(worktree)) {
@@ -699,33 +704,44 @@ export class Engineering {
           if (await this.git(taskId, worktree, ["status", "--porcelain", "--ignored", "--untracked-files=all"], cleanupSignal))
             throw new AppError(409, "WORKTREE_DIRTY", `工作区 ${worktree} 已有文件改动，已保留，请核对后重试`);
         }
+        if (ownsLock(entry)) await git(["worktree", "unlock", "--", worktree], undefined, cleanupSignal);
         await git(["worktree", "remove", "--", worktree], undefined, cleanupSignal);
       } else if (await exists(worktree)) {
         throw conflicting();
       }
-      if (!existingRef && await git(["rev-parse", "--verify", "--quiet", ref], 1, cleanupSignal) === baseSha)
+      if ((!existingRef || retryCheckout) && await git(["rev-parse", "--verify", "--quiet", ref], 1, cleanupSignal) === baseSha)
         await git(["branch", "-d", "--", branch], undefined, cleanupSignal);
     };
-    let added = false;
     try {
-      await git(existingRef
-        ? ["worktree", "add", worktree, branch]
-        : ["worktree", "add", "-b", branch, worktree, baseSha]);
-      added = true;
+      if (retryCheckout) {
+        await verifyDirectory(signal);
+        // Checkout failures can leave tracked files missing. Retry the hook only
+        // after verifying the checkout itself, without removing local outputs.
+        if (await this.git(taskId, worktree, ["status", "--porcelain", "--untracked-files=no"], signal))
+          throw new AppError(409, "WORKTREE_DIRTY", `工作区 ${worktree} 的受 Git 跟踪内容已变化，已保留，请核对后重试`);
+        await this.git(taskId, worktree, ["hook", "run", "--ignore-missing", "post-checkout", "--", "0".repeat(baseSha.length), baseSha, "1"], signal);
+      } else {
+        // Git writes the lock as it registers the checkout, before running the
+        // hook. It proves ownership even if the hook makes worktree add fail.
+        await git(existingRef
+          ? ["worktree", "add", worktree, branch]
+          : ["worktree", "add", ...(lockReason ? ["--lock", "--reason", lockReason] : []), "-b", branch, worktree, baseSha]);
+      }
       await verify();
+      if (lockReason) {
+        if (!ownsLock(await registration())) throw conflicting();
+        await git(["worktree", "unlock", "--", worktree]);
+      }
     } catch (error) {
-      // A failed strict add cannot prove that any resulting resource is ours.
-      if (requireNew && !added) throw error;
-      // Git may have written the branch or checkout before returning an error.
       try {
-        await discard();
+        await discard(!!lockReason);
       } catch (cleanupError) {
         throw new AppError(409, "WORKTREE_PREPARE_FAILED",
           `无法准备任务工作区 ${worktree}。请核对目录和 Git 分支后重试。\n${errorText(error)}\n${errorText(cleanupError)}`);
       }
       throw error;
     }
-    return { workspace, discard };
+    return { workspace, discard: () => discard() };
   }
   async prepare(task: Task, signal: AbortSignal) {
     let worktree = task.worktree;

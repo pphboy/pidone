@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { loadSettings } from "../src/server/config.js";
@@ -61,6 +61,9 @@ it("retries the same reviewed proposal after failed preparation and deduplicates
   let pending: ReturnType<typeof f.confirm> | undefined;
   try {
     const proposalId = await f.newProposal(report);
+    const create = f.store.session(f.sessionId).pendingProposal!;
+    const taskId = `T-${create.review!.changeName}`;
+    const worktree = join(f.project, ".pidone", "worktrees", taskId);
     const branchTip = (await exec("git", ["rev-parse", "main"], { cwd: f.project })).stdout;
     const hook = join(f.project, ".git/hooks/post-checkout");
     await writeFile(hook, "#!/bin/sh\nmkdir -p dist\nprintf 'local output' > dist/keep.txt\nexit 1\n", { mode: 0o700 });
@@ -69,7 +72,12 @@ it("retries the same reviewed proposal after failed preparation and deduplicates
     expect(failed.json().code).toBe("WORKTREE_PREPARE_FAILED");
     expect(f.store.listTasks()).toEqual([]);
     expect(f.store.session(f.sessionId).pendingProposal).toMatchObject({ id: proposalId, verification: "non_application" });
-    await rm(hook);
+    expect(await readFile(join(worktree, "dist", "keep.txt"), "utf8")).toBe("local output");
+    const stillFailing = await f.confirm(proposalId, { approval: "human" });
+    expect(stillFailing.statusCode, stillFailing.body).toBe(409);
+    expect(stillFailing.json().code).toBe("WORKTREE_PREPARE_FAILED");
+    expect(f.store.listTasks()).toEqual([]);
+    await writeFile(hook, "#!/bin/sh\nprintf 'hook ran' > dist/retried.txt\n");
     const original = f.runtime.engineering.prepareWorkspace.bind(f.runtime.engineering);
     const prepare = vi.spyOn(f.runtime.engineering, "prepareWorkspace").mockImplementationOnce(async (...args) => {
       preparing = true;
@@ -86,7 +94,10 @@ it("retries the same reviewed proposal after failed preparation and deduplicates
     const created = await pending;
     expect(created.statusCode, created.body).toBe(202);
     const task = created.json<Task>();
-    expect(task).toMatchObject({ id: `T-${proposalId.slice(2)}`, deliveryPolicy: human, verification: "non_application", tags: ["Docs"] });
+    expect(task).toMatchObject({ id: taskId, worktree, deliveryPolicy: human, verification: "non_application", tags: ["Docs"] });
+    expect(await readFile(join(worktree, "dist", "keep.txt"), "utf8")).toBe("local output");
+    expect(await readFile(join(worktree, "dist", "retried.txt"), "utf8")).toBe("hook ran");
+    expect((await exec("git", ["worktree", "list", "--porcelain"], { cwd: f.project })).stdout).not.toContain(`locked PiDone task confirmation ${proposalId}`);
     expect((await f.confirm(proposalId, { approval: "auto" })).json().code).toBe("PROPOSAL_CHANGED");
     expect(f.store.listTasks().map(saved => saved.id)).toEqual([task.id]);
     expect(prepare).toHaveBeenCalledTimes(1);

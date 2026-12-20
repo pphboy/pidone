@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { Task } from "../../src/shared/contracts";
 import type { ExecutionCandidates, ExecutionPreset, ExecutionTeam } from "../../src/shared/execution-presets";
 
 interface Project { id: string; sessionId: string; proposalId: string; title: string; local: string; localId: string; repo: string }
@@ -268,7 +269,7 @@ test("save both modes, reuse across projects, preserve a chosen team, and correc
   const chosen: ExecutionTeam = { taskLead: { model: leadRef, skillIds: [] }, worker: { model: leadRef, skillIds: [] } };
   expect(accepted.request().postDataJSON()).toEqual({ proposalId: b.proposalId, action: "confirm", approval: "human", team: chosen });
   await expect(other).toBeHidden();
-  const taskId = `T-${b.proposalId.slice(2)}`;
+  const { id: taskId } = await accepted.json() as Task;
   await expect.poll(async () => (await (await request.get(`/__test/execution-handoff/${b.id}/${taskId}`)).json())).toMatchObject({ team: chosen,
     calls: expect.arrayContaining([expect.objectContaining({ taskId, role: "taskLead", connectionId: fixture.leadModelId, skillIds: [] })]),
   });
@@ -300,7 +301,7 @@ test("a new proposal starts independently and default confirmation persists the 
   const accepted = await submit(page, project, revised.getByRole("button", { name: baseCopy.create, exact: true }));
   expect(accepted.status(), await accepted.text()).toBe(202);
   expect(accepted.request().postDataJSON()).toEqual({ proposalId, action: "confirm", approval: "auto", team: expected });
-  const taskId = `T-${proposalId.slice(2)}`;
+  const { id: taskId } = await accepted.json() as Task;
   await expect.poll(async () => (await (await request.get(`/__test/execution-handoff/${project.id}/${taskId}`)).json())).toMatchObject({ team: expected,
     calls: expect.arrayContaining([expect.objectContaining({ taskId, role: "taskLead", connectionId: fixture.leadModelId, skillIds: [fixture.shared.id] })]),
   });

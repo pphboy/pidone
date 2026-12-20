@@ -1944,10 +1944,10 @@ test("session picker starts in the current category, searches and sorts real ses
     expected,
   );
   await expect(
-    page.locator(`button[data-session-id="${beta.id}"] time`),
+    page.locator(".session-row").filter({ has: page.locator(`button[data-session-id="${beta.id}"]`) }).locator("time"),
   ).toHaveText(/^\d{2}:\d{2}$/);
   await expect(
-    page.locator(`button[data-session-id="${alpha.id}"] time`),
+    page.locator(".session-row").filter({ has: page.locator(`button[data-session-id="${alpha.id}"]`) }).locator("time"),
   ).toHaveText(/^\d{2}:\d{2}$/);
   await expect(
     page.locator(`button[data-session-id="${alpha.id}"] .session-current`),
@@ -2125,7 +2125,9 @@ test("session picker scrolls independently and keeps long names usable at 360px"
   ).toBeLessThanOrEqual(360);
   await page.getByLabel("搜索会话").fill(`${tag} 11`);
   const row = page.locator(".session-picker-list .session-row").first();
-  await expect(row.locator('.session-row-open')).toHaveAttribute("title", `${tag} 11 ${long}`);
+  const timestamp = await row.locator(".session-row-time").getAttribute("title");
+  expect(timestamp).toBeTruthy();
+  await expect(row.locator('.session-row-open')).toHaveAttribute("title", `${tag} 11 ${long} · ${timestamp}`);
   const name = row.locator('.session-row-name'), time = row.locator('time');
   const metrics = await name.evaluate(el => ({ overflow: el.scrollWidth > el.clientWidth, whiteSpace: getComputedStyle(el).whiteSpace, ellipsis: getComputedStyle(el).textOverflow }));
   expect(metrics).toEqual({ overflow: true, whiteSpace: 'nowrap', ellipsis: 'ellipsis' });

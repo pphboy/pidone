@@ -1125,7 +1125,7 @@ export class Runtime {
     // Retrying a pending proposal must target the same branch and checkout.
     const id = proposalTaskId(proposal);
     const verification = deliveryVerificationSchema.parse(proposal.verification);
-    const prepared = await this.engineering.prepareWorkspace(id, signal, undefined, isSemanticChangeName(review.changeName)).catch((error: unknown) => {
+    const prepared = await this.engineering.prepareWorkspace(id, signal, undefined, isSemanticChangeName(review.changeName) ? proposal.id : undefined).catch((error: unknown) => {
       if (error instanceof AppError) throw error;
       throw new AppError(409, "WORKTREE_PREPARE_FAILED", `无法准备任务工作区。\n${errorText(error)}`);
     });

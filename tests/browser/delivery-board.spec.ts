@@ -126,7 +126,6 @@ test("review policy is keyboard-selectable, retained on real creation failure an
   expect(setup.ok(), await setup.text()).toBeTruthy();
   const { session, pending, history } = await setup.json();
   const proposalId = pending.proposalId as string;
-  const createdTaskId = `T-${proposalId.slice(2)}`;
   const confirmations: unknown[] = [];
   page.on("request", req => {
     if (req.method() === "POST" && req.url().endsWith(`${api}/sessions/${session.id}/confirm`)) confirmations.push(req.postDataJSON());
@@ -234,13 +233,14 @@ test("review policy is keyboard-selectable, retained on real creation failure an
     await block(false);
     // Confirmation also notifies Main asynchronously. Let that turn settle
     // before removing the fixture session it writes to.
-    const created = await request.get(`${api}/tasks/${createdTaskId}`);
-    if (created.ok()) {
+    const snapshot = await (await request.get(`${api}/snapshot`)).json() as Snapshot;
+    const created = snapshot.tasks.find(task => task.originMainSessionId === session.id);
+    if (created) {
       await expect.poll(async () => {
         const snapshot: Snapshot = await (await request.get(`${api}/snapshot`)).json();
         return snapshot.busySessionIds.includes(session.id);
       }).toBe(false);
-      expect((await request.post(`${api}/tasks/${createdTaskId}/delete`, { data: {} })).ok()).toBeTruthy();
+      expect((await request.post(`${api}/tasks/${created.id}/delete`, { data: {} })).ok()).toBeTruthy();
     }
     await request.post("/__test/prototype-reader/cleanup");
   }

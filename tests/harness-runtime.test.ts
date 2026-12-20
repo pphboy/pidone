@@ -524,7 +524,7 @@ it("keeps confirmation pending until its worktree has a readable OpenSpec config
     const main = store.sessions()[0]!;
     const pending = await reviewedProposalFixture(runtime, main.id, { title: "Retry", goal: "Prepare the worktree", criteria: ["Works"] });
     await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({
-      code: "GIT_FAILED",
+      code: "WORKTREE_PREPARE_FAILED",
     });
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
@@ -537,14 +537,15 @@ it("keeps confirmation pending until its worktree has a readable OpenSpec config
 
     await rm(hook);
     const configPath = join(worktree, "openspec/config.yaml");
-    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({ code: "WORKTREE_PATH" });
+    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({ code: "WORKTREE_PREPARE_FAILED" });
     expect(store.listTasks()).toEqual([]);
     expect(store.session(main.id).pendingProposal?.id).toBe(pending.proposalId);
     expect(store.messages(main.id).filter(message => message.taskId || message.role === "user" && !message.replyToQuestionId)).toEqual([]);
 
     await writeFile(configPath, await readFile(join(project, "openspec/config.yaml"), "utf8"));
-    await expect(runtime.confirm(main.id, pending.proposalId)).rejects.toMatchObject({ code: "WORKTREE_PATH" });
-    expect(store.listTasks()).toEqual([]);
+    const created = await runtime.confirm(main.id, pending.proposalId);
+    expect(created).toMatchObject({ worktree });
+    expect(store.listTasks().map(task => task.id)).toEqual([expect.stringMatching(/^T-test-task-/)]);
     expect(await readdir(worktrees)).toEqual(entries);
     expect(await readFile(join(worktree, "dist/keep.txt"), "utf8")).toBe("local output");
   } finally { await runtime.close(); store.close(); }

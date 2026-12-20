@@ -1064,9 +1064,10 @@ for (const viewport of [
     await expect(rows).toHaveCount(6);
     const firstRow = rows.filter({ hasText: "Updated Developer" });
     await expect(firstRow).toBeVisible();
-    await expect(firstRow).toHaveAttribute("title", /Updated Developer/);
+    await expect(firstRow).toHaveAttribute("data-team-hint", /Updated Developer/);
     await expect(firstRow.getByText("high", { exact: true })).toBeVisible();
     await expect(firstRow.locator(".pixel-avatar")).toHaveCount(1);
+    await firstRow.hover();
     const memberFilter = roster.getByRole("button", { name: /筛选.*Updated Developer/ });
     await memberFilter.click();
     await page.getByRole("button", { name: "复制成员 ID" }).click();
@@ -1820,14 +1821,15 @@ test("compact header keeps search contextual and reminder details passive", asyn
   await page.getByRole("button", { name: "清空搜索", exact: true }).click();
   await search.press("Escape");
   const card = page.locator(`.task-card[data-task-id="${task.id}"]`);
-  await card.click();
+  const opener = card.locator(".card-open");
+  await opener.click();
   const detail = page.getByRole("dialog", { name: "Task 详情" });
   await expect(detail.getByRole("tab", { name: "任务", exact: true })).toBeVisible();
   await expect(detail.getByRole("tab", { name: "团队" })).toBeVisible();
   await page.keyboard.press("Control+k");
   expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
-  await expect(card).toBeFocused();
+  await expect(opener).toBeFocused();
   const evolution = page.getByRole("button", { name: "任务演进", exact: true });
   await evolution.click();
   await expect(page.locator(".workspace-evolution")).toBeVisible();
@@ -1879,17 +1881,17 @@ test("compact cards retain long titles, real members and live log previews", asy
   await expect(card.getByTestId("card-log")).toHaveAttribute("data-preview-key", `seq-${latest.events.at(-1)!.seq}`);
   await expect(card.locator(".card-log-text")).toHaveText("实际输出示例");
   expect((await card.boundingBox())!.height).toBe(height);
-  await card.getByRole("button", { name: "复制任务 ID", exact: true }).click();
+  await card.getByRole("button", { name: "复制 Task ID", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await card.focus(); await page.keyboard.press("Enter");
+  const opener = card.locator(".card-open");
+  await opener.press("Enter");
   await expect(page.getByRole("dialog", { name: "Task 详情" }).getByText(title, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await page.screenshot({ path: info.outputPath("compact-card-1440.png") });
   await page.setViewportSize({ width: 360, height: 720 });
   // The same virtualized log keeps readable space, wrapping and row spacing
   // at 360px without widening the page.
-  await card.focus();
-  await page.keyboard.press("Enter");
+  await opener.press("Enter");
   const narrowDetails = page.getByRole("dialog", { name: "Task 详情" });
   await expect(narrowDetails).toBeVisible();
   await narrowDetails.getByRole("tab", { name: "团队" }).click();
@@ -2004,7 +2006,12 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
     await request.post("/__test/proposal", { data: { tags: [" 聊天 ", "UX"] } })
   ).json();
   const taggedProposal = page.locator(`[data-proposal-id="${tagged.id}"]`);
+  const snapshot = await (await request.get("/api/projects/P-000000000001/snapshot")).json() as Snapshot;
+  const session = snapshot.sessions.find(row => row.pendingProposal?.id === tagged.id)!;
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+  await ensureSessions(page);
+  await page.getByRole("tab", { name: "Main 讨论", exact: true }).click();
+  await page.locator(`.session-row-open[data-session-id="${session.id}"]`).click();
   await expect(taggedProposal.locator(".goal-tags .task-tag")).toHaveText([
     "聊天",
     "UX",
@@ -2016,10 +2023,13 @@ test("task tags keep stable colors, collapse and read-only surfaces", async ({ p
   await expect(legacyProposal).toBeVisible();
   await expect(legacyProposal.locator(".goal-tags")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("task-tags-1440.png") });
-  // The controlled server persists between tests; resolve the last proposal so
-  // later tests do not inherit a pending Main confirmation.
-  await legacyProposal.getByRole("button", { name: "暂不创建任务" }).click();
+  // This fixture skips review, so the UI keeps its actions disabled. Clear
+  // the pending proposal through the API before the next test.
   await expect(legacyProposal.getByRole("button", { name: "暂不创建任务" })).toBeDisabled();
+  const rejected = await request.post(`/api/projects/P-000000000001/sessions/${session.id}/confirm`, {
+    data: { proposalId: legacy.id, action: "reject" },
+  });
+  expect(rejected.ok()).toBeTruthy();
   await expect.poll(async () => ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).sessions.some(session => session.pendingProposal?.id === legacy.id)).toBe(false);
 });
 
