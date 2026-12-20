@@ -262,6 +262,8 @@ export interface ChatSession {
   target: "main" | "task";
   taskId: string | null;
   sdkSessionFile: string | null;
+  /** Snapshot-only avatar identity for the corresponding visible Task session. */
+  taskLead?: Pick<Execution, "id" | "name">;
   pendingProposal: Proposal | null;
   pendingQuestionId: string | null;
   createdAt: string;
@@ -399,6 +401,8 @@ export interface Todo {
   done: boolean;
 }
 export interface TaskView extends Task {
+  /** Sequence at the start of the async checklist/artifact read, not the tail of events. */
+  checklistSeq?: number;
   todos: Todo[];
   executions: Execution[];
   events: TaskEvent[];

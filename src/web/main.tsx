@@ -3,7 +3,7 @@ import { PreviewFrame } from "./components/preview-frame";
 import { ChangeReader, type ChangeReaderHandle } from "./components/change-reader";
 import type { PrototypeReference } from "../shared/prototype";
 import { trashMessages } from "./i18n/trash-settings.messages";
-import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useId } from "react";
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from "react";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -38,7 +38,8 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Button, Sheet, cn, useNativeSelectEscape } from "./components/ui";
-import { api, availableMain, isDeletedSession, serviceApi, cacheSession, readTask, readTaskDeliveries, useEvents, useSnapshot, useTask } from "./api";
+import { api, availableMain, isDeletedSession, serviceApi, cacheSession, readTaskForNavigation, readTaskDeliveries, useEvents, useSnapshot, useTask } from "./api";
+import { taskDetailKey } from "./task-detail-query";
 import { currentProjectId, isProjectPreview, isProjectHome, projectPage, projectStatusKey, projectsKey, serviceClient } from "./project-context";
 import type { ProjectSummary } from "../shared/projects";
 import { ProjectManagerContent, ProjectPreparationNotice, allowProjectNavigation, presentProjectError } from "./components/project-manager";
@@ -47,7 +48,7 @@ import { clearDeletedSession, useUI } from "./state";
 import { openReviewAttention, registerMessageNavigation, registerReviewNavigation, type ReviewDestination } from "./message-navigation";
 import type { Message } from "../shared/contracts";
 import {
-  taskLogPreview, logIdentityName,
+  latestTaskLogPreview, logIdentityName,
   type LogPreviewEntry,
 } from "./logs";
 import type {
@@ -145,22 +146,22 @@ function CardLog({ entry }: { entry: LogPreviewEntry | undefined }) {
 
 function TaskNotice() {
   const { t } = useI18n();
-  const ui = useUI();
+  const notice = useUI(state => state.notice);
   useEffect(() => {
-    if (!ui.notice) return;
+    if (!notice) return;
     const timer = setTimeout(() => useUI.getState().set({ notice: null }), 6000);
     return () => clearTimeout(timer);
-  }, [ui.notice?.id]);
-  if (!ui.notice) return null;
+  }, [notice?.id]);
+  if (!notice) return null;
   return (
     <div className="task-notice" role="status">
       <Check size={14} />
-      <span>{ui.notice.text === trashMessages.zh.restored ? t(trashMessages, "restored") : ui.notice.text === trashMessages.zh.purged ? t(trashMessages, "purged") : ui.notice.text === trashMessages.zh.copied ? t(trashMessages, "copied") : ui.notice.text === boardMessages.zh.deletedNotice ? t(boardMessages, "deletedNotice") : ui.notice.text === boardMessages.zh.restoredNotice ? t(boardMessages, "restoredNotice") : ui.notice.text === boardMessages.zh.purgedNotice ? t(boardMessages, "purgedNotice") : ui.notice.text === reviewMessages.zh.unavailable ? t(reviewMessages, "unavailable") : ui.notice.text}</span>
+      <span>{notice.text === trashMessages.zh.restored ? t(trashMessages, "restored") : notice.text === trashMessages.zh.purged ? t(trashMessages, "purged") : notice.text === trashMessages.zh.copied ? t(trashMessages, "copied") : notice.text === boardMessages.zh.deletedNotice ? t(boardMessages, "deletedNotice") : notice.text === boardMessages.zh.restoredNotice ? t(boardMessages, "restoredNotice") : notice.text === boardMessages.zh.purgedNotice ? t(boardMessages, "purgedNotice") : notice.text === reviewMessages.zh.unavailable ? t(reviewMessages, "unavailable") : notice.text}</span>
       <button
         type="button"
         aria-label={t(boardMessages, "closeNotice")}
         title={t(boardMessages, "closeNotice")}
-        onClick={() => ui.set({ notice: null })}
+        onClick={() => useUI.getState().set({ notice: null })}
       >
         <X size={13} />
       </button>
@@ -172,18 +173,24 @@ function App({ project }: { project: ProjectSummary }) {
   const { locale, t } = useI18n();
   const snapshot = useSnapshot(),
     [search, setSearch] = useState(""),
-    [selectedTag, setSelectedTag] = useState<string | null>(null),
-    ui = useUI();
+    [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const view = useUI(state => state.view);
+  const splitPreference = useUI(state => state.split);
+  const preferredSidebarWidth = useUI(state => state.sidebarWidth);
+  const selectedTask = useUI(state => state.selectedTask);
+  const setUI = useUI(state => state.set);
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
   const [completedExpanded, setCompletedExpanded] = useState(false);
-  const openBoardTask = (task: Task) => {
-    ui.set({ selectedTask: task.id, reviewEntry: task.status === "pending_review" ? { taskId: task.id, revision: task.deliverySummary?.revision } : null });
-  };
+  const openBoardTask = useCallback((task: Task) => {
+    setUI({ selectedTask: task.id, reviewEntry: task.status === "pending_review" ? { taskId: task.id, revision: task.deliverySummary?.revision } : null });
+  }, [setUI]);
   const [memoryTarget, setMemoryTarget] = useState<string | null>(null);
   const query = useQueryClient();
   const [source, setSource] = useState<{ sessionId: string; messageId: string; done: (ok: boolean) => void } | null>(null);
   const sourceRef = useRef<typeof source>(null);
+  const finishSource = useCallback((ok: boolean) => { sourceRef.current?.done(ok); sourceRef.current = null; setSource(null); }, []);
+  const openMemory = useCallback((id: string) => { setMemoryTarget(id); setUI({ view: "memory", lastWork: "memory", selectedTask: null }); }, [setUI]);
   useEffect(() => registerMessageNavigation(async (sessionId, messageId, signal) => {
     const initial = useUI.getState();
     const { sessionId: initialSession, view: initialView, selectedTask: initialTask } = initial;
@@ -220,15 +227,13 @@ function App({ project }: { project: ProjectSummary }) {
     // project's live task membership and exact persisted release history.
     const initial = useUI.getState();
     try {
-      const [task, list] = await Promise.all([readTask(taskId, signal), readTaskDeliveries(taskId, signal)]);
+      const [, list] = await Promise.all([readTaskForNavigation(query, taskId, signal), readTaskDeliveries(taskId, signal)]);
       signal.throwIfAborted();
       const now = useUI.getState();
       if (now.selectedTask !== initial.selectedTask || now.reviewEntry !== initial.reviewEntry || now.view !== initial.view || now.sessionId !== initial.sessionId)
         throw new DOMException("Superseded", "AbortError");
-      const recentTask = query.getQueryData<TaskView>(["task", taskId]);
-      if (task.id !== taskId || task.deletedAt || !list.versions.some(version => version.revision === revision) ||
-          (recentTask?.deletedAt && (recentTask.events.at(-1)?.seq ?? 0) > (task.events.at(-1)?.seq ?? 0))) return false;
-      query.setQueryData<TaskView>(["task", taskId], task);
+      const recentTask = query.getQueryData<TaskView>(taskDetailKey(taskId));
+      if (recentTask?.id !== taskId || recentTask.deletedAt || !list.versions.some(version => version.revision === revision)) return false;
       now.set({ selectedTask: taskId, reviewEntry: { taskId, revision } });
       return true;
     } catch (error) {
@@ -243,10 +248,9 @@ function App({ project }: { project: ProjectSummary }) {
   }, []);
   useNativeSelectEscape();
   const wide = viewportWidth >= 970 && viewportHeight >= 360;
-  const view = ui.view;
-  const split = ui.split && wide && view !== "chat";
+  const split = splitPreference && wide && view !== "chat";
   const sidebarLimit = Math.max(320, Math.min(Math.round((viewportWidth - 54) * 0.6), viewportWidth - 54 - 360));
-  const sidebarWidth = Math.max(320, Math.min(ui.sidebarWidth, sidebarLimit));
+  const sidebarWidth = Math.max(320, Math.min(preferredSidebarWidth, sidebarLimit));
   const cursor = useRef<number | undefined>(undefined);
   const restoredSelection = useRef(false);
   if (snapshot.data && cursor.current === undefined)
@@ -288,6 +292,9 @@ function App({ project }: { project: ProjectSummary }) {
       if (!(error instanceof DOMException && error.name === "AbortError")) unavailable();
     });
   }, [data]);
+  const filtered = useMemo(() => data ? filterTasks(data.tasks, search, selectedTag) : [], [data?.tasks, search, selectedTag]);
+  const toggleTag = useCallback((tag: string) =>
+    setSelectedTag(current => current && tagIdentity(current) === tagIdentity(tag) ? null : tag), []);
   if (!data)
     return (
       <div className="boot">
@@ -300,23 +307,18 @@ function App({ project }: { project: ProjectSummary }) {
         <small>{t(boardMessages, "serverHint")}</small>
       </div>
     );
-  const filtered = filterTasks(data.tasks, search, selectedTag);
   const hasFilter = !!search.trim() || !!selectedTag;
-  const toggleTag = (tag: string) =>
-    setSelectedTag((current) =>
-      current && tagIdentity(current) === tagIdentity(tag) ? null : tag,
-    );
   return (
     <div className={cn("workbench", "chat-docked", split && "workbench-split")}
       style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties}>
       <WorkspaceHeader project={project.name} path={project.path} pendingIds={data.pendingMainActionIds} />
       <nav className="workspace-rail" aria-label={t(workspaceMessages, "navigation")}>
         {([ ["chat", MessagesSquare], ["board", PanelsTopLeft], ["evolution", GitBranch], ["files", Folder], ["memory", BookOpen] ] as const).map(([viewName, Icon]) => <div className="workspace-rail-entry" key={viewName}>
-          <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName) return; ui.set(viewName === "chat" ? { view: viewName, split: false } : { view: viewName, lastWork: viewName }); }}><Icon size={19} aria-hidden="true" /></button>
+          <button type="button" aria-label={viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)} aria-current={view === viewName ? "page" : undefined} onClick={() => { if (view === viewName) return; setUI(viewName === "chat" ? { view: viewName, split: false } : { view: viewName, lastWork: viewName }); }}><Icon size={19} aria-hidden="true" /></button>
           <span className="workspace-rail-tip" aria-hidden="true">{viewName === "memory" ? t(memoryMessages, "title") : t(workspaceMessages, viewName)}</span>
         </div>)}
       </nav>
-      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} visible={view === "chat" || split} source={source} onSourceDone={(ok) => { sourceRef.current?.done(ok); sourceRef.current = null; setSource(null); }} /></div>
+      <div className="workspace-chat" hidden={view !== "chat" && !split}><Chat data={data} visible={view === "chat" || split} source={source} onSourceDone={finishSource} /></div>
       <ChatSidebar width={sidebarWidth} maxWidth={sidebarLimit} active={split} />
       <main className="task-area" hidden={view !== "board"}>
         <ProjectPreparationNotice project={project} />
@@ -368,6 +370,7 @@ function App({ project }: { project: ProjectSummary }) {
                     <TaskCard
                       key={t.id}
                       task={t}
+                      boardVisible={view === "board"}
                       search={search}
                       selectedTag={selectedTag}
                       onSelectTag={toggleTag}
@@ -403,8 +406,8 @@ function App({ project }: { project: ProjectSummary }) {
       <div className="workspace-files" hidden={view !== "files"}><ProjectFiles active={view === "files"} /></div>
       <div className="workspace-files" hidden={view !== "memory"}><MemoryLibrary target={memoryTarget} clearTarget={() => setMemoryTarget(null)} /></div>
       <Evolution data={data} active={view === "evolution"} />
-      <TaskDetails key={ui.selectedTask ?? "closed"} data={data} reviewWide={viewportWidth >= 840}
-        onOpenMemory={id => { setMemoryTarget(id); ui.set({ view: "memory", lastWork: "memory", selectedTask: null }); }} />
+      <TaskDetails key={selectedTask ?? "closed"} selectedTask={selectedTask} data={data} reviewWide={viewportWidth >= 840}
+        onOpenMemory={openMemory} />
       <TaskNotice />
     </div>
   );
@@ -439,14 +442,16 @@ function IdentityCopy({ value }: { value: string }) {
   </span>;
 }
 
-function TaskCard({
+const TaskCard = memo(function TaskCard({
   task,
+  boardVisible,
   search,
   selectedTag,
   onSelectTag,
   onOpen,
 }: {
   task: Task;
+  boardVisible: boolean;
   search: string;
   selectedTag: string | null;
   onSelectTag(tag: string): void;
@@ -455,11 +460,17 @@ function TaskCard({
   const { locale, t } = useI18n();
   const inReview = task.status === "pending_review";
   const review = inReview ? task.deliverySummary : null;
-  const { data } = useTask(inReview ? null : task.id),
+  // Detach the hidden card from the task's query entirely. An open detail can
+  // still use that key without notifying cards under the hidden board.
+  const { data } = useTask(boardVisible && !inReview ? task.id : null),
     workers = data?.executions.filter((e) => e.role === "worker") ?? [],
     todos = data?.todos ?? [],
-    done = todos.filter((t) => t.done).length,
-    preview = data ? taskLogPreview(data, locale).at(-1) : undefined;
+    done = todos.filter((t) => t.done).length;
+  // A hidden card has no log to present; use the latest query data when the
+  // board becomes visible again rather than deriving each hidden update.
+  const { status, executions, events } = data ?? {};
+  const preview = useMemo(() => status && executions && events ? latestTaskLogPreview({ status, executions, events }, locale) : undefined,
+    [status, executions, events, locale]);
   return (
     <article
       className="task-card"
@@ -517,20 +528,22 @@ function TaskCard({
       )}
     </article>
   );
-}
+});
 
-function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpenMemory(id: string): void; reviewWide: boolean }) {
+const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory, reviewWide }: { data: Snapshot; selectedTask: string | null; onOpenMemory(id: string): void; reviewWide: boolean }) {
   const prototypeVersionId = useId();
   const { locale, t } = useI18n();
-  const ui = useUI(),
-    { data: task, error } = useTask(ui.selectedTask),
+  const setUI = useUI(state => state.set);
+  const notify = useUI(state => state.notify);
+  const reviewEntry = useUI(state => state.reviewEntry?.taskId === selectedTask ? state.reviewEntry : null);
+  const { data: task, error } = useTask(selectedTask),
     query = useQueryClient(),
     [pending, setPending] = useState<"delete" | "restore" | "purge" | null>(null),
     [confirmPurge, setConfirmPurge] = useState(false),
     [actionError, setActionError] = useState<unknown>(null);
-  const reviewEntry = ui.reviewEntry?.taskId === ui.selectedTask ? ui.reviewEntry : null;
   const [tab, setTab] = useState<TaskDetailTab>(reviewEntry ? "review" : "task");
   const [reviewVisited, setReviewVisited] = useState(!!reviewEntry);
+  const eventsConnected = useUI(state => reviewVisited && state.eventsConnected);
   const [reviewLaunch, setReviewLaunch] = useState({ entry: reviewEntry, sequence: 0 });
   const [reviewConversation, setReviewConversation] = useState<"unopened" | "open" | "closed">("unopened");
   const reviewChatOpen = reviewConversation === "open";
@@ -626,10 +639,10 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       if (leavesDeletedChat && useUI.getState().sessionId === chat?.id)
-        ui.set({ sessionId: availableMain(query, deleted.originMainSessionId) });
+        setUI({ sessionId: availableMain(query, deleted.originMainSessionId) });
       if (useUI.getState().selectedTask === deleted.id)
-        ui.set({ selectedTask: null });
-      ui.notify(boardMessages.zh.deletedNotice);
+        setUI({ selectedTask: null });
+      notify(boardMessages.zh.deletedNotice);
     } catch (error) {
       setActionError(error);
       // The outcome is unknown; read current facts instead of replaying.
@@ -651,8 +664,8 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       void query.invalidateQueries({ queryKey: ["evolution"] });
       void query.invalidateQueries({ queryKey: ["task", restored.id] });
       if (useUI.getState().selectedTask === restored.id)
-        ui.set({ selectedTask: null });
-      ui.notify(boardMessages.zh.restoredNotice);
+        setUI({ selectedTask: null });
+      notify(boardMessages.zh.restoredNotice);
     } catch (error) {
       setActionError(error);
     } finally {
@@ -678,9 +691,9 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       if (leavesChat && useUI.getState().sessionId === chat?.id)
-        ui.set({ sessionId: availableMain(query, origin) });
-      if (useUI.getState().selectedTask === id) ui.set({ selectedTask: null });
-      ui.notify(boardMessages.zh.purgedNotice);
+        setUI({ sessionId: availableMain(query, origin) });
+      if (useUI.getState().selectedTask === id) setUI({ selectedTask: null });
+      notify(boardMessages.zh.purgedNotice);
     } catch (error) {
       setActionError(error);
     } finally {
@@ -694,15 +707,15 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
     });
     cacheSession(query, session);
     await query.invalidateQueries({ queryKey: ["snapshot"] });
-    ui.set({ sessionId: session.id, view: "chat", split: false, selectedTask: null });
+    setUI({ sessionId: session.id, view: "chat", split: false, selectedTask: null });
   };
   const chatLabel = tab === "review" && chatVisible ? t(reviewMessages, "hideConversation") : t(boardMessages, "talkLead");
   const readerActive = (tab === "task" && !!reading) || (tab === "team" && logReading);
   return (
     <Sheet
-      open={!!ui.selectedTask}
+      open={!!selectedTask}
       onOpenChange={(open) => {
-        if (!open) ui.set({ selectedTask: null });
+        if (!open) setUI({ selectedTask: null });
       }}
       title={t(boardMessages, "taskDetails")}
       heading={task?.title}
@@ -943,14 +956,14 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
             </div>
             <div ref={reviewPanel} className="task-review-panel" data-side-chat={sideChat} id="task-detail-panel-review" role="tabpanel" aria-labelledby="task-detail-tab-review" hidden={tab !== "review"}>
               {reviewVisited && <DeliveryReview key={reviewLaunch.sequence} ref={reviewBody} task={task} revision={reviewEntry?.revision}
-                connected={ui.eventsConnected} visible={tab === "review" && !compactChat} besideChat={sideChat}
+                connected={eventsConnected} visible={tab === "review" && !compactChat} besideChat={sideChat}
                 onReviewContextChange={updateReviewContext} />}
               {reviewConversation !== "unopened" && <aside id="task-review-conversation" ref={reviewChat} className="task-review-chat" data-task-review-chat tabIndex={-1} aria-label={t(reviewMessages, "conversation")} hidden={!chatVisible}>
                 {compactChat && <div className="task-review-chat-back"><Button ref={reviewBack} data-review-back type="button" onClick={backToEvidence}
                   aria-label={t(reviewMessages, "back")} title={t(reviewMessages, "back")}><ArrowLeft size={16} aria-hidden="true" /></Button></div>}
                 {taskSession ? <Chat key={taskSession.id} data={data} visible={chatVisible} review={{
                   sessionId: taskSession.id, taskId: task.id, revision: reviewContext.revision,
-                  canRequest: currentReview && reviewContext.canRequest && chatVisible && ui.eventsConnected,
+                  canRequest: currentReview && reviewContext.canRequest && chatVisible && eventsConnected,
                   current: !!currentReview,
                   isSelected: revision => {
                     const panel = reviewPanel.current;
@@ -965,7 +978,7 @@ function TaskDetails({ data, onOpenMemory, reviewWide }: { data: Snapshot; onOpe
       )}
     </Sheet>
   );
-}
+});
 
 // Resolve the viewer's conversation link after loading this tab's current
 // preferences, so a detached window never writes an older composer draft.

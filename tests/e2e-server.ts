@@ -19,6 +19,8 @@ import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { previewHttpsProxy } from "../scripts/https-preview-proxy.js";
 import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
+import { workbenchBench, taskOutput, textPieces, type WorkbenchSeed } from "./browser/workbench-updates.fixture.js";
 import Database from "better-sqlite3";
 import { anthropicInterruptedText, anthropicTextResponse, anthropicToolResponse, sessionNamingFixture, sessionSuggestionFixture } from "./model-http.js";
 import { AppError } from "../src/server/store.js";
@@ -41,6 +43,8 @@ const root = await gitProject(),
   store = new Store(join(data, "test.sqlite"));
 await mkdir(serviceRoot, { recursive: true });
 await loadSettings(config);
+const workbenchPreview = process.env.PIDONE_WORKBENCH_PREVIEW === "1";
+let runWorkbenchPreview: ((sessionId: string, signal: AbortSignal) => Promise<void>) | undefined;
 // Real project files for on-demand browser preview tests, isolated in this fixture repository.
 await mkdir(join(root, "ignored-fixture"));
 await mkdir(join(root, "hidden-fixture"));
@@ -84,6 +88,10 @@ const fixture = controlledFactory(
       return "Stopped";
     }
     if (input.role === "main") {
+      if (text === "fixture:workbench:stream" && runWorkbenchPreview) {
+        await runWorkbenchPreview(input.sessionId, signal);
+        return ""; // The preview script persists its own anchored reply.
+      }
       if (text === "fixture:deliver") {
         // This legacy-notification scenario first creates a Task through the UI
         // to exercise command routing. Model a pre-policy row only for that
@@ -2566,6 +2574,164 @@ app.post("/__test/live/team-observability", async () => {
   }
   return { taskId: task.id, historyId: ids[0], activeId: ids[1] };
 });
+// Keep synthetic workbench records out of the shared fixture unless requested.
+if (process.env.PIDONE_WORKBENCH_BENCH === "1" || process.env.PIDONE_WORKBENCH_REGRESSION === "1" || workbenchPreview) {
+  const benchPath = "/__test/workbench-updates";
+  let seeded: Promise<WorkbenchSeed> | undefined;
+  const seed = async (): Promise<WorkbenchSeed> => {
+    const b = workbenchBench;
+    const old = store.sessions();
+    if (old.length !== 1 || old[0]!.target !== "main" || store.listTasks().length)
+      throw new Error("Workbench benchmark requires an otherwise empty isolated fixture");
+    const current = store.renameSession(old[0]!.id, `${b.search} Main`);
+    const alternate = store.createSession("Bench alternate Main");
+    const background = store.createSession("Bench background Main");
+    for (let i = 3; i < b.mainCount; i++) store.createSession(`Bench Main ${String(i).padStart(3, "0")}`);
+    for (let i = 0; i < b.messageCount; i++) {
+      const content = `Bench history message ${String(i).padStart(2, "0")}\n\n` +
+        "Synthetic notes with **emphasis**, `inline code`, and a [reference](https://example.invalid).\n\n- Verify the first fixture item.\n- Verify the second fixture item.\n\n".repeat(4) +
+        "```text\ncase: workbench-updates\nexpected: ordered transcript\n```";
+      store.message(current.id, i % 2 ? "assistant" : "user", content);
+    }
+    store.message(alternate.id, "user", b.switchMessage);
+    const anchor = store.message(background.id, "user", b.backgroundMessage);
+    const leadName = "Bench task lead";
+    const workspace = join(data, "workbench-benchmark");
+    const checklist = join(workspace, "tasks.md");
+    await mkdir(workspace, { recursive: true });
+    await writeFile(checklist, "# Tasks\n\n- [ ] Bench final checklist marker\n");
+    const large = store.insertTask(taskFixture(store, {
+      title: `${b.search} Task`, status: "running", implementationStarted: true,
+      phase: "Controlled benchmark", tags: ["bench-large"], worktree: workspace, artifacts: { tasks: [checklist] },
+    }));
+    const paired = store.createSession(large.title, large.id);
+    store.message(paired.id, "user", "Bench task history marker");
+    const leadId = `${large.id}-L`;
+    const putActor = (id: string, name: string, role: "taskLead" | "worker", status: Execution["status"], starts = false) =>
+      store.putExecution({ id, name, role, status, taskId: large.id, sessionId: paired.id,
+        model: "fixture/workbench", thinkingLevel: null, assignment: "Controlled benchmark", result: null,
+        createdAt: now(), updatedAt: now() }, starts);
+    putActor(leadId, leadName, "taskLead", "running");
+    putActor(`${leadId}-history`, "Bench historical lead", "taskLead", "completed");
+    const actor = { id: `${large.id}-W`, name: "Bench worker" };
+    putActor(actor.id, actor.name, "worker", "running", true);
+    let avatarOnlyTask = "";
+    for (let i = 1; i < b.taskCount; i++) {
+      // Real distinct delivery times make the five visible completed cards
+      // stable; older sessions exercise reads triggered only for avatars.
+      const index = i === 1 ? 0 : i;
+      const time = new Date(Date.UTC(2024, 0, 1) + index * 60_000).toISOString();
+      const finished = store.insertTask(taskFixture(store, {
+        title: `Bench Task ${String(i).padStart(3, "0")}`, status: "completed", phase: "Controlled benchmark",
+        createdAt: time, updatedAt: time,
+        result: { kind: "materials", deliveryRevision: 1, summary: "Synthetic completed card", checks: [], deliveredAt: time,
+          commitSha: "0".repeat(40), mergeSha: "0".repeat(40) },
+      }));
+      store.createSession(finished.title, finished.id);
+      if (i === 1) avatarOnlyTask = finished.id;
+    }
+    // Insert the 500 public output records after seeding the members so the
+    // latest 500-event task window contains only public synthetic log data.
+    const filler = "受控日志".repeat(300);
+    let initialLogSeq = 0;
+    for (let i = 0; i < b.logCount; i++) {
+      const marker = i === b.logCount - 1 ? b.initialLogMarker : `BENCH-LARGE-${i}`;
+      initialLogSeq = store.event({ taskId: large.id, actorId: actor.id, role: "worker", kind: "message",
+        summary: marker, data: { phase: "update", output: `${filler}\n${marker}` } }).seq;
+    }
+    return { current: current.id, alternate: alternate.id, background: background.id,
+      largeTask: large.id, pairedTaskSession: paired.id, avatarOnlyTask, leadId, leadName, actor, initialLogSeq,
+      activity: { id: `${background.id}-reply`, sessionId: background.id, status: "running", thinkingLevel: null,
+        events: [{ kind: "started" }], segment: { id: `${background.id}-segment`, anchorUserMessageId: anchor.id, createdAt: anchor.createdAt } } };
+  };
+  if (workbenchPreview) {
+    const demo = await (seeded ??= seed());
+    const entry = `/projects/${workbenchBench.projectId}?chat=${demo.current}`;
+    // The static wildcard yields to this exact route. Without a build, keep the app's 503 at `/`.
+    if (!app.hasRoute({ method: "GET", url: "/" })) {
+      app.get("/", (_request, reply) => reply.redirect(entry));
+    }
+    app.get(benchPath + "/preview", (_request, reply) => reply.redirect(entry));
+    console.log(`Workbench preview: / or ${benchPath}/preview; send fixture:workbench:stream from Bench background Main`);
+    runWorkbenchPreview = async (sessionId, signal) => {
+      const anchor = store.messages(sessionId).findLast(message => message.role === "user");
+      if (!anchor) throw new Error("Workbench preview requires a user message");
+      const segment = { id: newId("preview-segment"), anchorUserMessageId: anchor.id, createdAt: anchor.createdAt };
+      const activity = { ...demo.activity, id: segment.id, sessionId, segment };
+      store.replyActivity(activity);
+      const tool = (index: number) => {
+        const event = taskOutput(demo, index, "BENCH-DEMO-TOOL");
+        store.event({ ...event, data: { ...event.data, activityId: segment.id } });
+      };
+      let content = "";
+      try {
+        for (const [index, text] of textPieces(90).entries()) {
+          // A longer human interaction window, not a comparison sample.
+          if (index) await sleep(150, undefined, { signal });
+          const chunk = index === 0 ? `BENCH-DEMO-LIVE ${text}` : text;
+          content += chunk;
+          store.delta({ sessionId, actorId: "M-bench", segment, text: chunk });
+          if (index === 35) { tool(0); tool(1); }
+          if (index === 89) {
+            await writeFile(store.task(demo.largeTask).artifacts.tasks![0]!, "# Tasks\n\n- [x] Bench final checklist marker\n");
+            tool(4);
+          }
+        }
+        const message = store.message(sessionId, "assistant", content, { anchorUserMessageId: anchor.id }, { role: "main", actorId: "M-bench" });
+        store.replyActivity({ ...activity, status: "completed", message });
+      } catch (error) {
+        store.replyActivity({ ...activity, status: signal.aborted ? "paused" : "failed" });
+        throw error;
+      }
+    };
+  }
+  app.post(benchPath + "/seed", () => seeded ??= seed());
+  app.post<{ Body: { step: string } }>(benchPath + "/sse", async ({ body }) => {
+    if (!seeded) throw new AppError(409, "FIXTURE_NOT_SEEDED", "Workbench benchmark is not seeded");
+    const fixture = await seeded;
+    const send = (text: string) => store.delta({ sessionId: fixture.background, actorId: "M-bench", segment: fixture.activity.segment, text });
+    if (body.step === "start") {
+      store.replyActivity(fixture.activity);
+      send("BENCH-LIVE-MID ");
+    } else if (body.step === "thread") {
+      for (const [index, text] of textPieces(90).entries()) {
+        if (index) await sleep(1000 / 30);
+        send(text);
+      }
+    } else if (body.step === "finish") {
+      const message = store.message(fixture.background, "assistant", `BENCH-LIVE-MID ${workbenchBench.text}`,
+        { anchorUserMessageId: fixture.activity.segment.anchorUserMessageId }, { role: "main", actorId: "M-bench" });
+      store.replyActivity({ ...fixture.activity, status: "completed", message });
+    } else if (body.step === "tools") {
+      const task = store.task(fixture.largeTask);
+      for (let i = 0; i < workbenchBench.taskOutputCount; i++) {
+        if (i) await sleep(workbenchBench.taskOutputPaceMs / (workbenchBench.taskOutputCount - 1));
+        if (i === 34) await writeFile(task.artifacts.tasks![0]!, "# Tasks\n\n- [x] Bench final checklist marker\n");
+        store.event(taskOutput(fixture, i, "BENCH-SSE-TOOL"));
+      }
+    } else if (body.step === "overlap-start") {
+      store.event(taskOutput(fixture, 0, "BENCH-OVERLAP"));
+      store.event(taskOutput(fixture, 1, "BENCH-OVERLAP"));
+    } else if (body.step === "overlap-first-end") {
+      store.event(taskOutput(fixture, 4, "BENCH-OVERLAP"));
+    } else if (body.step === "overlap-rest") {
+      const task = store.task(fixture.largeTask);
+      await writeFile(task.artifacts.tasks![0]!, "# Tasks\n\n- [x] Bench final checklist marker\n");
+      for (let i = 5; i < 35; i++) store.event(taskOutput(fixture, i, "BENCH-OVERLAP"));
+      store.check({ id: newId("C"), taskId: task.id, kind: "test", name: "Bench overlap check", command: "synthetic check",
+        codeSha: "fixture", exitCode: 0, output: "Bench overlap check passed", createdAt: now(), goalRevision: task.goalRevision });
+      const worker = store.executions(task.id).find(row => row.id === fixture.actor.id)!;
+      store.putExecution({ ...worker, name: "Bench settled worker", status: "completed", updatedAt: now() });
+    } else if (body.step === "overlap-offline") {
+      store.patchTask(fixture.largeTask, { phase: "Bench phase from reconnect" });
+    } else if (body.step === "hidden-update") {
+      store.event(taskOutput(fixture, 0, "BENCH-HIDDEN"));
+      store.event(taskOutput(fixture, 4, "BENCH-HIDDEN"));
+    } else throw new AppError(400, "INVALID_FIXTURE_STEP", "Unknown workbench benchmark event sequence");
+    return { accepted: true };
+  });
+}
+
 // A bounded live window whose public events are dominated by one large task.
 // The window keeps the newest 500 events, so the 500 log events inserted after
 // membership setup are exactly what the task query returns. Collapsed details

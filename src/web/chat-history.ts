@@ -1,4 +1,5 @@
-import type { Message, ReplyActivity } from "../shared/contracts";
+import { replaceEqualDeep } from "@tanstack/react-query";
+import type { Message, ReplyActivity, ReplySegment } from "../shared/contracts";
 
 // History reads can finish after an SSE message. Accepted rows are durable;
 // keep them and their terminal activity when merging an older response.
@@ -9,17 +10,32 @@ export function mergeChatHistory(previous: Message[] = [], incoming: Message[]):
     known.delete(row.id);
     return existing?.replyActivity && !row.replyActivity ? { ...row, replyActivity: existing.replyActivity } : row;
   });
-  return [...rows, ...known.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return replaceEqualDeep(previous, [...rows, ...known.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+}
+
+export function chatReplyPlaceholder(sessionId: string, segment: ReplySegment): Message {
+  return {
+    id: segment.id, sessionId, anchorUserMessageId: segment.anchorUserMessageId,
+    role: "assistant", type: "normal", createdAt: segment.createdAt, content: "",
+    attachments: [], delivery: null, proposal: null, taskId: null, question: null, replyToQuestionId: null,
+  };
 }
 
 export function currentChatReply(activity: ReplyActivity, saved: Message | undefined, text: string): Message {
   const segment = activity.segment!;
   return {
-    id: segment.id, sessionId: activity.sessionId, anchorUserMessageId: segment.anchorUserMessageId,
-    role: "assistant", type: "normal", createdAt: segment.createdAt, content: text,
-    attachments: [], delivery: null, proposal: null, taskId: null, question: null, replyToQuestionId: null,
+    ...chatReplyPlaceholder(activity.sessionId, segment), content: text,
     ...(saved?.id === segment.id && saved), replyActivity: activity,
   };
+}
+
+export function indexChatHistory(rows: Message[]) {
+  const byId = new Map<string, Message>();
+  const answers = new Map(rows.filter(row => row.replyToQuestionId).map(row => [row.replyToQuestionId!, row]));
+  const questions = new Map(rows.filter(row => row.question).map(row => [row.id, row]));
+  const assistantDeliveries = new Set(rows.filter(row => row.role === "assistant" && row.delivery).map(row => row.taskId));
+  for (const row of rows) byId.set(row.id, row);
+  return { byId, answers, questions, assistantDeliveries };
 }
 
 export function orderChatHistory(rows: Message[]): Message[] {

@@ -1,0 +1,2252 @@
+{
+  "environment": {
+    "collectedAt": "2026-12-20T01:37:53.344Z",
+    "baseline": true,
+    "cpuRate": 1,
+    "rounds": 3,
+    "revision": "58609ced4b0162fdd5d7720a3e2e38d225e85eb1",
+    "srcDirty": false,
+    "productionAssets": [
+      "index-BpYvVv8a.js",
+      "index-DFJ9Pl1J.css"
+    ],
+    "host": {
+      "platform": "linux",
+      "release": "6.18.5-100.fc42.x86_64",
+      "arch": "x64",
+      "cpu": "AMD Ryzen 9 9900X 12-Core Processor",
+      "logicalCpus": 24
+    },
+    "node": "v24.20.0",
+    "chromium": "158.0.8127.18",
+    "playwright": "1.65.0",
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    },
+    "locale": "zh-CN",
+    "headless": true,
+    "cache": "new browser context and QueryClient per round; HTTP cache disabled; steady phases follow initial page/SSE sync",
+    "tailMs": 600,
+    "fixture": {
+      "main": 124,
+      "task": 100,
+      "history": 15,
+      "publicEvents": 500,
+      "streamChars": 2597,
+      "streamUtf8Bytes": 2597,
+      "toolEvents": 41,
+      "toolEnds": 7,
+      "extraWorkerActivity": 6,
+      "pacedTargetMs": 251
+    }
+  },
+  "purpose": "diagnostic only; do not compare timings",
+  "samples": [
+    {
+      "name": "cold-standalone-chat",
+      "wallMs": 1009.89990234375,
+      "actionMs": 384.89990234375,
+      "rendererBusyMs": null,
+      "longTasks": {
+        "count": 1,
+        "longestMs": 58,
+        "entries": [
+          {
+            "start": 100.10009765625,
+            "duration": 58
+          }
+        ]
+      },
+      "storage": {
+        "same": 2,
+        "changed": 1
+      },
+      "work": {
+        "rowDates": 868,
+        "sessionFilters": 4032,
+        "historyFilters": 135,
+        "logBodySplits": 1000
+      },
+      "replayReceived": {},
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 6,
+            "completed": 6,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 1938458
+          },
+          "snapshot": {
+            "started": 2,
+            "completed": 2,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 292452
+          }
+        },
+        "requests": [
+          {
+            "kind": "snapshot",
+            "status": 200,
+            "bytes": 146226,
+            "responseStartMs": 2.683,
+            "responseEndMs": 3.209,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 14.712,
+            "responseEndMs": 16.905,
+            "pending": false,
+            "startMs": 46.63818359375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 4.175,
+            "responseEndMs": 4.457,
+            "pending": false,
+            "startMs": 46.85009765625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 1.493,
+            "responseEndMs": 1.744,
+            "pending": false,
+            "startMs": 46.9599609375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 4.25,
+            "responseEndMs": 4.63,
+            "pending": false,
+            "startMs": 47.3017578125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 2.735,
+            "responseEndMs": 3.018,
+            "pending": false,
+            "startMs": 47.350830078125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 2.152,
+            "responseEndMs": 2.377,
+            "pending": false,
+            "startMs": 47.427978515625
+          },
+          {
+            "kind": "snapshot",
+            "status": 200,
+            "bytes": 146226,
+            "responseStartMs": 2.157,
+            "responseEndMs": 2.517,
+            "pending": false,
+            "startMs": 72.593994140625
+          }
+        ]
+      }
+    },
+    {
+      "name": "task-tab-search-switch",
+      "wallMs": 1046.300048828125,
+      "actionMs": 422.10009765625,
+      "rendererBusyMs": 322.342,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 0,
+        "changed": 2
+      },
+      "work": {
+        "rowDates": 246,
+        "sessionFilters": 5824,
+        "historyFilters": 135,
+        "logBodySplits": 2500
+      },
+      "replayReceived": {},
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 101,
+            "completed": 101,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 4067732
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 1.753,
+            "responseEndMs": 2.292,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 2.267,
+            "responseEndMs": 2.662,
+            "pending": false,
+            "startMs": 0.207763671875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 2.877,
+            "responseEndMs": 3.137,
+            "pending": false,
+            "startMs": 0.2978515625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 3.38,
+            "responseEndMs": 3.625,
+            "pending": false,
+            "startMs": 0.470703125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 3.842,
+            "responseEndMs": 4.08,
+            "pending": false,
+            "startMs": 0.639892578125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 6.407,
+            "responseEndMs": 6.622,
+            "pending": false,
+            "startMs": 0.7939453125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 4.068,
+            "responseEndMs": 4.302,
+            "pending": false,
+            "startMs": 0.968017578125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 5.043,
+            "responseEndMs": 5.301,
+            "pending": false,
+            "startMs": 1.161865234375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 5.395,
+            "responseEndMs": 5.625,
+            "pending": false,
+            "startMs": 1.31201171875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 7.66,
+            "responseEndMs": 7.879,
+            "pending": false,
+            "startMs": 1.466064453125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 6.049,
+            "responseEndMs": 6.271,
+            "pending": false,
+            "startMs": 1.634033203125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 6.198,
+            "responseEndMs": 6.591,
+            "pending": false,
+            "startMs": 1.9677734375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 6.62,
+            "responseEndMs": 6.897,
+            "pending": false,
+            "startMs": 2.033935546875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 8.911,
+            "responseEndMs": 9.145,
+            "pending": false,
+            "startMs": 2.162841796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 7.275,
+            "responseEndMs": 7.494,
+            "pending": false,
+            "startMs": 2.317138671875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 7.442,
+            "responseEndMs": 7.835,
+            "pending": false,
+            "startMs": 2.65087890625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 7.83,
+            "responseEndMs": 8.1,
+            "pending": false,
+            "startMs": 2.694091796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 10.811,
+            "responseEndMs": 11.033,
+            "pending": false,
+            "startMs": 2.804931640625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 8.678,
+            "responseEndMs": 8.899,
+            "pending": false,
+            "startMs": 2.968017578125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 9.046,
+            "responseEndMs": 9.284,
+            "pending": false,
+            "startMs": 3.141845703125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 9.752,
+            "responseEndMs": 10.023,
+            "pending": false,
+            "startMs": 3.338134765625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 12.257,
+            "responseEndMs": 12.489,
+            "pending": false,
+            "startMs": 3.468017578125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 10.512,
+            "responseEndMs": 10.738,
+            "pending": false,
+            "startMs": 3.622802734375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 10.852,
+            "responseEndMs": 11.067,
+            "pending": false,
+            "startMs": 3.77978515625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 11.123,
+            "responseEndMs": 11.395,
+            "pending": false,
+            "startMs": 4.0029296875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 14.376,
+            "responseEndMs": 14.602,
+            "pending": false,
+            "startMs": 4.1279296875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 12.531,
+            "responseEndMs": 12.749,
+            "pending": false,
+            "startMs": 4.27978515625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 13.055,
+            "responseEndMs": 13.345,
+            "pending": false,
+            "startMs": 4.449951171875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 13.372,
+            "responseEndMs": 13.612,
+            "pending": false,
+            "startMs": 4.621826171875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 15.833,
+            "responseEndMs": 16.056,
+            "pending": false,
+            "startMs": 4.7900390625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 14.125,
+            "responseEndMs": 14.341,
+            "pending": false,
+            "startMs": 4.9580078125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 14.58,
+            "responseEndMs": 14.845,
+            "pending": false,
+            "startMs": 5.182861328125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 14.916,
+            "responseEndMs": 15.126,
+            "pending": false,
+            "startMs": 5.296875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 16.804,
+            "responseEndMs": 17.012,
+            "pending": false,
+            "startMs": 5.4609375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 15.402,
+            "responseEndMs": 15.612,
+            "pending": false,
+            "startMs": 5.62890625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 15.634,
+            "responseEndMs": 15.844,
+            "pending": false,
+            "startMs": 5.800048828125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 15.879,
+            "responseEndMs": 16.085,
+            "pending": false,
+            "startMs": 5.970947265625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 18.173,
+            "responseEndMs": 18.457,
+            "pending": false,
+            "startMs": 6.1787109375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 16.451,
+            "responseEndMs": 16.672,
+            "pending": false,
+            "startMs": 6.3369140625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 16.756,
+            "responseEndMs": 16.985,
+            "pending": false,
+            "startMs": 6.5009765625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 17.005,
+            "responseEndMs": 17.223,
+            "pending": false,
+            "startMs": 6.6650390625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 19.652,
+            "responseEndMs": 19.892,
+            "pending": false,
+            "startMs": 6.84375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 17.925,
+            "responseEndMs": 18.192,
+            "pending": false,
+            "startMs": 7
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 18.33,
+            "responseEndMs": 18.584,
+            "pending": false,
+            "startMs": 7.15576171875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 18.712,
+            "responseEndMs": 18.971,
+            "pending": false,
+            "startMs": 7.330810546875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 21.868,
+            "responseEndMs": 22.096,
+            "pending": false,
+            "startMs": 7.48486328125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 19.319,
+            "responseEndMs": 19.538,
+            "pending": false,
+            "startMs": 7.644775390625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 20.518,
+            "responseEndMs": 20.822,
+            "pending": false,
+            "startMs": 7.868896484375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 20.787,
+            "responseEndMs": 21.07,
+            "pending": false,
+            "startMs": 8.114990234375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 23.143,
+            "responseEndMs": 23.417,
+            "pending": false,
+            "startMs": 8.28369140625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 21.396,
+            "responseEndMs": 21.62,
+            "pending": false,
+            "startMs": 8.430908203125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 21.713,
+            "responseEndMs": 21.931,
+            "pending": false,
+            "startMs": 8.5830078125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 22.08,
+            "responseEndMs": 22.317,
+            "pending": false,
+            "startMs": 8.766845703125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 24.682,
+            "responseEndMs": 24.912,
+            "pending": false,
+            "startMs": 8.91796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 22.9,
+            "responseEndMs": 23.138,
+            "pending": false,
+            "startMs": 9.0830078125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 23.283,
+            "responseEndMs": 23.509,
+            "pending": false,
+            "startMs": 9.2529296875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 23.609,
+            "responseEndMs": 23.825,
+            "pending": false,
+            "startMs": 9.407958984375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 26.018,
+            "responseEndMs": 26.255,
+            "pending": false,
+            "startMs": 9.56689453125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 24.355,
+            "responseEndMs": 24.57,
+            "pending": false,
+            "startMs": 9.728759765625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 24.698,
+            "responseEndMs": 24.944,
+            "pending": false,
+            "startMs": 9.90087890625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 25.019,
+            "responseEndMs": 25.248,
+            "pending": false,
+            "startMs": 10.06591796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 28.137,
+            "responseEndMs": 28.384,
+            "pending": false,
+            "startMs": 10.23291015625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 25.688,
+            "responseEndMs": 25.948,
+            "pending": false,
+            "startMs": 10.44091796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 26.205,
+            "responseEndMs": 26.507,
+            "pending": false,
+            "startMs": 10.645751953125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 26.865,
+            "responseEndMs": 27.115,
+            "pending": false,
+            "startMs": 10.77587890625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 30.585,
+            "responseEndMs": 30.848,
+            "pending": false,
+            "startMs": 10.935791015625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 27.701,
+            "responseEndMs": 28.022,
+            "pending": false,
+            "startMs": 11.197998046875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 28.126,
+            "responseEndMs": 28.37,
+            "pending": false,
+            "startMs": 11.300048828125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 29.4,
+            "responseEndMs": 29.625,
+            "pending": false,
+            "startMs": 11.444091796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 32.302,
+            "responseEndMs": 32.572,
+            "pending": false,
+            "startMs": 11.618896484375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 30.318,
+            "responseEndMs": 30.574,
+            "pending": false,
+            "startMs": 11.781005859375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 30.806,
+            "responseEndMs": 31.073,
+            "pending": false,
+            "startMs": 11.9638671875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 31.299,
+            "responseEndMs": 31.562,
+            "pending": false,
+            "startMs": 12.130859375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 33.68,
+            "responseEndMs": 33.998,
+            "pending": false,
+            "startMs": 12.31787109375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 31.853,
+            "responseEndMs": 32.141,
+            "pending": false,
+            "startMs": 12.555908203125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 32.097,
+            "responseEndMs": 32.364,
+            "pending": false,
+            "startMs": 12.724853515625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 32.373,
+            "responseEndMs": 32.638,
+            "pending": false,
+            "startMs": 12.89990234375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 37.9,
+            "responseEndMs": 38.327,
+            "pending": false,
+            "startMs": 13.240966796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 33.387,
+            "responseEndMs": 33.684,
+            "pending": false,
+            "startMs": 13.35791015625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 33.903,
+            "responseEndMs": 34.154,
+            "pending": false,
+            "startMs": 13.530029296875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 36.673,
+            "responseEndMs": 37.01,
+            "pending": false,
+            "startMs": 13.760986328125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 39.118,
+            "responseEndMs": 39.363,
+            "pending": false,
+            "startMs": 13.950927734375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 37.448,
+            "responseEndMs": 37.832,
+            "pending": false,
+            "startMs": 14.2841796875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 37.81,
+            "responseEndMs": 38.089,
+            "pending": false,
+            "startMs": 14.390869140625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 38.058,
+            "responseEndMs": 38.284,
+            "pending": false,
+            "startMs": 14.572021484375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 40.757,
+            "responseEndMs": 40.994,
+            "pending": false,
+            "startMs": 14.766845703125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 38.476,
+            "responseEndMs": 38.758,
+            "pending": false,
+            "startMs": 15.018798828125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 38.651,
+            "responseEndMs": 38.922,
+            "pending": false,
+            "startMs": 15.2578125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 38.86,
+            "responseEndMs": 39.151,
+            "pending": false,
+            "startMs": 15.494873046875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 41.571,
+            "responseEndMs": 41.797,
+            "pending": false,
+            "startMs": 15.626953125
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 40.105,
+            "responseEndMs": 40.399,
+            "pending": false,
+            "startMs": 15.8701171875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 40.373,
+            "responseEndMs": 40.647,
+            "pending": false,
+            "startMs": 16.044921875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 40.586,
+            "responseEndMs": 40.804,
+            "pending": false,
+            "startMs": 16.2109375
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 42.599,
+            "responseEndMs": 42.805,
+            "pending": false,
+            "startMs": 16.3837890625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 41.052,
+            "responseEndMs": 41.254,
+            "pending": false,
+            "startMs": 16.552978515625
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 41.347,
+            "responseEndMs": 41.553,
+            "pending": false,
+            "startMs": 16.72998046875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 41.57,
+            "responseEndMs": 41.813,
+            "pending": false,
+            "startMs": 16.953857421875
+          },
+          {
+            "kind": "detail",
+            "task": "other",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 43.011,
+            "responseEndMs": 43.314,
+            "pending": false,
+            "startMs": 17.197021484375
+          },
+          {
+            "kind": "detail",
+            "task": "avatar-only",
+            "status": 200,
+            "bytes": 2144,
+            "responseStartMs": 42.129,
+            "responseEndMs": 42.43,
+            "pending": false,
+            "startMs": 17.35986328125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 51.605,
+            "responseEndMs": 54.088,
+            "pending": false,
+            "startMs": 17.718017578125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 11.165,
+            "responseEndMs": 14.175,
+            "pending": false,
+            "startMs": 192.718017578125
+          }
+        ]
+      }
+    },
+    {
+      "name": "quiet-control",
+      "wallMs": 638.60009765625,
+      "actionMs": 9.300048828125,
+      "rendererBusyMs": 27.280000000000086,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 0,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 0,
+        "sessionFilters": 0,
+        "historyFilters": 0,
+        "logBodySplits": 0
+      },
+      "replayReceived": {
+        "reply_activity": 0
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "text-burst-1",
+      "result": {
+        "deliveryMs": 0.2999999523162842
+      },
+      "wallMs": 661.7998046875,
+      "actionMs": 36.599853515625,
+      "rendererBusyMs": 46.764999999999986,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 1,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 124,
+        "sessionFilters": 448,
+        "historyFilters": 45,
+        "logBodySplits": 500
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 1
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "text-burst-90",
+      "result": {
+        "deliveryMs": 828.7000000476837
+      },
+      "wallMs": 1504.099853515625,
+      "actionMs": 875.2998046875,
+      "rendererBusyMs": 889.27,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 90,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 11160,
+        "sessionFilters": 40320,
+        "historyFilters": 4050,
+        "logBodySplits": 45000
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 90
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "text-30hz-3s",
+      "result": {
+        "deliveryMs": 3000.2999999523163
+      },
+      "wallMs": 3667.39990234375,
+      "actionMs": 3043.699951171875,
+      "rendererBusyMs": 1025.7560000000003,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 90,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 11160,
+        "sessionFilters": 40320,
+        "historyFilters": 4050,
+        "logBodySplits": 45000
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 90
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "task-burst-without-workers",
+      "result": {
+        "deliveryMs": 47.19999980926514
+      },
+      "wallMs": 710.60009765625,
+      "actionMs": 76.2001953125,
+      "rendererBusyMs": 116.375,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 0,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 0,
+        "sessionFilters": 0,
+        "historyFilters": 0,
+        "logBodySplits": 20098
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 0,
+        "change": 41
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 7,
+            "completed": 1,
+            "canceled": 6,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 1927738
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 53.073,
+            "responseEndMs": 55.378,
+            "pending": false,
+            "startMs": 1797730658408.5261
+          }
+        ]
+      }
+    },
+    {
+      "name": "task-burst-with-workers",
+      "result": {
+        "deliveryMs": 106.70000004768372
+      },
+      "wallMs": 774.10009765625,
+      "actionMs": 150.89990234375,
+      "rendererBusyMs": 156.09100000000035,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 6,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 744,
+        "sessionFilters": 2688,
+        "historyFilters": 270,
+        "logBodySplits": 20481
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 0,
+        "change": 41,
+        "active-workers": 6
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 7,
+            "completed": 1,
+            "canceled": 6,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 1927738
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "error": "net::ERR_ABORTED",
+            "responseStartMs": -1,
+            "responseEndMs": -1,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 43.304,
+            "responseEndMs": 45.448,
+            "pending": false,
+            "startMs": 1797730659135.2
+          }
+        ]
+      }
+    },
+    {
+      "name": "task-paced-without-workers",
+      "result": {
+        "deliveryMs": 274.40000009536743
+      },
+      "wallMs": 930,
+      "actionMs": 302.10009765625,
+      "rendererBusyMs": 194.18100000000004,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 0,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 0,
+        "sessionFilters": 0,
+        "historyFilters": 0,
+        "logBodySplits": 16277
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 0,
+        "change": 41,
+        "active-workers": 0
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 7,
+            "completed": 7,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 13494166
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 13.391,
+            "responseEndMs": 15.966,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.786,
+            "responseEndMs": 12.939,
+            "pending": false,
+            "startMs": 41.553955078125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.007,
+            "responseEndMs": 12.018,
+            "pending": false,
+            "startMs": 75.66357421875
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 9.994,
+            "responseEndMs": 11.915,
+            "pending": false,
+            "startMs": 108.45458984375
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.258,
+            "responseEndMs": 12.263,
+            "pending": false,
+            "startMs": 142.1826171875
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.907,
+            "responseEndMs": 13.558,
+            "pending": false,
+            "startMs": 177.134765625
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.387,
+            "responseEndMs": 12.487,
+            "pending": false,
+            "startMs": 211.6259765625
+          }
+        ]
+      }
+    },
+    {
+      "name": "task-paced-with-workers",
+      "result": {
+        "deliveryMs": 315.60000014305115
+      },
+      "wallMs": 985.5,
+      "actionMs": 361.5,
+      "rendererBusyMs": 257.19799999999987,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 6,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 744,
+        "sessionFilters": 2688,
+        "historyFilters": 270,
+        "logBodySplits": 16286
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 0,
+        "change": 41,
+        "active-workers": 6
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 7,
+            "completed": 7,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 13494166
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.398,
+            "responseEndMs": 12.532,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 9.926,
+            "responseEndMs": 12.005,
+            "pending": false,
+            "startMs": 38.07275390625
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 11.524,
+            "responseEndMs": 13.826,
+            "pending": false,
+            "startMs": 71.454833984375
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 12.165,
+            "responseEndMs": 14.357,
+            "pending": false,
+            "startMs": 106.731689453125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.021,
+            "responseEndMs": 12.57,
+            "pending": false,
+            "startMs": 142.96484375
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 12.084,
+            "responseEndMs": 14.29,
+            "pending": false,
+            "startMs": 177.91796875
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.523,
+            "responseEndMs": 12.668,
+            "pending": false,
+            "startMs": 213.706787109375
+          }
+        ]
+      }
+    },
+    {
+      "name": "foreground-keys-during-30hz",
+      "result": {
+        "delivery": {
+          "deliveryMs": 3000.0999999046326
+        },
+        "keyToPaintMs": [
+          12.200000047683716,
+          11.200000047683716,
+          10.800000190734863,
+          10.799999952316284,
+          12.799999952316284,
+          10.599999904632568,
+          10.599999904632568,
+          10.5,
+          22,
+          16.299999952316284,
+          22.299999952316284,
+          10.599999904632568,
+          10.399999856948853,
+          11.5
+        ]
+      },
+      "wallMs": 3667.89990234375,
+      "actionMs": 3035.5,
+      "rendererBusyMs": 1220.129,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 90,
+        "changed": 14
+      },
+      "work": {
+        "rowDates": 12896,
+        "sessionFilters": 46592,
+        "historyFilters": 4680,
+        "logBodySplits": 34944
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 90,
+        "change": 0,
+        "active-workers": 0
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "foreground-keys-only",
+      "result": [
+        15.5,
+        14.400000095367432,
+        15,
+        22.600000143051147,
+        14.799999952316284
+      ],
+      "wallMs": 1159.300048828125,
+      "actionMs": 533.699951171875,
+      "rendererBusyMs": 176.5680000000002,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 0,
+        "changed": 5
+      },
+      "work": {
+        "rowDates": 620,
+        "sessionFilters": 2240,
+        "historyFilters": 225,
+        "logBodySplits": 1680
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 0,
+        "change": 0,
+        "active-workers": 0
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "keyboard-switch-during-30hz",
+      "result": {
+        "delivery": {
+          "deliveryMs": 2999.699999809265
+        },
+        "switchToHistoryMs": 28
+      },
+      "wallMs": 3988.39990234375,
+      "actionMs": 3365.60009765625,
+      "rendererBusyMs": 1382.71,
+      "longTasks": {
+        "count": 1,
+        "longestMs": 51,
+        "entries": [
+          {
+            "start": 3076.300048828125,
+            "duration": 51
+          }
+        ]
+      },
+      "storage": {
+        "same": 90,
+        "changed": 4
+      },
+      "work": {
+        "rowDates": 13516,
+        "sessionFilters": 48832,
+        "historyFilters": 360,
+        "logBodySplits": 31584
+      },
+      "replayReceived": {
+        "reply_activity": 0,
+        "delta": 90,
+        "change": 0,
+        "active-workers": 0
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": []
+      }
+    },
+    {
+      "name": "visible-split-and-team",
+      "wallMs": 831.60009765625,
+      "actionMs": 219.5,
+      "rendererBusyMs": 149.46699999999998,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 2,
+        "changed": 1
+      },
+      "work": {
+        "rowDates": 0,
+        "sessionFilters": 0,
+        "historyFilters": 135,
+        "logBodySplits": 2000
+      },
+      "replayReceived": {},
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 1,
+            "completed": 1,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 1927738
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.828,
+            "responseEndMs": 13.072,
+            "pending": false,
+            "startMs": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "visible-tool-ends-paced",
+      "result": {
+        "deliveryMs": 465.39999985694885
+      },
+      "wallMs": 1108.599853515625,
+      "actionMs": 499.2998046875,
+      "rendererBusyMs": 479.491,
+      "longTasks": {
+        "count": 0,
+        "longestMs": 0,
+        "entries": []
+      },
+      "storage": {
+        "same": 6,
+        "changed": 0
+      },
+      "work": {
+        "rowDates": 0,
+        "sessionFilters": 0,
+        "historyFilters": 270,
+        "logBodySplits": 21944
+      },
+      "replayReceived": {
+        "change": 41,
+        "active-workers": 6
+      },
+      "network": {
+        "groups": {
+          "detail": {
+            "started": 7,
+            "completed": 7,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 13494166
+          },
+          "snapshot": {
+            "started": 0,
+            "completed": 0,
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "bytes": 0
+          }
+        },
+        "requests": [
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 13.666,
+            "responseEndMs": 16.424,
+            "pending": false,
+            "startMs": 0
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.503,
+            "responseEndMs": 12.78,
+            "pending": false,
+            "startMs": 60.82470703125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.654,
+            "responseEndMs": 12.928,
+            "pending": false,
+            "startMs": 119.981689453125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.691,
+            "responseEndMs": 13.111,
+            "pending": false,
+            "startMs": 178.0126953125
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.544,
+            "responseEndMs": 13.079,
+            "pending": false,
+            "startMs": 237.0498046875
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 11.657,
+            "responseEndMs": 14.193,
+            "pending": false,
+            "startMs": 292.626708984375
+          },
+          {
+            "kind": "detail",
+            "task": "large",
+            "status": 200,
+            "bytes": 1927738,
+            "responseStartMs": 10.832,
+            "responseEndMs": 13.064,
+            "pending": false,
+            "startMs": 351.89794921875
+          }
+        ]
+      }
+    }
+  ]
+}

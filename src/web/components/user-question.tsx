@@ -27,9 +27,10 @@ export function UserQuestion({
 }) {
   const { t, locale } = useI18n();
   const query = useQueryClient(),
-    ui = useUI(),
     key = `${message.sessionId}:${message.id}`,
-    draft = ui.questionDrafts[key] ?? { optionIds: [], text: "" },
+    draft = useUI(state => state.questionDrafts[key]) ?? { optionIds: [], text: "" },
+    questionDraft = useUI(state => state.questionDraft),
+    clearQuestionDraft = useUI(state => state.clearQuestionDraft),
     options = question.options ?? [],
     kind = question.kind,
     scopeReview = question.purpose === "task-scope",
@@ -43,7 +44,7 @@ export function UserQuestion({
         }),
       onSuccess: (_result, value) => {
         void value;
-        ui.clearQuestionDraft(key);
+        clearQuestionDraft(key);
         onError("");
         void query.invalidateQueries({
           queryKey: ["messages", message.sessionId],
@@ -73,11 +74,11 @@ export function UserQuestion({
     choose = (id: string) => {
       if (!active || busy) return;
       if (kind === "single")
-        ui.questionDraft(key, {
+        questionDraft(key, {
           optionIds: draft.optionIds.includes(id) ? [] : [id],
         });
       else
-        ui.questionDraft(key, {
+        questionDraft(key, {
           optionIds: draft.optionIds.includes(id)
             ? draft.optionIds.filter((value) => value !== id)
             : [...draft.optionIds, id],
@@ -127,7 +128,7 @@ export function UserQuestion({
           value={draft.text}
           placeholder={t(m, "enterAnswer")}
           onChange={(event) =>
-            ui.questionDraft(key, { text: event.target.value })
+            questionDraft(key, { text: event.target.value })
           }
           onKeyDown={(event) => {
             if (
@@ -183,7 +184,7 @@ export function UserQuestion({
             value={draft.text}
             placeholder={t(m, "supplementPlaceholder")}
             onChange={(event) =>
-              ui.questionDraft(key, { text: event.target.value })
+              questionDraft(key, { text: event.target.value })
             }
             onKeyDown={(event) => {
               if (

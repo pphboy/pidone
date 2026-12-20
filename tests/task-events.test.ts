@@ -1148,8 +1148,9 @@ it("applies an elapsed event that arrived before the first detail response", () 
     elapsed: runningElapsed(1),
     events: [event(task.id, 4, { output: "late read" })],
   };
-  const merged = mergeTaskView(undefined, stale);
+  const merged = mergeTaskView(undefined, stale, [], [], query);
   expect(merged.elapsed).toEqual(stoppedElapsed(2, 3_000));
+  expect(mergeTaskView(undefined, stale, [], [], new QueryClient())).toBe(stale);
   expect(merged.events).toEqual(stale.events);
   // Another task's first read has no timing fact to inherit.
   expect(mergeTaskView(undefined, other)).toBe(other);
@@ -1176,7 +1177,7 @@ it("keeps snapshot and detail task facts on the same elapsed revision", () => {
 
   // A snapshot read taken before the stop cannot roll the detail fact back.
   const older = snapshot({ ...task, elapsed: runningElapsed(1, 2_000) }),
-    merged = mergeSnapshotElapsed(undefined, older);
+    merged = mergeSnapshotElapsed(undefined, older, query);
   expect(merged.tasks[0]?.elapsed).toEqual(stoppedElapsed(2, 7_000));
   expect(merged).not.toBe(older);
   expect(merged.tasks[0]).not.toBe(older.tasks[0]);

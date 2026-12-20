@@ -1,6 +1,7 @@
 import { currentProjectId } from "./project-context";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import type { ActiveWorkersEvent, ChatReference, Message, ReplyActivity } from "../shared/contracts";
 export interface DraftFile {
   id: string;
@@ -44,31 +45,59 @@ interface UIState {
   removeFile(id: string, fileId: string): void;
   sent(id: string, content: string, fileIds: string[], references?: ChatReference[]): void;
   chatError(id: string, message: string | ChatError, code?: string): void;
-  delta(id: string, value: string, snapshot?: boolean): void;
-  clearStream(id: string): void;
 }
+
+export function withoutKeys<T>(record: Record<string, T>, ...keys: string[]) {
+  if (!keys.some(key => Object.hasOwn(record, key))) return record;
+  const rest = { ...record };
+  for (const key of keys) delete rest[key];
+  return rest;
+}
+
 export function clearDeletedSession(id: string, next: string | null) {
   const state = useUI.getState();
-  const without = <T,>(record: Record<string, T>, ...keys: string[]) => {
-    if (!keys.some(key => key in record)) return record;
-    const rest = { ...record };
-    for (const key of keys) delete rest[key];
-    return rest;
-  };
   const segment = state.replyActivities[id]?.segment?.id;
   state.set({
     ...(state.sessionId === id ? { sessionId: next } : {}),
     knownMainSessionIds: state.knownMainSessionIds.filter(key => key !== id),
-    drafts: without(state.drafts, id),
-    references: without(state.references, id),
-    files: without(state.files, id),
-    chatErrors: without(state.chatErrors, id),
-    questionDrafts: without(state.questionDrafts, ...Object.keys(state.questionDrafts).filter(key => key.startsWith(`${id}:`))),
-    streams: without(state.streams, id, ...(segment ? [segment] : [])),
-    replyActivities: without(state.replyActivities, id),
-    pendingReplyMessages: without(state.pendingReplyMessages, id),
+    drafts: withoutKeys(state.drafts, id),
+    references: withoutKeys(state.references, id),
+    files: withoutKeys(state.files, id),
+    chatErrors: withoutKeys(state.chatErrors, id),
+    questionDrafts: withoutKeys(state.questionDrafts, ...Object.keys(state.questionDrafts).filter(key => key.startsWith(`${id}:`))),
+    streams: withoutKeys(state.streams, id, ...(segment ? [segment] : [])),
+    replyActivities: withoutKeys(state.replyActivities, id),
+    pendingReplyMessages: withoutKeys(state.pendingReplyMessages, id),
   });
 }
+
+const persistedFields = (state: UIState) => ({
+  sessionId: state.sessionId,
+  knownMainSessionIds: state.knownMainSessionIds,
+  drafts: state.drafts,
+  references: state.references,
+  sidebarWidth: state.sidebarWidth,
+  splitWork: state.split ? (state.view === "chat" ? state.lastWork : state.view) : null,
+  standaloneChat: !state.split && state.view === "chat",
+});
+type PersistedUI = ReturnType<typeof persistedFields>;
+const jsonStorage = createJSONStorage<PersistedUI>(() => ({
+  getItem: (key) => { if (!currentProjectId) return null; try { return localStorage.getItem(key); } catch { return null; } },
+  setItem: (key, value) => { if (!currentProjectId) return; try { localStorage.setItem(key, value); } catch { /* Keep the current page usable. */ } },
+  removeItem: (key) => { if (!currentProjectId) return; try { localStorage.removeItem(key); } catch { /* Storage is optional. */ } },
+}))!;
+let lastSavedFields: PersistedUI | undefined;
+const storage: PersistStorage<PersistedUI> = {
+  ...jsonStorage,
+  setItem: (key, value) => {
+    // Compare the projection before the JSON adapter. Unchanged draft and
+    // reference maps are compared by identity, even during a long reply.
+    if (!currentProjectId || replaceEqualDeep(lastSavedFields, value.state) === lastSavedFields) return;
+    lastSavedFields = value.state;
+    return jsonStorage.setItem(key, value);
+  },
+  removeItem: key => { lastSavedFields = undefined; return jsonStorage.removeItem(key); },
+};
 
 export const useUI = create<UIState>()(
   persist(
@@ -98,7 +127,8 @@ export const useUI = create<UIState>()(
       draft: (id, value) =>
         set((state) => ({ drafts: { ...state.drafts, [id]: value } })),
       editDraft: (id, value, references) => set((state) => ({
-        drafts: { ...state.drafts, [id]: value }, references: { ...state.references, [id]: references },
+        drafts: state.drafts[id] === value ? state.drafts : { ...state.drafts, [id]: value },
+        references: replaceEqualDeep(state.references, { ...state.references, [id]: references }),
       })),
       questionDraft: (key, patch) =>
         set((state) => ({
@@ -133,57 +163,35 @@ export const useUI = create<UIState>()(
           },
         })),
       sent: (id, content, fileIds, references = []) =>
-        set((state) => ({
-          drafts: {
-            ...state.drafts,
-            [id]: state.drafts[id] === content && JSON.stringify(state.references[id] ?? []) === JSON.stringify(references) ? "" : (state.drafts[id] ?? ""),
-          },
-          references: { ...state.references, [id]: state.drafts[id] === content && JSON.stringify(state.references[id] ?? []) === JSON.stringify(references) ? [] : (state.references[id] ?? []) },
-          files: {
-            ...state.files,
-            [id]: (state.files[id] ?? []).filter(
-              (file) => !fileIds.includes(file.id),
-            ),
-          },
-        })),
+        set((state) => {
+          const current = state.references[id] ?? [];
+          const unchanged = state.drafts[id] === content && replaceEqualDeep(current, references) === current;
+          return {
+            drafts: unchanged ? { ...state.drafts, [id]: "" } : state.drafts,
+            references: unchanged ? { ...state.references, [id]: [] } : state.references,
+            files: {
+              ...state.files,
+              [id]: (state.files[id] ?? []).filter(file => !fileIds.includes(file.id)),
+            },
+          };
+        }),
       chatError: (id, message, code) =>
         set((state) => ({ chatErrors: { ...state.chatErrors, [id]: { message, code } } })),
-      delta: (id, value, snapshot) =>
-        set((state) => ({
-          streams: {
-            ...state.streams,
-            [id]: snapshot ? value : (state.streams[id] ?? "") + value,
-          },
-        })),
-      clearStream: (id) =>
-        set((state) => {
-          const streams = { ...state.streams };
-          delete streams[id];
-          return { streams };
-        }),
     }),
     {
       name: `pidone-ui:${currentProjectId ?? "none"}`,
-      storage: createJSONStorage(() => ({
-        getItem: (key) => { if (!currentProjectId) return null; try { return localStorage.getItem(key); } catch { return null; } },
-        setItem: (key, value) => { if (!currentProjectId) return; try { localStorage.setItem(key, value); } catch { /* Keep the current page usable. */ } },
-        removeItem: (key) => { if (!currentProjectId) return; try { localStorage.removeItem(key); } catch { /* Storage is optional. */ } },
-      })),
+      storage,
+      onRehydrateStorage: () => state => { if (state) lastSavedFields = persistedFields(state); },
       merge: (persisted, current) => {
         const saved = persisted as (Partial<UIState> & { splitWork?: unknown; standaloneChat?: unknown }) | undefined;
         const work = saved?.splitWork;
         const validWork = work === "board" || work === "evolution" || work === "files" || work === "memory" ? work : null;
         return { ...current, sessionId: saved?.sessionId ?? current.sessionId, knownMainSessionIds: saved?.knownMainSessionIds ?? [], drafts: saved?.drafts ?? {}, references: saved?.references ?? {}, sidebarWidth: saved?.sidebarWidth ?? current.sidebarWidth, ...(validWork ? { view: validWork, lastWork: validWork, split: true } : saved?.standaloneChat === true ? { view: "chat" as const } : {}) };
       },
-      partialize: (state) => ({
-        sessionId: state.sessionId,
-        knownMainSessionIds: state.knownMainSessionIds,
-        drafts: state.drafts,
-        references: state.references,
-        sidebarWidth: state.sidebarWidth,
-        splitWork: state.split ? (state.view === "chat" ? state.lastWork : state.view) : null,
-        standaloneChat: !state.split && state.view === "chat",
-      }),
+      partialize: persistedFields,
     },
   ),
 );
+// A malformed/non-readable persisted value must not make the first transient
+// notification write the default state. The adapter is synchronous.
+lastSavedFields ??= persistedFields(useUI.getState());
