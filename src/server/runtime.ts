@@ -77,6 +77,7 @@ import {
   type Attachment,
   type ChatReference,
   type Check,
+  type Execution,
   type Goal,
   type Message,
   type Proposal,
@@ -318,21 +319,28 @@ export class Runtime {
   }
   snapshot(): Snapshot {
     const pendingMainActionIds = this.store.pendingMainActions().map(item => item.id);
+    const sessions = this.store.visibleSessions();
+    const taskIds = new Map(sessions.filter(row => row.target === "task").map(row => [row.id, row.taskId]));
+    const leads = new Map<string, Execution>();
+    const busy = new Set(this.conversations.keys());
+    for (const execution of this.store.executions()) {
+      const { role, status, sessionId, taskId, createdAt } = execution;
+      if (status === "running" && role !== "worker") busy.add(sessionId);
+      if (role !== "taskLead" || !taskId || taskIds.get(sessionId) !== taskId) continue;
+      const previous = leads.get(sessionId);
+      const priority = Number(status === "running") - Number(previous?.status === "running");
+      if (!previous || priority > 0 || (priority === 0 && createdAt > previous.createdAt)) leads.set(sessionId, execution);
+    }
     return {
       hasPendingMainActions: pendingMainActionIds.length > 0,
       pendingMainActionIds,
       project: basename(this.config.project),
-      sessions: this.store.visibleSessions(),
+      sessions: sessions.map(session => {
+        const lead = leads.get(session.id);
+        return lead ? { ...session, taskLead: { id: lead.id, name: lead.name } } : session;
+      }),
       tasks: this.store.listTasks(),
-      busySessionIds: [
-        ...new Set([
-          ...this.conversations.keys(),
-          ...this.store
-            .executions()
-            .filter((e) => e.status === "running" && e.role !== "worker")
-            .map((e) => e.sessionId),
-        ]),
-      ],
+      busySessionIds: [...busy],
       lastSeq: this.store.lastSeq,
     };
   }
@@ -414,6 +422,7 @@ export class Runtime {
   }
   async view(taskId: string): Promise<TaskView> {
     const initial = this.store.task(taskId);
+    const checklistSeq = this.store.lastSeq;
     const checklist = await this.engineering.readChecklist(initial);
     // The async checklist may span a lifecycle change. Publish task timing and
     // events from one later synchronous read so the detail cannot pair a new
@@ -422,6 +431,7 @@ export class Runtime {
     return {
       ...task,
       ...checklist,
+      checklistSeq,
       executions: this.store.executions(taskId),
       events: this.store.eventList(taskId),
       checks: this.store.checks(taskId),

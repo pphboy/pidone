@@ -282,10 +282,14 @@ function isToolStep(record: LogRecord) {
 // Merge the streamed body/tool activities and settle each body from the one
 // hidden fact event written when the SDK ends its assistant message. Records
 // keep their first visible time and actor, so growing text updates in place.
-export function buildLogRecords(
-  task: Pick<TaskView, "status" | "executions" | "events">,
-  options: { filter?: string; team?: boolean; locale?: Locale; preview?: boolean } = {},
-): LogRecord[] {
+type LogTask = Pick<TaskView, "status" | "executions" | "events">;
+type LogOptions = { filter?: string; team?: boolean; locale?: Locale; preview?: boolean };
+
+export function buildLogRecords(task: LogTask, options?: LogOptions): LogRecord[] {
+  return mergeLogRecords(task, options).map(({ hasStart: _hasStart, ...record }) => record);
+}
+
+function mergeLogRecords(task: LogTask, options: LogOptions = {}): WorkingRecord[] {
   const locale = options.locale ?? "zh-CN";
   const filter = options.filter ?? "all";
   const team = options.team ?? false;
@@ -367,7 +371,7 @@ export function buildLogRecords(
     task.status === "running"
   )
     newest.pending = true;
-  return result.map(({ hasStart: _hasStart, ...record }) => record);
+  return result;
 }
 
 function previewText(record: LogRecord) {
@@ -387,28 +391,33 @@ function previewAction(record: LogRecord, locale: Locale) {
   return translate(locale, workspaceMessages, "publicMessage");
 }
 
+function previewEntry(record: LogRecord, locale: Locale): LogPreviewEntry {
+  return {
+    key: record.key,
+    identity: record.identity,
+    text: previewText(record),
+    action: previewAction(record, locale),
+    createdAt: record.createdAt,
+    form: record.form,
+    settled: record.settled,
+    pending: record.pending,
+  };
+}
+
 // One entry per activity: streamed chunks update the current line, and the
 // final fact replaces the same line instead of replaying its output.
-export function taskLogPreview(
-  task: Pick<TaskView, "status" | "executions" | "events">,
-  locale: Locale = "zh-CN",
-): LogPreviewEntry[] {
-  return buildLogRecords(task, { locale, preview: true })
-    .map((record) => ({
-      record,
-      entry: {
-        key: record.key,
-        identity: record.identity,
-        text: previewText(record),
-        action: previewAction(record, locale),
-        createdAt: record.createdAt,
-        form: record.form,
-        settled: record.settled,
-        pending: record.pending,
-      },
-    }))
-    // The card follows the latest actual event, including an end that arrives
-    // after newer actions. The record itself stays anchored where it started.
-    .sort((left, right) => left.record.seq - right.record.seq)
-    .map(({ entry }) => entry);
+export function taskLogPreview(task: LogTask, locale: Locale = "zh-CN"): LogPreviewEntry[] {
+  return mergeLogRecords(task, { locale, preview: true })
+    .sort((left, right) => left.seq - right.seq)
+    .map((record) => previewEntry(record, locale));
+}
+
+export function latestTaskLogPreview(task: LogTask, locale: Locale = "zh-CN"): LogPreviewEntry | undefined {
+  // The latest actual event may be an end for an older activity. Use the
+  // same merged records, but only format the single line the card displays.
+  let latest: LogRecord | undefined;
+  for (const record of mergeLogRecords(task, { locale, preview: true })) {
+    if (!latest || latest.seq <= record.seq) latest = record;
+  }
+  return latest && previewEntry(latest, locale);
 }

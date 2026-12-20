@@ -1,6 +1,7 @@
 import React, {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -138,6 +139,10 @@ export function TaskLog({
   liveTask?: TaskView;
 }) {
   const { t, locale } = useI18n();
+  // Reuse the formatter as visible rows rerender during live output.
+  const timeFormatter = useMemo(() => new Intl.DateTimeFormat(locale, {
+    hour: "numeric", minute: "numeric", second: "numeric", hour12: false,
+  }), [locale]);
   const [open, setOpen] = useState(true);
   useEffect(() => { if (tabbed && visible) setOpen(true); }, [tabbed, visible]);
   // Only the current TaskLog view keeps this set: it is dropped with the
@@ -168,7 +173,9 @@ export function TaskLog({
     if (team) onBottomChange?.(nextBottom);
   };
 
-  const records = buildLogRecords(task, { filter, team, locale });
+  const { status, events, executions } = task;
+  const records = useMemo(() => buildLogRecords({ status, events, executions }, { filter, team, locale }),
+    [status, events, executions, filter, team, locale]);
   const latestSeq = records.at(-1)?.seq ?? null;
   const selectedIndex =
     selectedSeq === null
@@ -675,10 +682,7 @@ export function TaskLog({
                       (execution) => execution.id === record.event.actorId,
                     )
                   : undefined;
-                const time = new Date(record.createdAt).toLocaleTimeString(
-                  locale,
-                  { hour12: false },
-                );
+                const time = timeFormatter.format(new Date(record.createdAt));
                 const tag = formLabel(record);
                 const tagForm = record.form;
                 const tagSettled =

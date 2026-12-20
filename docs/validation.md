@@ -111,6 +111,36 @@ pnpm test:e2e
 
 受控 SDK、HTTP 和浏览器夹具用于验证路由、暂停、目标更新、布局、交互及交付门槛，不作为真实模型自主交付的证据。
 
+### 工作台后台更新回归与性能对照
+
+先用上文的 Chromium 安装命令和 `pnpm build`。专项使用隔离的临时 Git 项目与数据目录，合成 124 个 Main、100 个 Task 会话、所选 Chat 的 15 条消息及任务的 500 条公开事件；不读取用户会话、日志或凭据，不调用上游模型。各命令单独运行，不与其他压测并行：
+
+```sh
+PIDONE_WORKBENCH_BENCH=1 pnpm test:e2e tests/browser/workbench-updates-benchmark.spec.ts --workers=1
+PIDONE_WORKBENCH_REGRESSION=1 pnpm test:e2e tests/browser/workbench-updates.spec.ts --workers=1
+pnpm test:e2e tests/browser/task-detail-benchmark.spec.ts --workers=1
+```
+
+对照固定基线 `58609ced4b0162fdd5d7720a3e2e38d225e85eb1`（含独立会话删除回焦修复）。下例从当前候选目录执行；只复制这三个测试路径，不复制产品源码、构建产物或数据，不切换目标分支：
+
+```sh
+baseline="$(mktemp -d)/source"
+git worktree add --detach "$baseline" 58609ced4b0162fdd5d7720a3e2e38d225e85eb1
+for path in tests/e2e-server.ts tests/browser/workbench-updates.fixture.ts tests/browser/workbench-updates-benchmark.spec.ts; do
+  cp "$path" "$baseline/$path"
+done
+(cd "$baseline" && pnpm install --frozen-lockfile && git diff HEAD --exit-code -- src && pnpm build && \
+  PIDONE_WORKBENCH_BENCH=1 PIDONE_WORKBENCH_BENCH_BASELINE=1 pnpm test:e2e tests/browser/workbench-updates-benchmark.spec.ts --workers=1)
+```
+
+候选也使用锁文件安装并单独构建。保持机器、Node 24（记录用 24.20.0）、Chromium 版本、无头模式、1440×1000、zh-CN 和缓存条件一致；各 CPU 档三轮，每轮新浏览器上下文和查询缓存，禁用 HTTP 缓存。基线开关允许旧版请求和重算行为；仅在固定检出使用。保留 [改前原始报告和环境](../benchmarks/workbench/README.md) 和 [本次前后对照报告](../benchmarks/workbench/comparison.md)，将新报告另存；清理基线检出前先复制其中的结果。
+
+- **负载与判定：**独立 Chat 保持默认展开会话栏，回放同量文字的 1/90 段突发、30 段/秒持续 3 秒、41 条事件含 7 次工具结束（集中及约 251 ms，分别有无 6 次额外 Worker 动态），在回放中实际输入和切换。结构探针另跑，要求无关列表/历史/日志不被反复处理，初始列表、历史和可见日志有正对照；瞬时更新不写工作台键，真编辑仍写入。冷开、100 行 Task 分类、跨分类搜索、顶栏切换和隐藏重连无详情或身份扇出；可见任务工具事件不逐次回读、不刷快照。专项用真实 SSE、受控 HTTP 延迟验证工具结束前公开输出、一次在途加一次必要补读、待办/检查/成员恢复，以及取消旧读后重连去重和视图保留。暖缓存团队首开仍用独立大日志规格：五轮中位数 ≤100 ms。
+- **报告：**在隔离入口打印的 `test-results/<运行 ID>/<尝试号>/results/` 下找 `workbench-updates-{1x,4x,probes,real-sse}.json`（也作为附件）。按阶段保留各轮，比较三轮中位数：`rendererBusyMs` 是 Chromium CDP `TaskDuration` 的差值（主线程忙时，跨文档冷导航不报该差值），含 600 ms 尾部及必要的网络等待，不扣静默对照；对照 `deliveryMs` 的实际节奏。`longTasks` 记录 ≥50 ms 的数量、最长时长和原始条目。普通 CPU 的稳态无关后台突发目标为零长任务，超标逐轮列出并定位；冷启动、诊断探针和 4 倍降速压力结果分开，不设跨机硬门槛。`keyToPaintMs`/`switchToHistoryMs` 记录键入/切换到内容可见的绘制机会，不是物理屏幕呈现时间。
+- **请求与边界：**分别计详情与快照 GET 的 `started`、`completed`、`canceled`、`failed`、`pending`；已发出即计数，包括已取消的请求。`bytes` 仅累计已完成响应的 Playwright `responseBodySize`（无头部），取消/未完整读取的字节不计，采集不到大小另标识。集中回放调用已连接原生 EventSource 上的页面监听器，不测传输吞吐；`real-sse` 与浏览器专项另走 Store → 原生 SSE，包括真实断线，均非上游模型验收或用户设备 CPU 归因。`reply-activity`、`chat-initial-scroll`、`z-chat`、`workbench` 回归顺序、首屏/跟随/主动上翻、草稿引用、页内附件与提醒去重；`z-chat` 的输入法用浏览器合成事件验证确认键，不代替操作系统输入法实测。另用 `team-sse-reconnect`、`task-elapsed`、`completed-board`、`split-persistence` 及 `chat-session-{delete,copy,rename}`、`chat-sessions-v3` 核对状态、筛选、恢复、会话操作与回焦。
+
+**隔离手动验证：**构建后运行 `PIDONE_WORKBENCH_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts`（使用空闲端口，受管预览沿用分配的 loopback HOST/PORT）。宽屏打开 `/`（或 `/__test/workbench-updates/preview`），在独立 Chat 看到 `BENCH-PAIR Main` 及展开的会话栏。切到 `Bench background Main`，发送 `fixture:workbench:stream`；见到 `BENCH-DEMO-LIVE` 后切回 `BENCH-PAIR Main`，趁约 13 秒受控流式窗口输入草稿、搜索 `bench-pair`、切换 Main/Task，再回背景会话检查 `BENCH-STREAM-END`。点击「与任务看板并排」，打开 `BENCH-PAIR Task`，在「团队」中看 `BENCH-DEMO-TOOL`，回「任务」检查 `Bench final checklist marker` 为完成。手动预览使用较慢节奏以便操作，不是基准采样；结束后停止服务，不暴露到网络。
+
 ### 设置范围检查
 
 构建前端后运行 `pnpm test:e2e tests/browser/settings-scope-journey.spec.ts`。综合用例从同一个隔离服务的空项目列表开始，检查首页和项目的全局设置重读，再用两个独立 Git 项目核对项目设置的数据边界。用例使用假 Key、独立 Pi 配置和服务数据，任务及用量为受控数据，不连接上游模型或改写日常配置；双语桌面及 360px 截图写入命令打印的 Playwright 输出目录。若 Node 24.2.0 下内联加载服务模块报告 `Unexpected module status 3`，使用较新的 Node 24（本次验证用 24.20.0）重试。`settings-layout`、`global-model-settings`、`model-settings`、`model-usage`、`agent-resources`、`logs-settings` 和 `task-export` 另有键盘和焦点、失败反馈、状态保留及下载的定向回归。涉及重置共享服务夹具的用例应在一次运行内使用 `--workers=1`；可并行启动多个隔离的 `pnpm test:e2e` 命令。

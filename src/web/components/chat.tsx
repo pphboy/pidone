@@ -1,7 +1,8 @@
 import { projectApiPath } from "../project-context";
-import React, { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { workspaceMessages } from "../i18n/workspace.messages";
-import { currentChatReply, orderChatHistory } from "../chat-history";
+import { chatReplyPlaceholder, currentChatReply, indexChatHistory, orderChatHistory } from "../chat-history";
 import { createPortal, flushSync } from "react-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -54,6 +55,7 @@ import {
   isDeletedSession,
   cacheSession,
   cacheAcceptedMessage,
+  clearStoppedChat,
   refreshTaskDeliveries,
   requestVersionedReview,
   taskDeliveriesKey,
@@ -82,6 +84,7 @@ import type {
   Delivery,
   MainSettings,
   Message,
+  ReplyActivity,
   Snapshot,
   SessionDeletionResult,
   Task,
@@ -346,7 +349,15 @@ function SessionRowAction({ label, hint = label, className, ...props }: React.Co
   return <Button {...props} type="button" aria-label={label} data-tip={hint} className={cn("session-row-action", className)} />;
 }
 
-function SessionPicker({
+// Keep UI event handlers stable across memoized boundaries, with the last
+// committed render's values (including deletion, focus and composer guards).
+function useCurrentCallback<Args extends unknown[], Result>(callback: (...args: Args) => Result) {
+  const current = useRef(callback);
+  useLayoutEffect(() => { current.current = callback; });
+  return useCallback((...args: Args) => current.current(...args), []);
+}
+
+const SessionPicker = memo(function SessionPicker({
   sessionId,
   sessionTarget,
   sessions,
@@ -614,16 +625,19 @@ function SessionPicker({
       if (sequence === copySequence.current) setCopyError(true);
     }
   }
-  const query = search.trim().toLowerCase(),
-    matches = (row: ChatSession) =>
-      !query ||
-      row.name.toLowerCase().includes(query) ||
-      (row.taskId ?? "").toLowerCase().includes(query),
-    matchingRows = sessions.filter(matches),
-    rows = sessions
-      .filter((row) => (query || row.target === category) && (matches(row) || row.id === editing?.id || row.id === confirming))
-      .sort((a, b) => query && a.target !== b.target ? (a.target === "main" ? -1 : 1) : b.updatedAt.localeCompare(a.updatedAt)),
-    categoryLabel = category === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions");
+  const query = search.trim().toLowerCase();
+  const editingId = editing?.id;
+  const { matchingRows, rows } = useMemo(() => {
+    const matches = (row: ChatSession) => !query || row.name.toLowerCase().includes(query) || (row.taskId ?? "").toLowerCase().includes(query);
+    return {
+      matchingRows: query ? sessions.filter(matches) : sessions,
+      rows: sessions
+        .filter(row => (query || row.target === category) && (matches(row) || row.id === editingId || row.id === confirming))
+        .sort((a, b) => query && a.target !== b.target ? (a.target === "main" ? -1 : 1) : b.updatedAt.localeCompare(a.updatedAt)),
+    };
+  }, [sessions, query, category, editingId, confirming]);
+  const busyIds = useMemo(() => new Set(busySessionIds), [busySessionIds]);
+  const categoryLabel = category === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions");
   useLayoutEffect(() => {
     if (!confirming || sessions.some(row => row.id === confirming)) return;
     // HTTP and SSE update the same snapshot. Consume the local intent only
@@ -693,6 +707,14 @@ function SessionPicker({
     clearSuggestion();
     onSelect(id);
   };
+  const openRow = useCurrentCallback((id: string, trigger: HTMLElement, detail: number) => {
+    if (!interaction.skipOpen(trigger, detail)) selectSession(id);
+  });
+  const revealRow = useCurrentCallback((id: string) => { if (!editing && !confirming) interaction.reveal(id); });
+  const copyRow = useCurrentCallback(copySessionId);
+  const renameRow = useCurrentCallback((row: ChatSession) => startEdit(row.id, row.name, "rename", true));
+  const suggestRow = useCurrentCallback(suggestName);
+  const deleteRow = useCurrentCallback(startDelete);
   return (
     <aside
       id="chat-sessions"
@@ -813,9 +835,7 @@ function SessionPicker({
         {rows.map((row, index) => {
           const current = row.id === sessionId;
           const expanded = interaction.owner?.id === row.id;
-          const busy = busySessionIds.includes(row.id);
-          const fullTime = new Date(row.updatedAt).toLocaleString(locale);
-          const details = `${row.name} · ${fullTime}`;
+          const busy = busyIds.has(row.id);
           const generating = pendingSuggestionId === row.id;
           const localError = suggestionError?.id === row.id ? suggestionError : undefined;
           return (
@@ -826,7 +846,7 @@ function SessionPicker({
                   <div className="session-row-line session-delete-confirm" role="group" aria-label={t(uiMessages, "uiDeleteSession", { name: row.name })} aria-busy={deleting}>
                     <SessionAvatar session={row} />
                     <div className="session-delete-target">
-                      <span className="session-row-name" title={details}>{row.name}</span>
+                      <span className="session-row-name" title={`${row.name} · ${new Date(row.updatedAt).toLocaleString(locale)}`}>{row.name}</span>
                       <p id={`delete-warning-${row.id}`} role="alert">{t(uiMessages, "uiDeleteWarning")}</p>
                     </div>
                     <div className="session-delete-actions">
@@ -859,50 +879,9 @@ function SessionPicker({
                   </div>
                   {editing.source === "suggest" && !renameError && <p className="session-row-feedback suggestion-note" id={`suggest-note-${row.id}`} role="status">{t(uiMessages, "uiSuggestedNameNote")}</p>}
                   {renameError && <p className="session-row-feedback" id={`rename-error-${row.id}`} role="alert">{renameError}</p>}
-                </> : <>
-                  <div className="session-row-line">
-                    <button type="button" className="session-row-open" data-session-id={row.id} aria-current={current ? "true" : undefined}
-                      data-session-details={details} title={details} disabled={saving}
-                      aria-label={[row.name, fullTime, busy ? t(uiMessages, "uiResponding") : null].filter(Boolean).join(" · ")}
-                      onContextMenu={event => event.preventDefault()}
-                      onClick={event => { if (!interaction.skipOpen(event.currentTarget, event.detail)) selectSession(row.id); }}>
-                      <SessionAvatar session={row} />
-                      <span className="session-row-name">{row.name}</span>
-                      <span className="session-row-meta">
-                        {busy && <span className="session-row-busy"><i className="thinking-dot" role="img" aria-label={t(uiMessages, "uiResponding")} /></span>}
-                        {current && <span className="session-current"><Check size={14} aria-hidden="true" /></span>}
-                      </span>
-                    </button>
-                    <button type="button" className="session-row-time" tabIndex={-1} hidden={expanded} title={fullTime}
-                      aria-label={t(uiMessages, "uiShowSessionActions", { name: row.name, time: fullTime })}
-                      onClick={() => { if (!editing && !confirming) interaction.reveal(row.id); }}>
-                      <time dateTime={row.updatedAt}>{sessionTime(row.updatedAt, locale)}</time>
-                    </button>
-                    <div className="session-row-actions" hidden={!expanded}>
-                      <SessionRowAction className={cn("session-row-copy", copiedId === row.id && "copied")}
-                        label={t(uiMessages, "uiCopySessionId", { name: row.name })} hint={t(uiMessages, copiedId === row.id ? "uiSessionIdCopied" : "uiCopyIdHint")}
-                        onClick={() => void copySessionId(row.id)}>
-                        {copiedId === row.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                      </SessionRowAction>
-                      <SessionRowAction id={`rename-${row.id}`} className="session-row-rename"
-                        label={t(uiMessages, "uiRenameSession", { name: row.name })} hint={t(uiMessages, "uiRenameHint")} disabled={saving}
-                        onClick={() => startEdit(row.id, row.name, "rename", true)}><Pencil size={14} aria-hidden="true" /></SessionRowAction>
-                      {row.target === "main" && <><SessionRowAction id={`suggest-${row.id}`} className="session-row-suggest"
-                        label={t(uiMessages, generating ? "uiSuggestingName" : "uiSuggestName", { name: row.name })}
-                        hint={t(uiMessages, generating ? "uiSuggestingNameHint" : "uiSuggestNameHint")}
-                        disabled={saving || !!editing} aria-disabled={generating} aria-busy={generating}
-                        aria-describedby={localError ? `suggest-error-${row.id}` : undefined}
-                        onClick={(event) => void suggestName(row.id, event.currentTarget)}>
-                        {generating ? <LoaderCircle size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
-                      </SessionRowAction>
-                      <SessionRowAction id={`delete-${row.id}`} className="session-delete-button" label={t(uiMessages, "uiDeleteSession", { name: row.name })}
-                        hint={t(uiMessages, "uiDeleteHint")} disabled={!!deleting} onClick={() => startDelete(row.id)}><Trash2 size={14} aria-hidden="true" /></SessionRowAction></>}
-                    </div>
-                  </div>
-                  {localError && <p className="session-row-feedback" id={`suggest-error-${row.id}`} role="alert">
-                    {t(uiMessages, localError.missingQuestion ? "uiSuggestNameUnavailable" : "uiSuggestNameFailed")}
-                  </p>}
-                </>}
+                </> : <SessionRow row={row} current={current} expanded={expanded} busy={busy} copied={copiedId === row.id}
+                  saving={saving} editing={!!editing} deleting={deleting} generating={generating} suggestionError={localError}
+                  onOpen={openRow} onReveal={revealRow} onCopy={copyRow} onRename={renameRow} onSuggest={suggestRow} onDelete={deleteRow} />}
               </div>
             </React.Fragment>
           );
@@ -932,7 +911,77 @@ function SessionPicker({
         style={{ top: interaction.tip.top, left: interaction.tip.left ?? undefined, right: interaction.tip.right ?? undefined }}>{interaction.tip.text}</div>, document.body)}
     </aside>
   );
-}
+});
+
+const SessionRow = memo(function SessionRow({ row, current, expanded, busy, copied, saving, editing, deleting,
+  generating, suggestionError, onOpen, onReveal, onCopy, onRename, onSuggest, onDelete }: {
+  row: ChatSession;
+  current: boolean;
+  expanded: boolean;
+  busy: boolean;
+  copied: boolean;
+  saving: boolean;
+  editing: boolean;
+  deleting: boolean;
+  generating: boolean;
+  suggestionError?: { missingQuestion: boolean };
+  onOpen(id: string, target: HTMLElement, detail: number): void;
+  onReveal(id: string): void;
+  onCopy(id: string): void;
+  onRename(row: ChatSession): void;
+  onSuggest(id: string, trigger: HTMLButtonElement): void;
+  onDelete(id: string): void;
+}) {
+  const { t, locale } = useI18n();
+  const { id, name, updatedAt } = row;
+  const fullTime = useMemo(() => new Date(updatedAt).toLocaleString(locale), [updatedAt, locale]);
+  const time = useMemo(() => sessionTime(updatedAt, locale), [updatedAt, locale]);
+  const details = `${name} · ${fullTime}`;
+  return <>
+    <div className="session-row-line">
+      <button type="button" className="session-row-open" data-session-id={id} aria-current={current ? "true" : undefined}
+        data-session-details={details} title={details} disabled={saving}
+        aria-label={[name, fullTime, busy ? t(uiMessages, "uiResponding") : null].filter(Boolean).join(" · ")}
+        onContextMenu={event => event.preventDefault()}
+        onClick={event => onOpen(id, event.currentTarget, event.detail)}>
+        <SessionAvatar session={row} />
+        <span className="session-row-name">{name}</span>
+        <span className="session-row-meta">
+          {busy && <span className="session-row-busy"><i className="thinking-dot" role="img" aria-label={t(uiMessages, "uiResponding")} /></span>}
+          {current && <span className="session-current"><Check size={14} aria-hidden="true" /></span>}
+        </span>
+      </button>
+      <button type="button" className="session-row-time" tabIndex={-1} hidden={expanded} title={fullTime}
+        aria-label={t(uiMessages, "uiShowSessionActions", { name, time: fullTime })}
+        onClick={() => onReveal(id)}>
+        <time dateTime={updatedAt}>{time}</time>
+      </button>
+      <div className="session-row-actions" hidden={!expanded}>
+        <SessionRowAction className={cn("session-row-copy", copied && "copied")}
+          label={t(uiMessages, "uiCopySessionId", { name })} hint={t(uiMessages, copied ? "uiSessionIdCopied" : "uiCopyIdHint")}
+          onClick={() => onCopy(id)}>
+          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        </SessionRowAction>
+        <SessionRowAction id={`rename-${id}`} className="session-row-rename"
+          label={t(uiMessages, "uiRenameSession", { name })} hint={t(uiMessages, "uiRenameHint")} disabled={saving}
+          onClick={() => onRename(row)}><Pencil size={14} aria-hidden="true" /></SessionRowAction>
+        {row.target === "main" && <><SessionRowAction id={`suggest-${id}`} className="session-row-suggest"
+          label={t(uiMessages, generating ? "uiSuggestingName" : "uiSuggestName", { name })}
+          hint={t(uiMessages, generating ? "uiSuggestingNameHint" : "uiSuggestNameHint")}
+          disabled={saving || editing} aria-disabled={generating} aria-busy={generating}
+          aria-describedby={suggestionError ? `suggest-error-${id}` : undefined}
+          onClick={event => onSuggest(id, event.currentTarget)}>
+          {generating ? <LoaderCircle size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
+        </SessionRowAction>
+        <SessionRowAction id={`delete-${id}`} className="session-delete-button" label={t(uiMessages, "uiDeleteSession", { name })}
+          hint={t(uiMessages, "uiDeleteHint")} disabled={deleting} onClick={() => onDelete(id)}><Trash2 size={14} aria-hidden="true" /></SessionRowAction></>}
+      </div>
+    </div>
+    {suggestionError && <p className="session-row-feedback" id={`suggest-error-${id}`} role="alert">
+      {t(uiMessages, suggestionError.missingQuestion ? "uiSuggestNameUnavailable" : "uiSuggestNameFailed")}
+    </p>}
+  </>;
+});
 
 const isMacPlatform = () =>
   /Mac|iPhone|iPad|iPod/.test(navigator.platform || "") ||
@@ -1105,7 +1154,11 @@ type EmbeddedReviewChat = {
   canRequest: boolean;
   isSelected(revision: number): boolean;
 };
-export function Chat({ data, visible, source, onSourceDone, review }: {
+const emptyMessages: Message[] = [];
+const emptyReferences: ChatReference[] = [];
+const emptyFiles: DraftFile[] = [];
+
+export const Chat = memo(function Chat({ data, visible, source, onSourceDone, review }: {
   data: Snapshot;
   visible: boolean;
   source?: { sessionId: string; messageId: string } | null;
@@ -1113,37 +1166,33 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
   review?: EmbeddedReviewChat;
 }) {
   const { t, locale } = useI18n();
-  const ui = useUI(),
-    query = useQueryClient();
+  const query = useQueryClient();
+  const ui = useUI.getInitialState(); // Commands only; view data uses narrow subscriptions below.
+  const { selection, view, lastWork, temporaryOpen } = useUI(useShallow(state => ({
+    selection: review?.sessionId ?? state.sessionId, view: state.view, lastWork: state.lastWork, temporaryOpen: !review && state.showSessions,
+  })));
   const models = useModelConfiguration();
-  const session = review
-    ? data.sessions.find(row => row.id === review.sessionId && row.target === "task" && row.taskId === review.taskId)
-    : ui.sessionId ? data.sessions.find(row => row.id === ui.sessionId) : data.sessions[0];
+  const reviewTaskId = review?.taskId;
+  const session = useMemo(() => selection
+    ? data.sessions.find(row => row.id === selection && (!reviewTaskId || (row.target === "task" && row.taskId === reviewTaskId)))
+    : data.sessions[0], [data.sessions, selection, reviewTaskId]);
   const [viewport, setViewport] = useState({ width: window.innerWidth, height: window.innerHeight });
-  const temporarySessions = ui.view !== "chat" || viewport.width <= 760;
+  const temporarySessions = view !== "chat" || viewport.width <= 760;
   const [standaloneSessions, setStandaloneSessions] = useState(true);
-  const showSessions = !review && (temporarySessions ? ui.showSessions : standaloneSessions);
+  const showSessions = !review && (temporarySessions ? temporaryOpen : standaloneSessions);
   const sessionTrigger = useRef<HTMLButtonElement>(null);
-  const task = data.tasks.find((row) => row.id === session?.taskId),
-    busy = !!session && data.busySessionIds.includes(session.id),
-    taskRunning = !!task && ["running", "pausing"].includes(task.status);
+  const task = useMemo(() => data.tasks.find(row => row.id === session?.taskId), [data.tasks, session?.taskId]);
+  const busy = useMemo(() => !!session && data.busySessionIds.includes(session.id), [session?.id, data.busySessionIds]);
+  const taskRunning = !!task && ["running", "pausing"].includes(task.status);
   const history = useMessages(session?.id ?? null),
-    messages = history.data ?? [];
-  const answers = new Map(
-      messages
-        .filter((message) => message.replyToQuestionId)
-        .map((message) => [message.replyToQuestionId!, message]),
-    ),
-    questions = new Map(
-      messages
-        .filter((message) => message.question)
-        .map((message) => [message.id, message]),
-    );
-  const assistantDeliveries = new Set(
-    messages
-      .filter((message) => message.role === "assistant" && message.delivery)
-      .map((message) => message.taskId),
-  );
+    messages = history.data ?? emptyMessages;
+  const sessionId = session?.id ?? "";
+  const { segmentId, anchorUserMessageId, createdAt, legacyMessageId } = useUI(useShallow(state => {
+    const activity = state.replyActivities[sessionId];
+    const segment = activity?.status === "running" ? activity.segment : undefined;
+    return { segmentId: segment?.id, anchorUserMessageId: segment?.anchorUserMessageId, createdAt: segment?.createdAt,
+      legacyMessageId: !segment && activity?.status === "running" ? state.pendingReplyMessages[sessionId]?.id : undefined };
+  }));
   const settings = useMainSettings(session?.target === "main");
   const deck = useRef<HTMLElement>(null),
     input = useRef<HTMLDivElement>(null),
@@ -1162,21 +1211,47 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
     [draggingFiles, setDraggingFiles] = useState(false);
   const [inputExpanded, setInputExpanded] = useState(false);
   const [renameSaving, setRenameSaving] = useState(false);
-  const sessionMode = ui.view === "chat" ? (viewport.width <= 760 ? "narrow" : "standalone") : "split";
+  const sessionMode = view === "chat" ? (viewport.width <= 760 ? "narrow" : "standalone") : "split";
   const previousSessionMode = useRef(sessionMode);
   useLayoutEffect(() => {
     if (review) return;
     if (!visible || previousSessionMode.current !== sessionMode) ui.set({ showSessions: false });
     previousSessionMode.current = sessionMode;
   }, [review, visible, sessionMode]);
-  const sessionId = session?.id ?? "",
-    draft = ui.drafts[sessionId] ?? "",
-    references = ui.references[sessionId] ?? [],
-    files = ui.files[sessionId] ?? [];
-  const error = ui.chatErrors[sessionId];
-  const setError = (value: string | import("../state").ChatError, id = sessionId, code?: string) => {
-    if (!isDeletedSession(query, id)) ui.chatError(id, value, code);
-  };
+  const { draft, references, files, error } = useUI(useShallow(state => ({
+    draft: state.drafts[sessionId] ?? "",
+    references: state.references[sessionId] ?? emptyReferences,
+    files: state.files[sessionId] ?? emptyFiles,
+    error: state.chatErrors[sessionId],
+  })));
+  const setMessageError = useCallback((id: string, value: string | import("../state").ChatError, code?: string) => {
+    if (!isDeletedSession(query, id)) useUI.getState().chatError(id, value, code);
+  }, [query]);
+  const setError = (value: string | import("../state").ChatError, id = sessionId, code?: string) => setMessageError(id, value, code);
+  const historyIndex = useMemo(() => indexChatHistory(messages), [messages]);
+  const byTask = useMemo(() => new Map(data.tasks.map(task => [task.id, task])), [data.tasks]);
+  const pendingMain = useMemo(() => new Set(data.pendingMainActionIds), [data.pendingMainActionIds]);
+  const displayed = useMemo(() => {
+    let rows = messages;
+    if (segmentId && anchorUserMessageId !== undefined && createdAt !== undefined && !historyIndex.byId.has(segmentId))
+      rows = [...messages, chatReplyPlaceholder(sessionId, { id: segmentId, anchorUserMessageId, createdAt })];
+    else if (legacyMessageId && source?.messageId !== legacyMessageId)
+      rows = messages.filter(row => row.id !== legacyMessageId);
+    return session?.target === "main" ? orderChatHistory(rows) : rows;
+  }, [messages, historyIndex, sessionId, session?.target, segmentId, anchorUserMessageId, createdAt, legacyMessageId, source?.messageId]);
+  const targetName = task ? `TaskLead · ${short(task.id)}` : "Main";
+  const canAnswer = review ? review.canRequest && !reviewSending : task?.status !== "pending_review";
+  const historyRows = useMemo(() => displayed.map(message => (
+    <ChatMessage key={message.id} message={message} live={message.id === segmentId}
+      durable={historyIndex.byId.has(message.id)} senderName={targetName}
+      pending={!review && (session?.target === "main" ? pendingMain.has(message.id) : session?.pendingProposal?.id === message.proposal?.id)}
+      questionPending={session?.target === "main" ? pendingMain.has(message.id) : session?.pendingQuestionId === message.id && canAnswer}
+      answer={historyIndex.answers.get(message.id)} replyQuestion={message.replyToQuestionId ? historyIndex.questions.get(message.replyToQuestionId) : undefined}
+      task={message.taskId ? byTask.get(message.taskId) : undefined}
+      showDelivery={!review && (message.role === "assistant" || !historyIndex.assistantDeliveries.has(message.taskId))}
+      onMessageError={setMessageError} />
+  )), [displayed, targetName, !!review, session?.target, session?.pendingProposal?.id, session?.pendingQuestionId,
+    canAnswer, pendingMain, historyIndex, byTask, setMessageError, segmentId]);
   useLayoutEffect(() => setInputExpanded(false), [sessionId]);
   useLayoutEffect(() => {
     const editor = input.current;
@@ -1220,10 +1295,12 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       initiallyPositioned.current = true;
     }
   }, [source, visible, history.isSuccess, sessionId, showSessions]);
-  useLayoutEffect(() => {
+  // A descendant follows the selected stream after it commits, without
+  // requiring each painted fragment to render the composer or history.
+  const followBottom = useCallback(() => {
     if (!source && following.current && messageList.current && visible)
       messageList.current.scrollTop = messageList.current.scrollHeight;
-  }, [source, visible, messages.length, ui.streams[ui.replyActivities[sessionId]?.segment?.id ?? sessionId], showSessions, sessionId]);
+  }, [source, visible]);
   useEffect(() => {
     if (session?.target === "main")
       void query.invalidateQueries({ queryKey: ["main-settings"] });
@@ -1361,15 +1438,16 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       window.removeEventListener("keydown", shortcut);
     };
   }, [visible, !!review]);
-  const closeSessions = () => {
+  const closeSessions = useCurrentCallback(() => {
     if (renameSaving) return;
     if (temporarySessions) ui.set({ showSessions: false }); else setStandaloneSessions(false);
     requestAnimationFrame(() => sessionTrigger.current?.focus());
-  };
-  const chooseSession = (id: string) => {
+  });
+  const chooseSession = useCurrentCallback((id: string) => {
     ui.set({ sessionId: id, ...(temporarySessions ? { showSessions: false } : {}) });
     if (temporarySessions) requestAnimationFrame(() => sessionTrigger.current?.focus());
-  };
+  });
+  const createFromPicker = useCurrentCallback(() => { void makeMain(); });
   const closeSessionsOnEscape = (event: React.KeyboardEvent) => {
     if (event.key === "Escape" && showSessions && (event.target === sessionTrigger.current || (event.target as HTMLElement).closest('.session-picker')) && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
       event.preventDefault();
@@ -1378,29 +1456,14 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
     }
   };
   const picker = showSessions && <SessionPicker key={sessionMode} visible={visible} temporary={temporarySessions}
-    sessionId={session?.id ?? ui.sessionId} sessionTarget={session?.target ?? "main"} sessions={data.sessions}
+    sessionId={session?.id ?? selection} sessionTarget={session?.target ?? "main"} sessions={data.sessions}
     busySessionIds={data.busySessionIds} creatingMain={creatingMain} onClose={closeSessions} onSavingChange={setRenameSaving}
-    onCreate={() => void makeMain()} onSelect={chooseSession} />;
+    onCreate={createFromPicker} onSelect={chooseSession} />;
   const deckClass = cn("command-deck", "docked-chat", review && "review-chat-deck", showSessions && "sessions-open", temporarySessions && "sessions-temporary", draggingFiles && "dragging-files");
   // After deletion the server-selected Main may not yet be in the snapshot.
   // Keep the open picker mounted while Chat waits for that session's data.
   if (!session) return picker ? <section ref={deck} className={deckClass} aria-label={t(uiMessages, "uiChatConsole")} onKeyDown={closeSessionsOnEscape}>{picker}</section> : null;
-  const activity = ui.replyActivities[session.id],
-    runningActivity = activity?.status === "running" ? activity : null,
-    segment = runningActivity?.segment,
-    stream = ui.streams[segment?.id ?? session.id] ?? "",
-    pendingReply = runningActivity ? ui.pendingReplyMessages[session.id] : undefined,
-    targetName = task ? `TaskLead · ${short(task.id)}` : "Main",
-    headerTargetName = session.target === "task" ? `TaskLead${session.taskId ? ` · ${short(session.taskId)}` : ""}` : "Main";
-  let displayed = messages;
-  if (runningActivity && segment) {
-    const saved = messages.find(row => row.id === segment.id);
-    const live = currentChatReply(runningActivity, saved ?? pendingReply, stream);
-    displayed = saved ? messages.map(row => row.id === live.id ? live : row) : [...messages, live];
-  } else if (pendingReply) {
-    displayed = messages.filter(row => row.id !== pendingReply.id || row.id === source?.messageId);
-  }
-  if (session.target === "main") displayed = orderChatHistory(displayed);
+  const headerTargetName = session.target === "task" ? `TaskLead${session.taskId ? ` · ${short(session.taskId)}` : ""}` : "Main";
   const addFiles = (selected: File[]) => {
     const accepted: DraftFile[] = [],
       errors: Array<{ name: string; reason: "uiOnlyImagesUTF8Text" | "uiAtMost5AttachmentsPer" | "uiImagesMustNotExceed5" | "uiTextFilesMustNotExceed" | "uiTotalAttachmentSizeMustNot" }> = [];
@@ -1501,7 +1564,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
         if (useUI.getState().sessionId === session.id)
           ui.set({ sessionId: availableMain(query, task.originMainSessionId) });
       } else await api(`/api/sessions/${session.id}/stop`, {});
-      ui.clearStream(session.id);
+      clearStoppedChat(query, session.id);
     } catch (error) {
       setError({ kind: "raw", value: error });
     }
@@ -1617,9 +1680,9 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
         {!review && <><div className="deck-controls">
           {session.target === "main" && <SessionMemory key={session.id} sessionId={session.id} name={session.name} />}
           {viewport.width >= 970 && viewport.height >= 360 && (() => {
-            const label = t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "memory" ? "splitMemory" : ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit");
-            return <Button className="split-toggle" aria-label={label} title={label} onClick={() => ui.view === "chat" ? ui.set({ view: ui.lastWork, split: true }) : ui.set({ split: false })}>
-              {ui.view === "chat" ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
+            const label = t(workspaceMessages, view === "chat" ? (lastWork === "memory" ? "splitMemory" : lastWork === "files" ? "splitFiles" : lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit");
+            return <Button className="split-toggle" aria-label={label} title={label} onClick={() => view === "chat" ? ui.set({ view: lastWork, split: true }) : ui.set({ split: false })}>
+              {view === "chat" ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
             </Button>;
           })()}
           <Button
@@ -1634,7 +1697,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
           </Button>
 
         </div>
-        <span className="chat-focus-hint split-hint" aria-hidden="true">{t(workspaceMessages, ui.view === "chat" ? (ui.lastWork === "memory" ? "splitMemory" : ui.lastWork === "files" ? "splitFiles" : ui.lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}</span>
+        <span className="chat-focus-hint split-hint" aria-hidden="true">{t(workspaceMessages, view === "chat" ? (lastWork === "memory" ? "splitMemory" : lastWork === "files" ? "splitFiles" : lastWork === "evolution" ? "splitEvolution" : "splitBoard") : "exitSplit")}</span>
         <span className="chat-focus-hint new-main-hint" aria-hidden="true">{newMainHint}</span>
         <span className="chat-focus-hint list-hint" aria-hidden="true">{t(uiMessages, "uiSessionList")}</span></>}
       </div>
@@ -1664,35 +1727,10 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
                 </div>
               )
             )}
-            {displayed.map((message) => (
-              <ChatMessage
-                key={message.id}
-                message={message}
-                senderName={targetName}
-                pending={!review && (session.target === "main" ? data.pendingMainActionIds.includes(message.id) : session.pendingProposal?.id === message.proposal?.id)}
-                questionPending={session.target === "main" ? data.pendingMainActionIds.includes(message.id)
-                  : session.pendingQuestionId === message.id && (review ? review.canRequest && !reviewSending : task?.status !== "pending_review")}
-                answer={answers.get(message.id)}
-                replyQuestion={
-                  message.replyToQuestionId
-                    ? questions.get(message.replyToQuestionId)
-                    : undefined
-                }
-                tasks={data.tasks}
-                showDelivery={
-                  !review && (message.role === "assistant" || !assistantDeliveries.has(message.taskId))
-                }
-                onError={(value, code) => setError(value, message.sessionId, code)}
-              />
-            ))}
-            {session.target === "main" && <MemoryProposals key={session.id} sessionId={session.id} />}
-            {!segment && (runningActivity || stream || (busy && !activity)) && (
-              <div className="message assistant streaming">
-                <div className="message-by">{targetName}</div>
-                <ReplyActivityLine activity={runningActivity ?? { id: `pending-${session.id}`, sessionId: session.id, thinkingLevel: null, status: "running", events: [] }} />
-                {(stream || pendingReply?.content) && <ChatMarkdown>{stream || pendingReply!.content}</ChatMarkdown>}
-              </div>
-            )}
+            {historyRows}
+            {session.target === "main" && <ChatMemoryProposals key={session.id} sessionId={session.id} />}
+            {!segmentId && <LegacyReply sessionId={session.id} busy={busy} senderName={targetName} />}
+            <ChatFollowBottom sessionId={session.id} messageCount={messages.length} showSessions={showSessions} follow={followBottom} />
           </div>
         </div>
       {!review && error?.message && (
@@ -1830,14 +1868,44 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       )}
     </section>
   );
-}
+});
+
+const ChatMemoryProposals = memo(MemoryProposals);
+const ChatReplyActivity = memo(ReplyActivityLine);
+
+const LegacyReply = memo(function LegacyReply({ sessionId, busy, senderName }: {
+  sessionId: string; busy: boolean; senderName: string;
+}) {
+  const { stream, activity, saved } = useUI(useShallow(state => ({
+    stream: state.streams[sessionId], activity: state.replyActivities[sessionId], saved: state.pendingReplyMessages[sessionId],
+  })));
+  const running = activity?.status === "running" ? activity : null;
+  const pending = useMemo<ReplyActivity>(() => ({ id: `pending-${sessionId}`, sessionId, thinkingLevel: null, status: "running", events: [] }), [sessionId]);
+  if (!running && !stream && !(busy && !activity)) return null;
+  const text = stream || (running && saved?.content);
+  return <div className="message assistant streaming">
+    <div className="message-by">{senderName}</div>
+    <ChatReplyActivity activity={running ?? pending} />
+    {text && <ChatMarkdown>{text}</ChatMarkdown>}
+  </div>;
+});
+
+const ChatFollowBottom = memo(function ChatFollowBottom({ sessionId, messageCount, showSessions, follow }: {
+  sessionId: string; messageCount: number; showSessions: boolean; follow(): void;
+}) {
+  const { streamKey, stream } = useUI(useShallow(state => {
+    const streamKey = state.replyActivities[sessionId]?.segment?.id ?? sessionId;
+    return { streamKey, stream: state.streams[streamKey] };
+  }));
+  useLayoutEffect(follow, [follow, sessionId, streamKey, stream, messageCount, showSessions]);
+  return null;
+});
 
 export function ChatSidebar({ width, maxWidth, active }: { width: number; maxWidth: number; active: boolean }) {
-  const { t, locale } = useI18n();
-  const ui = useUI();
+  const { t } = useI18n();
   const pointer = useRef<number | null>(null);
   useEffect(() => () => { pointer.current = null; document.body.classList.remove("chat-resizing"); }, [active, maxWidth]);
-  const setWidth = (value: number) => ui.set({ sidebarWidth: Math.max(320, Math.min(maxWidth, value)) });
+  const setWidth = (value: number) => useUI.getState().set({ sidebarWidth: Math.max(320, Math.min(maxWidth, value)) });
   const endResize = () => { pointer.current = null; document.body.classList.remove("chat-resizing"); };
   if (!active) return null;
   return <div className="chat-sidebar-resize" role="separator" aria-label={t(uiMessages, "uiAdjustLeftChatWidth")} aria-orientation="vertical" aria-valuemin={320} aria-valuemax={maxWidth} aria-valuenow={width} tabIndex={0}
@@ -1847,36 +1915,55 @@ export function ChatSidebar({ width, maxWidth, active }: { width: number; maxWid
     onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setWidth(width + (event.key === "ArrowLeft" ? -20 : 20)); } }}><span /></div>;
 }
 
-function ChatMessage({
-  message,
-  senderName,
-  pending,
-  questionPending,
-  answer,
-  replyQuestion,
-  tasks,
-  showDelivery,
-  onError,
-}: {
+type ChatMessageProps = {
   message: Message;
   senderName: string;
   pending: boolean;
   questionPending: boolean;
   answer?: Message;
   replyQuestion?: Message;
-  tasks: Task[];
+  task?: Task;
   showDelivery: boolean;
-  onError(value: string | import("../state").ChatError, code?: string): void;
-}) {
+  onMessageError(id: string, value: string | import("../state").ChatError, code?: string): void;
+};
+
+// Only the live row subscribes. Keep its DOM and activity controls mounted
+// under the same message key as it becomes a durable history row.
+const ChatMessage = memo(function ChatMessage({ live, durable, message, ...props }: ChatMessageProps & { live: boolean; durable: boolean }) {
+  const subscribe = useCallback((notify: () => void) => live ? useUI.subscribe(notify) : () => {}, [live]);
+  const select = useShallow((state: ReturnType<typeof useUI.getState>) => live ? {
+    activity: state.replyActivities[message.sessionId], stream: state.streams[message.id], saved: state.pendingReplyMessages[message.sessionId],
+  } : undefined);
+  const reply = useSyncExternalStore(subscribe, () => select(useUI.getState()), () => select(useUI.getInitialState()));
+  const saved = durable ? message : reply?.saved;
+  const row = reply?.activity?.status === "running" && reply.activity.segment?.id === message.id
+    ? currentChatReply(reply.activity, saved, reply.stream ?? "") : message;
+  return <ChatMessageBody {...props} message={row} />;
+});
+
+function ChatMessageBody({
+  message,
+  senderName,
+  pending,
+  questionPending,
+  answer,
+  replyQuestion,
+  task,
+  showDelivery,
+  onMessageError,
+}: ChatMessageProps) {
   const { t, locale } = useI18n();
   const query = useQueryClient(),
     [confirming, setConfirming] = useState<"confirm" | "reject" | null>(null),
     proposal = message.role === "assistant" ? message.proposal : null,
-    task = tasks.find((t) => t.id === message.taskId),
     sameDelivery = task?.result && message.delivery && task.result.deliveryRevision === message.delivery.deliveryRevision,
     delivery = showDelivery ? (sameDelivery ? task.result : message.delivery) : null,
     typeLabel =
       message.role === "assistant" ? messageTypeLabel(message.type) : null;
+  const onError = (value: string | import("../state").ChatError, code?: string) => onMessageError(message.sessionId, value, code);
+  const time = useMemo(() => new Date(message.createdAt).toLocaleTimeString(locale, {
+    hour: "2-digit", minute: "2-digit",
+  }), [message.createdAt, locale]);
   const ordinaryUser = message.role === "user" && !message.preview && !message.question && !message.proposal && !replyQuestion && !message.replyActivity;
   const confirm = async (action: "confirm" | "reject") => {
     setConfirming(action);
@@ -1916,14 +2003,9 @@ function ChatMessage({
             {typeLabel}
           </span>
         )}
-        <time>
-          {new Date(message.createdAt).toLocaleTimeString(locale, {
-            hour: "2-digit",
-            minute: "2-digit",
-          })}
-        </time>
+        <time>{time}</time>
       </div>
-      {message.replyActivity && <ReplyActivityLine activity={message.replyActivity} />}
+      {message.replyActivity && <ChatReplyActivity activity={message.replyActivity} />}
       {replyQuestion && (
         <div className="reply-reference">{t(m, "reply")}{replyQuestion.content}</div>
       )}

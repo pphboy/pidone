@@ -24,8 +24,9 @@ const copy = (value: string) => {
 
 export function TrashSettings({ enabled }: { enabled: boolean }) {
   const { t, locale } = useI18n();
-  const ui = useUI(),
-    query = useQueryClient(),
+  const setUI = useUI(state => state.set);
+  const notify = useUI(state => state.notify);
+  const query = useQueryClient(),
     trash = useTrash(enabled),
     panel = useRef<HTMLDivElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
@@ -34,7 +35,7 @@ export function TrashSettings({ enabled }: { enabled: boolean }) {
     [confirming, setConfirming] = useState<string | null>(null),
     [error, setError] = useState<{ id: string; cause: unknown } | null>(null);
   const tasks = trash.data ?? [];
-  const detailId = ui.selectedTask;
+  const detailId = useUI(state => state.selectedTask);
   const focusNearest = () =>
     (
       panel.current?.querySelector<HTMLButtonElement>("[data-trash-title]") ??
@@ -57,7 +58,7 @@ export function TrashSettings({ enabled }: { enabled: boolean }) {
   }, [enabled, detailId, tasks.map((task) => task.id).join("|")]);
   const open = (task: Task, element: HTMLButtonElement) => {
     opener.current = element;
-    ui.set({ selectedTask: task.id });
+    setUI({ selectedTask: task.id });
   };
   const restore = async (task: Task) => {
     setPending(`${task.id}:restore`);
@@ -67,7 +68,7 @@ export function TrashSettings({ enabled }: { enabled: boolean }) {
       void query.invalidateQueries({ queryKey: ["snapshot"] });
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
-      ui.notify(m.zh.restored);
+      notify(m.zh.restored);
     } catch (caught) {
       setError({ id: task.id, cause: caught });
     } finally {
@@ -91,9 +92,9 @@ export function TrashSettings({ enabled }: { enabled: boolean }) {
       void query.invalidateQueries({ queryKey: ["trash"] });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       if (leavesChat && useUI.getState().sessionId === chat?.id)
-        ui.set({ sessionId: availableMain(query, task.originMainSessionId) });
+        setUI({ sessionId: availableMain(query, task.originMainSessionId) });
       setConfirming(null);
-      ui.notify(m.zh.purged);
+      notify(m.zh.purged);
     } catch (caught) {
       setError({ id: task.id, cause: caught });
     } finally {
@@ -149,7 +150,7 @@ export function TrashSettings({ enabled }: { enabled: boolean }) {
                   title={t(m, "copyTitle")}
                   onClick={() => {
                     copy(task.id);
-                    ui.notify(m.zh.copied);
+                    notify(m.zh.copied);
                   }}
                 >
                   <Copy size={12} />

@@ -99,7 +99,9 @@ const EvolutionCard = React.memo(function EvolutionCard({ task, history, open, s
 
 export function Evolution({ data, active }: { data: Snapshot; active: boolean }) {
   const { t, locale } = useI18n();
-  const ui = useUI(), history = useEvolution(active);
+  const selectedTask = useUI(state => state.selectedTask);
+  const setUI = useUI(state => state.set);
+  const history = useEvolution(active);
   const canvas = useRef<HTMLDivElement | null>(null);
   const observer = useRef<ResizeObserver | null>(null);
   const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
@@ -128,7 +130,7 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
   const projectNodes = layout.updates.filter(node => node.project);
   const projectIds = new Set(projectNodes.map(node => node.id));
   const executionLink = layout.connectors.some(connector => connector.kind === "execution");
-  const open = active && !ui.selectedTask;
+  const open = active && !selectedTask;
   const pageVisible = usePageVisible();
   // A hidden tab is not a place to consume live Worker output or to start
   // evolution-only animation. Closing the session here means the next visible
@@ -257,8 +259,8 @@ export function Evolution({ data, active }: { data: Snapshot; active: boolean })
   }, []);
   const openTask = useCallback((task: Task) => {
     if (canvas.current) saved.current = { left: canvas.current.scrollLeft, top: canvas.current.scrollTop };
-    ui.set({ selectedTask: task.id });
-  }, [ui.set]);
+    setUI({ selectedTask: task.id });
+  }, [setUI]);
   const zoomAt = useCallback((requested: number, anchor?: { x: number; y: number }) => {
     const element = canvas.current;
     if (!element) return;
