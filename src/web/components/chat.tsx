@@ -347,7 +347,8 @@ function SessionRowAction({ label, hint = label, className, ...props }: React.Co
 }
 
 function SessionPicker({
-  session,
+  sessionId,
+  sessionTarget,
   sessions,
   visible,
   busySessionIds,
@@ -358,7 +359,8 @@ function SessionPicker({
   onSelect,
   onSavingChange,
 }: {
-  session: ChatSession;
+  sessionId: string | null;
+  sessionTarget: ChatSession["target"];
   sessions: ChatSession[];
   visible: boolean;
   busySessionIds: string[];
@@ -370,9 +372,7 @@ function SessionPicker({
   onSavingChange(saving: boolean): void;
 }) {
   const { t, locale } = useI18n();
-  const [category, setCategory] = useState<ChatSession["target"]>(
-      session.target,
-    ),
+  const [category, setCategory] = useState(sessionTarget),
     [search, setSearch] = useState("");
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<{ id: string; value: string; source: "rename" | "suggest" } | null>(null);
@@ -391,6 +391,7 @@ function SessionPicker({
   const [deleteError, setDeleteError] = useState<unknown>();
   const [deletedNotice, setDeletedNotice] = useState(false);
   const deletionRequest = useRef<string | null>(null);
+  const deletionFocus = useRef<{ origin: HTMLElement; neighbors: string[]; restore: boolean } | null>(null);
   const cancelDeleteButton = useRef<HTMLButtonElement>(null);
   const interaction = useSessionRowInteraction(listRef, visible, !!editing || !!confirming);
   const resetInteraction = useEffectEvent(interaction.close);
@@ -415,7 +416,7 @@ function SessionPicker({
   useLayoutEffect(() => {
     resetSuggestionContext();
     return stopWaiting;
-  }, [session.id, visible]);
+  }, [sessionId, visible]);
   const startEdit = (id: string, value: string, source: "rename" | "suggest", focus: boolean) => {
     clearSuggestion();
     interaction.close();
@@ -508,6 +509,28 @@ function SessionPicker({
       onSavingChange(false);
     }
   };
+  useLayoutEffect(() => {
+    const relinquish = () => { if (deletionFocus.current) deletionFocus.current.restore = false; };
+    if (!visible) { relinquish(); return; }
+    if (!confirming) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    document.addEventListener("focusin", (event) => {
+      const intent = deletionFocus.current;
+      if (intent && !intent.origin.contains(event.target as Node)) relinquish();
+    }, { capture: true, signal });
+    document.addEventListener("focusout", (event) => {
+      const intent = deletionFocus.current;
+      if (intent?.restore && !event.relatedTarget && intent.origin.contains(event.target as Node)) {
+        // A blur with no next control can be deliberate or caused by removal.
+        queueMicrotask(() => {
+          if (intent.origin.isConnected && !intent.origin.contains(document.activeElement)) intent.restore = false;
+        });
+      }
+    }, { capture: true, signal });
+    window.addEventListener("blur", relinquish, { signal });
+    return () => controller.abort();
+  }, [confirming, visible]);
   const startDelete = (id: string) => {
     if (editing || confirming || deletionRequest.current) return;
     clearSuggestion();
@@ -525,13 +548,21 @@ function SessionPicker({
   const cancelDelete = () => {
     if (!confirming || deletionRequest.current) return;
     const previous = document.activeElement;
+    deletionFocus.current = null;
     setConfirming(null);
     setDeleteError(undefined);
     returnToAction(previous, confirming, "delete");
   };
-  const confirmDelete = async (id: string) => {
+  const confirmDelete = async (id: string, trigger: HTMLButtonElement) => {
     if (confirming !== id || deletionRequest.current) return;
     const previous = document.activeElement;
+    const origin = trigger.closest<HTMLElement>(".session-delete-confirm")!;
+    const position = rows.findIndex(row => row.id === id);
+    deletionFocus.current = {
+      origin,
+      neighbors: [...rows.slice(position + 1), ...rows.slice(0, position).reverse()].map(row => row.id),
+      restore: origin.contains(previous) || previous === document.body,
+    };
     deletionRequest.current = id;
     setDeleting(true);
     setDeleteError(undefined);
@@ -540,15 +571,11 @@ function SessionPicker({
       if (result.deletedSessionId !== id || !result.nextMainSessionId) throw new Error();
       applySessionDeletion(queryClient, result);
       setDeletedNotice(true);
-      setConfirming(null);
-      focusIfUnchanged(previous, () => searchRef.current);
     } catch (error) {
-      if (isDeletedSession(queryClient, id)) {
-        setConfirming(null);
-        focusIfUnchanged(previous, () => searchRef.current);
-      } else {
+      if (!isDeletedSession(queryClient, id)) {
         setDeleteError(error);
-        focusIfUnchanged(previous, () => cancelDeleteButton.current ?? searchRef.current);
+        const intent = deletionFocus.current;
+        focusIfUnchanged(previous, () => intent?.restore && deletionFocus.current === intent ? cancelDeleteButton.current : null);
         void queryClient.invalidateQueries({ queryKey: ["snapshot"] });
       }
     } finally {
@@ -597,21 +624,45 @@ function SessionPicker({
       .filter((row) => (query || row.target === category) && (matches(row) || row.id === editing?.id || row.id === confirming))
       .sort((a, b) => query && a.target !== b.target ? (a.target === "main" ? -1 : 1) : b.updatedAt.localeCompare(a.updatedAt)),
     categoryLabel = category === "main" ? t(uiMessages, "uiMainConversations") : t(uiMessages, "uiTaskSessions");
-  useEffect(() => {
-    if (confirming && !sessions.some(row => row.id === confirming)) {
-      setConfirming(null);
-      setDeleteError(undefined);
+  useLayoutEffect(() => {
+    if (!confirming || sessions.some(row => row.id === confirming)) return;
+    // HTTP and SSE update the same snapshot. Consume the local intent only
+    // when that snapshot actually removes the row, not on the response itself.
+    const intent = deletionFocus.current;
+    deletionFocus.current = null;
+    setConfirming(null);
+    setDeleteError(undefined);
+    if (!intent) {
       if (document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true });
+      return;
     }
+    const list = listRef.current;
+    if (!intent.restore || !visible || !list?.getClientRects().length || hasBlockingModal()) return;
+    const active = document.activeElement;
+    if (active !== document.body && !intent.origin.contains(active)) return;
+    for (const id of intent.neighbors) {
+      const title = list.querySelector<HTMLButtonElement>(`.session-row-open[data-session-id="${CSS.escape(id)}"]`);
+      if (!title) continue;
+      title.focus({ preventScroll: true });
+      title.closest("[data-session-row]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
+    list.focus({ preventScroll: true });
+  }, [confirming, sessions, visible]);
+  useEffect(() => {
     if (editing && !sessions.some(row => row.id === editing.id)) {
       setEditing(null);
       setRenameError("");
       if (document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true });
     }
-  }, [confirming, editing, sessions]);
+  }, [editing, sessions]);
   const clearRowModes = () => {
     interaction.close();
-    if (!deletionRequest.current) { setConfirming(null); setDeleteError(undefined); }
+    if (!deletionRequest.current) {
+      deletionFocus.current = null;
+      setConfirming(null);
+      setDeleteError(undefined);
+    }
   };
   // A deletion or a live name change can remove the pending row from the results.
   const pendingRowVisible = rows.some((row) => row.id === pendingSuggestionId);
@@ -626,12 +677,12 @@ function SessionPicker({
       list.scrollTop = Math.max(0, relativeTop - (list.clientHeight - current.offsetHeight) / 2);
     }
   }, []);
-  useEffect(() => { if (!search) setCategory(session.target); }, [session.id]);
+  useEffect(() => { if (!search) setCategory(sessionTarget); }, [sessionId, sessionTarget]);
   const updateSearch = (value: string) => {
     clearRowModes();
     clearSuggestion();
     setSearch(value);
-    if (!value.trim()) setCategory(session.target);
+    if (!value.trim()) setCategory(sessionTarget);
   };
   const selectCategory = (target: ChatSession["target"]) => {
     if (target !== category) { clearRowModes(); clearSuggestion(); }
@@ -760,7 +811,7 @@ function SessionPicker({
         onScroll={interaction.scroll}
       >
         {rows.map((row, index) => {
-          const current = row.id === session.id;
+          const current = row.id === sessionId;
           const expanded = interaction.owner?.id === row.id;
           const busy = busySessionIds.includes(row.id);
           const fullTime = new Date(row.updatedAt).toLocaleString(locale);
@@ -781,7 +832,7 @@ function SessionPicker({
                     <div className="session-delete-actions">
                       <SessionRowAction className="session-delete-button" label={t(uiMessages, "uiConfirmDelete", { name: row.name })}
                         hint={t(uiMessages, "uiConfirmDeleteHint")} aria-disabled={deleting} aria-describedby={`delete-warning-${row.id}`}
-                        onClick={() => void confirmDelete(row.id)}><Check size={14} aria-hidden="true" /></SessionRowAction>
+                        onClick={(event) => void confirmDelete(row.id, event.currentTarget)}><Check size={14} aria-hidden="true" /></SessionRowAction>
                       <SessionRowAction ref={cancelDeleteButton} label={t(uiMessages, "uiCancelDelete", { name: row.name })}
                         hint={t(uiMessages, "uiCancelDeleteHint")} aria-disabled={deleting} onClick={cancelDelete}><X size={14} aria-hidden="true" /></SessionRowAction>
                     </div>
@@ -1310,7 +1361,30 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
       window.removeEventListener("keydown", shortcut);
     };
   }, [visible, !!review]);
-  if (!session) return null;
+  const closeSessions = () => {
+    if (renameSaving) return;
+    if (temporarySessions) ui.set({ showSessions: false }); else setStandaloneSessions(false);
+    requestAnimationFrame(() => sessionTrigger.current?.focus());
+  };
+  const chooseSession = (id: string) => {
+    ui.set({ sessionId: id, ...(temporarySessions ? { showSessions: false } : {}) });
+    if (temporarySessions) requestAnimationFrame(() => sessionTrigger.current?.focus());
+  };
+  const closeSessionsOnEscape = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape" && showSessions && (event.target === sessionTrigger.current || (event.target as HTMLElement).closest('.session-picker')) && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSessions();
+    }
+  };
+  const picker = showSessions && <SessionPicker key={sessionMode} visible={visible} temporary={temporarySessions}
+    sessionId={session?.id ?? ui.sessionId} sessionTarget={session?.target ?? "main"} sessions={data.sessions}
+    busySessionIds={data.busySessionIds} creatingMain={creatingMain} onClose={closeSessions} onSavingChange={setRenameSaving}
+    onCreate={() => void makeMain()} onSelect={chooseSession} />;
+  const deckClass = cn("command-deck", "docked-chat", review && "review-chat-deck", showSessions && "sessions-open", temporarySessions && "sessions-temporary", draggingFiles && "dragging-files");
+  // After deletion the server-selected Main may not yet be in the snapshot.
+  // Keep the open picker mounted while Chat waits for that session's data.
+  if (!session) return picker ? <section ref={deck} className={deckClass} aria-label={t(uiMessages, "uiChatConsole")} onKeyDown={closeSessionsOnEscape}>{picker}</section> : null;
   const activity = ui.replyActivities[session.id],
     runningActivity = activity?.status === "running" ? activity : null,
     segment = runningActivity?.segment,
@@ -1449,15 +1523,6 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
     ui.editDraft(session.id, "", []);
     setError("");
   };
-  const closeSessions = () => {
-    if (renameSaving) return;
-    if (temporarySessions) ui.set({ showSessions: false }); else setStandaloneSessions(false);
-    requestAnimationFrame(() => sessionTrigger.current?.focus());
-  };
-  const chooseSession = (id: string) => {
-    ui.set({ sessionId: id, ...(temporarySessions ? { showSessions: false } : {}) });
-    if (temporarySessions) requestAnimationFrame(() => sessionTrigger.current?.focus());
-  };
   const mainSettings = settings.data;
   const mac = isMacPlatform();
   const newMainHint = t(uiMessages, "uiNewMainShortcutHint", {
@@ -1501,7 +1566,7 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
   return (
     <section
       ref={deck}
-      className={cn("command-deck", "docked-chat", review && "review-chat-deck", showSessions && "sessions-open", temporarySessions && "sessions-temporary", draggingFiles && "dragging-files")}
+      className={deckClass}
       data-session-target={session.target}
       data-review-session={review ? session.id : undefined}
       data-review-chat-version={review?.revision ?? undefined}
@@ -1527,15 +1592,9 @@ export function Chat({ data, visible, source, onSourceDone, review }: {
         }
         setDraggingFiles(false);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && showSessions && (event.target === sessionTrigger.current || (event.target as HTMLElement).closest('.session-picker')) && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-          event.preventDefault();
-          event.stopPropagation();
-          closeSessions();
-        }
-      }}
+      onKeyDown={closeSessionsOnEscape}
     >
-      {showSessions && <SessionPicker key={sessionMode} visible={visible} temporary={temporarySessions} session={session} sessions={data.sessions} busySessionIds={data.busySessionIds} creatingMain={creatingMain} onClose={closeSessions} onSavingChange={setRenameSaving} onCreate={() => void makeMain()} onSelect={chooseSession} />}
+      {picker}
       <div className="deck-head">
         {review ? <div className="deck-identity">
           <SessionAvatar session={session} /><span className="deck-context"><b title={session.name}>{session.name}</b><span className="deck-meta"><span className="deck-recipient" title={headerTargetName}>{headerTargetName}</span>{busy && <span className="deck-activity"><i className="thinking-dot" aria-hidden="true" /><span>{t(uiMessages, "uiResponding")}</span></span>}</span></span>
