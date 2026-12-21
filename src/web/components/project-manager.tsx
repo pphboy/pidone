@@ -1,7 +1,8 @@
-import { useState, useRef, type ReactNode } from "react";
+import { useState, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, ChevronUp, Folder, FolderGit2, FolderOpen, Plus, Search, ExternalLink, Square, Play, MoreHorizontal, Trash2, Info, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Folder, FolderOpen, Plus, Search, ExternalLink, Square, Play, MoreHorizontal, Trash2, Info, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, serviceApi } from "../api";
 import { currentProjectId, projectOpenLink, projectsKey, serviceClient } from "../project-context";
@@ -122,36 +123,31 @@ export function ProjectManagerContent({ dialog=false,onClose,notice }: {dialog?:
   const stop=(project:ProjectSummary)=>{if(project.active)setConfirm({kind:"stop",project});else void act(project,"stop")};
   const removal=(project:ProjectSummary)=>setConfirm({kind:"remove",project});
   return <section className={cn("project-manager-content",dialog&&"inside-dialog")}>
-    {dialog ? <div className="project-manager-heading"><div><h1>{t(m,"all")}</h1><p>{t(m,"description")}</p></div><AddProject/></div> : null}
     {notice}
-    {!dialog && <div className="home-project-toolbar"><div className="home-project-heading"><h1>{t(m,"projectsTitle")}</h1>{list.data&&<span>({projects.length})</span>}</div>{list.data&&<div className="home-project-summary"><span>{t(m,"homeRunning",{count:projects.filter(p=>p.status==="running").length})}</span><span>{taskTotal?t(m,taskTotal===1?"homeTaskOne":"homeTaskSummary",{count:taskTotal}):t(m,"homeNoTasks")}</span></div>}<div className="home-project-tools"><div className="project-search"><Search size={15} aria-hidden="true"/><input ref={searchInput} type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={t(m,"homeSearch")} aria-label={t(m,"homeSearch")}/>{search&&<Button type="button" size="icon" className="home-clear" aria-label={t(m,"clearSearch")} data-tooltip={t(m,"clearSearch")} onClick={()=>{setSearch("");searchInput.current?.focus()}}><X size={14} aria-hidden="true"/></Button>}</div><AddProject home/></div></div>}
-    {dialog && <div className="project-manager-tools">{list.data&&<div className="project-manager-counts"><span>{t(m,"count",{count:projects.length})}</span>
-      <span className="project-state running"><i/>{t(m,"runningCount",{count:projects.filter(p=>p.status==="running").length})}</span>
-      <span>{t(m,"tasksCount",{count:projects.reduce((sum,p)=>sum+(p.activeTasks??0),0)})}</span></div>}
-      <label className="project-search"><Search size={15} aria-hidden="true"/><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={t(m,"search")} aria-label={t(m,"search")}/></label></div>}
+    <div className="home-project-toolbar"><div className="home-project-heading"><h1>{t(m,"projectsTitle")}</h1>{list.data&&<span>({projects.length})</span>}</div>{list.data&&<div className="home-project-summary"><span>{t(m,"homeRunning",{count:projects.filter(p=>p.status==="running").length})}</span><span>{taskTotal?t(m,taskTotal===1?"homeTaskOne":"homeTaskSummary",{count:taskTotal}):t(m,"homeNoTasks")}</span></div>}<div className="home-project-tools"><div className="project-search"><Search size={15} aria-hidden="true"/><input ref={searchInput} type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={t(m,"homeSearch")} aria-label={t(m,"homeSearch")}/>{search&&<Button type="button" size="icon" className="home-clear" aria-label={t(m,"clearSearch")} data-tooltip={t(m,"clearSearch")} onClick={()=>{setSearch("");searchInput.current?.focus()}}><X size={14} aria-hidden="true"/></Button>}</div><AddProject home/></div></div>
     {list.isPending && <p className="project-empty" role="status">{t(m,"loading")}</p>}
     {list.error && <div className="project-error" role="alert">{t(m,"readingFailed")}：{presentError(locale,list.error)} <Button size="small" onClick={()=>void list.refetch()}>{t(m,"retry")}</Button></div>}
     {!list.isPending && !list.error && <div className="project-table">
-      <div className="project-table-heading"><span>{t(m,dialog?"repository":"homeName")}</span>{!dialog&&<span>{t(m,"homePath")}</span>}<span>{t(m,dialog?"runtime":"homeStatus")}</span><span>{t(m,dialog?"tasks":"homeTasks")}</span><span>{t(m,"actions")}</span></div>
+      <div className="project-table-heading"><span>{t(m,dialog?"nameAndPath":"homeName")}</span>{!dialog&&<span>{t(m,"homePath")}</span>}<span>{t(m,"homeStatus")}</span><span>{t(m,"homeTasks")}</span><span>{t(m,"actions")}</span></div>
       {visible.map(project=>{
         const busy=pending===project.id||project.status==="starting"||project.status==="stopping";
         const isCurrent=project.id===currentProjectId, running=project.status==="running";
         return <div className="project-table-row" key={project.id} data-project-id={project.id}>
-          <div className="project-row-identity">{dialog&&<span className="project-repo-icon"><FolderGit2 size={18} aria-hidden="true"/></span>}
-            <div><div className="project-row-name"><strong>{project.name}</strong>{isCurrent&&<span className="project-current-tag">{t(m,"current")}</span>}</div>
-              {dialog&&<ProjectPathDetails project={project} error={error?.id===project.id?error.value:null}/>}</div>
+          <div className="project-row-identity">
+            <div className="project-row-name"><strong>{project.name}</strong>{isCurrent&&<span className="project-current-tag">{t(m,"current")}</span>}</div>
+            {dialog&&<div className="project-dialog-path"><ProjectPathDetails project={project} error={error?.id===project.id?error.value:null}/></div>}
           </div>
           {!dialog&&<div className="home-path-group"><ProjectPathDetails project={project} error={error?.id===project.id?error.value:null}/></div>}
-          <span className={cn("project-state",project.status)}><i/>{t(m,!dialog&&running?"homeRunningStatus":project.status)}</span>
-          <span className="project-task-count">{dialog?(project.activeTasks===null?"—":t(m,"activeTasks",{count:project.activeTasks})):<><span aria-hidden="true"><span className="home-task-short">{project.activeTasks??"—"}</span><span className="home-task-full">{project.activeTasks===null?t(m,"homeTaskUnknown"):t(m,project.activeTasks===1?"homeTaskOne":"homeTaskCount",{count:project.activeTasks})}</span></span><span className="sr-only">{project.activeTasks===null?t(m,"taskUnavailable"):t(m,project.activeTasks===1?"homeTaskOne":"homeTaskCount",{count:project.activeTasks})}</span></>}</span>
+          <span className={cn("project-state",project.status)}><i/>{t(m,running?"homeRunningStatus":project.status)}</span>
+          <span className="project-task-count">{<><span aria-hidden="true"><span className="home-task-short">{project.activeTasks??"—"}</span><span className="home-task-full">{project.activeTasks===null?t(m,"homeTaskUnknown"):t(m,project.activeTasks===1?"homeTaskOne":"homeTaskCount",{count:project.activeTasks})}</span></span><span className="sr-only">{project.activeTasks===null?t(m,"taskUnavailable"):t(m,project.activeTasks===1?"homeTaskOne":"homeTaskCount",{count:project.activeTasks})}</span></>}</span>
           <div className="project-row-actions">
-            {!dialog ? <Button asChild size="icon" data-tooltip={t(m,"homeOpen")}><a href={projectOpenLink(project.id)} aria-label={t(m,"homeOpen")} onClick={e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!allowProjectNavigation(t(m,"discardAttachments")))e.preventDefault()}}><FolderOpen size={17}/></a></Button> : isCurrent ? <Button size="small" variant="outline" disabled={busy||!!pending} onClick={()=>{void act(project,"start").then(ok=>{if(ok)onClose?.()})}}>{t(m,"open")}</Button> :
-              <Button asChild size="small" variant="outline"><a href={projectOpenLink(project.id)} onClick={e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!allowProjectNavigation(t(m,"discardAttachments")))e.preventDefault()}}>{t(m,"open")}</a></Button>}
-            <Button asChild size="icon" title={dialog?t(m,"newTab"):undefined} data-tooltip={!dialog?t(m,"newTab"):undefined}><a href={projectOpenLink(project.id)} target="_blank" rel="noopener" aria-label={t(m,"newTab")}><ExternalLink size={15}/></a></Button>
-            <Button size="icon" disabled={busy||!!pending} aria-label={t(m,dialog?(running?"stop":"start"):(running?"homeStop":"homeStart"))} title={dialog?t(m,running?"stop":"start"):undefined} data-tooltip={!dialog?t(m,running?"homeStop":"homeStart"):undefined} onClick={e=>{opener.current=e.currentTarget;if(running)stop(project);else void act(project,"start")}}>
+            {!dialog ? <Button asChild size="icon" data-tooltip={t(m,"homeOpen")}><a href={projectOpenLink(project.id)} aria-label={t(m,"homeOpen")} onClick={e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!allowProjectNavigation(t(m,"discardAttachments")))e.preventDefault()}}><FolderOpen size={17}/></a></Button> : isCurrent ? <Button size="icon" aria-label={t(m,"homeOpen")} data-tooltip={t(m,"homeOpen")} disabled={busy||!!pending} onClick={()=>{void act(project,"start").then(ok=>{if(ok)onClose?.()})}}><FolderOpen size={17}/></Button> :
+              <Button asChild size="icon" data-tooltip={t(m,"homeOpen")}><a href={projectOpenLink(project.id)} aria-label={t(m,"homeOpen")} onClick={e=>{if(!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!allowProjectNavigation(t(m,"discardAttachments")))e.preventDefault()}}><FolderOpen size={17}/></a></Button>}
+            <Button asChild size="icon" data-tooltip={t(m,"newTab")}><a href={projectOpenLink(project.id)} target="_blank" rel="noopener" aria-label={t(m,"newTab")}><ExternalLink size={15}/></a></Button>
+            <Button size="icon" disabled={busy||!!pending} aria-label={t(m,running?"homeStop":"homeStart")} data-tooltip={t(m,running?"homeStop":"homeStart")} onClick={e=>{opener.current=e.currentTarget;if(running)stop(project);else void act(project,"start")}}>
               {running?<Square size={15}/>:<Play size={15}/>}
             </Button>
-            <Menu.Root><Menu.Trigger asChild><Button size="icon" disabled={busy||!!pending} title={dialog?t(m,"more"):undefined} aria-label={t(m,dialog?"more":"homeMore")} data-tooltip={!dialog?t(m,"homeMore"):undefined} onFocus={e=>{opener.current=e.currentTarget}} onPointerDown={e=>{opener.current=e.currentTarget}}><MoreHorizontal size={16}/></Button></Menu.Trigger>
+            <Menu.Root><Menu.Trigger asChild><Button size="icon" disabled={busy||!!pending} aria-label={t(m,"homeMore")} data-tooltip={t(m,"homeMore")} onFocus={e=>{opener.current=e.currentTarget}} onPointerDown={e=>{opener.current=e.currentTarget}}><MoreHorizontal size={16}/></Button></Menu.Trigger>
               <Menu.Portal><Menu.Content className="project-context-menu" align="end" sideOffset={5}>
                 <Menu.Item onSelect={()=>removal(project)}><Trash2 size={14}/>{t(m,dialog?"remove":"homeRemove")}</Menu.Item>
               </Menu.Content></Menu.Portal></Menu.Root>
@@ -183,14 +179,23 @@ export function ProjectManagerContent({ dialog=false,onClose,notice }: {dialog?:
 export function ProjectSwitcher({name,path}:{name:string;path?:string}) {
   const { t }=useI18n();
   const [open,setOpen]=useState(false);
-  return <Dialog.Root open={open} onOpenChange={setOpen}>
+  const [tip,setTip]=useState<{text:string;left:number;top:number;below:boolean}|null>(null);
+  const showTip=(event:SyntheticEvent)=>{
+    const target=(event.target as HTMLElement).closest<HTMLElement>("[data-tooltip]");
+    if(!target || target.matches(":disabled")) return;
+    const rect=target.getBoundingClientRect();
+    const below=rect.top<45;
+    setTip({text:target.dataset.tooltip!,left:Math.max(8,Math.min(window.innerWidth-8,rect.right)),top:below?rect.bottom:rect.top,below});
+  };
+  return <Dialog.Root open={open} onOpenChange={next=>{setOpen(next);setTip(null)}}>
     <Dialog.Trigger asChild><button type="button" className="current-project project-switcher" title={path??name} aria-label={t(m,"openPanel")+" · "+name}>
       <Folder size={13} aria-hidden="true"/><span>{name}</span><ChevronDown size={13} aria-hidden="true"/>
     </button></Dialog.Trigger>
-    <Dialog.Portal><Dialog.Overlay className="project-modal-overlay"/><Dialog.Content className="project-modal project-manager-dialog">
-      <DialogHeader title={<Dialog.Title>{t(m,"title")}</Dialog.Title>}><Dialog.Close asChild><DialogCloseButton label={t(m,"close")}/></Dialog.Close></DialogHeader>
+    <Dialog.Portal><Dialog.Overlay className="project-modal-overlay"/><Dialog.Content className="project-modal project-manager-dialog" onMouseOver={showTip} onFocus={e=>{if((e.target as HTMLElement).matches(':focus-visible'))showTip(e)}} onMouseOut={()=>setTip(null)} onBlur={()=>setTip(null)} onClickCapture={()=>setTip(null)} onScrollCapture={()=>setTip(null)}>
+      <DialogHeader title={<Dialog.Title>{t(m,"title")}</Dialog.Title>}><Dialog.Close asChild><DialogCloseButton label={t(m,"close")} title="" data-tooltip={t(m,"close")}/></Dialog.Close></DialogHeader>
       <Dialog.Description className="sr-only">{t(m,"description")}</Dialog.Description>
       <ProjectManagerContent dialog onClose={()=>setOpen(false)}/>
     </Dialog.Content></Dialog.Portal>
+    {open&&tip&&createPortal(<div className="project-switcher-tip" style={{left:tip.left,top:tip.top,transform:tip.below?'translate(-100%, 5px)':undefined}}>{tip.text}</div>,document.body)}
   </Dialog.Root>;
 }
