@@ -174,7 +174,7 @@ async function openHome(page: Page) {
   const read = modelRead(page);
   await page.goto("/");
   const settings = await (await read).json() as ModelSettings;
-  await expect(page.getByRole("heading", { name: "项目控制面板", includeHidden: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "项目", includeHidden: true })).toBeVisible();
   return settings;
 }
 
@@ -293,7 +293,7 @@ test("first confirmed empty read opens Skills before Models; Test is optional, s
   expect(await (await request.get("/api/projects")).json()).toEqual([]);
   expect(service.starts).toEqual([]);
 
-  await page.getByRole("button", { name: "添加项目", exact: true }).click();
+  await page.getByRole("button", { name: "添加本地项目", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "添加本地项目" })).toBeVisible();
   await expect(dialog).toHaveCount(0);
 });
@@ -314,7 +314,7 @@ test("can dismiss and manage projects when writing the skip preference is unavai
   await expect(dialog).toHaveCount(0);
   await expect(gear(page)).toBeFocused();
   expect(await page.evaluate(key => localStorage.getItem(key), skipKey)).toBeNull();
-  await page.getByRole("button", { name: "添加项目", exact: true }).click();
+  await page.getByRole("button", { name: "添加本地项目", exact: true }).click();
   const add = page.getByRole("dialog", { name: "添加本地项目" });
   await expect(add).toBeVisible();
   await add.getByRole("button", { name: "取消", exact: true }).click();
@@ -340,7 +340,7 @@ test("pending and failed reads do not open setup; manually retry after repairing
   try {
     await page.goto("/");
     await requested;
-    await expect(page.getByRole("button", { name: "添加项目", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "添加本地项目", exact: true })).toBeEnabled();
     await expect(dialog).toHaveCount(0);
     await expect(connect(page)).toHaveCount(0);
   } finally { release(); }
@@ -419,7 +419,7 @@ test("saves without testing or opening a project, then shares edits, defaults an
   const aRepo = await createRepo(service.root, "alpha");
   const aPage = await context.newPage();
   await openHome(aPage);
-  await aPage.getByRole("button", { name: "添加项目", exact: true }).click();
+  await aPage.getByRole("button", { name: "添加本地项目", exact: true }).click();
   const add = aPage.getByRole("dialog", { name: "添加本地项目" });
   await add.getByRole("textbox", { name: "仓库目录" }).fill(aRepo);
   await add.getByRole("button", { name: "添加并打开" }).click();

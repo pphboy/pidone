@@ -24,7 +24,7 @@ export function WorkspaceHeader({ project, path, settings = true, pendingIds = [
               <img className="brand-logo" src={logo} alt="" /><span>PiDone</span><span className="brand-home-tip" aria-hidden="true">{t(m, "backHome")}</span>
             </a>}
           <span className="project-slash" aria-hidden="true">/</span>
-          {project ? <ProjectSwitcher name={project} path={path} /> : <span className="current-project"><Folder size={13} aria-hidden="true"/><span>{t(projectMessages,"title")}</span></span>}
+          {project ? <ProjectSwitcher name={project} path={path} /> : <span className="current-project"><Folder size={13} aria-hidden="true"/><span>{t(projectMessages,isProjectHome?"homeTitle":"title")}</span></span>}
           <span className="local-status" title={t(m, "localWorkbench")}><i /><span>{t(m, "local")}</span></span>
         </div>
         {homeSettings ? <div className="project-header-actions">{homeSettings}</div>

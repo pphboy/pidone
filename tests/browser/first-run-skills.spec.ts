@@ -154,7 +154,7 @@ test("empty discovery can rescan and skip without blocking project management", 
   await dialog.getByRole("button", { name: "重新扫描" }).click();
   await expect(dialog.getByText(/未发现全局 Skills/)).toBeVisible();
   await dialog.getByRole("button", { name: "稍后设置" }).click();
-  await page.getByRole("button", { name: "添加项目", exact: true }).click();
+  await page.getByRole("button", { name: "添加本地项目", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "添加本地项目" })).toBeVisible();
   expect(service.calls).toEqual([]);
 });

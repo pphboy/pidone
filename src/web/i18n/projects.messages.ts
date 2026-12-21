@@ -1,6 +1,7 @@
 import { defineMessages } from "./index";
 
 export const projectMessages = defineMessages({
+  homeTitle: "首页", projectsTitle: "项目", homeSearch: "搜索名称或路径", homeAdd: "添加本地项目", homeName: "名称", homePath: "仓库路径", homeStatus: "状态", homeTasks: "执行中的任务", homeOpen: "在当前标签页打开", homeStart: "启动项目", homeStop: "停止项目", homeMore: "更多操作", homeRemove: "从列表移除", homeRunning: "{count} 个正在运行", homeTaskSummary: "{count} 个任务正在执行", homeNoTasks: "暂无执行中的任务", homeEmpty: "还没有项目，点击「+」添加本地 Git 仓库。", homeNoMatches: "找不到与“{search}”匹配的项目。", homeTaskOne: "执行中的任务：{count}", clearSearch: "清空搜索", homeRunningStatus: "运行中", taskUnavailable: "无法获取任务数", homeTaskCount: "执行中的任务：{count}",
   title: "项目控制面板", openPanel: "打开项目控制面板", all: "所有项目",
   description: "管理本机 Git 仓库及各自的 Runtime。", choose: "选择一个项目开始开发。",
   add: "添加项目", addTitle: "添加本地项目", addHelp: "选择本机 Git 仓库根目录或输入完整路径。PiDone 自动管理独立的运行数据。",
@@ -12,6 +13,7 @@ export const projectMessages = defineMessages({
   activeTasks: "{count} 个执行中", open: "打开", newTab: "在新标签页打开", start: "启动 Runtime", stop: "停止 Runtime", more: "更多项目操作", remove: "移除登记",
   independent: "切换项目、刷新或关闭标签页不会停止后台执行。",
   prep: "待准备", commit: "缺少 Git 初始提交", openspec: "缺少 OpenSpec 配置", branch: "需要可用的 Git 分支",
+  homeStopEffect: "仅停止此项目正在执行的工作和受管预览。保留任务记录、会话、工作区和仓库，其他项目不受影响。", homeStopTitle: "停止此项目？", homeRemoveTitle: "从列表移除此项目？", homeTaskUnknown: "执行中的任务：—", homeStopFirst: "请先停止此项目，再从列表移除。停止仅影响此项目当前执行和受管预览，保留历史、工作区和仓库；停止后不会自动移除。",
   stopTitle: "停止项目 Runtime", stopEffect: "此项目的当前执行及受管理成果进程将停止。任务记录、会话与工程工作区保留，其他项目不受影响。",
   removeTitle: "移除项目登记", removeEffect: "仅从项目列表移除登记，不删除仓库、工作区或历史数据。再次添加原路径可恢复原数据。",
   stopFirst: "请先停止此项目 Runtime，再移除登记。", cancel: "取消", close: "关闭", retry: "重试", loading: "正在读取项目…",
@@ -23,6 +25,7 @@ export const projectMessages = defineMessages({
   discardAttachments: "离开此页面将丢失未发送的附件。可取消并在新标签页打开其他项目。仍要切换吗？",
   readingFailed: "无法读取项目列表", directoryFailed: "无法读取目录", operationFailed: "操作未完成",
 }, {
+  homeTitle: "Home", projectsTitle: "Projects", homeSearch: "Search by name or path", homeAdd: "Add local project", homeName: "Name", homePath: "Repository path", homeStatus: "Status", homeTasks: "Active tasks", homeOpen: "Open in this tab", homeStart: "Start project", homeStop: "Stop project", homeMore: "More actions", homeRemove: "Remove from list", homeRunning: "{count} running", homeTaskSummary: "{count} active tasks", homeNoTasks: "No active tasks", homeEmpty: "No projects yet. Select + to add a local Git repository.", homeNoMatches: "No projects match “{search}”.", homeTaskOne: "{count} active task", clearSearch: "Clear search", homeRunningStatus: "Running", taskUnavailable: "Task count unavailable", homeTaskCount: "{count} active tasks",
   title: "Project control panel", openPanel: "Open project control panel", all: "All projects",
   description: "Manage local Git repositories and their runtimes.", choose: "Open a project to start development.",
   add: "Add project", addTitle: "Add local project", addHelp: "Select a local Git repository root or enter its full path. PiDone manages its own isolated runtime data.",
@@ -34,6 +37,7 @@ export const projectMessages = defineMessages({
   activeTasks: "{count} active", open: "Open", newTab: "Open in new tab", start: "Start runtime", stop: "Stop runtime", more: "More project actions", remove: "Remove registration",
   independent: "Switching projects, refreshing, or closing a tab does not stop background work.",
   prep: "Setup needed", commit: "Initial Git commit required", openspec: "OpenSpec configuration required", branch: "A Git branch is required",
+  homeStopEffect: "This stops only this project's current execution and managed previews. Task records, conversations, worktrees and the repository are kept; other projects are unaffected.", homeStopTitle: "Stop this project?", homeRemoveTitle: "Remove this project from the list?", homeTaskUnknown: "Active tasks: —", homeStopFirst: "Stop this project before removing it from the list. Stopping affects only this project's current execution and managed previews; history, worktrees and the repository are kept. It does not automatically remove the project.",
   stopTitle: "Stop project runtime", stopEffect: "This project's current execution and managed preview processes will stop. Task records, conversations, and worktrees remain intact. Other projects are unaffected.",
   removeTitle: "Remove project registration", removeEffect: "Only the registration is removed. The repository, worktrees, and history are kept. Add the same path again to restore its data.",
   stopFirst: "Stop this project's runtime before removing the registration.", cancel: "Cancel", close: "Close", retry: "Retry", loading: "Loading projects…",

@@ -20,7 +20,7 @@ const chat=async(page:Page)=>{
 async function openHomeAfterSkippingSetup(page: Page, name = "欢迎使用 PiDone", skip = "稍后设置") {
   await page.goto("/");
   const setup = page.getByRole("dialog", { name, exact: true });
-  const home = page.getByRole("heading", { name: name === "Welcome to PiDone" ? "Project control panel" : "项目控制面板", exact: true });
+  const home = page.getByRole("heading", { name: name === "Welcome to PiDone" ? "Projects" : "项目", exact: true });
   await expect(setup.or(home)).toBeVisible();
   if (await setup.isVisible()) {
     await setup.getByRole("button", { name: skip, exact: true }).click();
@@ -28,7 +28,7 @@ async function openHomeAfterSkippingSetup(page: Page, name = "欢迎使用 PiDon
   }
 }
 async function addViaUI(page:Page,path:string){
-  await page.getByRole("button",{name:"添加项目",exact:true}).click();
+  await page.getByRole("button",{name:"添加本地项目",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"添加本地项目"});
   await dialog.getByRole("textbox",{name:"仓库目录"}).fill(path);
   await dialog.getByRole("button",{name:"添加并打开"}).click();
@@ -54,7 +54,7 @@ test("B project panel adds, switches and controls two independent runtimes and d
     Object.defineProperty(window,"AudioContext",{value:undefined});
   });
   await openHomeAfterSkippingSetup(page);
-  await expect(page.getByRole("heading",{name:"项目控制面板"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"项目"})).toBeVisible();
   await expect(page.getByRole("navigation",{name:"工作区导航"})).toHaveCount(0);
   await addViaUI(page,aPath);
   const a=idOf(page),b=(await(await request.post("/api/projects",{data:{path:bPath}})).json() as ProjectSummary).id;
@@ -310,7 +310,7 @@ test("a rapid explicit restart replaces the project snapshot and realtime connec
 test("directory dialog retains failures and accepts unprepared Git projects without a data path",async({page,request})=>{
   const repos=await(await request.post("/__test/multi-project/repositories")).json() as {invalid:string;unprepared:string};
   await openHomeAfterSkippingSetup(page);
-  await page.getByRole("button",{name:"添加项目",exact:true}).click();
+  await page.getByRole("button",{name:"添加本地项目",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"添加本地项目"});
   const path=dialog.getByRole("textbox",{name:"仓库目录"});
   await expect(dialog.getByRole("textbox")).toHaveCount(1);
@@ -362,8 +362,8 @@ test("English narrow directory browsing and duplicate feedback remain accessible
   await page.addInitScript(()=>localStorage.setItem("pidone.language","en"));
   await page.setViewportSize({width:360,height:780});
   await openHomeAfterSkippingSetup(page, "Welcome to PiDone", "Set up later");
-  await expect(page.getByRole("heading",{name:"Project control panel"})).toBeVisible();
-  await page.getByRole("button",{name:"Add project"}).click();
+  await expect(page.getByRole("heading",{name:"Projects"})).toBeVisible();
+  await page.getByRole("button",{name:"Add local project"}).click();
   const dialog=page.getByRole("dialog",{name:"Add local project"});
   const path=dialog.getByRole("textbox",{name:"Repository directory"});
   await path.fill(target.slice(0,target.lastIndexOf("/")));
@@ -375,5 +375,59 @@ test("English narrow directory browsing and duplicate feedback remain accessible
   await expect(path).toHaveValue(target);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Add project"})).toBeFocused();
+  await expect(page.getByRole("button",{name:"Add local project"})).toBeFocused();
+});
+
+
+test("home ledger dimensions, filtering and real row actions in both languages", async ({browser,request}, testInfo) => {
+  const repos=await (await request.post("/__test/multi-project/repositories")).json() as {paths:string[]};
+  const longRoot=join(repos.paths[0]!,"..","..","a-very-long-parent-directory-for-project-path-wrapping-and-identification");
+  await mkdir(join(longRoot,"first"),{recursive:true});
+  await mkdir(join(longRoot,"second"),{recursive:true});
+  for (let i=0;i<2;i++) { const target=join(longRoot,i===0?"first":"second","same"); await rename(repos.paths[i]!,target); repos.paths[i]=target; }
+  const extra=await (await request.post("/__test/multi-project/repositories")).json() as {paths:string[]};
+  repos.paths.push(extra.paths[0]!);
+  const projects:ProjectSummary[]=[];
+  for (const path of repos.paths) { const response=await request.post("/api/projects",{data:{path}}); expect(response.ok()).toBe(true); projects.push(await response.json()); }
+  for (const project of projects.slice(0,2)) expect((await request.post(api(project.id)+"/start",{data:{}})).ok()).toBe(true);
+  expect((await request.post("/__test/multi-project/task",{data:{projectId:projects[0]!.id,title:"Home active task"}})).ok()).toBe(true);
+  for (const lang of ["zh","en"]) {
+    const context=await browser.newContext({viewport:{width:1280,height:900},hasTouch:true});
+    await context.addInitScript(language=>{localStorage.setItem("pidone.language",language); localStorage.setItem("pidone-first-run-skipped","true")},lang);
+    const page=await context.newPage();
+    await openHomeAfterSkippingSetup(page,lang==="en"?"Welcome to PiDone":"欢迎使用 PiDone",lang==="en"?"Set up later":"稍后设置");
+    const toolbar=page.locator(".home-project-toolbar");
+    await expect(row(page,projects[0]!.id)).toBeVisible();
+    await expect.poll(async()=> (await (await request.get(api(projects[0]!.id))).json()).activeTasks).toBe(1);
+    for (let i=0;i<3;i++) { await expect(row(page,projects[i]!.id)).toContainText(repos.paths[i]!); }
+    await expect(row(page,projects[0]!.id).locator(".project-task-count")).toContainText("1");
+    await expect(row(page,projects[1]!.id).locator(".project-task-count")).toContainText("0");
+    await expect(row(page,projects[2]!.id).locator(".project-task-count")).toContainText("—");
+    const open=row(page,projects[0]!.id).getByRole("link",{name:lang==="en"?"Open in this tab":"在当前标签页打开"});
+    await page.keyboard.press("Tab");
+    for (let i=0;i<30 && !(await open.evaluate(el=>el===document.activeElement));i++) await page.keyboard.press("Tab");
+    await expect(open).toBeFocused();
+    expect(await open.evaluate(el=>getComputedStyle(el,"::after").content)).toContain(lang==="en"?"Open in this tab":"在当前标签页打开");
+    const dimensions=await toolbar.evaluate(el=>{const h=el.querySelector("h1")!, search=el.querySelector(".project-search")!, add=el.querySelector(".home-project-tools > .btn")!;return {toolbar:el.getBoundingClientRect().height,title:parseFloat(getComputedStyle(h).fontSize),search:search.getBoundingClientRect().height,add:add.getBoundingClientRect().height,padding:getComputedStyle(el).paddingTop}});
+    expect(dimensions).toEqual({toolbar:48,title:16,search:32,add:32,padding:"8px"});
+    await page.screenshot({path:testInfo.outputPath(`home-${lang}-desktop.png`)});
+    await writeFile(testInfo.outputPath(`home-${lang}-dimensions.json`),JSON.stringify(dimensions,null,2));
+    const search=page.getByRole("searchbox",{name:lang==="en"?"Search by name or path":"搜索名称或路径"});
+    await search.fill(repos.paths[1]!); await expect(row(page,projects[0]!.id)).toHaveCount(0); await expect(row(page,projects[1]!.id)).toBeVisible();
+    await search.fill("not-a-matching-repository"); await expect(page.locator(".project-empty")).toBeVisible();
+    await page.getByRole("button",{name:lang==="en"?"Clear search":"清空搜索"}).click(); await expect(search).toBeFocused(); await expect(row(page,projects[0]!.id)).toBeVisible();
+    await page.setViewportSize({width:360,height:780});
+    expect(await toolbar.locator(".project-search").evaluate(el=>el.getBoundingClientRect().height)).toBe(36);
+    expect(await toolbar.locator(".home-project-tools > .btn").evaluate(el=>el.getBoundingClientRect().height)).toBe(36);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath(`home-${lang}-360.png`)});
+    const more=row(page,projects[1]!.id).getByRole("button",{name:lang==="en"?"More actions":"更多操作"});
+    await more.tap(); await page.getByRole("menuitem",{name:lang==="en"?"Remove from list":"从列表移除"}).click();
+    await expect(page.getByRole("dialog",{name:lang==="en"?"Remove this project from the list?":"从列表移除此项目？"})).toContainText(repos.paths[1]!);
+    await page.getByRole("button",{name:lang==="en"?"Cancel":"取消",exact:true}).click();
+    await expect(more).toBeFocused();
+    await context.close();
+  }
+  await request.post(api(projects[0]!.id)+"/stop",{data:{confirmed:true}});
+  await request.post(api(projects[1]!.id)+"/stop",{data:{confirmed:true}});
 });
