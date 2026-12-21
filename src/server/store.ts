@@ -1551,7 +1551,8 @@ export class Store {
   }
   deleteMainSession(id: string, checkActivity: () => void, afterCommit: () => void): SessionDeletionResult {
     const { result, event } = this.raw.transaction(() => {
-      if (this.session(id).target !== "main")
+      const session = this.session(id);
+      if (session.target !== "main")
         throw new AppError(409, "SESSION_DELETE_NOT_MAIN", "只能删除 Main 会话");
       const main = this.sessions().filter(session => session.target === "main")
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -1560,7 +1561,9 @@ export class Store {
       checkActivity();
       if (this.raw.prepare("SELECT 1 FROM executions WHERE sessionId = ? AND role = 'main' AND status = 'running'").get(id))
         throw new AppError(409, "SESSION_DELETE_BUSY", "会话正在处理输入或回复");
-      if (this.pendingMainActions().some(item => item.sessionId === id))
+      // Only the current ordinary question can be left unanswered on deletion.
+      const questionId = this.discardableMainQuestionId(session);
+      if (this.pendingMainActions().some(item => item.sessionId === id && item.id !== questionId))
         throw new AppError(409, "SESSION_DELETE_PENDING_ACTION", "请先处理此会话的待确认事项或问题");
       // A recoverable task in the bin still needs its original Main; only
       // completion or permanent task removal ends the notification dependency.
@@ -1605,6 +1608,17 @@ export class Store {
     try { this.publish(event); }
     catch (error) { console.error("Main deletion notification failed:", errorText(error)); }
     return result;
+  }
+  private discardableMainQuestionId(session: ChatSession): string | null {
+    if (!session.pendingQuestionId) return null;
+    const row = this.raw.prepare(`SELECT question FROM messages
+      WHERE sessionId = ? AND id = ? AND role = 'assistant' AND question IS NOT NULL
+        AND proposal IS NULL AND reviewAttention IS NULL`)
+      .get(session.id, session.pendingQuestionId) as { question: string } | undefined;
+    const question: Question | null = row ? JSON.parse(row.question) : null;
+    return question && question.purpose === undefined &&
+      (question.kind === "text" || question.kind === "single" || question.kind === "multi")
+      ? session.pendingQuestionId : null;
   }
   private removeSessionReplay(id: string) {
     // Both the session column and the serialized message were used to associate

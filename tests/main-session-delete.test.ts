@@ -5,7 +5,7 @@ import { request, type IncomingMessage } from "node:http";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import type { TaskEvent } from "../src/shared/contracts.js";
+import type { Question, TaskEvent } from "../src/shared/contracts.js";
 import { buildServer } from "../src/server/app.js";
 import { loadSettings, serviceConfig } from "../src/server/config.js";
 import { prepareAttachments, saveAttachmentFiles } from "../src/server/attachments.js";
@@ -28,8 +28,8 @@ function gate() {
   const promise = new Promise<void>(resolve => { release = resolve; });
   return { promise, release };
 }
-async function fixture(behavior: Behavior = async () => "reply") {
-  const config = testConfig(await tempDir(), await tempDir(), 4310);
+async function fixture(behavior: Behavior = async () => "reply", savedConfig?: ReturnType<typeof testConfig>) {
+  const config = savedConfig ?? testConfig(await tempDir(), await tempDir(), 4310);
   await loadSettings(config);
   const database = join(config.dataDir, "project.sqlite");
   const store = new Store(database), controlled = controlledFactory(config, store, behavior);
@@ -133,12 +133,69 @@ it("rechecks input preparation and a running reply, then lets an idle actor be d
   } finally { resolveModel.release(); reply.release(); await sent; }
 });
 
-it("rechecks current question and accepted answer, not older, answered or replaced cards", async () => {
+const choices = [{ id: "a", label: "Option A" }, { id: "b", label: "Option B" }];
+const ordinaryQuestions: Question[] = [
+  { kind: "text" }, { kind: "single", options: choices }, { kind: "multi", options: choices },
+];
+
+it.each(ordinaryQuestions.flatMap(question => [false, true].map(reopen => ({ ...question, reopen }))))(
+  "deletes an idle Main with an unanswered $kind question (reopen=$reopen) without answering or starting the model",
+  async ({ reopen, ...question }) => {
+    const initial = await fixture();
+    const target = initial.main;
+    const other = initial.store.createSession("Other Main").id;
+    initial.store.askQuestion(target, "Replaced confirmation", { kind: "confirm", options: choices }, { type: "attention", taskId: null });
+    const current = initial.store.askQuestion(target, "Unanswered ordinary question", question, { type: "attention", taskId: null });
+    const survivor = initial.store.askQuestion(other, "Independent question", { kind: "text" }, { type: "attention", taskId: null });
+    if (reopen) await initial.close();
+    const f = reopen ? await fixture(undefined, initial.config) : initial;
+    const resolveModel = vi.spyOn(f.controlled.factory, "resolveModel");
+    const before = f.store.lastSeq;
+    const centerBefore = f.store.messageCenter();
+    expect(centerBefore.pending.map(item => item.id)).toEqual(expect.arrayContaining([current.id, survivor.id]));
+    expect(centerBefore.history).toContainEqual(expect.objectContaining({ sessionId: target }));
+    expect(f.store.session(target).pendingQuestionId).toBe(current.id);
+    expect(f.store.answerForQuestion(current.id)).toBeUndefined();
+    const otherMessages = f.store.messages(other);
+
+    const deleted = await f.remove(target);
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    expect(deleted.json()).toEqual({ deletedSessionId: target, nextMainSessionId: other });
+    expect(resolveModel).not.toHaveBeenCalled();
+    expect(f.controlled.runs).toHaveLength(0);
+    expect(f.store.lastSeq).toBe(before + 1);
+    expect(f.store.answerForQuestion(current.id)).toBeUndefined();
+    expect((await f.http("GET", sessionPath(target) + "/messages")).json().code).toBe("SESSION_NOT_FOUND");
+    expect((await f.http("GET", "/message-center")).json()).toEqual({
+      pending: centerBefore.pending.filter(item => item.sessionId === other), history: [], nextCursor: null,
+    });
+    expect(f.store.session(other).pendingQuestionId).toBe(survivor.id);
+    expect(f.store.messages(other)).toEqual(otherMessages);
+  },
+);
+
+const protectedQuestions: Question[] = [
+  { kind: "confirm", options: choices }, { kind: "action", options: choices }, { kind: "text", purpose: "task-scope" },
+];
+it.each(protectedQuestions)("keeps the pending $kind question (purpose=$purpose) when deletion is refused", async question => {
   const f = await fixture();
   f.store.createSession("Other Main");
-  const old = f.store.askQuestion(f.main, "Old question", { kind: "text" }, { type: "attention", taskId: null });
-  const latest = f.store.askQuestion(f.main, "Current question", { kind: "text" }, { type: "attention", taskId: null });
+  const current = f.store.askQuestion(f.main, "Decision required", question, { type: "attention", taskId: null });
+  const before = f.store.lastSeq, center = f.store.messageCenter(), messages = f.store.messages(f.main);
+  expect(center.pending).toContainEqual(expect.objectContaining({ id: current.id }));
   expect((await f.remove(f.main)).json().code).toBe("SESSION_DELETE_PENDING_ACTION");
+  expect(f.store.lastSeq).toBe(before);
+  expect(f.store.session(f.main).pendingQuestionId).toBe(current.id);
+  expect(f.store.messages(f.main)).toEqual(messages);
+  expect(f.store.messageCenter()).toEqual(center);
+});
+
+it("rechecks the current ordinary question's in-flight answer; older and answered cards do not block deletion", async () => {
+  const f = await fixture();
+  f.store.createSession("Other Main");
+  const old = f.store.askQuestion(f.main, "Old question", { kind: "confirm", options: choices }, { type: "attention", taskId: null });
+  const latest = f.store.askQuestion(f.main, "Current question", { kind: "text" }, { type: "attention", taskId: null });
+  expect(f.store.pendingMainActions()).toEqual([expect.objectContaining({ id: latest.id })]);
   const checking = gate(), ready = gate();
   const original = f.controlled.factory.resolveModel.bind(f.controlled.factory);
   vi.spyOn(f.controlled.factory, "resolveModel").mockImplementationOnce(async (...args) => {
@@ -207,7 +264,19 @@ it("protects actionable memory, a valid goal change, and the origin of recoverab
     const task = f.store.insertTask(taskFixture(f.store, { originMainSessionId: other, status: "paused" }));
     const card = { id: newId("P"), title: "Updated goal", goal: "Revise the goal", criteria: ["Works"], taskId: task.id, baseRevision: 1 };
     f.store.publishProposal(f.main, "Fresh goal", card);
-    expect((await f.remove(f.main)).json().code).toBe("SESSION_DELETE_PENDING_ACTION");
+    for (const ordinary of ordinaryQuestions) {
+      const question = f.store.askQuestion(f.main, "Ordinary alongside a goal change", ordinary, { type: "attention", taskId: null });
+      const center = f.store.messageCenter(), messages = f.store.messages(f.main);
+      expect(center.pending).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: question.id }), expect.objectContaining({ kind: "goal", sessionId: f.main }),
+      ]));
+      const before = f.store.lastSeq;
+      expect((await f.remove(f.main)).json().code).toBe("SESSION_DELETE_PENDING_ACTION");
+      expect(f.store.lastSeq).toBe(before);
+      expect(f.store.session(f.main).pendingQuestionId).toBe(question.id);
+      expect(f.store.messages(f.main)).toEqual(messages);
+      expect(f.store.messageCenter()).toEqual(center);
+    }
     f.store.patchTask(task.id, { goalRevision: 2 });
     const origins = ["queued", "running", "paused", "failed"] as const;
     for (const status of origins) {

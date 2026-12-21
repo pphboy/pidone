@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { test, expect, type APIRequestContext, type Page, type TestInfo } from '@playwright/test';
-import type { ChatSession, Snapshot } from '../../src/shared/contracts.js';
+import type { ChatSession, MessageCenterPage, Snapshot } from '../../src/shared/contracts.js';
 
 const project = '/projects/P-000000000001';
 const api = `/api${project}`;
@@ -147,6 +147,136 @@ test('bound inline confirmation cancels and handles busy; only one real request 
   await expect(chat(page)).not.toContainText(current.name);
   await search(page).fill(current.name);
   await expect(row(page, current.id)).toHaveCount(0);
+});
+
+test('an unanswered prototype survives feedback, refusal and cancellation, then is removed only on confirmed idle deletion', async ({ page, request }, info) => {
+  const neighbor = await add(request, 'Prototype regression — retained Main');
+  const target = await add(request, 'Prototype regression — pending A/B');
+  const pendingCard = () => page.locator('.question-card[aria-label="待回答的问题"]');
+  const bell = page.locator('.message-trigger');
+  const center = page.locator('#message-center-panel');
+  const targetReminder = center.getByRole('button', { name: /采用哪种布局？/ });
+  const retainedReminder = center.getByRole('button', { name: /是否创建这个任务？/ });
+  const pending = async () => ((await (await request.get(`${api}/message-center`)).json()) as MessageCenterPage).pending;
+  const inputs = async () => (await request.get(`/__test/chat/${target.id}/inputs`)).json();
+  const send = async (text: string) => {
+    await composer(page).fill(text);
+    await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  };
+  const idle = (id: string) => expect.poll(async () => (await snapshot(request)).busySessionIds).not.toContain(id);
+
+  await page.goto(`${project}?chat=${neighbor.id}`);
+  await send('fixture:question:confirm');
+  await expect(pendingCard()).toContainText('是否创建这个任务？');
+  await idle(neighbor.id);
+  await composer(page).fill('保留相邻会话的草稿');
+  await openDelete(page, neighbor.id);
+  const protectedDelete = deletionResponse(page, neighbor.id);
+  await confirm(page).click();
+  expect((await protectedDelete).status()).toBe(409);
+  await expect(row(page, neighbor.id).getByRole('alert').last()).toContainText('待确认事项或问题');
+  await expect(pendingCard()).toContainText('是否创建这个任务？');
+  await expect(pendingCard().getByRole('button', { name: '暂不创建' })).toBeEnabled();
+  await expect(composer(page)).toHaveText('保留相邻会话的草稿');
+  await page.screenshot({ path: info.outputPath('prototype-protected-confirmation-refused.png') });
+  await cancel(page).click();
+  await title(page, target.id).click();
+
+  const posts: string[] = [];
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname;
+    if (req.method() === 'POST' && path.startsWith(`${api}/sessions/${target.id}/`)) posts.push(path.split('/').at(-1)!);
+  });
+  await send('fixture:visual-preview');
+  await expect(page.locator('.vp-card')).toContainText('任务详情原型');
+  await expect(pendingCard()).toContainText('采用哪种布局？');
+  await idle(target.id);
+  const questionId = await pendingCard().getAttribute('data-question-id');
+  expect(questionId).toBeTruthy();
+  const question = page.locator(`[data-question-id="${questionId}"]`);
+  const checkUnanswered = async () => {
+    await expect(question).toHaveAttribute('aria-label', '待回答的问题');
+    for (const name of ['右侧抽屉', '独立页面']) {
+      await expect(question.getByRole('radio', { name })).toBeEnabled();
+      await expect(question.getByRole('radio', { name })).not.toBeChecked();
+    }
+    await expect.poll(async () => (await pending()).some(item => item.id === questionId && item.sessionId === target.id)).toBe(true);
+  };
+  await checkUnanswered();
+  await send('我想先讨论两个布局，不选择方案。 fixture:chat:slow');
+  const stop = page.getByRole('button', { name: '停止生成', exact: true });
+  await expect(stop).toBeVisible();
+  await expect(page.locator('.message.user').last()).toContainText('我想先讨论两个布局');
+  await expect.poll(async () => (await snapshot(request)).busySessionIds).toContain(target.id);
+  await checkUnanswered();
+
+  const draft = '尚未发送的下一轮反馈';
+  await composer(page).fill(draft);
+  await openDelete(page, target.id);
+  const busyDelete = deletionResponse(page, target.id);
+  await confirm(page).click();
+  expect((await busyDelete).status()).toBe(409);
+  await expect(row(page, target.id).getByRole('alert').last()).toContainText('此会话正在处理输入或回复');
+  await checkUnanswered();
+  await expect(composer(page)).toHaveText(draft);
+  await page.screenshot({ path: info.outputPath('prototype-busy-deletion-refused.png') });
+  await cancel(page).click();
+  await stop.click();
+  await idle(target.id);
+  await expect(stop).toHaveCount(0);
+  await checkUnanswered();
+
+  await openDelete(page, target.id);
+  await page.screenshot({ path: info.outputPath('prototype-idle-inline-confirmation.png') });
+  await page.keyboard.press('Escape');
+  await expect(row(page, target.id).locator('.session-delete-button')).toBeFocused();
+  await checkUnanswered();
+  await expect(composer(page)).toHaveText(draft);
+  const before = await pending();
+  const retained = before.find(item => item.sessionId === neighbor.id);
+  expect(retained).toBeDefined();
+  const targetInputs = await inputs();
+  expect(targetInputs).toHaveLength(2);
+  await bell.click();
+  await expect(targetReminder).toBeVisible();
+  await expect(retainedReminder).toBeVisible();
+  await bell.click();
+  await expect(title(page, neighbor.id)).toBeVisible();
+
+  await openDelete(page, target.id);
+  const idleDelete = deletionResponse(page, target.id);
+  await page.keyboard.press('Shift+Tab');
+  await expect(confirm(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  const deleted = await idleDelete;
+  expect(deleted.ok()).toBe(true);
+  expect(await deleted.json()).toEqual({ deletedSessionId: target.id, nextMainSessionId: neighbor.id });
+  await expect(row(page, target.id)).toHaveCount(0);
+  await expect(title(page, neighbor.id)).toBeFocused();
+  await expect(title(page, neighbor.id)).toHaveCSS('outline-style', 'solid');
+  await expect(title(page, neighbor.id)).toHaveAttribute('aria-current', 'true');
+  await expect(pendingCard()).toContainText('是否创建这个任务？');
+  await expect(composer(page)).toHaveText('保留相邻会话的草稿');
+  await expect(question).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('prototype-deleted-neighbor-focused.png') });
+  await bell.click();
+  await expect(targetReminder).toHaveCount(0);
+  await expect(retainedReminder).toBeVisible();
+
+  await page.reload();
+  await expect(pendingCard()).toContainText('是否创建这个任务？');
+  await expect(composer(page)).toHaveText('保留相邻会话的草稿');
+  await expect(title(page, neighbor.id)).toBeVisible();
+  await expect(row(page, target.id)).toHaveCount(0);
+  await bell.click();
+  await expect(targetReminder).toHaveCount(0);
+  await expect(retainedReminder).toBeVisible();
+  await expect(bell.locator('.message-dot')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('prototype-refreshed-reminders.png') });
+  expect(await pending()).toEqual(before.filter(item => item.sessionId !== target.id));
+  expect(await page.evaluate(({ storage, id }) => JSON.parse(localStorage.getItem(storage)!).state.drafts[id], { storage, id: target.id })).toBeUndefined();
+  expect(posts).toEqual(['messages', 'messages', 'delete', 'stop', 'delete']);
+  expect(await inputs()).toEqual(targetInputs);
 });
 
 test('SSE first: deleting a middle row in a scrolled list focuses the next title exactly once', async ({ page, request }, info) => {
