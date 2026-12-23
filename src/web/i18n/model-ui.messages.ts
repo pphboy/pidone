@@ -8,7 +8,7 @@ export const modelUiMessages = defineMessages({
  globalSettings: "全局设置", globalScope: "本机当前用户的所有项目共用模型设置。更改从下一次空闲开始的模型调用生效。",
  homeSetupNotice: "尚未连接模型。可以先添加项目，对话前再设置。", connectModel: "连接模型",
  setupFirst: "连接第一个模型", setupIntro: "对话和执行任务都需要模型。设置一次，所有项目共用。", setupShared: "共用此模型",
- apiKey: "API Key", testSuccess: "连接测试成功", setupKeyHint: "API Key 仅由本机 PiDone 服务保存，不写入浏览器存储。", setupTestSuccess: "连接测试成功。当前输入尚未保存。",
+ apiKey: "API Key", keyReferenceHint: "填写普通 Key 或完整环境变量引用，如 ${OPENAI_API_KEY}。", testSuccess: "连接测试成功", setupKeyHint: "API Key 仅由本机 PiDone 服务保存，不写入浏览器存储。", setupTestSuccess: "连接测试成功。当前输入尚未保存。",
  setupLater: "稍后设置", setupSaveDefault: "保存为默认模型", reloadDiscard: "放弃草稿并重新读取",
 }, {
  config: "Configuration", usage: "Usage", currentProject: "Current project", total: "Total", recordedTokens: "recorded tokens", projectShare: "Project share", refresh: "Refresh", usageRetry: "Retry", usageLoading: "Loading project usage…", usageError: "Could not load project usage.", usageEmpty: "No usage has been recorded for this project yet. Usage appears here when a model request reports it.", model: "Model", totalTokens: "Total tokens", hitRate: "Cache hit rate", cacheRead: "Cache read", cacheWrite: "Cache write", task: "Task", mainConversation: "Main conversation", detail: "{model} usage details", historical: "Historical only", modelsUsage: "Usage by model", method: "How usage is counted", methodDetail: "Only recorded usage is included; this is not a provider bill. Some historical usage cannot be reliably attributed and is excluded. Total tokens = all input (including cache reads and writes) + output; cache hit rate = cache reads ÷ all input. The rate is unavailable without input. Main conversations are excluded from task rankings.",
@@ -19,6 +19,6 @@ export const modelUiMessages = defineMessages({
  globalSettings: "Global settings", globalScope: "All projects for your user account on this device share model settings. Changes apply to calls started after becoming idle.",
  homeSetupNotice: "No model connected. You can add projects now and connect a model before starting a conversation.", connectModel: "Connect model",
  setupFirst: "Connect your first model", setupIntro: "Conversations and tasks need a model. Set it up once for all your projects.", setupShared: "Share this model",
- apiKey: "API Key", testSuccess: "Connection test passed", setupKeyHint: "PiDone saves the API key on this device, not in your browser.", setupTestSuccess: "Connection test passed. Your inputs haven’t been saved.",
+ apiKey: "API Key", keyReferenceHint: "Enter a key or a whole environment reference, e.g. ${OPENAI_API_KEY}.", testSuccess: "Connection test passed", setupKeyHint: "PiDone saves the API key on this device, not in your browser.", setupTestSuccess: "Connection test passed. Your inputs haven’t been saved.",
  setupLater: "Set up later", setupSaveDefault: "Save as default model", reloadDiscard: "Discard draft and reload",
 });

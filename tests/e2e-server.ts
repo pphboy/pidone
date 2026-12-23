@@ -449,6 +449,10 @@ const namingStats = {
   titles: [] as { received: number; streamEnded?: number; userOnly: boolean; legacyAssistant: boolean; toolsPresent: boolean; maxTokens: number }[],
 };
 const listKeys = { anthropic: "browser-list-anthropic-key", openai: "browser-list-openai-key" };
+// Set only reserved fixture names; never read or expose the developer's environment.
+process.env.PIDONE_E2E_MODEL_KEY_OPENAI = listKeys.openai;
+process.env.PIDONE_E2E_MODEL_KEY_ANTHROPIC = listKeys.anthropic;
+delete process.env.PIDONE_E2E_MODEL_KEY_MISSING;
 const listModelIds = ["catalog/Primary", "catalog/Mini-42", ...Array.from({ length: 14 }, (_, index) => `catalog/model-${index + 1}`),
   "catalog/research-team/multi-lingual-reasoning-480b-a35b-instruct-2025-09-15-with-long-namespace-quantized-int8"];
 const listPaths = new Set(["anthropic", "openai", "slow", "once", "empty", "unavailable", "network"].map(mode => `/model-list/${mode}/v1/models`));
@@ -473,7 +477,18 @@ const modelServer = createServer(async (request, reply) => {
     } else respond();
     return;
   }
-  if (request.method === "POST" && path.startsWith("/model-list/")) listFixtureStats.tests++;
+  if (request.method === "POST" && path.startsWith("/model-list/")) {
+    listFixtureStats.tests++;
+    const authenticated = path.startsWith("/model-list/openai/")
+      ? request.headers.authorization === `Bearer ${listKeys.openai}` && !request.headers["x-api-key"]
+      : request.headers["x-api-key"] === listKeys.anthropic && !request.headers.authorization;
+    if (!authenticated) {
+      request.resume();
+      reply.writeHead(401, { "Content-Type": "application/json" });
+      reply.end(JSON.stringify({ error: { type: "authentication_error", message: "Invalid fixture key" } }));
+      return;
+    }
+  }
   const timingCall = namingEnabled && request.method === "POST" && path === "/session-naming/v1/messages";
   const suggestionCall = suggestionEnabled && request.method === "POST" && path === "/session-suggestion/v1/messages";
   let raw = "";
@@ -1609,6 +1624,10 @@ app.get("/__test/models/list-fixture", () => ({
   slow: handoffModelEndpoint + "/model-list/slow", once: handoffModelEndpoint + "/model-list/once",
   empty: handoffModelEndpoint + "/model-list/empty", unavailable: handoffModelEndpoint + "/model-list/unavailable",
   network: handoffModelEndpoint + "/model-list/network",
+  references: {
+    openai: "${PIDONE_E2E_MODEL_KEY_OPENAI}", anthropic: "${PIDONE_E2E_MODEL_KEY_ANTHROPIC}",
+    missing: "${PIDONE_E2E_MODEL_KEY_MISSING}",
+  },
 }));
 app.get("/__test/models/list-stats", () => listFixtureStats);
 app.post("/__test/models/list-stats/reset", () => {

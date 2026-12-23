@@ -6,6 +6,7 @@ import { defaultContext, type ModelConnection } from "../shared/model-settings.j
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { StoredModel } from "./model-settings.js";
+import { resolveManagedKey } from "./model-credentials.js";
 
 // This marker lives on role-specific model copies, never on the shared registry model.
 const mainManaged = Symbol("mainManaged");
@@ -31,8 +32,11 @@ export function mainManagedModel(model: Model<Api>): Model<Api> {
 
 export const supportedModelApis = new Set(["anthropic-messages", "openai-completions", "openai-responses"]);
 export const managedProviderId = (record: StoredModel) => `pidone-${record.id}`;
-export const modelConnectionKey = (record: StoredModel) => createHash("sha256")
-  .update(JSON.stringify(record)).digest("hex");
+export type ManagedConnectionSnapshot = { record: StoredModel; requestKey: string };
+export const snapshotManagedConnection = (record: StoredModel): ManagedConnectionSnapshot =>
+  ({ record, requestKey: resolveManagedKey(record.apiKey) });
+export const modelConnectionKey = ({ record, requestKey }: ManagedConnectionSnapshot) => createHash("sha256")
+  .update(JSON.stringify([record, requestKey])).digest("hex");
 
 /** Native provider the SDK would use for a stored connection, if any. */
 export function managedNativeProviderId(record: Pick<StoredModel, "baseUrl">): "opencode-go" | "opencode" | undefined {
@@ -56,12 +60,21 @@ export function connectionWindow(record: StoredModel, fallback: number): Pick<Mo
   };
 }
 
-export async function createManagedModelRuntime(records: StoredModel[], fallback = defaultContext.defaultWindow) {
+export async function createManagedModelRuntime(records: StoredModel[], fallback?: number) {
+  return createManagedModelRuntimeFromSnapshots(records.map(snapshotManagedConnection), fallback);
+}
+
+export async function createManagedModelRuntimeFromSnapshots(snapshots: ManagedConnectionSnapshot[], fallback = defaultContext.defaultWindow) {
+  const credentials = new InMemoryCredentialStore();
+  // The SDK resolves config.apiKey as a template/command. Its credential-store
+  // branch accepts API keys literally and still applies provider authHeader.
+  for (const { record, requestKey } of snapshots)
+    await credentials.modify(managedProviderId(record), async () => ({ type: "api_key", key: requestKey }));
   const runtime = await ModelRuntime.create({
-    modelsPath: null, credentials: new InMemoryCredentialStore(), modelsStore: new InMemoryModelsStore(),
+    modelsPath: null, credentials, modelsStore: new InMemoryModelsStore(),
     refreshOnCreate: false, allowModelNetwork: false,
   });
-  for (const record of records) {
+  for (const { record } of snapshots) {
     const id = managedProviderId(record);
     const api = record.protocol === "anthropic" ? "anthropic-messages" : "openai-completions";
     const nativeId = managedNativeProviderId(record);
@@ -69,7 +82,7 @@ export async function createManagedModelRuntime(records: StoredModel[], fallback
     const known = runtime.getModel(nativeId ?? record.protocol, record.modelId);
     const sameApi = known?.api === api ? known : undefined;
     runtime.registerProvider(id, {
-      name: record.modelId, baseUrl: record.baseUrl, apiKey: record.apiKey, api,
+      name: record.modelId, baseUrl: record.baseUrl, api,
       authHeader: !!native,
       // The SDK's extension/native registration APIs replace each other. Delegate
       // transport explicitly so a private connection keeps native routing hooks.

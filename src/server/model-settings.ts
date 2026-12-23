@@ -9,6 +9,7 @@ import {
 } from "../shared/model-settings.js";
 import { connectionWindow } from "./model-runtime.js";
 import { modelListTarget, sameModelListDestination } from "./model-list-target.js";
+import { managedKeyMatches, validateManagedKey } from "./model-credentials.js";
 import { roleSchema } from "../shared/contracts.js";
 import { AppError, newId } from "./store.js";
 import {
@@ -83,7 +84,7 @@ export class ModelSettingsStore {
   read(): ModelConfiguration {
     return this.guard(() => this.readConfiguration(this.database()));
   }
-  savedKeysForExport(): string[] {
+  private savedKeySnapshot() {
     return this.guard(() => {
       if (!statSync(this.path, { throwIfNoEntry: false })) return [];
       const db = new Database(this.path, { readonly: true, fileMustExist: true });
@@ -91,6 +92,10 @@ export class ModelSettingsStore {
       finally { db.close(); }
     });
   }
+  savedKeysForExport(): string[] { return this.savedKeySnapshot().flatMap(managedKeyMatches); }
+  // These existing projections include business content. Don't add resolved
+  // secrets to their match set; model errors are cleaned with the request key.
+  savedKeyInputs(): string[] { return this.savedKeySnapshot(); }
   public(config = this.read()): ModelSettings {
     const effective = Object.fromEntries(roleSchema.options.map((role) => {
       const model = config.models.find((row) => row.id === (config.roles[role] ?? config.defaultModelId));
@@ -126,6 +131,7 @@ export class ModelSettingsStore {
       if (input.id && !previous) throw new AppError(404, "MODEL_NOT_FOUND", "找不到该模型连接");
       const apiKey = input.apiKey ?? previous?.apiKey;
       if (!apiKey) throw new AppError(400, "API_KEY_REQUIRED", "请填写 API Key");
+      validateManagedKey(apiKey);
       const model: StoredModel = { id: previous?.id ?? newId("MC"), protocol: input.protocol,
         baseUrl: input.baseUrl, modelId: input.modelId, apiKey,
         contextWindow: input.contextWindow === undefined ? previous?.contextWindow : input.contextWindow };
@@ -170,7 +176,7 @@ export class ModelSettingsStore {
     const target = modelListTarget(input);
     if (input.apiKey === undefined && previous && !sameModelListDestination(previous, input, target))
       throw new AppError(400, "MODEL_LIST_KEY_REQUIRED_FOR_ADDRESS", "请为此 API 地址填写新的 API Key");
-    const apiKey = input.apiKey ?? previous?.apiKey.trim();
+    const apiKey = input.apiKey ?? previous?.apiKey;
     if (!apiKey) throw new AppError(400, "API_KEY_REQUIRED", "请填写 API Key");
     return { target, protocol: input.protocol, baseUrl: input.baseUrl, apiKey, previousKey: previous?.apiKey };
   }

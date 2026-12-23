@@ -323,17 +323,22 @@ it("pins naming and usage to the first run's original managed connection", async
   const address = other.address();
   if (!address || typeof address === "string") throw Error("Missing port");
   const settings = f.runtime.factory.modelSettingsStore;
-  const model = { protocol: "anthropic" as const, modelId: "fixture", apiKey: "original-key" };
+  const ref = "${titleGateway2}", originalKey = "!original title-$UNEXPANDED_TITLE_KEY";
+  vi.stubEnv("titleGateway2", originalKey);
+  vi.stubEnv("UNEXPANDED_TITLE_KEY", "would-be-replacement");
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const model = { protocol: "anthropic" as const, modelId: "fixture", apiKey: ref };
   const saved = settings.save({ ...model, baseUrl: f.baseUrl, expectedRevision: 0 });
   const original = await f.runtime.factory.resolveModel("main");
   await f.runtime.send(f.session, "讨论数据库迁移");
   const first = await f.request(0);
+  vi.stubEnv("titleGateway2", undefined);
   settings.save({ ...model, id: saved.defaultModelId!, baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "replacement-key", expectedRevision: 1 });
   flushHeaders(first);
   const naming = await f.request(1);
   expectFirstQuestion(naming, "讨论数据库迁移");
-  expect(first.headers["x-api-key"]).toBe("original-key");
-  expect(naming.headers["x-api-key"]).toBe("original-key");
+  expect(first.headers["x-api-key"]).toBe(originalKey);
+  expect(naming.headers["x-api-key"]).toBe(originalKey);
   reply(naming, "数据库迁移");
   await waitFor(() => f.store.session(f.session).name === "数据库迁移");
   first.response.end(anthropicTextResponse("先备份再迁移。"));
@@ -344,6 +349,45 @@ it("pins naming and usage to the first run's original managed connection", async
     identity: usageIdentity({ ...original.model, modelId: original.model.id }),
   }]);
   expect(otherRequests).toBe(0);
+});
+
+it("previews names with the current reference, reports missing values, and suppresses credential echo in either naming path", async () => {
+  const f = await fixture(true);
+  const name = "suggestGateway2", initial = "!initial title-$TITLE_LITERAL_TEST", current = "!current title-${TITLE_LITERAL_TEST}";
+  vi.stubEnv("TITLE_LITERAL_TEST", "would-be-replacement");
+  vi.stubEnv(name, initial);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  f.runtime.factory.modelSettingsStore.save({ protocol: "anthropic", baseUrl: f.baseUrl, modelId: "fixture",
+    apiKey: "${suggestGateway2}", expectedRevision: 0 });
+  await f.runtime.send(f.session, "Temporary user topic");
+  const first = await f.request(0);
+  flushHeaders(first);
+  const auto = await f.request(1);
+  expect(auto.headers["x-api-key"]).toBe(initial);
+  reply(auto, `Reflected ${initial}`);
+  first.response.end(anthropicTextResponse("normal reply"));
+  await f.idle(f.session);
+  await waitFor(() => f.usage().length === 1);
+  expect(f.store.session(f.session).name).toBe("Temporary user topic");
+
+  vi.stubEnv(name, " \t ");
+  const suggest = () => f.runtime.suggestSessionName(f.session, new AbortController().signal);
+  await expect(suggest()).rejects.toMatchObject({ code: "API_KEY_ENV_UNAVAILABLE", message: expect.stringContaining("启动 PiDone") });
+  expect(f.requests).toHaveLength(2);
+  vi.stubEnv(name, current);
+  const denied = expect(suggest()).rejects.toMatchObject({ code: "SESSION_NAME_SUGGESTION_FAILED" });
+  const reflected = await f.request(2);
+  expect(reflected.headers["x-api-key"]).toBe(current);
+  reply(reflected, `Reflected ${current}`);
+  await denied;
+  const result = suggest();
+  const naming = await f.request(3);
+  expectFirstQuestion(naming, "Temporary user topic");
+  expect(naming.headers["x-api-key"]).toBe(current);
+  reply(naming, "Safe preview name");
+  await expect(result).resolves.toEqual({ name: "Safe preview name" });
+  expect(f.store.session(f.session).name).toBe("Temporary user topic");
+  for (const key of [initial, current]) expect(JSON.stringify(f.store.eventList())).not.toContain(key);
 });
 
 async function selectSkill(f: Awaited<ReturnType<typeof fixture>>, name: string) {

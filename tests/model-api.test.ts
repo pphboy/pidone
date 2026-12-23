@@ -97,6 +97,76 @@ it("tests a draft through real HTTP without changing settings or creating work, 
     server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await app.close();
   }
 });
+it.each(["anthropic", "openai"] as const)("tests managed %s references through literal loopback headers", async protocol => {
+  const { app, runtime, store } = await appFixture();
+  const name = "gateway2", altName = "_testGateway3", key = "!fixture ${OTHER_TEST_KEY} $$ !", alt = "next-$OTHER_TEST_KEY";
+  // Stub the would-be second reference to prove it is not expanded.
+  vi.stubEnv("OTHER_TEST_KEY", "must-not-appear");
+  vi.stubEnv(name, undefined);
+  vi.stubEnv(altName, alt);
+  const calls: { path?: string; auth?: string | string[]; key?: string | string[] }[] = [];
+  let reject = false;
+  const server = createServer(async (request, reply) => {
+    for await (const _chunk of request) { /* drain request */ }
+    calls.push({ path: request.url?.split("?", 1)[0], auth: request.headers.authorization, key: request.headers["x-api-key"] });
+    if (reject) {
+      reply.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({
+        error: { type: "authentication_error", message: `denied ${key} ${alt}` },
+      }));
+    } else {
+      const body = protocol === "anthropic" ? success() : `data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", model: "test-model",
+        choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+      reply.writeHead(200, { "Content-Type": "text/event-stream" }).end(body);
+    }
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const ref = "${gateway2}", altRef = "${_testGateway3}";
+  const draft = { ...input, protocol, baseUrl: `http://127.0.0.1:${address.port}/api`, apiKey: ref };
+  const models = "/api/projects/P-000000000001/models";
+  const post = (payload: object, path = `${models}/test`) => app.inject({ method: "POST", url: path, headers, payload });
+  const auth = (value: string) => protocol === "anthropic" ? { key: value, auth: undefined } : { auth: `Bearer ${value}`, key: undefined };
+  try {
+    const created = await post({ ...draft, expectedRevision: 0 }, models);
+    expect(created.statusCode).toBe(200);
+    expect(created.body).not.toContain(ref);
+    const edit = { ...draft, id: created.json().defaultModelId, apiKey: undefined };
+    for (const value of [undefined, "", "  \t  "]) {
+      vi.stubEnv(name, value);
+      const denied = await post(edit);
+      expect(denied.statusCode).toBe(400);
+      expect(denied.json()).toEqual({ code: "API_KEY_ENV_UNAVAILABLE", message: expect.stringContaining("启动 PiDone") });
+    }
+    for (const apiKey of ["!invalid fixture", "$gateway2", "${gateway2:-fallback}", "prefix${gateway2}", "$(fixture)"]) {
+      for (const path of [`${models}/test`, models]) {
+        const result = await post({ ...edit, apiKey, ...(path === models ? { expectedRevision: 1 } : {}) }, path);
+        expect(result.json().code).toBe("API_KEY_INVALID_SYNTAX");
+        expect(result.body).not.toContain(apiKey);
+      }
+    }
+    expect(calls).toEqual([]);
+    // A replacement works even while the previous variable is unavailable.
+    expect((await post({ ...edit, apiKey: altRef })).json().success).toBe(true);
+    vi.stubEnv(name, key);
+    expect((await post(edit)).json().success).toBe(true);
+    expect((await post(draft)).json().success).toBe(true);
+    reject = true;
+    const denied = await post({ ...edit, apiKey: altRef });
+    expect(denied.json().code).toBe("MODEL_TEST_AUTH");
+    expect(denied.json().message).toContain("denied [REDACTED] [REDACTED]");
+    for (const secret of [key, alt]) expect(denied.body).not.toContain(secret);
+    expect(calls).toEqual([alt, key, key, alt].map(value => ({
+      path: protocol === "anthropic" ? "/api/v1/messages" : "/api/chat/completions", ...auth(value),
+    })));
+    expect(runtime.factory.modelSettingsStore.read().models[0]!.apiKey).toBe(ref);
+    expect(JSON.stringify(store.eventList())).not.toContain(key);
+    expect(JSON.stringify(store.eventList())).not.toContain(alt);
+  } finally {
+    vi.unstubAllEnvs();
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await app.close();
+  }
+});
+
 it("classifies only structured pre-response transport failures as connection failures, without retrying", async () => {
   const connection = { ...input, id: "connect-classification" };
   const failureOf = async (pending: Promise<unknown>) => {

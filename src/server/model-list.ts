@@ -1,5 +1,5 @@
 import type { ModelListResponse } from "../shared/model-settings.js";
-import { credentialFilter } from "./model-credentials.js";
+import { credentialFilter, diagnosticKeyForms, managedKeyMatches, resolveManagedKey } from "./model-credentials.js";
 import type { ModelSettingsStore } from "./model-settings.js";
 import { fetchSingleModelRequest } from "./model-transport.js";
 import { AppError } from "./store.js";
@@ -30,7 +30,7 @@ async function readList(response: Response): Promise<unknown> {
 function safeModelIds(value: unknown, keys: string[]): string[] {
   const data = (value as { data?: unknown } | null)?.data;
   if (!Array.isArray(data)) throw listUnavailable();
-  const filter = credentialFilter(keys.flatMap(key => [key, key.trim(), JSON.stringify(key).slice(1, -1)]));
+  const filter = credentialFilter(keys.flatMap(diagnosticKeyForms));
   const ids = new Set<string>();
   for (const item of data) {
     const id = (item as { id?: unknown } | null)?.id;
@@ -44,6 +44,8 @@ export async function fetchModelList(draft: ListDraft, options: {
   signal: AbortSignal;
   fetch?: typeof fetch;
 }): Promise<ModelListResponse> {
+  const apiKey = resolveManagedKey(draft.apiKey);
+  const previous = draft.previousKey === draft.apiKey ? [] : managedKeyMatches(draft.previousKey);
   const deadline = AbortSignal.timeout(30_000);
   const signal = AbortSignal.any([options.signal, deadline]);
   const headers = new Headers({ accept: "application/json" });
@@ -52,10 +54,10 @@ export async function fetchModelList(draft: ListDraft, options: {
   try {
     signal.throwIfAborted();
     if (draft.protocol === "anthropic") {
-      headers.set("x-api-key", draft.apiKey);
+      headers.set("x-api-key", apiKey);
       headers.set("anthropic-version", "2023-06-01");
     } else {
-      headers.set("authorization", `Bearer ${draft.apiKey}`);
+      headers.set("authorization", `Bearer ${apiKey}`);
     }
     response = await (options.fetch ?? fetchSingleModelRequest)(draft.target, {
       method: "GET", headers, signal, redirect: "manual", cache: "no-store",
@@ -74,5 +76,5 @@ export async function fetchModelList(draft: ListDraft, options: {
   if (response.status === 401 || response.status === 403)
     throw new AppError(502, "MODEL_LIST_AUTH", "供应商拒绝访问模型列表，请检查 API Key 及权限");
   if (!response.ok) throw listUnavailable();
-  return { modelIds: safeModelIds(body, draft.previousKey ? [draft.apiKey, draft.previousKey] : [draft.apiKey]) };
+  return { modelIds: safeModelIds(body, [draft.apiKey, apiKey, ...previous]) };
 }

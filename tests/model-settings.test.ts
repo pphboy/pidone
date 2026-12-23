@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { join } from "node:path";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -60,6 +60,32 @@ it("never returns keys, preserves a key when editing, and does not save test dra
   expect(store.public()).toEqual(next);
   store.close();
 });
+it("reopens saved references and plain keys from SQLite without resolving or returning them", async () => {
+  const path = join(await tempDir(), "models.sqlite");
+  const store = new ModelSettingsStore(path);
+  const name = "_gateway2", reference = "${_gateway2}", actual = "sqlite-env-fixture";
+  vi.stubEnv(name, undefined);
+  const db = new Database(path);
+  try {
+    store.save({ ...connection, expectedRevision: 0 });
+    const created = store.save({ ...connection, apiKey: ` ${reference} `, expectedRevision: 1, assignTo: "worker" });
+    const id = created.roles.worker!;
+    const updated = store.save({ ...connection, id, apiKey: undefined, modelId: "renamed", expectedRevision: 2 });
+    expect(JSON.stringify([created, updated])).not.toContain(reference);
+    expect(updated.models[1]).toMatchObject({ id, modelId: "renamed", hasApiKey: true });
+    for (const apiKey of ["${}", "${9X}", "${A", "$NAME", "${A:-B}", "${${A}}", "pre${A}", "${A}${B}",
+      "$(fixture)", "prefix`fixture`", "!invalid fixture", "$[1+2]", "${A}post"]) {
+      expect(() => store.save({ ...connection, id, apiKey, expectedRevision: 3 })).toThrow(expect.objectContaining({ code: "API_KEY_INVALID_SYNTAX" }));
+    }
+    store.close();
+    vi.stubEnv(name, actual);
+    const row = db.prepare("SELECT value FROM settings WHERE id = 1").get() as { value: string };
+    expect(JSON.parse(row.value).models.map((record: { apiKey: string }) => record.apiKey)).toEqual([connection.apiKey, reference]);
+    expect((await readFile(path)).includes(actual)).toBe(false);
+    expect(store.public()).toEqual(updated);
+  } finally { db.close(); store.close(); vi.unstubAllEnvs(); }
+});
+
 it("reports corrupt configuration without overwriting it", async () => {
   const path = join(await tempDir(), "corrupt.sqlite");
   await writeFile(path, "original unreadable configuration");

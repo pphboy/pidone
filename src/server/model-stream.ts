@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  createAssistantMessageEventStream,
+  createAssistantMessageEventStream, isContextOverflow, isRetryableAssistantError,
   type Api, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream, type Model, type ToolCall,
 } from "@earendil-works/pi-ai";
 import type { ModelAttemptOutcome, ModelProgressKind } from "../shared/contracts.js";
@@ -8,6 +8,7 @@ import type { WorkItemSubmission } from "./work-item-result.js";
 import type { ModelActivityCollector } from "./model-activity.js";
 import type { ModelTransportProgress } from "./model-retry.js";
 import { ModelRepetition } from "./model-repetition.js";
+import { hasCredentialHeaders, modelDiagnosticFilter } from "./model-credentials.js";
 
 const silenceMs = 90_000;
 const disconnected = /network connection lost|connection (?:lost|reset)|socket (?:hang up|connection was closed)|other side closed|\bterminated\b|(?:stream|response) ended (?:without|before)|fetch failed/i;
@@ -64,6 +65,59 @@ function complete(stream: AssistantMessageEventStream, message: AssistantMessage
   if (reason === "error" || reason === "aborted") stream.push({ type: "error", reason, error: message });
   else if (reason !== "pending") stream.push({ type: "done", reason, message });
   stream.end(message);
+}
+
+export function modelStreamDiagnostics(...keys: (string | undefined)[]) {
+  const filter = modelDiagnosticFilter(keys);
+  // Remove known credential values before classifying; the key itself must
+  // not turn an auth rejection into an overflow or a retryable failure.
+  const cleanError = (message: AssistantMessage, errorMessage: string) => {
+    const text = filter.redact(errorMessage);
+    if (!hasCredentialHeaders(errorMessage)) return text;
+    // The SDK and the attempt monitor classify assistant errors by their
+    // text. When hiding a header dump, retain only a safe classification.
+    const error = { ...message, errorMessage: text };
+    if (isContextOverflow(error)) return "Model request exceeds the context window [REDACTED]";
+    if (outcome(error) === "disconnect") return isRetryableAssistantError(error)
+      ? "Model stream connection lost [REDACTED]" : "Model stream ended before completion [REDACTED]";
+    if (isRetryableAssistantError(error)) return "Transient model server error [REDACTED]";
+    return "[REDACTED]";
+  };
+  const safeMetadata = (value: string | undefined) => value !== undefined &&
+    (filter.contains(value) || hasCredentialHeaders(value)) ? "[REDACTED]" : value;
+  return (message: AssistantMessage): AssistantMessage => {
+    const { errorMessage, diagnostics, responseId, responseModel, rawStopReason } = message;
+    const safeId = safeMetadata(responseId), safeModel = safeMetadata(responseModel), safeStop = safeMetadata(rawStopReason);
+    if (!errorMessage && !diagnostics && safeId === responseId && safeModel === responseModel && safeStop === rawStopReason) return message;
+    const safeDiagnostics = diagnostics && JSON.parse(JSON.stringify(diagnostics, (key, value: unknown) => {
+      if (hasCredentialHeaders(`${key}:`)) return "[REDACTED]";
+      if (typeof value === "string") return hasCredentialHeaders(value) ? "[REDACTED]" : filter.redact(value);
+      return value;
+    })) as AssistantMessage["diagnostics"];
+    return {
+      ...message, responseId: safeId, responseModel: safeModel, rawStopReason: safeStop,
+      ...(errorMessage && { errorMessage: cleanError(message, errorMessage) }),
+      ...(diagnostics && { diagnostics: safeDiagnostics }),
+    };
+  };
+}
+
+export function protectModelStream(model: Model<Api>, start: () => AssistantMessageEventStream | Promise<AssistantMessageEventStream>,
+  clean: (message: AssistantMessage) => AssistantMessage) {
+  const stream = createAssistantMessageEventStream();
+  void (async () => {
+    try {
+      const upstream = await start();
+      for await (const event of upstream) {
+        if (event.type !== "done" && event.type !== "error") stream.push({ ...event, partial: clean(event.partial) });
+      }
+      complete(stream, clean(await upstream.result()));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Model stream failed";
+      complete(stream, clean(errorResponse(model, detail, "error")));
+    }
+  })();
+  return stream;
 }
 
 class ParameterProgress {

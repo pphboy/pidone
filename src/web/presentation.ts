@@ -10,5 +10,6 @@ export function presentError(locale: Locale, error: unknown): string {
   if (error instanceof ApiError && !raw && (!error.code || !Object.hasOwn(errorMessages.zh, error.code))) return translate(locale, miscMessages, "requestFailed");
   if (!(error instanceof ApiError) || !error.code || !Object.hasOwn(errorMessages.zh, error.code)) return raw;
   const description = translate(locale, errorMessages, error.code as keyof typeof errorMessages.zh);
+  if (error.code === "API_KEY_INVALID_SYNTAX" || error.code === "API_KEY_ENV_UNAVAILABLE") return description;
   return raw && raw !== description ? `${description}\n${raw}` : description;
 }

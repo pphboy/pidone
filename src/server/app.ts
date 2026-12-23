@@ -86,7 +86,7 @@ export async function buildServer(
     const statusCode = (error as { statusCode?: number }).statusCode;
     if (listPath) {
       reply.header("Cache-Control", "no-store");
-      if (error instanceof ZodError || statusCode === 400 || statusCode === 415)
+      if (error instanceof ZodError || (!(error instanceof AppError) && (statusCode === 400 || statusCode === 415)))
         return reply.code(statusCode === 415 ? 415 : 400).send({ code: "INVALID_INPUT", message: "模型列表查询的请求格式不正确" });
     }
     if (error instanceof ZodError)
