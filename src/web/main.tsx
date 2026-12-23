@@ -74,6 +74,7 @@ import { Evolution } from "./components/evolution";
 import { TaskElapsed } from "./components/task-elapsed";
 import { ModelSettingsProvider, ModelSetupNotice } from "./components/model-settings";
 import { GlobalSettings } from "./components/global-settings";
+import { ToastProvider } from "./components/toast";
 import { TaskMonitor } from "./components/task-monitor";
 import { LogIdentityAvatar } from "./components/task-log";
 import { TaskTeam, type TaskTeamHandle } from "./components/task-team";
@@ -1092,7 +1093,7 @@ createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <LanguageProvider>
       <QueryClientProvider client={serviceClient}>
-        {currentProjectId ? <ProjectDocument/> : isProjectHome ? <Home/> : <ProjectStatusPage/>}
+        <ToastProvider>{currentProjectId ? <ProjectDocument/> : isProjectHome ? <Home/> : <ProjectStatusPage/>}</ToastProvider>
       </QueryClientProvider>
     </LanguageProvider>
   </React.StrictMode>,

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { modelAssignmentsSchema, modelListSchema, modelSaveSchema, modelTestSchema, type ModelSettings } from "../shared/model-settings.js";
+import { modelAssignmentsSchema, modelDeleteSchema, modelListSchema, modelSaveSchema, modelTestSchema, type ModelSettings } from "../shared/model-settings.js";
 import type { ModelSettingsStore } from "./model-settings.js";
 import { userModelSettings } from "./legacy-models.js";
 import { fetchModelList } from "./model-list.js";
@@ -29,6 +29,15 @@ export function registerModelRoutes(app: FastifyInstance, prefix: string, contex
   app.post(`${prefix}/models`, (request) => {
     const { store, changed } = context(request);
     const result = store.save(modelSaveSchema.parse(request.body));
+    changed();
+    return result;
+  });
+  app.post(`${prefix}/models/delete`, (request) => {
+    const input = modelDeleteSchema.safeParse(request.body);
+    if (!input.success || !z.object({}).strict().safeParse(request.query).success)
+      throw new AppError(400, "INVALID_INPUT", "模型删除请求格式不正确");
+    const { store, changed } = context(request);
+    const result = store.delete(input.data);
     changed();
     return result;
   });

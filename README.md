@@ -22,7 +22,9 @@ You need **Node.js 24** with npm and **Git 2.43.0 or newer** on your `PATH` (Git
 npx @pphboy/pidone
 ```
 
-Open [http://127.0.0.1:4310](http://127.0.0.1:4310). To use another port, run `npx @pphboy/pidone serve --port 4400`. Press `Ctrl+C` in the terminal to stop PiDone.
+Open [http://127.0.0.1:14310](http://127.0.0.1:14310). To use another port, run `npx @pphboy/pidone serve --port 4400`. Press `Ctrl+C` in the terminal to stop PiDone.
+
+If you used `http://127.0.0.1:4310`, update your bookmarks and any proxy settings that point to it. Changing the port does not move or change server data, but browser-local drafts and preferences do not carry over automatically to the new origin. Save any unsent drafts before switching. To keep using the old origin, run `npx @pphboy/pidone --port 4310` if that port is free.
 
 1. **Choose global Skills and connect a model.** When the home page first confirms there is neither a global default model nor a usable user-level Pi model configuration, onboarding opens **Global Skills** first. Select discovered external Skills to load, or switch to **Connect model** and enter the API type, API address, and API Key. Type the model ID yourself or use the icon at the end of the field to fetch suggestions and filter them in place. Skills loading and model setup work independently. Optionally test the connection, then save the default model. No project is needed; you can also configure this later in global settings. See [how to get a model list on demand](https://github.com/pphboy/pidone/blob/main/docs/usage.en.md#get-a-model-list-on-demand).
 2. **Open a project.** Use + on the Projects table to add the root of a local Git repository, or use a row icon to open a registered project in this tab or a new one. Project-local external Skills are also discovered; discovery or loading does not assign them to a role. Use [Skills settings](https://github.com/pphboy/pidone/blob/main/docs/usage.en.md#project-skills-and-agent-settings) to assign Skills, or [ask Main in Chat](https://github.com/pphboy/pidone/blob/main/docs/usage.en.md#find-and-use-skills-in-main-chat) to find a Skill and confirm one-time use or enable it for this project. Projects can open in separate browser tabs. Before creating a Task, the repository needs a usable branch, an initial commit, and a committed `openspec/config.yaml`.
@@ -76,7 +78,7 @@ pnpm build
 pnpm start
 ```
 
-Both methods use `http://127.0.0.1:4310` by default. To change the port, run `node dist/server/cli.js serve --port <port>`.
+The release archive, `pnpm start`, and `pnpm dev` all use `http://127.0.0.1:14310` by default. To keep using the old port with the built app, run `node dist/server/cli.js serve --port 4310`.
 
 </details>
 

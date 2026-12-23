@@ -12,7 +12,7 @@ import { checkSystemGit } from "./git-executor.js";
 const hostPath = initializeAgentProcessEnvironment();
 const program = new Command().name("pidone").description("PiDone local task workbench");
 program.command("serve", { isDefault: true })
-  .option("--port <port>", "本机监听端口", "4310")
+  .option("--port <port>", "本机监听端口", "14310")
   .action(async (options: { port: string }) => {
     const port = Number(options.port);
     if (!Number.isInteger(port) || port < 1024 || port > 65535)

@@ -173,7 +173,7 @@ async function checkNpmDependencies() {
 
 async function assertNpmInstall() {
   const cache = join(base, "npm 缓存 one");
-  const port = await reservePort(4310);
+  const port = await reservePort(14310);
   const first = npmExec(cache, []);
   const registered = await withServer(port, first, async url => {
     const html = await (await fetch(url)).text();

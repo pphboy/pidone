@@ -31,7 +31,9 @@
 npx @pphboy/pidone
 ```
 
-打开 `http://127.0.0.1:4310`。需要换端口时，运行 `npx @pphboy/pidone serve --port 4400`。在启动终端按 `Ctrl+C` 停止服务。
+打开 [http://127.0.0.1:14310](http://127.0.0.1:14310)。需要换端口时，运行 `npx @pphboy/pidone serve --port 4400`。在启动终端按 `Ctrl+C` 停止服务。
+
+如果之前使用 `http://127.0.0.1:4310`，请更新书签和指向旧地址的代理配置。换端口不会移动或更改服务端数据，但浏览器本地的草稿和偏好不会自动转移到新来源。切换前请保存未发送的草稿。若要继续使用旧来源，确认端口空闲后运行 `npx @pphboy/pidone --port 4310`。
 
 **使用发行包（Windows x64 / Linux x64）**
 
@@ -60,7 +62,7 @@ pnpm build
 pnpm start
 ```
 
-浏览器访问 [http://127.0.0.1:4310](http://127.0.0.1:4310)。服务启动不绑定项目，也可通过 `node dist/server/cli.js serve --port <port>` 指定其他本机端口。
+发行包、`pnpm start` 和 `pnpm dev` 均默认使用 `http://127.0.0.1:14310`。服务启动不绑定项目。若要在构建版上继续使用旧端口，运行 `node dist/server/cli.js serve --port 4310`。
 
 ### 首次使用
 

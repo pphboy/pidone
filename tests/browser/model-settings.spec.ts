@@ -146,7 +146,7 @@ test("assigns only Worker, preserves pinning, and never reads a saved key into t
   await expect(page.getByRole("combobox", { name: "Worker 模型", exact: true })).toHaveValue(worker);
   await page.getByRole("combobox", { name: "Worker 模型", exact: true }).selectOption("");
   await expect(page.getByText("单独指定", { exact: true })).toHaveCount(0);
-  await page.locator(".model-library-row").filter({ hasText: "worker-model" }).getByRole("button").click();
+  await page.locator(".model-library-row").filter({ hasText: "worker-model" }).getByRole("button", { name: /^编辑 / }).click();
   await expect(page.getByLabel("API Key", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("API Key", { exact: true })).toHaveAttribute("placeholder", "已保存，留空保留原 Key");
   await page.getByRole("button", { name: "测试连接", exact: true }).click();
@@ -309,7 +309,7 @@ test("connection windows preview, validate and return to automatic on narrow scr
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "全局设置", exact: true }).click();
   const row = page.locator(".model-library-row").first();
-  const edit = row.getByRole("button");
+  const edit = row.getByRole("button", { name: /^编辑 / });
   await expect(row).toContainText("256K · 全局默认");
   await edit.focus();
   await page.keyboard.press("Enter");

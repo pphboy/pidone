@@ -28,6 +28,8 @@ export const modelSaveSchema = modelConnectionSchema.extend({
   expectedRevision: z.number().int().nonnegative(),
   assignTo: z.union([roleSchema, z.literal("default")]).optional(),
 }).strict();
+export const modelDeleteSchema = z.object({ id: z.string().min(1), expectedRevision: z.number().int().nonnegative().safe() }).strict();
+export type ModelDelete = z.infer<typeof modelDeleteSchema>;
 export const modelTestSchema = modelConnectionSchema.extend({ id: z.string().min(1).optional() }).strict();
 export const modelListSchema = modelTestSchema.pick({ protocol: true, baseUrl: true, id: true, apiKey: true }).strict();
 const reference = z.string().min(1).nullable();
