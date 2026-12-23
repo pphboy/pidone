@@ -1,12 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, MessageSquareText } from "lucide-react";
+import { useRef } from "react";
 import type { Message, Question } from "../../shared/contracts";
-import { api, ApiError } from "../api";
+import { api, ApiError, cacheAcceptedMessage } from "../api";
 import { useI18n } from "../i18n";
 import { chatMessages as m } from "../i18n/chat.messages";
 import { useUI } from "../state";
 import { Button, cn } from "./ui";
-import { ChatMarkdown } from "./chat-markdown";
+import { ScopeReview } from "./scope-review";
 
 type AnswerValue = { optionIds: string[]; text: string };
 
@@ -26,6 +27,7 @@ export function UserQuestion({
   onError(value: string, code?: string): void;
 }) {
   const { t, locale } = useI18n();
+  const submitted = useRef(false);
   const query = useQueryClient(),
     key = `${message.sessionId}:${message.id}`,
     draft = useUI(state => state.questionDrafts[key]) ?? { optionIds: [], text: "" },
@@ -37,13 +39,13 @@ export function UserQuestion({
     answered = !!answer,
     submit = useMutation({
       mutationFn: (value: AnswerValue) =>
-        api(`/api/sessions/${message.sessionId}/answers`, {
+        api<{ message?: Message }>(`/api/sessions/${message.sessionId}/answers`, {
           questionId: message.id,
           optionIds: value.optionIds,
           text: value.text,
         }),
-      onSuccess: (_result, value) => {
-        void value;
+      onSuccess: ({ message: accepted }) => {
+        if (scopeReview && accepted?.replyToQuestionId === message.id) cacheAcceptedMessage(query, accepted);
         clearQuestionDraft(key);
         onError("");
         void query.invalidateQueries({
@@ -52,6 +54,7 @@ export function UserQuestion({
         void query.invalidateQueries({ queryKey: ["snapshot"] });
       },
       onError: (error) => {
+        submitted.current = false;
         const known = error instanceof ApiError && error.status < 500;
         onError(
           known
@@ -68,7 +71,7 @@ export function UserQuestion({
       },
     });
   const active = pending && !answered,
-    busy = submit.isPending,
+    busy = submit.isPending || submit.isSuccess,
     hasAnswer = !!draft.text.trim() || draft.optionIds.length > 0,
     valid = kind === "text" ? !!draft.text.trim() : hasAnswer,
     choose = (id: string) => {
@@ -85,13 +88,22 @@ export function UserQuestion({
         });
     },
     send = (value: AnswerValue) => {
-      if (!active || busy) return;
+      if (!active || busy || submitted.current) return;
+      // Guard the next event before React paints the disabled state. A
+      // successful answer stays locked until the accepted row is displayed.
+      submitted.current = true;
       onError("");
       submit.mutate(value);
     },
     sendDraft = () => {
       if (valid) send({ optionIds: draft.optionIds, text: draft.text });
     };
+  if (scopeReview) {
+    const option = options[0];
+    return <ScopeReview id={message.id} content={message.content} description={question.description}
+      active={active} answered={answered} busy={busy}
+      onApprove={option ? () => send({ optionIds: [option.id], text: "" }) : undefined} />;
+  }
   if (!active) {
     return (
       <div
@@ -104,8 +116,7 @@ export function UserQuestion({
             {answered ? <Check size={13} /> : <MessageSquareText size={13} />}
           </span>
           <div>
-            <div className="question-title">{scopeReview ? t(m, "scopeReview") : message.content}</div>
-            {scopeReview && <ChatMarkdown>{message.content}</ChatMarkdown>}
+            <div className="question-title">{message.content}</div>
             <div className="answered-summary">
               {answered
                 ? t(m, "answeredTo", { name: senderName })
@@ -204,13 +215,12 @@ export function UserQuestion({
   return (
     <div
       className="question-card"
-      aria-label={t(m, scopeReview ? "scopeReview" : "pendingQuestion")}
+      aria-label={t(m, "pendingQuestion")}
       data-question-id={message.id}
     >
       <div className="question-body">
         <fieldset>
-          <legend className="question-title">{scopeReview ? t(m, "scopeReview") : message.content}</legend>
-          {scopeReview && <ChatMarkdown>{message.content}</ChatMarkdown>}
+          <legend className="question-title">{message.content}</legend>
           {question.description && (
             <p className="question-hint">{question.description}</p>
           )}
@@ -220,7 +230,7 @@ export function UserQuestion({
       <div className={cn("question-footer", directActions && "action-footer")}>
         <span className="selection-hint">
           {directActions
-            ? scopeReview ? t(m, "scopeHint") : t(m, "replyTo", { name: senderName })
+            ? t(m, "replyTo", { name: senderName })
             : draft.optionIds.length
               ? t(m, "selectedTo", { count: draft.optionIds.length.toLocaleString(locale), name: senderName })
               : draft.text.trim()
@@ -248,7 +258,7 @@ export function UserQuestion({
                     send({ optionIds: [option.id], text: "" })
                   }
                 >
-                  {scopeReview ? t(m, "approveScope") : option.label}
+                  {option.label}
                 </Button>
               ),
             )}

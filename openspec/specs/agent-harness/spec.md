@@ -214,7 +214,9 @@ Main、TaskLead、Worker SHALL 各自维护一份在当前项目所选的自管�
 
 ### Requirement: Main authors initial changes after scope review
 
-默认 Main SHALL 对新实施需求开展 Explore，根据项目现状整理本轮变更、边界与必要的任务拆分，仅澄清会影响结果的决策。在当前范围获明确确认后，Main SHALL 为每个候选 Task 按项目 schema 亲自编写或修订实际 OpenSpec 规划工件，核对规格与可验证 TODO，再发布对应提案。Main SHALL 在会话所属的候选规划区内完成这些工作。角色职责 SHALL 由 Harness package 维护。
+默认 Main SHALL 对新实施需求开展 Explore，根据项目现状整理本轮变更、边界与必要的任务拆分，仅澄清会影响结果的决策。发布范围卡时，默认 Main SHALL 先给出简短的 Markdown 主题标题和结论，再按实际需要用小节和短列表说明改动、排除项、验收方式及必要的任务拆分。简单需求不凑空章节。
+
+在当前范围获明确确认后，Main SHALL 为每个候选 Task 按项目 schema 亲自编写或修订实际 OpenSpec 规划工件，核对规格与可验证 TODO，再发布对应提案。Main SHALL 在会话所属的候选规划区内完成这些工作。角色职责 SHALL 由 Harness package 维护。
 
 默认 Main SHALL 把整合前能取得证据的实施、定向测试和准备工作列为非空 TODO。只有整合后才能验证的行为 MUST 保留在已确认验收条件及相应交付说明中，不能要求在允许整合前勾选这些行为。
 
@@ -222,6 +224,11 @@ Main、TaskLead、Worker SHALL 各自维护一份在当前项目所选的自管�
 - **WHEN** 用户在 Main Chat 提出修改项目的需求或明确要求探索该需求
 - **THEN** Main 调查项目、按需澄清并给出范围供用户审阅
 - **AND** 范围清楚的小需求可直接总结，普通事实查询及现有服务操作按各自契约处理
+
+#### Scenario: Match the scope structure to the request
+- **WHEN** 默认 Main 为包含多项规则、明确例外和验收要求的变更发布范围卡
+- **THEN** 短标题和结论在前，相关规则用分节和列表组织，例外与验收要求可分别找到，不丢失已约定的限制
+- **AND** 对只改一处的简单需求，短标题和简短结论即可说明范围时，不补无关事项或空的拆分清单
 
 #### Scenario: Author the proposal before creating a task
 - **WHEN** 用户通过范围卡授权拟提案

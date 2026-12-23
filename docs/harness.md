@@ -110,6 +110,8 @@ Runtime 提供事实而非另一份角色 Prompt。`task_created`、`task_start`
 
 ## 结构化提问
 
+默认 Main 的[范围卡写法](../src/harness/main/skills/openspec-explore/SKILL.md#撰写范围卡)维护在包内 Explore Skill：先给明确主题和简短结论，复杂需求按需分节，简单需求不套模板。这是作者指引，不是新增的工具校验。只有对当前范围卡的显式确认才授权拟提案，创建 Task 仍需单独确认提案。
+
 Main 和 TaskLead 的 `ask_user` 是会话绑定问题，Worker 不注册此工具；回答不是实施授权。参数、回答校验和等待状态以[共享契约](../src/shared/)及[规格](../openspec/specs/agent-harness/spec.md)为准。默认 Main 在探索及提案阶段分别读取包内 `openspec-explore`、`openspec-propose`，通过受管范围与计划入口交接；普通回答不会自动创建 Task 或变更目标。准备新计划时 Main 提供简短的英文 `actionSlug` 表达动作与对象：首段仅含小写字母，至少还有一个小写字母或数字词段，单连字符分隔，总长最多 32 个 ASCII 字符（含连字符）。超限会在创建草稿目录前报错，不会截断。系统追加 6 位小写十六进制随机尾码；确认后的 Task ID 在完整 Change Name 前加 `T-`。历史提案沿用原身份规则，包括原最多 48 字符的短语加 8 位尾码，以及更早的独立 ID。
 
 ## 旧内联 prompt 迁移

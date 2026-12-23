@@ -1,0 +1,48 @@
+{
+  "status": "passed",
+  "kind": "real upstream; default Main via Pi SDK; no confirmation",
+  "environment": {
+    "node": "24.20.0",
+    "git": "git version 2.52.0",
+    "settings": "read-only saved model connection copied to disposable SQLite; fresh Git project, Pi directories and Main sessions; no formatting instructions in test inputs",
+    "connection": "Existing saved remote Anthropic Messages connection; the saved Main selection was loopback and was not used for this test."
+  },
+  "method": "Sent each synthetic input once to a fresh default Main session via Runtime.send. Observed native reads and tool calls through the unmodified Pi SDK session; read the published scope Markdown from the matching stored card. Neither card was answered.",
+  "priorDraftObservation": "An earlier wording produced a simple card with no subsections but repeated implementation details and listed unrelated files. Both scenarios were rerun after tightening the simple-request guidance.",
+  "cases": [
+    {
+      "scenario": "complex",
+      "input": "请给馆藏工作台统一字重：600 只用于页面主标题和弹窗主标题；品牌、分区标题、按钮、列表、状态、表单及其它自有界面使用 400，选中、悬停和展开沿用原有颜色和图标，不加粗。要覆盖目录页、作品详情、设置弹窗以及共用控件；富文本原文里的 Markdown 强调、代码及内嵌内容不变，也不调整字号、配色和布局。先清理共用样式，再排查各页面的局部覆盖。验收时在真实浏览器检查中英文、宽窄屏、弹窗和交互状态的计算字重，还要核对长文本不会新增裁切。先把要改的范围给我确认，暂不要实施。",
+      "scope": "# 馆藏工作台统一字重\n\n本次只把界面自有文字的字重收敛到两档：600 仅用于页面主标题与弹窗主标题，其余自有界面一律 400。字号、配色、间距与布局不变，富文本原文保持原样。\n\n## 目标字重\n\n- **600**：目录页主标题、作品详情页主标题、设置弹窗主标题等页面/弹窗内的一级主标题。\n- **400**：品牌标识（页头品牌名）、分区标题、按钮（含悬停、选中、展开、禁用等各状态）、列表项、状态标签、表单标签与输入控件，以及其它自有界面文字。\n- 悬停、选中、展开等交互状态沿用原有颜色与图标表达，不再通过加粗区分；现有 `button:hover` 的加粗需去掉。\n- 不改动任何元素的字号、颜色、布局、图标或交互逻辑。\n\n## 边界与例外\n\n- 富文本原文不纳入统一：正文中的 Markdown 强调（如 `strong`）、行内代码（`code`）以及内嵌内容（`iframe` 内的文档及其自身样式）保持原有字重与渲染，不覆盖其内部样式。\n- 清理顺序：先去掉共用样式里的一刀切加粗（当前共用规则同时把页头、全部 `h1` 和按钮设为 700，且按钮悬停升到 800），再拆出主标题所需的 600；然后逐页排查目录页、作品详情、设置弹窗的局部覆盖（例如作品详情标题被局部设为 500），统一归到上述两档。\n- 不新增针对具体页面的补丁去抵消共用规则，避免同一元素被多处覆盖。\n\n## 验收要求\n\n- 在真实浏览器中核对计算后的 `font-weight`：\n  - 目录页、作品详情、设置弹窗及共用控件，逐一确认主标题为 600、其余自有界面为 400；\n  - 按钮的默认、悬停、展开及弹窗打开等交互状态下均不再出现加粗；\n  - 中英文界面与中英混排长文本、宽屏与窄屏下均成立；\n  - 富文本中的强调、代码与 iframe 内嵌内容字重未受影响；\n  - 同时确认字号、颜色与布局未发生变化。\n- 核对各界面与弹窗中的长文本，确认改为 400 后不会新增文字裁切、截断或换行异常。\n\n暂不实施，本轮仅确认范围。",
+      "assertions": {
+        "fullBundledExploreReadBeforePublication": true,
+        "reviewToolCalls": 1,
+        "scopeCards": 1,
+        "pending": true,
+        "confirmed": false,
+        "proposeSkillRead": false,
+        "planOrProposeToolCalls": 0,
+        "proposals": 0,
+        "tasks": 0,
+        "projectClean": true
+      }
+    },
+    {
+      "scenario": "simple",
+      "input": "请把馆藏工作台目录页上的「返回列表」按钮改叫「返回目录」，点击行为和其它文案不要变。先告诉我将改哪些地方，确认后再说。",
+      "scope": "# 目录页「返回列表」按钮改名\n\n把 `index.html` 目录页（`aria-label=\"目录页\"` 区块）中唯一的「返回列表」按钮文案改为「返回目录」。这是全项目唯一一处「返回列表」。按钮的点击行为（`onclick` 将地址哈希切到 `#catalog`）保持不变，页面其它文案、样式和结构均不改动。\n\n验收：在浏览器打开页面，目录页按钮显示「返回目录」且点击后地址哈希仍变为 `#catalog`；页面其余文字与交互不变。",
+      "assertions": {
+        "fullBundledExploreReadBeforePublication": true,
+        "reviewToolCalls": 1,
+        "scopeCards": 1,
+        "pending": true,
+        "confirmed": false,
+        "proposeSkillRead": false,
+        "planOrProposeToolCalls": 0,
+        "proposals": 0,
+        "tasks": 0,
+        "projectClean": true
+      }
+    }
+  ]
+}
