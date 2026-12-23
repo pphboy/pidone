@@ -11,8 +11,6 @@
 .task-team-arrows button:hover:not(:disabled), .task-team-icon:hover { background: var(--aw-hover); }
 .task-team-arrows button:disabled { opacity: .4; cursor: default; }
 .task-team button:focus-visible, .task-team select:focus-visible, .task-team .log-stream:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
-/* The drawer's generic button hint would be clipped here; use the roster's floating hint. */
-.task-details-sheet .task-team button[data-team-hint][aria-label]:not([title]):is(:hover, :focus-visible)::after { content: none; }
 .task-team-hint { position: fixed; z-index: 5; pointer-events: none; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 5px 9px; border-radius: var(--aw-radius-md); background: var(--aw-ink); color: var(--aw-canvas); box-shadow: var(--aw-float); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .task-team-roster { --member-row-height: 46px; --member-visible-rows: 6; --member-status-width: 94px; container-type: inline-size; container-name: team-roster; min-height: 0; max-height: min(36dvh, calc(var(--member-visible-rows) * var(--member-row-height))); overflow: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-width: thin; }
 .task-team-roster:lang(zh-CN) { --member-status-width: 74px; }
