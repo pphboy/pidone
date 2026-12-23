@@ -121,8 +121,7 @@ Task 详情 SHALL 展示任务头。「任务」页依次展示目标、资料�
 - **THEN** 仅展示真实档位和允许公开的活动，私有推理不进入界面或公开执行事件
 
 ### Requirement: Worker Team keeps member information readable
-
-团队页 SHALL 直接显示同一任务的真实 TaskLead、Worker 执行记录及人数，保留历史成员。成员条 SHALL 依次显示 TaskLead、状态为 `running` 的 Worker、其他 Worker（`completed`、`paused`、`failed`），同组内沿用原执行记录顺序。每条执行 SHALL 在限高列表中只占一行，显示像素头像、名称、已记录档位、状态图标和文字、详情箭头，宽度允许且有记录时显示执行时长。行内 MUST NOT 常驻大块卡片底色、目标、活动、模型、资源指标、进度条、缺失字段占位或复制按钮。完整名称、状态和有记录的最近活动 SHALL 可通过悬停或聚焦辨认。成员主体用于查看详情，独立漏斗仅切换日志筛选。成员列表与日志独立纵向滚动；查看成员 MUST NOT 新开页面或扩大详情宽度。
+团队页 SHALL 直接显示同一任务的真实 TaskLead、Worker 执行记录及人数，保留历史成员。成员条 SHALL 依次显示 TaskLead、状态为 `running` 的 Worker、其他 Worker（`completed`、`paused`、`failed`），同组内沿用原执行记录顺序。每条执行 SHALL 在限高列表中只占一行，显示像素头像、名称、已记录档位、状态图标和文字、详情箭头，宽度允许且有记录时显示执行时长。行内 MUST NOT 常驻大块卡片底色、目标、活动、模型、资源指标、进度条、缺失字段占位或复制按钮。完整名称、状态和有记录的最近活动 SHALL 可通过悬停或聚焦辨认。成员主体、漏斗及翻页按钮在悬停或键盘聚焦时 SHALL 只显示各自对应的单一提示，提示显隐和切换 MUST NOT 改变成员列表布局、滚动范围、翻页状态或日志阅读位置。成员主体用于查看详情，独立漏斗仅切换日志筛选。成员列表与日志独立纵向滚动；查看成员 MUST NOT 新开页面或扩大详情宽度。
 
 #### Scenario: A long model name is displayed with the worker's level
 - **WHEN** 历史执行记录包含长模型标识或长成员名，用户查看团队成员行
@@ -138,6 +137,17 @@ Task 详情 SHALL 展示任务头。「任务」页依次展示目标、资料�
 - **WHEN** 桌面用户悬停成员行、用键盘移入该行或移到其漏斗按钮
 - **THEN** 漏斗从默认收起变为可见，不挤动名称和状态；已筛选行的漏斗以及触屏环境下各行的漏斗始终可见
 - **AND** 漏斗与翻页等工具按钮只用图标，有可访问名称、悬停和聚焦提示、可见焦点和独立可操作的热区，漏斗可辨认是否选中
+
+#### Scenario: Preview a member without making a short roster scrollable
+- **GIVEN** 三名成员全部可见，列表无需滚动，第二名成员名称较长且有档位和最近活动记录
+- **WHEN** 用户移入第二行、停留、跨到末行、移到漏斗再移出，或用 Tab 聚焦这些可见控件
+- **THEN** 成员预览显示完整名称、档位、状态和最近活动，漏斗显示对应操作提示，均不叠加第二条提示
+- **AND** 预览出现前后和切换期间不新增滚动条或翻页按钮，行内各列、相邻行与日志区位置保持不变
+
+#### Scenario: Preview controls in an already scrolled roster
+- **GIVEN** 成员列表已有滚动和翻页，用户正在回看日志
+- **WHEN** 用户悬停或用键盘聚焦可见成员、漏斗及可用翻页按钮而不激活它们
+- **THEN** 每个目标只显示对应提示，成员列和相邻行不位移，列表滚动范围、当前位置、翻页状态、日志筛选及阅读位置不因提示变化
 
 #### Scenario: A large team is inspected alongside the running log
 - **WHEN** 成员超出列表可见高度，或用户在日志筛选器选择条外的成员

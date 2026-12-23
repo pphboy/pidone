@@ -298,6 +298,136 @@ test("execution context pressure uses the 60% and 85% boundaries and clears afte
 
 const longMemberName = "团队长名 · 验证多项目隔离、实时更新和成员执行历史记录";
 
+function recordRosterHints(detail: Locator, info: TestInfo, file: string) {
+  const measurements: Record<string, unknown> = {};
+  const hint = detail.locator(".task-team-hint");
+  const capture = async (state: string, screenshot = false) => {
+    const sample = await detail.evaluate(sheet => {
+      const bounds = (node: Element) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const viewport = (node: HTMLElement) => ({
+        ...bounds(node), clientWidth: node.clientWidth, clientHeight: node.clientHeight,
+        scrollWidth: node.scrollWidth, scrollHeight: node.scrollHeight, scrollTop: node.scrollTop,
+      });
+      const roster = sheet.querySelector<HTMLElement>(".task-team-roster")!;
+      const log = sheet.querySelector<HTMLElement>(".log-stream")!;
+      const logViewport = viewport(log);
+      return {
+        layout: {
+          roster: viewport(roster),
+          rows: [...roster.querySelectorAll(".task-team-member-row")].map(row => ({
+            ...bounds(row),
+            columns: [...row.querySelectorAll(".pixel-avatar, strong, small, time, .task-team-member-status, .task-team-member-chevron, .task-team-icon")].map(bounds),
+          })),
+          range: sheet.querySelector(".task-team-heading h2")?.textContent,
+          pagination: [...sheet.querySelectorAll<HTMLButtonElement>(".task-team-arrows button")]
+            .map(button => ({ ...bounds(button), disabled: button.disabled })),
+          log: {
+            ...logViewport,
+            visibleRows: [...log.querySelectorAll<HTMLElement>(".log-entry")].flatMap(row => {
+              const rect = bounds(row);
+              const { y, height } = logViewport;
+              return rect.y + rect.height > y && rect.y < y + height ? [{ seq: row.dataset.seq, ...rect }] : [];
+            }),
+          },
+          filter: sheet.querySelector<HTMLSelectElement>(".task-team-log-heading select")?.value,
+        },
+        hints: [...sheet.querySelectorAll(".task-team-hint:not([hidden])")].map(node => node.textContent),
+        generic: [...sheet.querySelectorAll("button[data-team-hint]:is(:hover, :focus-visible)")]
+          .map(node => ({ label: node.getAttribute("aria-label"), content: getComputedStyle(node, "::after").content }))
+          .filter(({ content }) => content !== "none" && content !== "normal"),
+      };
+    });
+    measurements[state] = sample;
+    await writeFile(info.outputPath(`${file}-geometry.json`), JSON.stringify(measurements, null, 2));
+    if (screenshot) await detail.page().screenshot({ path: info.outputPath(`${file}.png`) });
+    expect.soft(sample.generic, `${state}: no generic hint on any roster control`).toEqual([]);
+    return sample;
+  };
+  return { hint, capture };
+}
+
+async function expectHintFocus(button: Locator) {
+  await expect(button).toBeFocused();
+  await expect(button).toHaveCSS("outline-style", "solid");
+  await expect(button).toHaveCSS("outline-width", "2px");
+}
+
+test("three-member roster shows one hint without overflow or layout shift", async ({ page, request }, info) => {
+  const { task } = await (await request.post("/__test/live/setup")).json();
+  const leadId = await putMember(request, task.id, { key: "lead", name: "团队负责人", role: "taskLead", status: "completed", at: 1 });
+  const longId = await putMember(request, task.id, { key: "long", name: longMemberName, role: "worker", status: "running", at: 2, thinkingLevel: "high" });
+  const lastId = await putMember(request, task.id, { key: "last", name: "浏览器回归", role: "worker", status: "completed", at: 3 });
+  const latest = "已核对成员预览和日志位置";
+  expect((await request.post(`/__test/live/${task.id}/event`, { data: {
+    actorId: longId, role: "worker", label: latest,
+  } })).ok()).toBeTruthy();
+  const detail = await openTeam(page, task.id);
+  const lead = detail.locator(`[data-execution-id="${leadId}"]`);
+  const long = detail.locator(`[data-execution-id="${longId}"]`);
+  const last = detail.locator(`[data-execution-id="${lastId}"]`);
+  const funnel = last.locator("+ .task-team-icon");
+  const logs = detail.getByRole("log", { name: "Task 执行日志" });
+  const { hint, capture } = recordRosterHints(detail, info, "short-roster-hint");
+  const longPreview = new RegExp(`${longMemberName} · high · 执行中.*${latest}`);
+  await expectMemberOrder(detail, [leadId, longId, lastId]);
+  await expect(logs.getByRole("button", { name: new RegExp(latest) })).toBeVisible();
+  await expect(long).toHaveAccessibleDescription(new RegExp(latest));
+  expect(await long.locator("strong").evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await settleFrames(page);
+  const idle = await capture("idle");
+  expect(idle.hints).toEqual([]);
+  expect(idle.layout.roster.scrollHeight).toBe(idle.layout.roster.clientHeight);
+  expect(idle.layout.roster.scrollWidth).toBe(idle.layout.roster.clientWidth);
+  expect(idle.layout.pagination).toEqual([]);
+  const measure = async (state: string, screenshot = false) => {
+    const sample = await capture(state, screenshot);
+    expect.soft(sample.layout, state).toEqual(idle.layout);
+    return sample;
+  };
+
+  await moveToCenter(page, long);
+  expect((await measure("second-enter")).hints).toEqual([]);
+  await expect(hint).toBeVisible();
+  await expect(hint).toHaveText(longPreview);
+  await measure("second-preview", true);
+  await moveToCenter(page, last);
+  await expect(hint).toHaveText(/^浏览器回归 · 已完成/);
+  await measure("last-preview");
+  await moveToCenter(page, funnel);
+  await expect(hint).toHaveText("筛选日志");
+  await expect(funnel).toHaveAccessibleName(new RegExp(`筛选日志.*${lastId}`));
+  await measure("last-filter");
+  await page.mouse.move(1, 1);
+  await expect(hint).toBeHidden();
+  await measure("pointer-left");
+
+  const tabTo = async (button: Locator, label: string | RegExp, state: string) => {
+    await page.keyboard.press("Tab");
+    await expectHintFocus(button);
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveText(label);
+    await measure(state);
+  };
+  await lead.focus();
+  await tabTo(lead.locator("+ .task-team-icon"), "筛选日志", "tab-lead-filter");
+  await tabTo(long, longPreview, "tab-second");
+  await tabTo(long.locator("+ .task-team-icon"), "筛选日志", "tab-second-filter");
+  await tabTo(last, /^浏览器回归 · 已完成/, "tab-last");
+  await tabTo(funnel, "筛选日志", "tab-last-filter");
+  await page.keyboard.press("Tab");
+  await expect(detail.getByLabel("筛选执行成员")).toBeFocused();
+  await expect(hint).toBeHidden();
+  await measure("tab-left");
+
+  const close = detail.getByRole("button", { name: "关闭详情" });
+  await close.hover();
+  await expect.poll(() => close.evaluate(node => getComputedStyle(node, "::after").content)).toBe('"关闭"');
+  await expect(hint).toBeHidden();
+});
+
 async function seedLargeRoster(request: APIRequestContext) {
   const seeded = await request.post("/__test/live/team-observability");
   expect(seeded.ok()).toBeTruthy();
@@ -546,6 +676,63 @@ for (const layout of rosterLayouts) test.describe(layout.label, () => {
     const rosterTop = (await rosterGeometry(detail)).scrollTop;
     expect(logTop).toBeGreaterThan(20);
     expect(rosterTop).toBeGreaterThan(0);
+    if (!hasTouch) {
+      const previous = detail.getByRole("button", { name: "上一组成员" });
+      const historyFunnel = funnel(historyId);
+      await expect(previous).toBeEnabled();
+      await expect(next).toBeEnabled();
+      await assertIconOnly(previous, 32);
+      await assertIconOnly(historyFunnel, 32);
+      await expect(historyFunnel).toHaveAccessibleName(new RegExp(`筛选日志.*${historyId}`));
+      await page.mouse.move(1, 1);
+      await expect(hint).toHaveCount(0);
+      const { capture } = recordRosterHints(detail, info, "scrolled-roster-hint");
+      const idle = await capture("idle");
+      const measure = async (state: string, screenshot = false) => {
+        const sample = await capture(state, screenshot);
+        expect.soft(sample.layout, state).toEqual(idle.layout);
+      };
+      const memberPreview = /^日志校验 · .*已完成/;
+      for (const [control, label, state] of [
+        [history, memberPreview, "member"],
+        [historyFunnel, "筛选日志", "filter"],
+        [previous, "上一组成员", "previous"],
+        [next, "下一组成员", "next"],
+      ] as const) {
+        // Mouse coordinates avoid locator auto-scrolling, which could reset
+        // the user position before measuring the effect of showing the hint.
+        await moveToCenter(page, control);
+        await expect(hint).toHaveText(label);
+        await measure(`hover-${state}`, state === "member");
+      }
+      await page.mouse.move(1, 1);
+      await expect(hint).toHaveCount(0);
+      await measure("pointer-left");
+
+      await previous.focus();
+      await page.keyboard.press("Tab");
+      await expectHintFocus(next);
+      await expect(hint).toHaveText("下一组成员");
+      await measure("tab-next");
+      await page.keyboard.press("Shift+Tab");
+      await expectHintFocus(previous);
+      await expect(hint).toHaveText("上一组成员");
+      await measure("tab-previous");
+      // Enter the already-visible portion of the roster, then navigate it
+      // with Tab without first visiting (and scrolling to) the hidden rows.
+      await history.evaluate(button => (button as HTMLButtonElement).focus({ preventScroll: true }));
+      await page.keyboard.press("Tab");
+      await expectHintFocus(historyFunnel);
+      await expect(hint).toHaveText("筛选日志");
+      await measure("tab-filter");
+      await page.keyboard.press("Shift+Tab");
+      await expectHintFocus(history);
+      await expect(hint).toHaveText(memberPreview);
+      await measure("tab-member");
+      await filter.focus();
+      await expect(hint).toHaveCount(0);
+      await measure("tab-left");
+    }
     const expectReturn = async (button: Locator, expectedRosterTop = rosterTop) => {
       await expect(dialog).toHaveCount(0);
       await expect(button).toBeFocused();
