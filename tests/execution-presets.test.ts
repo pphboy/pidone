@@ -89,5 +89,11 @@ it("persists versions independently from model settings and preserves saved valu
     expect(b.listExecutionPresets()).toEqual([]);
     expect(() => b.saveExecutionPreset(fields, { id: two.id, expectedVersion: 2 })).toThrow(/修改或删除/);
     expect(b.read()).toEqual(baseline);
+    const retained = a.saveExecutionPreset(fields);
+    const unassigned = a.assign({ expectedRevision: baseline.revision, roles: { worker: null } });
+    a.delete({ id: baseline.models[1]!.id, expectedRevision: unassigned.revision });
+    expect(b.listExecutionPresets()).toEqual([retained]);
+    a.close(); b.close();
+    expect(a.listExecutionPresets()).toEqual([retained]);
   } finally { a.close(); b.close(); unmanagedFile.close(); }
 });

@@ -356,3 +356,14 @@
 @media (max-width:480px) {
   .context-form .context-field label { grid-template-columns:minmax(0,1fr); }
 }
+
+.model-delete-popover { position:absolute; z-index:10; width:min(304px,calc(100% - 16px)); max-height:calc(100% - 16px); overflow:auto; padding:8px 14px 12px; border:1px solid var(--aw-line); border-radius:8px; background:var(--aw-canvas); box-shadow:var(--aw-float); overflow-wrap:anywhere; }
+.model-delete-heading { display:flex; align-items:center; gap:4px; }
+.model-delete-heading strong { flex:1; min-width:0; font-size:14px; }
+.model-delete-heading .model-icon-action { width:32px; height:32px; }
+.model-delete-confirm { color:var(--aw-danger); background:var(--aw-danger-bg); }
+.model-delete-jump { background:var(--aw-selected); }
+.model-delete-address { margin:0 0 9px; word-break:break-all; font-size:13px; }
+.model-delete-impact { border-top:1px solid var(--aw-line); padding-top:9px; color:var(--aw-secondary); line-height:1.6; }
+.model-delete-trigger { color:var(--aw-muted); }
+.model-delete-trigger:hover:enabled { color:var(--aw-danger); background:var(--aw-danger-bg); }

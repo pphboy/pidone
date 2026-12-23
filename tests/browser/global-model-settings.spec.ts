@@ -137,7 +137,7 @@ const keyInput = (dialog: Locator) => dialog.getByLabel("API Key", { exact: true
 const saveDefault = (dialog: Locator) => dialog.getByRole("button", { name: "保存为默认模型", exact: true });
 const defaultPicker = (dialog: Locator) => dialog.getByRole("combobox", { name: "默认模型", exact: true });
 const rolePicker = (dialog: Locator, role: string) => dialog.getByRole("combobox", { name: `${role} 模型`, exact: true });
-const modelEntry = (dialog: Locator, model: string) => dialog.locator(".model-library-row").filter({ hasText: model }).getByRole("button");
+const modelEntry = (dialog: Locator, model: string) => dialog.locator(".model-library-row").filter({ hasText: model }).locator("[data-model-edit]");
 const connect = (page: Page) => page.getByRole("button", { name: "连接模型", exact: true });
 const setup = (dialog: Locator) => dialog.getByRole("heading", { name: "连接第一个模型", exact: true });
 const testConnection = (dialog: Locator) => dialog.getByRole("button", { name: "测试连接", exact: true });
@@ -240,7 +240,7 @@ test("first confirmed empty read opens Skills before Models; Test is optional, s
   await expect(keyInput(dialog)).toHaveValue(otherKey);
   await keyInput(dialog).fill(apiKey);
   await testConnection(dialog).click();
-  await expect(dialog.getByRole("status")).toHaveText("连接测试成功。当前输入尚未保存。");
+  await expect(dialog.locator(".model-settings-test-result")).toHaveText("连接测试成功。当前输入尚未保存。");
   expect(service.calls.map(({ path, key }) => ({ path, key }))).toEqual([
     { path: expect.stringMatching(/^\/v1\/messages/), key: otherKey },
     { path: expect.stringMatching(/^\/v1\/messages/), key: apiKey },
@@ -393,6 +393,8 @@ test("saves without testing or opening a project, then shares edits, defaults an
   await expect(keyInput(first)).toHaveValue(apiKey);
   expect((await readModelSettings(request)).revision).toBe(0);
   await saveDefault(first).click();
+  await expect(first.getByRole("heading", { name: "加载全局 Skills" })).toBeVisible();
+  await expect(first.getByRole("status").filter({ hasText: "模型已保存" })).toBeVisible();
   await finishFirstRun(first);
   const dialog = homeDialog(page);
   await expect(gear(page)).toBeFocused();
@@ -650,4 +652,159 @@ test("edits only the shared window and compaction policy without activating any 
   await expect(dialog.getByText(/默认上下文窗口 512K/)).toBeVisible();
   expect(service.starts).toEqual([]);
   expect(service.calls).toEqual([]);
+});
+
+
+test("delete popover protects assignments, cancels by keyboard, and deletes only confirmed connection", async ({ page, request, service }, info) => {
+  let response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint, modelId: firstModel, apiKey, expectedRevision: 0, assignTo: "default" } });
+  expect(response.ok()).toBeTruthy();
+  let data = await response.json() as ModelSettings;
+  response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint + "/other", modelId: firstModel, apiKey, expectedRevision: data.revision } });
+  expect(response.ok()).toBeTruthy(); data = await response.json() as ModelSettings;
+  await openHome(page); await gear(page).click();
+  const dialog = homeDialog(page);
+  const first = dialog.getByRole("button", { name: `删除 ${firstModel}（${service.endpoint}）` });
+  const second = dialog.getByRole("button", { name: `删除 ${firstModel}（${service.endpoint}/other）` });
+  await first.click(); await expect(dialog.locator(".model-delete-popover")).toContainText("默认模型");
+  await page.keyboard.press("Escape"); await expect(first).toBeFocused();
+  await second.click(); await expect(dialog.locator(".model-delete-popover")).toContainText(service.endpoint + "/other");
+  await page.screenshot({ path: info.outputPath("delete-confirm-zh-desktop.png") });
+  await page.keyboard.press("Escape"); await expect(second).toBeFocused();
+  await second.click();
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".model-delete-popover")).toHaveCount(0);
+  await second.click(); await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "模型已删除" })).toHaveCount(1);
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toHaveCount(0, { timeout: 5000 });
+  await expect(second).toHaveCount(0);
+  expect((await readModelSettings(request)).models.map(model => model.id)).toEqual([data.models[0]!.id]);
+});
+
+for (const locale of ["zh", "en"] as const) for (const width of [1280, 360]) {
+  test(`delete evidence ${locale} ${width}`, async ({ browser, request, service }, info) => {
+    const model = "long-model-name-".repeat(4);
+    const address = service.endpoint + "/long-address-to-review/complete";
+    let response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint, modelId: firstModel, apiKey, expectedRevision: 0 } });
+    expect(response.ok()).toBeTruthy();
+    const initial = await response.json() as ModelSettings;
+    response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: address, modelId: model, apiKey, expectedRevision: initial.revision } });
+    expect(response.ok()).toBeTruthy();
+    const context = await browser.newContext({ viewport: { width, height: 780 }, hasTouch: width === 360, isMobile: width === 360 });
+    try {
+      await context.addInitScript(language => localStorage.setItem("pidone.language", language), locale === "en" ? "en" : "zh-CN");
+      const page = await context.newPage(); await page.goto(service.url);
+      const title = locale === "en" ? "Global settings" : "全局设置";
+      await gear(page, title).click(); const dialog = homeDialog(page, title);
+      const trigger = dialog.getByRole("button", { name: locale === "en" ? `Delete ${model} (${address})` : `删除 ${model}（${address}）` });
+      if (width === 360) await trigger.tap(); else await trigger.click();
+      const panel = dialog.locator(".model-delete-popover");
+      await expect(panel).toContainText(model); await expect(panel).toContainText(address);
+      const box = await panel.boundingBox(); expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`delete-confirm-${locale}-${width === 360 ? "360" : "desktop"}.png`), animations: "disabled" });
+      if (width === 360) {
+        await page.locator("body").tap({ position: { x: 2, y: 2 }, force: true });
+        await expect(panel).toHaveCount(0);
+        await trigger.tap();
+        await expect(panel).toBeVisible();
+      }
+      await panel.getByRole("button", { name: locale === "en" ? "Cancel deletion" : "取消删除" }).click();
+      await expect(panel).toHaveCount(0); await expect(trigger).toBeFocused();
+      expect((await readModelSettings(request)).models).toHaveLength(2);
+    } finally { await context.close(); }
+  });
+}
+
+test("delete conflict reload and duplicate prevention evidence", async ({ page, request, service }) => {
+  let response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint, modelId: firstModel, apiKey, expectedRevision: 0 } });
+  let settings = await response.json() as ModelSettings;
+  response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint + "/other", modelId: secondModel, apiKey, expectedRevision: settings.revision } });
+  settings = await response.json() as ModelSettings;
+  await openHome(page); await gear(page).click(); const dialog = homeDialog(page);
+  const trigger = dialog.getByRole("button", { name: `删除 ${secondModel}（${service.endpoint}/other）` });
+  await trigger.click();
+  response = await request.post(settingsPath, { data: { expectedRevision: settings.revision, context: { defaultWindow: 512000 } } });
+  expect(response.ok()).toBeTruthy();
+  let posts = 0;
+  page.on("request", req => { if (new URL(req.url()).pathname === "/api/models/delete" && req.method() === "POST") posts++; });
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog.locator(".model-delete-popover [role=alert]")).toBeVisible();
+  await expect(page.locator(".settings-toast")).toHaveText("");
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toHaveCount(0);
+  await page.route(`**${settingsPath}`, route => route.fulfill({ status: 503, json: { code: "MODEL_SETTINGS_UNAVAILABLE" } }), { times: 1 });
+  await dialog.getByRole("button", { name: "重新读取后再次核对" }).click();
+  await expect(dialog.locator(".model-delete-popover [role=alert]")).toContainText("无法读取");
+  await dialog.getByRole("button", { name: "重新读取后再次核对" }).click();
+  await expect(dialog.locator(".model-delete-popover")).toHaveCount(0);
+  expect(posts).toBe(1);
+  await trigger.click();
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  let started!: () => void; const pending = new Promise<void>(resolve => { started = resolve; });
+  await page.route("**/api/models/delete", async route => { started(); await gate; await route.continue(); }, { times: 1 });
+  try {
+    await dialog.getByRole("button", { name: "确认删除" }).click(); await pending;
+    await expect(dialog.getByRole("button", { name: "确认删除" })).toBeDisabled();
+    expect(posts).toBe(2);
+  } finally { release(); }
+  await expect(trigger).toHaveCount(0);
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toBeVisible();
+  expect(posts).toBe(2);
+});
+
+test("delete protections and toast do not shift settings", async ({ page, request, service }) => {
+  let response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint, modelId: firstModel, apiKey, expectedRevision: 0 } });
+  let settings = await response.json() as ModelSettings;
+  response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint + "/other", modelId: secondModel, apiKey, expectedRevision: settings.revision } });
+  settings = await response.json() as ModelSettings;
+  await openHome(page); await gear(page).click(); const dialog = homeDialog(page);
+  const first = dialog.getByRole("button", { name: `删除 ${firstModel}（${service.endpoint}）` });
+  for (const role of roleNames) { await rolePicker(dialog, role).selectOption(settings.models[0]!.id); await expect(rolePicker(dialog, role)).toBeEnabled(); }
+  await first.click(); const panel = dialog.locator(".model-delete-popover");
+  for (const name of ["默认模型", ...roleNames]) await expect(panel).toContainText(name);
+  await panel.getByRole("button", { name: "前往调整分配" }).click(); await expect(defaultPicker(dialog)).toBeFocused();
+  for (const role of roleNames) { await rolePicker(dialog, role).selectOption(""); await expect(rolePicker(dialog, role)).toBeEnabled(); }
+  await defaultPicker(dialog).selectOption(settings.models[1]!.id);
+  await expect(defaultPicker(dialog)).toBeEnabled();
+  expect((await readModelSettings(request)).models).toHaveLength(2);
+  await first.click();
+  await expect(panel.getByRole("button", { name: "确认删除" })).toBeEnabled();
+  await panel.getByRole("button", { name: "取消删除" }).click();
+  expect((await readModelSettings(request)).models).toHaveLength(2);
+  const rectangles = async () => Promise.all([dialog, dialog.locator(".model-settings-heading"), dialog.locator(".model-settings-add"), dialog.locator(".model-settings-assignment")].map(item => item.boundingBox()));
+  const before = await rectangles();
+  const second = dialog.getByRole("button", { name: `删除 ${secondModel}（${service.endpoint}/other）` });
+  await first.click(); await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(first).toHaveCount(0);
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toBeVisible();
+  const toast = page.locator(".settings-toast");
+  await expect(toast).toHaveText("模型已删除");
+  const toastBox = (await toast.boundingBox())!;
+  expect(Math.abs(toastBox.x + toastBox.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);
+  await expect(dialog.getByRole("button", { name: "关闭设置" })).not.toBeFocused();
+  expect(await rectangles()).toEqual(before);
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toHaveCount(0, { timeout: 5000 });
+  await expect(toast).toHaveText("");
+  expect(await rectangles()).toEqual(before);
+  await second.click(); await expect(panel).toContainText("最后一条");
+  await panel.getByRole("button", { name: "添加替代模型" }).click();
+  await expect(modelId(dialog)).toBeVisible();
+});
+
+test("delete in project is reflected at home", async ({ page, context, request, service }) => {
+  let response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint, modelId: firstModel, apiKey, expectedRevision: 0 } });
+  const initial = await response.json() as ModelSettings;
+  response = await request.post(savePath, { data: { protocol: "anthropic", baseUrl: service.endpoint + "/other", modelId: secondModel, apiKey, expectedRevision: initial.revision } });
+  expect(response.ok()).toBeTruthy();
+  const repo = await createRepo(service.root, "delete-project");
+  const registration = await request.post("/api/projects", { data: { path: repo } }); expect(registration.status()).toBe(201);
+  const id = (await registration.json() as ProjectSummary).id;
+  await openHome(page); const project = await context.newPage(); await project.goto(`/projects/${id}`);
+  const dialog = await openProjectSettings(project);
+  await dialog.getByRole("button", { name: `删除 ${secondModel}（${service.endpoint}/other）` }).click();
+  await dialog.getByRole("button", { name: "确认删除" }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已删除" })).toBeVisible();
+  await gear(page).click(); await expect(modelEntry(homeDialog(page), secondModel)).toHaveCount(0);
+  expect(await readModelSettings(request, projectSettingsPath(id))).toEqual(await readModelSettings(request));
 });

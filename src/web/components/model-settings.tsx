@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Activity, Bell, Bot, Cpu, FileClock, Info, Languages, Settings, Sparkles, Trash2 } from "lucide-react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
@@ -18,6 +18,7 @@ import { TrashSettings } from "./trash-settings";
 import { AgentSettings, SkillsSettings } from "./agent-resources";
 import { ModelUsage } from "./model-usage";
 import { ModelConfiguration, type ModelWrite } from "./model-configuration";
+import { useToastHost } from "./toast";
 import { dismissModelListOnBackdrop, dismissModelListOnEscape, keepModelListBackdropFocus } from "./model-list";
 import "./model-settings.css";
 import "./global-settings.css";
@@ -72,6 +73,8 @@ export function SettingsDialog({ open, onClose, opener, project = false, project
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const skillsPanel = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const setToastHost = useToastHost();
+  const setDialog = useCallback((node: HTMLDivElement | null) => { dialog.current = node; setToastHost(node); }, [setToastHost]);
   const active = last[scope], categories = scope === "global" ? globalCategories : projectCategories;
   const modelsVisible = scope === "global" && active === "models";
   const select = (id: Category) => { setLast(value => ({ ...value, [scope]: id })); if (id === "skills") setVisitedSkills(true); };
@@ -97,7 +100,9 @@ export function SettingsDialog({ open, onClose, opener, project = false, project
   };
   return <Dialog.Root open={open} onOpenChange={value => { if (!value && !pending) onClose(); }}><Dialog.Portal>
     <Dialog.Overlay className="model-settings-overlay" onMouseDown={e => keepModelListBackdropFocus(e, dialog.current)} />
-    <Dialog.Content ref={dialog} className="model-settings-dialog" data-active-category={active} onPointerDownOutside={e => dismissModelListOnBackdrop(e, dialog.current)} onEscapeKeyDown={e => {
+    <Dialog.Content ref={setDialog} className="model-settings-dialog" data-active-category={active} onPointerDownOutside={e => dismissModelListOnBackdrop(e, dialog.current)} onEscapeKeyDown={e => {
+      const deleteCancel = dialog.current?.querySelector<HTMLButtonElement>(".model-delete-popover [data-delete-cancel]");
+      if (deleteCancel) { e.preventDefault(); if (!deleteCancel.disabled) deleteCancel.click(); return; }
       if (modelsVisible && dismissModelListOnEscape(e, dialog.current)) return;
       if (pending) { e.preventDefault(); return; }
       if (scope !== "global" || active !== "skills") return;
