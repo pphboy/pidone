@@ -37,6 +37,7 @@ import { receiveEvolutionWorkerOutput, setEvolutionConnected, type EvolutionWork
 import { setTaskElapsedConnected } from "./task-elapsed";
 import { captureReadEvent, readWithEventChanges, scheduleEventRead, taskDetailKey } from "./task-detail-query";
 import type { ModelSettings } from "../shared/model-settings";
+import type { MainSkillActionCard, SkillActionDecision } from "../shared/main-skill-actions";
 import type {
   AgentResourcesView,
   ProjectSkillDetail,
@@ -76,6 +77,18 @@ export async function api<T>(path: string, body?: unknown, options: { signal?: A
     throw error;
   }
 }
+export const mainSkillActionsKey = (id?: string) => id ? ["main-skill-actions", id] as const : ["main-skill-actions"] as const;
+const mainSkillActionsPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}/skill-actions`;
+export function useMainSkillActions(id: string | null) {
+  return useQuery({
+    queryKey: mainSkillActionsKey(id ?? undefined),
+    queryFn: ({ signal }) => api<MainSkillActionCard[]>(mainSkillActionsPath(id!), undefined, { signal }),
+    enabled: !!id,
+    retry: false,
+  });
+}
+export const submitMainSkillDecision = (sessionId: string, cardId: string, decision: SkillActionDecision) =>
+  api<unknown>(`${mainSkillActionsPath(sessionId)}/${encodeURIComponent(cardId)}/decision`, decision);
 export const taskDeliveriesKey = (taskId?: string) => taskId ? ["task-deliveries", taskId] as const : ["task-deliveries"] as const;
 const taskDeliveriesPath = (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/deliveries`;
 export const readTaskDeliveries = (taskId: string, signal?: AbortSignal) =>
@@ -575,7 +588,7 @@ function recordSessionDeletion(query: QueryClient, id: string, next: string | nu
   known.set(id, next);
   clearDeletedSession(id, next);
   const sessionQuery = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-    queryKey[1] === id && ["messages", "visual-preview", "memory-proposals"].includes(String(queryKey[0])) };
+    queryKey[1] === id && ["messages", "visual-preview", "memory-proposals", "main-skill-actions"].includes(String(queryKey[0])) };
   void query.cancelQueries(sessionQuery);
   query.removeQueries(sessionQuery);
   void query.cancelQueries({ queryKey: ["message-center"] });
@@ -766,8 +779,12 @@ export function connectProjectEvents(query: QueryClient, after: number, runtimeI
       }
       if (event.data.taskLeadSettings)
         void query.invalidateQueries({ queryKey: ["tasklead-settings"] });
-      if (event.data.agentResources)
+      if (event.data.agentResources) {
         void query.invalidateQueries({ queryKey: ["agent-resources"] });
+        void query.invalidateQueries({ queryKey: ["global-skills"] });
+      }
+      if (event.sessionId && event.data.mainSkillActions)
+        void query.invalidateQueries({ queryKey: mainSkillActionsKey(event.sessionId) });
       const chatMessage = event.data.message as Message | undefined;
       if (!event.data.logOnly && (chatMessage || event.kind === "delivery" || (event.kind === "system" && event.sessionId)))
         void query.invalidateQueries({ queryKey: ["message-center"] });
@@ -830,6 +847,7 @@ export function connectProjectEvents(query: QueryClient, after: number, runtimeI
         if (generation === openGeneration) setConnected(true);
       });
       void query.invalidateQueries({ queryKey: ["messages"], refetchType: "active" });
+      void query.invalidateQueries({ queryKey: mainSkillActionsKey(), refetchType: "active" });
       void query.invalidateQueries({ queryKey: ["evolution"] });
       void query.invalidateQueries({ queryKey: ["task-team"], refetchType: "active" });
       void query.invalidateQueries({ queryKey: ["task-execution-detail"], refetchType: "active" });

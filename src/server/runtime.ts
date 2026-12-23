@@ -22,7 +22,9 @@ import type { Actor, ModelResolution, RunHandoff } from "./agents.js";
 import { delegationInput, prepareDelegation, WorkerPool, WorkersActive, type Delegation, type WorkItem } from "./worker-dispatch.js";
 import { evidence, scopeSelector, type ScopeSelector } from "./scope-evidence.js";
 import { WorkItemSubmission, workItemResultJsonSchema } from "./work-item-result.js";
-import { AgentFactory, BackgroundModelFailure, tool } from "./agents.js";
+import { AgentFactory, BackgroundModelFailure, mainSkillWake, tool } from "./agents.js";
+import { MainSkillActions, type MainSkillContinuation } from "./main-skill-actions.js";
+import type { SkillActionDecision } from "../shared/main-skill-actions.js";
 import type { RoleResources, RoleResourcesLease } from "./agent-resources.js";
 import { fileCandidates, readSkillMaterial, referencePrompt, roleSkillCatalog, skillCandidates } from "./chat-candidates.js";
 import {
@@ -247,6 +249,7 @@ const ELAPSED_CHECKPOINT_INTERVAL_MS = 15_000;
 export class Runtime {
   readonly prototypeFiles: PrototypeFiles;
   readonly memory: MemoryService;
+  private readonly mainSkillActions: MainSkillActions;
   readonly mainLayer = new MainLayer();
   readonly taskLayer = new TaskLayer();
   readonly runner: CommandRunner;
@@ -290,6 +293,7 @@ export class Runtime {
     this.factory.memory = this.memory;
     this.prototypeFiles = new PrototypeFiles(config.dataDir);
     try {
+      this.mainSkillActions = new MainSkillActions(store, factory.resources);
       this.memory.discardOrphanedProposals(id => store.hasSession(id));
       store.recoverPrototypeMoves(this.prototypeFiles);
       this.runner = new CommandRunner(store);
@@ -359,6 +363,7 @@ export class Runtime {
     }, () => {
       for (const controller of this.mainNaming.get(sessionId) ?? []) controller.abort();
       this.mainNaming.delete(sessionId);
+      this.mainSkillActions.stop(sessionId);
       const slot = this.mainLayer.agents.get(sessionId);
       this.mainLayer.agents.delete(sessionId);
       // Cleanup cannot undo a committed deletion. None of these objects can
@@ -376,7 +381,10 @@ export class Runtime {
     return () => {
       const remaining = this.mainOperations.get(sessionId)! - 1;
       if (remaining) this.mainOperations.set(sessionId, remaining);
-      else this.mainOperations.delete(sessionId);
+      else {
+        this.mainOperations.delete(sessionId);
+        this.resumeMainSkill(sessionId);
+      }
     };
   }
   private startMainNaming(sessionId: string) {
@@ -1599,6 +1607,7 @@ export class Runtime {
     return slot.promise ??= this.factory.createActor({
       role: "main", taskId: null, sessionId, name: "Main", cwd: this.config.project,
       tools: this.mainTools(sessionId), persistConversation: true, preparedModel: slot.prepared,
+      mainSkillTools: (accepted, origin) => this.mainSkillActions.tools(sessionId, accepted, origin),
       resources: slot.resources,
       onModelAvailability: this.modelAvailability(sessionId, undefined, undefined, () => this.mainLayer.agents.get(sessionId) === slot),
     }).then((actor) => { slot.actor = actor; return actor; })
@@ -1946,6 +1955,61 @@ export class Runtime {
       }).catch(() => {}).finally(() => { release(); call.naming = undefined; }));
     };
   }
+  listMainSkillActions(sessionId: string) {
+    return this.mainSkillActions.list(sessionId);
+  }
+  decideMainSkillAction(sessionId: string, id: string, decision: SkillActionDecision) {
+    if (this.closed) throw new AppError(409, "PROJECT_STOPPING", "项目正在停止");
+    const release = this.reserveMainOperation(sessionId);
+    return this.trackOperation(this.mainSkillActions.decide(sessionId, id, decision).finally(release));
+  }
+  private resumeMainSkill(sessionId: string) {
+    if (this.closed || !this.mainSkillActions.hasQueued(sessionId) || this.mainOperations.has(sessionId) ||
+      this.conversations.has(sessionId) || !this.store.hasSession(sessionId) || this.store.session(sessionId).pendingQuestionId) return;
+    const slot = this.mainLayer.agents.get(sessionId);
+    if (slot && this.pinned(slot)) return;
+    const next = this.mainSkillActions.next(sessionId)!;
+    this.startConversation(sessionId, null, call => this.runMainSkill(sessionId, call, next));
+  }
+  private async runMainSkill(sessionId: string, call: ConversationCall, next: MainSkillContinuation) {
+    const { cardId, request, authorization } = next;
+    if (!this.mainSkillActions.continuation(sessionId, cardId, "queued", { status: "running" })) return;
+    let lease: ActorLease | undefined;
+    let materials: Awaited<ReturnType<AgentFactory["resources"]["acquireMainSkillMaterial"]>> | undefined;
+    let actor: Actor | undefined;
+    const canStart = () => {
+      if (call.cancelled || this.closed) throw new DOMException("Main Skill continuation stopped", "AbortError");
+    };
+    try {
+      await this.prepareActor(`delivery:${sessionId}`, async () => {
+        canStart();
+        lease = await this.acquireMain(sessionId);
+        canStart();
+        actor = await this.startMain(lease.slot, sessionId);
+        call.actor = actor;
+        canStart();
+        materials = await this.factory.resources.acquireMainSkillMaterial(authorization, lease.slot.resources);
+        canStart();
+        // Inputs accepted after this continuation keep their leases but wait at
+        // the dispatch gate; they cannot steer this private material into their turn.
+        await actor.run(mainSkillWake, "followUp", [], { started() {}, cancelled: () => call.cancelled, mainSkill: { request, material: materials.material } });
+      });
+      canStart();
+      this.mainSkillActions.continuation(sessionId, cardId, "running", { status: "completed" });
+    } catch (error) {
+      // Initializing an actor creates a running execution before any prompt.
+      // Settle it even if validation or cancellation prevented dispatch.
+      if (actor?.record.status === "running" && actor.sdk.isIdle)
+        await actor.abort().catch(cleanup => console.warn("Main Skill actor cleanup failed", errorText(cleanup)));
+      // The card, not a second model/user message, reports continuation failure.
+      const code = call.cancelled || this.closed || (error instanceof Error && error.name === "AbortError") ? "SKILL_CONTINUATION_STOPPED"
+        : error instanceof AppError ? error.code : "SKILL_CONTINUATION_FAILED";
+      this.mainSkillActions.continuation(sessionId, cardId, "running", { status: "failed", code });
+    } finally {
+      materials?.release();
+      lease?.release();
+    }
+  }
   private tellMain(
     sessionId: string,
     content: string,
@@ -2011,7 +2075,7 @@ export class Runtime {
         if (taskId) {
           this.taskLayer.scopes.get(taskId)?.wake?.();
           this.schedule();
-        }
+        } else this.resumeMainSkill(sessionId);
         this.store.event({
           sessionId,
           kind: "system",
@@ -2402,6 +2466,7 @@ export class Runtime {
       if (record) this.store.cancelDeliveryReviewRequest(session.taskId, record.revision, this.store.deliveryControlRevision(session.taskId));
       review?.controller.abort();
     }
+    if (session.target === "main") this.mainSkillActions.stop(sessionId);
     const actors = new Set<Actor>();
     for (const call of this.conversations.get(sessionId) ?? []) {
       call.cancelled = true;
@@ -4622,6 +4687,7 @@ export class Runtime {
   }
   private beginClosing() {
     this.closed = true;
+    this.mainSkillActions.close();
     this.titleAbort.abort();
     // Stop the timer source at the shutdown boundary; cleanup time is not run time.
     clearInterval(this.elapsedCheckpoint);

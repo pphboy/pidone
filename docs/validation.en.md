@@ -255,6 +255,21 @@ The [historical sanitized sample](task-identifiers-live-evidence.json) is real P
 
 For the UI, build first and run `pnpm test:e2e tests/browser/task-identifiers.spec.ts`. This is a controlled browser and data fixture, not evidence of the real model behavior above. It reads back the new ID copied from the board and details, checks the old long-ID deep link, full copy, and Change content, and retains coverage of an earlier independent ID.
 
+### Main chat Skill actions
+
+**Controlled SDK and browser.** Run `pnpm exec vitest run tests/main-skill-resources.test.ts tests/main-skill-actions.test.ts tests/main-skill-actions-api.test.ts` for resource eligibility, session decisions, saves, and one-time continuation. The browser check uses the production frontend, real HTTP routes, and an isolated controlled upstream. It does not validate real model behavior:
+
+```sh
+pnpm build
+PIDONE_MAIN_SKILL_ACTIONS_PREVIEW=1 pnpm test:e2e tests/browser/main-skill-actions.spec.ts
+```
+
+The suite covers Simplified Chinese and English desktop, split view, and a 360 px viewport: confirmation, rejection, source conflicts or lost responses, settings readback, long paths, and draft preservation. For interactive local review, build and run `PIDONE_MAIN_SKILL_ACTIONS_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts` (use an available port; for managed previews set the flag and retain the assigned `PORT` and loopback `HOST`). Open `/__test/main-skill-actions/preview`. Send `fixture:skill:choose` in Main to test confirmation, `fixture:skill:reject` for rejection, or `fixture:skill:resume` for one-time continuation. `/__test/main-skill-actions/info` lists the other fixture prompts. This isolated preview makes no paid model calls; stop it after review and do not expose it to the network.
+
+**Live Main.** With Node 24, Git, OpenSpec CLI, and a working saved connection, run `pnpm exec tsx scripts/verify-main-skill-actions.ts`. It reads the `~/.pidone` model library without modifying it and uses the effective Main connection by default; `PIDONE_TEST_MODEL_ID` can select a saved connection ID. It copies only that connection into a temporary library and isolates the Git project, Pi directory, memory, global Skill discovery cache, and settings. It makes real model calls and needs neither a browser nor a build. It sends natural-language requests through production HTTP and uses the actual card decision route without scripting the model's tool calls.
+
+The sanitized report goes to `.pidone/main-skill-actions-acceptance/<run>/evidence.json` by default; override the output directory with `PIDONE_DELIVERY_OUTPUT_DIR`. It compares SDK tool results with the actual inventory, selection files, `$` candidates, and public replies containing synthetic markers. It checks no writes before confirmation or on rejection, no automatic use of an explicit-only Skill, no persistence for temporary use, no continuation for a global load alone, and same-session continuation after a combined decision with settings retained after reopening the project Runtime. Request counts use observed Undici POSTs to the matching upstream address, including tool round trips, with automatic naming disabled. Request error events can follow successful headers and are not necessarily extra requests or failed turns. Failed samples also retain the stage and observations. Do not publish connection details, raw SDK sessions, or databases. A single sample does not replace browser, concurrency, or controlled SDK checks.
+
 ### Session naming and memory handoff
 
 Run `pnpm exec vitest run tests/session-name-generation.test.ts tests/session-name-suggestion.test.ts tests/session-names-api.test.ts tests/store.test.ts tests/model-retry.test.ts tests/model-retry-sdk.test.ts` for controlled server checks. Build first; run first-send timing, ordinary regressions and on-demand suggestions separately:

@@ -40,7 +40,7 @@ export function anthropicInterruptedText(text: string) {
     { type: "overloaded_error", message: "overloaded, try again later" });
 }
 
-export function anthropicToolResponse(name: string, input: unknown, stopReason: "tool_use" | "max_tokens" = "tool_use") {
-  return anthropicResponse({ type: "tool_use", id: "toolu_fixture", name, input: {} },
+export function anthropicToolResponse(name: string, input: unknown, stopReason: "tool_use" | "max_tokens" = "tool_use", id = "toolu_fixture") {
+  return anthropicResponse({ type: "tool_use", id, name, input: {} },
     [{ type: "input_json_delta", partial_json: JSON.stringify(input) }], stopReason);
 }

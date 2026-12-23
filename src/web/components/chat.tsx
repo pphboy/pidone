@@ -45,6 +45,9 @@ import { MessagePreview } from "./visual-preview";
 import { UserQuestion } from "./user-question";
 import { ProposalReviewCard } from "./proposal-review";
 import { MemoryProposals } from "./memory-proposals";
+import { MainSkillAction } from "./main-skill-actions";
+import type { MainSkillActionCard } from "../../shared/main-skill-actions";
+import { mainSkillActionMessages as skillActionMessages } from "../i18n/main-skill-actions.messages";
 import { SessionMemory } from "./memory-records";
 import { isModelConfigurationError, useModelConfiguration } from "./model-settings";
 import {
@@ -60,6 +63,7 @@ import {
   requestVersionedReview,
   taskDeliveriesKey,
   useMainSettings,
+  useMainSkillActions,
   useMessages,
 } from "../api";
 import { useUI, type DraftFile } from "../state";
@@ -1187,6 +1191,7 @@ export const Chat = memo(function Chat({ data, visible, source, onSourceDone, re
   const history = useMessages(session?.id ?? null),
     messages = history.data ?? emptyMessages;
   const sessionId = session?.id ?? "";
+  const skillActions = useMainSkillActions(!review && session?.target === "main" ? sessionId : null);
   const { segmentId, anchorUserMessageId, createdAt, legacyMessageId } = useUI(useShallow(state => {
     const activity = state.replyActivities[sessionId];
     const segment = activity?.status === "running" ? activity.segment : undefined;
@@ -1252,6 +1257,17 @@ export const Chat = memo(function Chat({ data, visible, source, onSourceDone, re
       onMessageError={setMessageError} />
   )), [displayed, targetName, !!review, session?.target, session?.pendingProposal?.id, session?.pendingQuestionId,
     canAnswer, pendingMain, historyIndex, byTask, setMessageError, segmentId]);
+  const skillActionsAfter = useMemo(() => {
+    const groups = new Map<string, MainSkillActionCard[]>();
+    if (review || session?.target !== "main") return groups;
+    for (const card of skillActions.data ?? []) {
+      if (card.sessionId !== sessionId || historyIndex.byId.get(card.requestId)?.role !== "user") continue;
+      const group = groups.get(card.requestId) ?? [];
+      group.push(card);
+      groups.set(card.requestId, group);
+    }
+    return groups;
+  }, [historyIndex, review, session?.target, sessionId, skillActions.data]);
   useLayoutEffect(() => setInputExpanded(false), [sessionId]);
   useLayoutEffect(() => {
     const editor = input.current;
@@ -1727,10 +1743,18 @@ export const Chat = memo(function Chat({ data, visible, source, onSourceDone, re
                 </div>
               )
             )}
-            {historyRows}
+            {historyRows.map((row, index) => <React.Fragment key={row.key}>
+              {row}
+              {skillActionsAfter.get(displayed[index]!.id)?.map(card => <MainSkillAction key={card.id} card={card}
+                readError={skillActions.isError} recheck={() => void skillActions.refetch()} />)}
+            </React.Fragment>)}
+            {session.target === "main" && skillActions.isError && !skillActions.data?.length && <p className="chat-notice" role="alert">
+              {t(skillActionMessages, "readError")}{" "}
+              <Button type="button" size="small" onClick={() => void skillActions.refetch()}>{t(skillActionMessages, "recheck")}</Button>
+            </p>}
             {session.target === "main" && <ChatMemoryProposals key={session.id} sessionId={session.id} />}
             {!segmentId && <LegacyReply sessionId={session.id} busy={busy} senderName={targetName} />}
-            <ChatFollowBottom sessionId={session.id} messageCount={messages.length} showSessions={showSessions} follow={followBottom} />
+            <ChatFollowBottom sessionId={session.id} messageCount={messages.length + (skillActions.data?.length ?? 0)} showSessions={showSessions} follow={followBottom} />
           </div>
         </div>
       {!review && error?.message && (

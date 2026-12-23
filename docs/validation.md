@@ -293,6 +293,21 @@ TaskLead 预压缩用例在普通生成开始前核对动态，分别验证正�
 
 界面另先构建并运行 `pnpm test:e2e tests/browser/task-identifiers.spec.ts`；这是受控浏览器和数据夹具：读回看板和详情复制的新 ID，核对旧长 ID 直链、完整复制与 Change 内容，并保留更早的独立标识覆盖；不是上述真实模型行为证据。
 
+### Main 会话 Skill 操作
+
+**受控 SDK 和浏览器。** 服务端运行 `pnpm exec vitest run tests/main-skill-resources.test.ts tests/main-skill-actions.test.ts tests/main-skill-actions-api.test.ts`，检查资源资格、会话决定、保存及单次续接边界。浏览器使用生产前端、真实 HTTP 路由和隔离的受控上游，不作为真实模型行为证据：
+
+```sh
+pnpm build
+PIDONE_MAIN_SKILL_ACTIONS_PREVIEW=1 pnpm test:e2e tests/browser/main-skill-actions.spec.ts
+```
+
+用例覆盖简中和英文桌面、并排及 360px 窄屏，核对确认、拒绝、冲突或响应丢失、设置同步、长路径与草稿。需要手动复验时，构建后运行 `PIDONE_MAIN_SKILL_ACTIONS_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts`（换用空闲端口；受管预览保留已分配的 `PORT` 和回环 `HOST`，只设置开关）。打开 `/__test/main-skill-actions/preview`，在 Main 发送 `fixture:skill:choose` 检查确认、`fixture:skill:reject` 检查拒绝、`fixture:skill:resume` 检查单次续接；`/__test/main-skill-actions/info` 列出其他受控指令。预览只用于隔离复验，不调用付费模型，不向网络开放；用完停止。
+
+**真实 Main。** 使用 Node 24、Git、OpenSpec CLI 和已保存的有效连接运行 `pnpm exec tsx scripts/verify-main-skill-actions.ts`。脚本以只读方式访问 `~/.pidone` 模型库，默认复用 Main 的有效连接，可设 `PIDONE_TEST_MODEL_ID` 选择已保存的连接 ID。只将该连接复制到临时库；使用独立 Git 项目、Pi 目录、记忆、全局 Skills 发现缓存及配置。会消耗真实模型用量，不需要浏览器或构建。脚本经生产 HTTP 发送自然语言，通过实际卡片路由决定，不预设模型工具调用。
+
+脱敏结果默认写入 `.pidone/main-skill-actions-acceptance/<本次目录>/evidence.json`（可用 `PIDONE_DELIVERY_OUTPUT_DIR` 改输出目录）。结果对照 SDK 工具回执、实际库存及选择文件、`$` 候选和含合成标记的公开输出，检查未确认和拒绝不写、仅显式项不自动使用、临时使用后不保存、纯全局加载不续接、组合确认后原会话继续及 Runtime 重新打开后保留。请求数是 Undici 观测到的匹配上游地址的 POST，含模型工具往返，关闭了自动命名；请求错误事件可能发生在成功响应头之后，不代表额外请求或整轮失败。失败样本仍写阶段和已有证据。不要发布连接信息、原始 SDK 会话或数据库；单次结果不能替代浏览器、并发或受控 SDK 检查。
+
 ### 会话命名
 
 受控服务端检查运行 `pnpm exec vitest run tests/session-name-generation.test.ts tests/session-name-suggestion.test.ts tests/session-names-api.test.ts tests/store.test.ts tests/model-retry.test.ts tests/model-retry-sdk.test.ts`。浏览器先构建；首问时序、普通回归和候选用例分别运行：
