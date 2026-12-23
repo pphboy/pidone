@@ -1,0 +1,18 @@
+/* Shared only by the two Skills settings views, not onboarding or the Agent picker. */
+.skills-settings-search {
+  display:flex; position:relative; align-items:center; gap:7px; flex:1 1 160px; min-width:0;
+  height:var(--aw-field-height); padding-inline:var(--aw-field-inset);
+  border:1px solid var(--aw-line-strong); border-radius:var(--aw-radius-md);
+  background:var(--aw-canvas); color:var(--aw-muted);
+}
+.skills-settings-search > svg { flex:none; }
+.skills-settings-search:focus-within { outline:2px solid var(--aw-focus); outline-offset:1px; }
+.model-settings-dialog .skills-settings-search > input {
+  flex:1; width:0; min-height:0; height:100%; padding:0; border:0; border-radius:0; background:transparent; outline:none;
+}
+.skills-settings-search .ar-skill-icon.btn {
+  width:30px; min-width:30px; height:30px; min-height:30px; margin-inline-end:calc(-1 * var(--aw-field-inset));
+}
+@media (max-width:700px) {
+  .skills-settings-search { flex-basis:100%; }
+}

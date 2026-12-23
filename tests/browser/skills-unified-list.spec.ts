@@ -1,6 +1,6 @@
 import { expect, test as base, type Locator } from "@playwright/test";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { startSkillsFixture } from "../skills-production.js";
 import { freePort } from "../../src/server/preview.js";
 
@@ -13,12 +13,12 @@ const test = base.extend<{ fixture: Awaited<ReturnType<typeof startSkillsFixture
 });
 
 const labels = {
-  zh: { settings: "设置", global: "全局设置", search: "搜索名称、描述或路径", source: "来源", scope: "全部范围", refresh: "刷新", back: "返回 Skills 列表", info: "来源与路径", read: "文件阅读区", edit: "编辑", open: "打开", pick: "选择", clear: "清除搜索与筛选", retry: "重新读取" },
-  en: { settings: "Settings", global: "Global settings", search: "Search name, description, or path", source: "Source", scope: "All scopes", refresh: "Refresh", back: "Back to Skills list", info: "Source and path", read: "File reading area", edit: "Edit", open: "Open", pick: "select", clear: "Clear search and filters", retry: "Retry" },
+  zh: { settings: "设置", global: "全局设置", search: "搜索名称、描述或路径", source: "来源", scope: "全部范围", refresh: "刷新", back: "返回 Skills 列表", info: "来源与路径", read: "文件阅读区", edit: "编辑", open: "打开", pick: "选择", clear: "清除搜索与筛选", retry: "重新读取", clearSearch: "清空搜索", models: "模型", address: "API 地址", manage: "管理全局加载", loadSearch: "搜索名称或路径", scan: "重新扫描", expand: "展开 external-guide 的描述与路径", collapse: "收起 external-guide 的描述与路径", cancel: "取消", save: "保存更改", bulk: "全选当前结果", matches: "匹配", selected: "已选 2 项", added: "待加载 2 项" },
+  en: { settings: "Settings", global: "Global settings", search: "Search name, description, or path", source: "Source", scope: "All scopes", refresh: "Refresh", back: "Back to Skills list", info: "Source and path", read: "File reading area", edit: "Edit", open: "Open", pick: "select", clear: "Clear search and filters", retry: "Retry", clearSearch: "Clear search", models: "Models", address: "API address", manage: "Manage global loading", loadSearch: "Search name or path", scan: "Rescan", expand: "Expand description and path for external-guide", collapse: "Collapse description and path for external-guide", cancel: "Cancel", save: "Save changes", bulk: "Select all filtered results", matches: "Matches", selected: "Selected 2", added: "To load: 2" },
 };
 
 const horizontallyContained = (node: Locator) => expect(node.evaluate(el => el.scrollWidth - el.clientWidth)).resolves.toBeLessThanOrEqual(1);
-async function iconHint(icon: Locator) {
+async function iconHint(icon: Locator, min = 32) {
   await expect(icon).toBeFocused();
   await expect(icon).toHaveText("");
   const styles = await icon.evaluate(el => {
@@ -27,18 +27,48 @@ async function iconHint(icon: Locator) {
   });
   expect(styles.outline).toBe("2px");
   expect(styles.content).toContain(styles.label!);
-  expect(Math.min(styles.width, styles.height)).toBeGreaterThanOrEqual(32);
+  expect(Math.min(styles.width, styles.height)).toBeGreaterThanOrEqual(min);
 }
+
+const fieldMetrics = (field: Locator, wrapped = false) => field.evaluate((input, wrapped) => {
+  const outer = wrapped ? input.parentElement! : input;
+  const style = getComputedStyle(outer), text = getComputedStyle(input), placeholder = getComputedStyle(input, "::placeholder");
+  return { height: outer.getBoundingClientRect().height, radius: style.borderRadius, left: style.paddingLeft,
+    right: style.paddingRight, border: style.borderTop, font: text.fontFamily, fontSize: text.fontSize, lineHeight: text.lineHeight,
+    placeholderColor: placeholder.color, placeholderSize: placeholder.fontSize };
+}, wrapped);
 
 for (const lang of ["zh", "en"] as const) for (const width of [1280, 360, 390]) {
   test(`production Skills journey ${lang} at ${width}px`, async ({ page, fixture, request }, info) => {
     const l = labels[lang];
+    const home = dirname(dirname(dirname(fixture.external)));
+    const lengthy = "A long field guide for delivery teams. ".repeat(5).trim() + " Review the final checklist before publishing.";
+    await writeFile(join(fixture.external, "SKILL.md"), `---\nname: external-guide\ndescription: ${lengthy}\n---\n\n# External field guide\n`);
+    for (let i = 0; i < 11; i++) {
+      const dir = join(home, i === 0 ? ".claude" : ".codex", "skills", `helper-${i}-${"long-segment".repeat(7)}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "SKILL.md"), `---\nname: helper-${i}\ndescription: Browser candidate ${i}.\n---\n\n# Helper\n`);
+    }
     await page.setViewportSize({ width, height: 780 });
     await page.addInitScript(lang => localStorage.setItem("pidone.language", lang === "zh" ? "zh-CN" : lang), lang);
     await page.goto(`/projects/${fixture.id}`);
     const settingsOpener = page.getByRole("button", { name: l.settings, exact: true });
     await settingsOpener.click();
     const dialog = page.getByRole("dialog", { name: l.settings, exact: true });
+    await dialog.getByRole("button", { name: l.global, exact: true }).click();
+    await dialog.getByRole("tab", { name: l.models, exact: true }).click();
+    const modelField = dialog.getByRole("textbox", { name: l.address, exact: true });
+    await expect(modelField).toBeVisible();
+    const reference = await fieldMetrics(modelField);
+    await page.keyboard.press("Tab");
+    await modelField.focus();
+    const modelFocus = await modelField.evaluate(el => getComputedStyle(el).outline);
+    // The first-model form deliberately increases its fields on mobile; export search stays at 32px.
+    expect(reference).toMatchObject({ height: width < 700 ? 40 : 32, radius: "7px", left: "10px", right: "10px" });
+    await dialog.getByRole("button", { name: lang === "zh" ? "项目设置" : "Project settings", exact: true }).click();
+    await dialog.getByRole("tab", { name: lang === "zh" ? "任务执行记录" : "Task execution records", exact: true }).click();
+    const exportReference = await fieldMetrics(dialog.locator(".task-export-search input"), true);
+    expect(exportReference).toMatchObject({ height: 32, left: "10px", right: "10px" });
     await dialog.getByRole("button", { name: l.global, exact: true }).click();
     await dialog.getByRole("tab", { name: "Skills", exact: true }).click();
     const panel = dialog.getByRole("tabpanel", { name: "Skills" });
@@ -48,11 +78,41 @@ for (const lang of ["zh", "en"] as const) for (const width of [1280, 360, 390]) 
     const scope = panel.getByRole("combobox", { name: l.scope });
     const source = panel.getByRole("combobox", { name: l.source });
     const name = list.getByRole("button", { name: /field-guide-14/ });
+    const checkFields = async (query: Locator, dropdowns: Locator[], stage: string) => {
+      await query.focus();
+      const metrics = await fieldMetrics(query, true);
+      expect(metrics).toEqual({ ...reference, height: exportReference.height });
+      const field = query.locator("..");
+      expect(await field.evaluate(el => getComputedStyle(el).outline)).toBe(modelFocus);
+      await expect(field.locator(":scope > svg.lucide-search")).toHaveCount(1);
+      const box = (await field.boundingBox())!;
+      const selects = await Promise.all(dropdowns.map(select => select.boundingBox()));
+      for (const select of selects) {
+        expect(select!.height).toBe(box.height);
+        if (width < 700) expect(select!.y).toBeGreaterThanOrEqual(box.y + box.height);
+        else expect(Math.abs(select!.y - box.y)).toBeLessThan(1);
+      }
+      await info.attach(`${stage}-field-metrics`, { contentType: "application/json", body: JSON.stringify({ search: metrics, modelField: reference, exportSearch: exportReference, selectHeights: selects.map(rect => rect!.height), focus: modelFocus }) });
+    };
+    await checkFields(search, [source, scope], "list");
     await expect(panel.locator(".ar-page-scope")).toContainText("skills-demo");
     await expect(list.getByRole("listitem")).toHaveCount(15);
+    await source.selectOption("pidone");
+    await scope.selectOption("global");
+    await search.fill("no matching query");
+    const clearSearch = panel.getByRole("button", { name: l.clearSearch, exact: true });
+    await page.keyboard.press("Tab");
+    await iconHint(clearSearch, 30);
+    await page.keyboard.press("Enter");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(source).toHaveValue("pidone");
+    await expect(scope).toHaveValue("global");
     await search.fill("no matching query");
     await panel.getByRole("button", { name: l.clear }).click();
     await expect(search).toBeFocused();
+    await expect(source).toHaveValue("");
+    await expect(scope).toHaveValue("");
     await search.fill("delivery manual"); // Description, not the name or path.
     await source.selectOption("pidone");
     await scope.selectOption("global");
@@ -82,9 +142,92 @@ for (const lang of ["zh", "en"] as const) for (const width of [1280, 360, 390]) 
     const saveShot = async (stage: string) => {
       const dir = process.env.PIDONE_DELIVERY_OUTPUT_DIR;
       if (dir) await mkdir(dir, { recursive: true });
-      await page.screenshot({ path: dir ? join(dir, `skills-${lang}-${width}-${stage}.png`) : info.outputPath(`${stage}.png`), animations: "disabled" });
+      const shot = await page.screenshot({ path: dir ? join(dir, `skills-${lang}-${width}-${stage}.png`) : info.outputPath(`${stage}.png`), animations: "disabled" });
+      await info.attach(`skills-${lang}-${width}-${stage}`, { body: shot, contentType: "image/png" });
     };
+    await expect(panel.locator(".ar-list-head")).toBeInViewport();
+    await expect(panel.locator(".ar-list-toolbar")).toBeInViewport();
+    const alignLeft = async (...elements: Locator[]) => {
+      const lefts = await Promise.all(elements.map(el => el.boundingBox().then(rect => rect!.x)));
+      for (const left of lefts) expect(Math.abs(left - lefts[0]!)).toBeLessThan(1);
+    };
+    await alignLeft(panel.locator(".ar-page-toolbar h3"), panel.locator(".ar-page-scope"), search.locator(".."), panel.locator(".ar-list-head > span").first(), name);
     await saveShot("list");
+    const manage = panel.getByRole("button", { name: l.manage });
+    await manage.hover();
+    await expect.poll(() => manage.evaluate(el => getComputedStyle(el, "::after").content)).toContain(l.manage);
+    await manage.click();
+    const loading = panel.locator(".gsl-settings");
+    const loadSearch = loading.getByRole("textbox", { name: l.loadSearch });
+    const loadSource = loading.getByRole("combobox", { name: l.source });
+    const loadingList = loading.locator(".gsl-list");
+    const bulk = loading.getByRole("checkbox", { name: l.bulk });
+    const candidate = loadingList.locator(".gsl-row").filter({ has: page.getByRole("checkbox", { name: "external-guide", exact: true }) });
+    const chosen = candidate.getByRole("checkbox");
+    const expand = candidate.getByRole("button");
+    const rescan = loading.getByRole("button", { name: l.scan });
+    await rescan.click();
+    await expect(loading.getByText(`${l.matches} 12 / 12`)).toBeVisible();
+    await checkFields(loadSearch, [loadSource], "management");
+    await alignLeft(loading.getByRole("heading"), loading.locator(".ar-page-scope"), loadSearch.locator(".."), bulk, chosen);
+    await expect(loading.getByRole("combobox")).toHaveCount(1);
+    await loadSource.selectOption("claude");
+    await expect(loading.getByText(`${l.matches} 2 / 12`)).toBeVisible();
+    await bulk.check();
+    await expect(loading.getByText(l.selected, { exact: true })).toBeVisible();
+    await expect(loading.getByText(l.added, { exact: true })).toBeVisible();
+    const description = candidate.locator(".gsl-description");
+    expect(await description.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).whiteSpace === "nowrap")).toBe(true);
+    await chosen.focus();
+    await page.keyboard.press("Tab");
+    await expect(expand).toHaveAccessibleName(l.expand);
+    await iconHint(expand);
+    await page.keyboard.press("Enter");
+    await expect(expand).toHaveAccessibleName(l.collapse);
+    await expect(expand).toHaveAttribute("aria-expanded", "true");
+    await expect(description).toHaveText(lengthy);
+    expect(await description.evaluate(el => el.getClientRects().length > 0 && el.scrollWidth <= el.clientWidth && getComputedStyle(el).whiteSpace === "normal")).toBe(true);
+    await expect(candidate.locator(".gsl-path")).toHaveText(fixture.external);
+    await expect(chosen).toBeChecked();
+    await loadSearch.fill("no matching query");
+    await loading.getByRole("button", { name: l.clearSearch, exact: true }).click();
+    await expect(loadSearch).toBeFocused();
+    await expect(loadSource).toHaveValue("claude");
+    await loadSearch.fill("no matching query");
+    await loading.getByRole("button", { name: l.clear }).press("Enter");
+    await expect(loadSearch).toBeFocused();
+    await expect(loadSource).toHaveValue("");
+    await expect(chosen).toBeChecked();
+    await expect(bulk).toHaveJSProperty("indeterminate", true);
+    await loadingList.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await loadingList.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    for (const fixed of [loading.locator(".gsl-settings-toolbar"), loading.locator(".gsl-summary"), loading.locator("footer")]) await expect(fixed).toBeInViewport();
+    await horizontallyContained(loadingList);
+    await horizontallyContained(loading);
+    await loadSource.selectOption("claude");
+    await candidate.scrollIntoViewIfNeeded();
+    await expect(candidate.locator(".gsl-path")).toBeInViewport();
+    await page.mouse.move(0, 0);
+    await saveShot("management-expanded");
+    await loading.getByRole("button", { name: l.cancel, exact: true }).click();
+    await expect(manage).toBeFocused();
+    await expect(search).toHaveValue("delivery manual");
+    await expect(scope).toHaveValue("global");
+    await expect(source).toHaveValue("pidone");
+    expect(await list.evaluate(el => el.scrollTop)).toBe(before);
+    await manage.press("Enter");
+    await expect(chosen).not.toBeChecked();
+    await chosen.check();
+    const save = loading.getByRole("button", { name: l.save, exact: true });
+    await save.press("Enter");
+    await expect(manage).toBeFocused();
+    await expect(search).toHaveValue("delivery manual");
+    await expect(scope).toHaveValue("global");
+    await expect(source).toHaveValue("pidone");
+    expect(await list.evaluate(el => el.scrollTop)).toBe(before);
+    const persisted = await (await request.get("/api/skills/discovered")).json();
+    expect(persisted.skills.filter((skill: { id: string }) => persisted.loadedIds.includes(skill.id)).map((skill: { name: string }) => skill.name)).toEqual(["external-guide"]);
+    await name.focus();
     await page.keyboard.press("Enter");
     await expect(reader).toBeVisible();
     await expect(reader.locator(".ar-file-path")).toHaveText("SKILL.md");

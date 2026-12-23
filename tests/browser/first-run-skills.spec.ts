@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -171,7 +171,7 @@ test("simulated OS scan failure is recoverable with a real rescan", async ({ pag
   expect(service.calls).toEqual([]);
 });
 
-test("Settings cancels and saves the same global loading selection", async ({ page, request }) => {
+test("Settings cancels, preserves rejected drafts and reopens the saved global selection", async ({ page, request, service }) => {
   await page.goto("/");
   await row(page, "alpha-kit").getByRole("checkbox").check();
   await welcome(page).getByRole("button", { name: "加载所选" }).click();
@@ -182,21 +182,93 @@ test("Settings cancels and saves the same global loading selection", async ({ pa
   const open = () => settings.getByRole("button", { name: "管理全局加载" }).click();
   const read = async () => (await (await request.get("/api/skills/discovered")).json());
   const before = await read();
+  const alpha = row(page, "alpha-kit").getByRole("checkbox");
+  const beta = row(page, "beta-kit").getByRole("checkbox");
+  const manage = settings.getByRole("button", { name: "管理全局加载" });
+  const source = settings.locator(".gsl-settings").getByRole("combobox", { name: "来源" });
+  const save = settings.getByRole("button", { name: "保存更改" });
+  const change = async () => {
+    await source.selectOption("codex");
+    await settings.getByRole("checkbox", { name: "全选当前结果" }).check();
+    await source.selectOption("claude");
+    await alpha.uncheck();
+    await expect(settings.getByText("匹配 1 / 3")).toBeVisible();
+    for (const text of ["已选 1 项", "待加载 1 项", "将取消加载 1 项"]) await expect(settings.getByText(text, { exact: true })).toBeVisible();
+    await expect(settings.getByText(/影响所有引用它的项目.*不会移除分配或删除源文件/)).toBeVisible();
+  };
+  let writes = 0;
+  page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/skills/discovered")) writes++; });
+  for (const exit of ["取消", "返回 Skills 列表", "Escape"]) {
+    await open();
+    await change();
+    if (exit !== "Escape") await settings.getByRole("button", { name: exit, exact: true }).click();
+    else {
+      await source.focus();
+      if (await source.evaluate(el => getComputedStyle(el).appearance === "base-select")) {
+        await page.keyboard.press("Space");
+        await expect.poll(() => source.evaluate(el => el.matches(":open"))).toBe(true);
+        await page.keyboard.press("Escape");
+        await expect.poll(() => source.evaluate(el => el.matches(":open"))).toBe(false);
+        await expect(source).toBeFocused();
+      }
+      await page.keyboard.press("Escape");
+    }
+    await expect(manage).toBeFocused();
+    expect(await read()).toMatchObject({ loadedIds: before.loadedIds, revision: before.revision });
+    expect(writes).toBe(0);
+  }
   await open();
-  await row(page, "alpha-kit").getByRole("checkbox").uncheck();
-  await row(page, "beta-kit").getByRole("checkbox").check();
-  await expect(settings.getByText(/将取消加载 1 项/)).toBeVisible();
-  await settings.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(settings.getByRole("button", { name: "管理全局加载" })).toBeFocused();
+  await change();
+  // A second client's real write makes the pending revision stale.
+  expect((await request.post("/api/skills/discovered", { data: { ids: before.loadedIds, expectedRevision: before.revision } })).ok()).toBe(true);
+  const stale = page.waitForResponse(response => response.url().endsWith("/api/skills/discovered") && response.status() === 409);
+  await save.click();
+  await stale;
+  await expect(settings.getByRole("alert")).toContainText("草稿已保留");
+  await expect(save).toBeDisabled();
+  await expect(alpha).not.toBeChecked();
+  await source.selectOption("codex");
+  await expect(beta).toBeChecked();
+  expect(writes).toBe(1);
   expect((await read()).loadedIds).toEqual(before.loadedIds);
-  await open();
-  await row(page, "alpha-kit").getByRole("checkbox").uncheck();
-  await row(page, "beta-kit").getByRole("checkbox").check();
-  await settings.getByRole("button", { name: "保存更改" }).click();
+  await settings.getByRole("button", { name: "已核对，继续编辑" }).click();
+  // Force a real persistence error without intercepting the HTTP response.
+  const directory = join(service.root, "app", "agent-resources");
+  const selection = join(directory, "external-selection.json");
+  const disk = await readFile(selection, "utf8");
+  // POSIX permissions require a non-root runner; the 409 scenario above still covers rejected writes elsewhere.
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    await chmod(directory, 0o500);
+    try {
+      const denied = page.waitForResponse(response => response.url().endsWith("/api/skills/discovered") && response.status() === 500, { timeout: 10000 });
+      await save.click();
+      await denied;
+      await expect(settings.getByRole("alert")).toContainText("操作失败");
+      await expect(beta).toBeChecked();
+      expect(await readFile(selection, "utf8")).toBe(disk);
+      expect(writes).toBe(2);
+    } finally { await chmod(directory, 0o700); }
+  }
+  await save.click();
+  await expect(manage).toBeFocused();
   const after = await read();
   expect(after.loadedIds).toEqual([after.skills.find((s: { name: string }) => s.name === "beta-kit").id]);
   await page.reload();
+  await page.getByRole("banner").getByRole("button", { name: "全局设置" }).click();
+  await settings.getByRole("tab", { name: "Skills" }).click();
+  await open();
+  await expect(beta).toBeChecked();
+  await expect(alpha).not.toBeChecked();
   expect((await read()).loadedIds).toEqual(after.loadedIds);
+  await rm(join(service.root, "home", ".codex", "skills", "beta-kit"), { recursive: true });
+  await settings.getByRole("button", { name: "重新扫描" }).click();
+  await expect(row(page, "beta-kit")).toContainText("不可用");
+  const bulk = settings.getByRole("checkbox", { name: "全选当前结果" });
+  await bulk.check();
+  await bulk.uncheck();
+  await expect(beta).toBeChecked(); // A previously loaded but unavailable row is not batch-selectable.
+  await expect(settings.getByText("已选 1 项", { exact: true })).toBeVisible();
+  await expect(save).toBeDisabled();
 });
 
 test("same-name project and global sources switch atomically, retain other roles and recover unavailable references", async ({ page, request, service }) => {

@@ -179,14 +179,10 @@
 .ar-matrix-check span { display:none; }
 .ar-skills-list-view,.ar-reader,.ar-loading-view { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
 .ar-skills-list-view[hidden] { display:none; }
-.ar-loading-view { overflow:auto; }
+.ar-loading-view { overflow:hidden; }
 .ar-loading-view > .global-skill-loading { flex:1; min-height:0; }
 .ar-project-skills .ar-page-toolbar h3 { flex:0 1 auto; }
-.ar-list-toolbar { display:flex; align-items:center; gap:8px; padding:8px var(--settings-content-inset); flex-wrap:wrap; }
-.ar-list-toolbar .ar-search { flex:1 1 130px; min-width:0; min-height:34px; padding:0 8px; border:1px solid var(--aw-line-strong); border-radius:var(--aw-radius-sm); }
-.ar-list-toolbar .ar-search:focus-within { outline:2px solid var(--aw-focus); outline-offset:1px; }
-.ar-list-toolbar .ar-search input:focus { outline:none; }
-.ar-list-toolbar .ar-search svg { flex:none; }
+.ar-list-toolbar { display:flex; align-items:center; gap:8px; padding:8px var(--settings-content-inset); flex-wrap:wrap; flex:none; }
 .ar-matrix-filters,.ar-list-actions { display:flex; align-items:center; gap:4px; min-width:0; }
 .ar-matrix-filters { flex:0 1 auto; }
 .ar-matrix-filters .select-control { width:auto; min-width:0; max-width:104px; font-size:11px; }
@@ -201,13 +197,13 @@
   white-space:normal; overflow-wrap:anywhere; pointer-events:none;
 }
 .ar-skill-icon[data-skills-back]::after,.ar-list-actions > .ar-skill-icon:first-child::after { right:auto; left:0; }
-.ar-explorer-list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; border-top:1px solid var(--aw-line); }
-.ar-directory-heading,.ar-matrix-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; padding-inline:var(--settings-content-inset); border-bottom:1px solid var(--aw-line); }
+.ar-explorer-list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.ar-directory-heading,.ar-list-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; padding-inline:var(--settings-content-inset); border-bottom:1px solid var(--aw-line); }
 .ar-matrix-row,.ar-matrix-head { grid-template-columns:minmax(0,1fr) repeat(3, 62px); }
-.ar-matrix-head { position:sticky; top:0; z-index:1; background:var(--aw-sidebar); min-height:30px; color:var(--aw-secondary); text-align:center; font-size:11px; }
-.ar-matrix-head > :first-child { text-align:start; padding-inline-start:8px; }
+.ar-list-head { flex:none; overflow:hidden; scrollbar-gutter:stable; background:var(--aw-sidebar); border-top:1px solid var(--aw-line); min-height:30px; color:var(--aw-secondary); text-align:center; font-size:11px; }
+.ar-list-head > :first-child { text-align:start; }
 .ar-directory-heading:hover,.ar-directory-heading:focus-within { background:var(--aw-hover); }
-.ar-directory-name { display:flex; align-items:center; gap:8px; min-width:0; padding:7px 8px; min-height:48px; text-align:start; border-radius:var(--aw-radius-sm); }
+.ar-directory-name { display:flex; align-items:center; gap:8px; min-width:0; padding:7px 8px 7px 0; min-height:48px; text-align:start; border-radius:var(--aw-radius-sm); }
 .ar-directory-name > svg { flex:none; color:var(--aw-accent); }
 .ar-directory-name > span { flex:1; min-width:0; }
 .ar-directory-name strong,.ar-directory-name small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -245,11 +241,12 @@
 .ar-project-skills .ar-import-error { max-height:25%; overflow:auto; }
 @media (max-width:700px) {
   .ar-list-toolbar { gap:6px; }
-  .ar-list-toolbar .ar-search { flex-basis:100%; }
-  .ar-matrix-filters { flex:1 1 150px; }
+  .ar-matrix-filters { flex:1 1 120px; }
+  .ar-with-matrix .ar-matrix-filters { flex-basis:188px; }
   .ar-matrix-filters .select-control { flex:1; max-width:none; }
   .ar-list-actions { gap:2px; }
-  .ar-matrix-head { display:none; }
+  .ar-matrix-head { grid-template-columns:minmax(0,1fr); }
+  .ar-matrix-head > :not(:first-child) { display:none; }
   .ar-matrix-row { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .ar-matrix-row > .ar-directory-name { grid-column:1 / -1; }
   .ar-matrix-row > .ar-matrix-check:nth-of-type(n) { grid-column:auto; grid-row:2; justify-content:flex-start; padding-inline:4px; font-size:11px; }
