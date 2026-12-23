@@ -5,11 +5,16 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { Runtime } from "../src/server/runtime.js";
-import { AgentFactory } from "../src/server/agents.js";
+import { AgentFactory, executionModelReference } from "../src/server/agents.js";
 import { createManagedModelRuntime } from "../src/server/model-runtime.js";
+import { projectModelUsage } from "../src/server/model-usage.js";
 import { loadSettings } from "../src/server/config.js";
 import { exists } from "../src/server/engineering.js";
 import { Store } from "../src/server/store.js";
+import { managedExecutionModel } from "../src/server/model-settings.js";
+import { resolveExecutionTeam } from "../src/server/execution-presets.js";
+import type { ExecutionTeam } from "../src/shared/execution-presets.js";
+import { attachFixtureRuntime, buildFixtureServer, fixtureApi } from "./project-server.js";
 import { tempDir, testConfig, taskFixture, gitProject, reviewedProposalFixture } from "./helpers.js";
 import { waitFor } from "./fakes.js";
 import { anthropicInterruptedText, anthropicTextResponse, anthropicToolResponse } from "./model-http.js";
@@ -487,6 +492,40 @@ it.each([
     expect(f.store.messages(main.id)).toEqual(messages); expect(f.store.listTasks()).toEqual([]);
   } finally { await f.close(); }
 });
+it("rejects a deleted preset model at handoff and accepts a replacement for the same proposal", async () => {
+  const f = await workbench(undefined, await gitProject());
+  const settings = f.runtime.factory.modelSettingsStore;
+  const app = await buildFixtureServer(f.config, f.store, { logger: false });
+  attachFixtureRuntime(app, f.runtime);
+  vi.spyOn(f.runtime as unknown as { schedule(): void }, "schedule").mockImplementation(() => {});
+  const headers = { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" };
+  try {
+    settings.save({ ...model, baseUrl: "http://127.0.0.1:9", expectedRevision: 0 });
+    settings.save({ ...model, baseUrl: "http://127.0.0.1:10", expectedRevision: 1 });
+    const [replacement, removed] = settings.read().models;
+    const oldRef = managedExecutionModel(removed!);
+    const preset = settings.saveExecutionPreset({ name: "Old selection", models: { taskLead: oldRef, worker: oldRef } });
+    settings.delete({ id: removed!.id, expectedRevision: 2 });
+    const initial = await resolveExecutionTeam(f.runtime.factory);
+    const stale = { taskLead: { ...initial.taskLead, model: preset.models.taskLead }, worker: { ...initial.worker, model: preset.models.worker } };
+    const main = f.store.sessions()[0]!;
+    const proposal = await reviewedProposalFixture(f.runtime, main.id, { title: "Goal", goal: "Build it", criteria: ["Works"] });
+    const confirm = (team: ExecutionTeam) => app.inject({ method: "POST", url: `${fixtureApi}/sessions/${main.id}/confirm`, headers, payload: { proposalId: proposal.proposalId, team } });
+    const failed = await confirm(stale);
+    expect(failed.statusCode, failed.body).toBe(409);
+    expect(failed.json()).toMatchObject({ code: "EXECUTION_SELECTION_INVALID", issues: expect.arrayContaining([
+      expect.objectContaining({ role: "taskLead", kind: "model" }), expect.objectContaining({ role: "worker", kind: "model" }),
+    ]) });
+    expect(f.store.listTasks()).toEqual([]);
+    expect(f.store.session(main.id).pendingProposal?.id).toBe(proposal.proposalId);
+    const accepted = await confirm(initial);
+    expect(accepted.statusCode, accepted.body).toBe(202);
+    const team = f.store.taskExecutionTeam(accepted.json().id)!;
+    expect(team.taskLead.model).toMatchObject({ source: "managed", connectionId: replacement!.id });
+    expect(team.worker.model).toMatchObject({ source: "managed", connectionId: replacement!.id });
+  } finally { await app.close(); await f.close(); }
+});
+
 it("pins running and queued messages to the original address/key and switches the next idle call without losing context", async () => {
   const a = await provider(true), b = await provider(), f = await workbench();
   const settings = f.runtime.factory.modelSettingsStore;
@@ -596,4 +635,36 @@ it("pins a context policy through queued work, then updates idle agents without 
     expect(f.store.session(id).sdkSessionFile).toBe(sessionFile);
     expect(JSON.stringify(p.requests.at(-1)?.body)).toContain("before change");
   } finally { p.releaseSecond(); await f.close(); await p.close(); }
+});
+
+
+it("keeps an in-flight call alive after deletion and refuses its stale binding", async () => {
+  const p = await provider(true), f = await workbench();
+  try {
+    const library = f.runtime.factory.modelSettingsStore;
+    const first = library.save({ ...model, baseUrl: p.baseUrl, expectedRevision: 0 });
+    const selected = executionModelReference(await f.runtime.factory.resolveModel("main"));
+    const session = f.store.sessions()[0]!.id;
+    await f.runtime.send(session, "in flight");
+    await waitFor(() => p.requests.length === 1);
+    await f.runtime.send(session, "accepted continuation");
+    await waitFor(() => f.runtime.mainLayer.agents.get(session)?.actor?.sdk.pendingMessageCount === 1);
+    const replacement = library.save({ ...model, modelId: "replacement", apiKey: "replacement-test-key", baseUrl: p.baseUrl, expectedRevision: first.revision, assignTo: "default" });
+    const history = f.store.messages(session), usage = projectModelUsage(f.store, null);
+    library.delete({ id: first.defaultModelId!, expectedRevision: replacement.revision });
+    expect(f.store.messages(session)).toEqual(history);
+    expect(projectModelUsage(f.store, null)).toEqual(usage);
+    await expect(f.runtime.factory.resolveModel("main", "main", undefined, selected)).rejects.toMatchObject({ code: "EXECUTION_MODEL_UNAVAILABLE" });
+    expect(executionModelReference(await f.runtime.factory.resolveModel("main"))).not.toEqual(selected);
+    p.release();
+    await waitFor(() => !f.runtime.snapshot().busySessionIds.includes(session));
+    expect(f.store.messages(session).some(message => message.content.includes("OK"))).toBe(true);
+    expect(p.requests[0]).toMatchObject({ key: model.apiKey, body: { model: model.modelId } });
+    const continuation = p.requests.find(request => JSON.stringify(request.body).includes("accepted continuation"));
+    expect(continuation).toMatchObject({ key: model.apiKey, body: { model: model.modelId } });
+    const priorCount = p.requests.length;
+    await f.runtime.send(session, "new idle request");
+    await waitFor(() => p.requests.length > priorCount && !f.runtime.snapshot().busySessionIds.includes(session));
+    expect(p.requests[priorCount]).toMatchObject({ key: "replacement-test-key", body: { model: "replacement" } });
+  } finally { await f.close(); await p.close(); }
 });

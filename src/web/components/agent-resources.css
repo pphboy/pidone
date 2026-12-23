@@ -147,7 +147,6 @@
 .ar-state { padding:18px 20px; color:var(--aw-muted); font-size:12px; line-height:1.8; }
 .ar-state.error { color:var(--aw-danger); background:#fff5f3; }
 .ar-state.error > button { margin-left:8px; color:inherit; text-decoration:underline; }
-.ar-toast { position:fixed; left:50%; transform:translateX(-50%); bottom:46px; max-width:calc(100vw - 32px); z-index:130; padding:9px 14px; border:1px solid #dfe7ec; border-radius:6px; box-shadow:0 3px 16px #26304712; background:var(--aw-canvas); color:#60798b; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @media (max-width:700px) {
   .ar-migration-warnings { padding:9px 12px; }
   .ar-page-toolbar h3 { font-size:13px; }
@@ -172,7 +171,6 @@
   .ar-selection-main:not(.is-reading) .ar-selection-reader,.ar-selection-main.is-reading .ar-selection-picker,.ar-reading-footer { display:none; }
   .ar-preview > div { flex-direction:column; }
   .ar-preview > div > aside { flex:0 0 auto; max-height:115px; border-right:0; border-bottom:1px solid var(--aw-line); }
-  .ar-toast { bottom:44px; font-size:10px; }
 }
 
 .ar-matrix-check { display:flex; justify-content:center; align-items:center; gap:5px; min-height:36px; cursor:pointer; }

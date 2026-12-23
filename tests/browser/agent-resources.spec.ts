@@ -106,7 +106,9 @@ test("keeps per-file drafts, saves one file and rejects a stale save", async ({ 
   await dialog.getByRole("button", { name: "打开 references/one.md", exact: true }).click();
   await expect(first).toHaveValue("draft one");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(dialog.getByText("references/one.md 已保存", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("status").filter({ hasText: "references/one.md 已保存" })).toBeVisible();
+  await expect(page.locator(".settings-toast")).toHaveText("references/one.md 已保存");
+  await expect(page.locator(".settings-toast")).toHaveText("", { timeout: 5000 });
   await dialog.getByRole("button", { name: "打开 references/two.md", exact: true }).click();
   await expect(second).toHaveValue("draft two");
 
@@ -227,6 +229,8 @@ test("configures role selections and instructions, then deletes with explicit im
   await instruction.getByRole("textbox", { name: "Worker 角色指令", exact: true }).fill("WORKER_RULE");
   await instruction.getByRole("button", { name: "保存", exact: true }).click();
   await expect(instruction.getByText("WORKER_RULE", { exact: true })).toBeVisible();
+  await expect(page.locator(".settings-toast")).toHaveText("Worker 角色指令已保存");
+  await expect(page.locator(".settings-toast")).toHaveText("", { timeout: 5000 });
   await instruction.getByRole("button", { name: "关闭", exact: true }).click();
   const roles = await (await request.get("/api/projects/P-000000000001/agent-resources")).json();
   expect(roles.roles.find((role: { role: string }) => role.role === "worker").instruction).toBe("WORKER_RULE");

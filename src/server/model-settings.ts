@@ -4,8 +4,8 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
-  contextSchema, defaultContext, modelAssignmentsSchema, modelConnectionSchema, modelListSchema, modelRolesSchema, modelSaveSchema, modelTestSchema,
-  type ModelAssignments, type ModelListRequest, type ModelSave, type ModelSettings, type ModelTest,
+  contextSchema, defaultContext, modelAssignmentsSchema, modelConnectionSchema, modelDeleteSchema, modelListSchema, modelRolesSchema, modelSaveSchema, modelTestSchema,
+  type ModelAssignments, type ModelDelete, type ModelListRequest, type ModelSave, type ModelSettings, type ModelTest,
 } from "../shared/model-settings.js";
 import { connectionWindow } from "./model-runtime.js";
 import { modelListTarget, sameModelListDestination } from "./model-list-target.js";
@@ -132,6 +132,16 @@ export class ModelSettingsStore {
       config.models = previous ? config.models.map((row) => row.id === model.id ? model : row) : [...config.models, model];
       if (!config.defaultModelId || input.assignTo === "default") config.defaultModelId = model.id;
       if (input.assignTo && input.assignTo !== "default") config.roles[input.assignTo] = model.id;
+    });
+  }
+  delete(value: ModelDelete): ModelSettings {
+    const input = modelDeleteSchema.parse(value);
+    return this.modify(input.expectedRevision, config => {
+      if (!config.models.some(model => model.id === input.id)) throw new AppError(404, "MODEL_NOT_FOUND", "找不到该模型连接");
+      if (config.models.length === 1) throw new AppError(409, "MODEL_DELETE_LAST", "请先添加替代模型");
+      if (config.defaultModelId === input.id || Object.values(config.roles).includes(input.id))
+        throw new AppError(409, "MODEL_DELETE_ASSIGNED", "请先调整模型分配");
+      config.models = config.models.filter(model => model.id !== input.id);
     });
   }
   assign(value: ModelAssignments): ModelSettings {
