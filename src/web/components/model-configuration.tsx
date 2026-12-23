@@ -14,7 +14,7 @@ import { presentError } from "../presentation";
 import { modelListSchema, type ModelAssignments, type ModelConnection, type ModelSave, type ModelSettings, type ModelTest } from "../../shared/model-settings";
 import type { Role } from "../../shared/contracts";
 import { Avatar, Button, Select } from "./ui";
-import { ModelIdField, useProviderModelList } from "./model-list";
+import { ModelIdField, useProviderModelList, type ModelListKeyFailure } from "./model-list";
 
 const roles = [
   { id: "main", name: "Main", description: "mainDesc" },
@@ -283,13 +283,17 @@ function ModelForm({ editor, context, request, saving, unavailable, setup, visib
   const [key, setKey] = useState("");
   const providerList = useProviderModelList(visible);
   const listErrorId = useId();
+  const keyHintId = useId();
   const protocolField = useRef<HTMLSelectElement>(null), addressField = useRef<HTMLInputElement>(null), keyField = useRef<HTMLInputElement>(null);
   const [listIssue, setListIssue] = useState<
-    { field: "protocol" | "baseUrl" } | { field: "apiKey"; code: "API_KEY_REQUIRED" | "MODEL_LIST_KEY_REQUIRED_FOR_ADDRESS" } | null
+    { field: "protocol" | "baseUrl" } | { field: "apiKey"; code: ModelListKeyFailure } | null
   >(null);
   useEffect(() => { if (!visible) setListIssue(null); }, [visible]);
-  const listIssueAttrs = (field: "protocol" | "baseUrl" | "apiKey") => listIssue?.field === field
-    ? { "aria-describedby": listErrorId, "aria-invalid": true } : {};
+  const listIssueAttrs = (field: "protocol" | "baseUrl" | "apiKey") => {
+    const invalid = listIssue?.field === field;
+    const describedBy = [field === "apiKey" ? keyHintId : null, invalid ? listErrorId : null].filter(Boolean).join(" ");
+    return { "aria-describedby": describedBy || undefined, "aria-invalid": invalid || undefined };
+  };
   const listIssueText = (field: "protocol" | "baseUrl" | "apiKey") => listIssue?.field === field &&
     <span className="model-list-field-error" role="alert" id={listErrorId}>{listIssue.field === "apiKey" ? t(errorMessages, listIssue.code) : t(m, listIssue.field === "protocol" ? "listSelectProtocol" : "listValidAddress")}</span>;
   const resetList = () => { providerList.dismiss(); setListIssue(null); };
@@ -297,7 +301,7 @@ function ModelForm({ editor, context, request, saving, unavailable, setup, visib
     const { protocol, baseUrl, id } = draft;
     const apiKey = key.trim();
     const parsed = modelListSchema.safeParse({ protocol, baseUrl, ...(id ? { id } : {}), ...(apiKey ? { apiKey } : {}) });
-    const showKeyIssue = (code: "API_KEY_REQUIRED" | "MODEL_LIST_KEY_REQUIRED_FOR_ADDRESS") => {
+    const showKeyIssue = (code: ModelListKeyFailure) => {
       setListIssue({ field: "apiKey", code }); keyField.current?.focus();
     };
     if (!parsed.success) {
@@ -332,6 +336,7 @@ function ModelForm({ editor, context, request, saving, unavailable, setup, visib
   const payload = (): ModelTest => ({ ...draft, baseUrl: draft.baseUrl.trim(), modelId: draft.modelId.trim(), ...(key.trim() ? { apiKey: key.trim() } : {}) });
   const connectionTest = async (form: HTMLFormElement) => {
     if (!form.reportValidity()) return;
+    setListIssue(null);
     resetTest();
     const current = generation.current;
     const abort = new AbortController(); controller.current = abort;
@@ -347,6 +352,7 @@ function ModelForm({ editor, context, request, saving, unavailable, setup, visib
   };
   return <form className="model-settings-form" onSubmit={async (event) => {
     event.preventDefault(); if (providerList.result || busy || unavailable || stale) return;
+    setListIssue(null);
     resetTest();
     try { await onSave({ ...payload(), expectedRevision: editor.revision, assignTo: editor.target }); setKey(""); }
     catch (error) { setError(error); }
@@ -359,7 +365,7 @@ function ModelForm({ editor, context, request, saving, unavailable, setup, visib
     <fieldset className="model-settings-fields" disabled={saving}>
       <label>{t(m, "protocol")}<Select ref={protocolField} {...listIssueAttrs("protocol")} autoFocus={focusOnMount} aria-label={t(m, "protocol")} value={draft.protocol} onChange={(event) => change({ protocol: event.target.value as ModelTest["protocol"] })}><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></Select>{listIssueText("protocol")}</label>
       <label>{t(m, "address")}<input ref={addressField} {...listIssueAttrs("baseUrl")} aria-label={t(m, "address")} type="url" autoComplete="off" spellCheck={false} value={draft.baseUrl} onChange={(event) => change({ baseUrl: event.target.value })} placeholder={draft.protocol === "anthropic" ? "https://your-service.example" : "https://your-service.example/v1"} required />{listIssueText("baseUrl")}{!setup && <small>{t(m, "addressHelp")}</small>}</label>
-      <label>{t(m, "apiKey")}<span className={setup ? "global-model-key" : undefined}>{setup && <KeyRound size={15} aria-hidden="true" />}<input ref={keyField} {...listIssueAttrs("apiKey")} aria-label={t(m, "apiKey")} type="password" autoComplete="off" value={key} onChange={(event) => { resetList(); resetTest(); setKey(event.target.value); }} placeholder={existing?.hasApiKey ? t(m, "savedKey") : t(m, "enterKey")} required={!existing?.hasApiKey} /></span>{listIssueText("apiKey")}</label>
+      <label>{t(m, "apiKey")}<span className={setup ? "global-model-key" : undefined}>{setup && <KeyRound size={15} aria-hidden="true" />}<input ref={keyField} {...listIssueAttrs("apiKey")} aria-label={t(m, "apiKey")} type="password" autoComplete="off" value={key} onChange={(event) => { resetList(); resetTest(); setKey(event.target.value); }} placeholder={existing?.hasApiKey ? t(m, "savedKey") : t(m, "enterKey")} required={!existing?.hasApiKey} /></span><small id={keyHintId}>{t(m, "keyReferenceHint")}</small>{listIssueText("apiKey")}</label>
       <ModelIdField value={draft.modelId} onChange={modelId => change({ modelId })} result={providerList.result} onFetch={fetchList} onDismiss={providerList.dismiss} />
       <ContextField field="window" value={draft.contextWindow ?? null} onChange={contextWindow => change({ contextWindow })} />
       {previewWindow == null

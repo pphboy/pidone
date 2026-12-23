@@ -1,13 +1,19 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
+import { once } from "node:events";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { AgentFactory, executionModelReference } from "../src/server/agents.js";
 import { executionCandidates, resolveExecutionTeam } from "../src/server/execution-presets.js";
 import { managedExecutionModel } from "../src/server/model-settings.js";
 import { createManagedModelRuntime, managedProviderId } from "../src/server/model-runtime.js";
 import { loadSettings } from "../src/server/config.js";
 import { Store } from "../src/server/store.js";
-import { tempDir, testConfig } from "./helpers.js";
+import { Runtime } from "../src/server/runtime.js";
+import { waitFor } from "./fakes.js";
+import { anthropicTextResponse, anthropicToolResponse } from "./model-http.js";
+import { taskFixture, tempDir, testConfig } from "./helpers.js";
 
 const main = { protocol: "anthropic" as const, baseUrl: "https://main.example.test", apiKey: "model-main-test-key", modelId: "shared-id" };
 it("uses global inheritance for all roles and legacy custom role configuration without changing their methods", async () => {
@@ -96,6 +102,147 @@ it("resolves a non-default connection by identity, preserves active credentials,
     expect((await factory.resolveModel("worker")).model.provider).not.toBe(old.model.provider);
   } finally { settings.close(); store.close(); }
 });
+
+it("pins the reference through a held Main request and its accepted continuation, then uses the new idle value", async () => {
+  const requests: { key: unknown; body: string; reply: ServerResponse }[] = [];
+  const server = createServer(async (request, reply) => {
+    let body = ""; for await (const part of request) body += part;
+    requests.push({ key: request.headers["x-api-key"], body, reply });
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const root = await tempDir(), config = testConfig(root, root, 4310), store = new Store(":memory:");
+  const runtime = new Runtime(config, store), session = store.sessions()[0]!.id;
+  const name = "_mainGateway2", reference = "${_mainGateway2}", before = "!first-literal ${NEVER_EXPAND_TEST}", after = "rotated-env-key";
+  vi.stubEnv(name, before);
+  vi.stubEnv("NEVER_EXPAND_TEST", "would-be-replacement");
+  const settings = runtime.factory.modelSettingsStore;
+  const sendText = (reply: ServerResponse, text: string) =>
+    reply.writeHead(200, { "content-type": "text/event-stream" }).end(anthropicTextResponse(text));
+  try {
+    await loadSettings(config);
+    const saved = settings.save({ ...main, baseUrl: `http://127.0.0.1:${address.port}`, apiKey: reference, expectedRevision: 0 });
+    store.renameSession(session, "Credential lifecycle fixture");
+    await runtime.send(session, "first request");
+    await waitFor(() => requests.length === 1);
+    expect(requests[0]!.key).toBe(before);
+    vi.stubEnv(name, undefined);
+    await runtime.send(session, "queued supplement");
+    await waitFor(() => runtime.mainLayer.agents.get(session)?.actor?.sdk.pendingMessageCount === 1);
+    requests[0]!.reply.writeHead(200, { "content-type": "text/event-stream" }).end(anthropicToolResponse("list_tasks", {}));
+    await waitFor(() => requests.length === 2);
+    expect(requests[1]!.key).toBe(before);
+    expect(requests[1]!.body).toContain("queued supplement");
+    vi.stubEnv(name, after);
+    runtime.mainLayer.agents.get(session)!.actor!.sdk.settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 10 } });
+    const disconnected = { type: "error", error: { type: "api_error", message: `connection lost; authorization: Bearer ${before}` } };
+    requests[1]!.reply.writeHead(200, { "content-type": "text/event-stream" }).end(`event: error\ndata: ${JSON.stringify(disconnected)}\n\n`);
+    await waitFor(() => requests.length === 3);
+    expect(requests[2]!.key).toBe(before);
+    requests[2]!.reply.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({
+      error: { type: "authentication_error", message: `denied ${before}` },
+    }));
+    await waitFor(() => !runtime.snapshot().busySessionIds.includes(session));
+    expect(store.messages(session).find(message => message.role === "system")?.content).toContain("denied [REDACTED]");
+    const privateFile = store.session(session).sdkSessionFile!;
+    expect(await readFile(privateFile, "utf8")).not.toContain(before);
+    expect(JSON.stringify([store.messages(session), store.eventList()])).not.toContain(before);
+    await runtime.send(session, "next idle request");
+    await waitFor(() => requests.length === 4);
+    expect(requests[3]!.key).toBe(after);
+    expect(requests[3]!.body).toContain("queued supplement");
+    // Preserve the actual answer, but not authentication values echoed in SDK diagnostics.
+    const transformations = [{ type: "fixture", reason: `denied ${after}` }, { type: "fixture", reason: "safe diagnostic" }];
+    requests[3]!.reply.writeHead(200, { "content-type": "text/event-stream" }).end(
+      anthropicTextResponse("business text").replace('"content":[]', `"input_transformations":${JSON.stringify(transformations)},"content":[]`),
+    );
+    await waitFor(() => !runtime.snapshot().busySessionIds.includes(session));
+    expect(store.messages(session).at(-1)?.content).toBe("business text");
+    const diagnosticEntries = await readFile(privateFile, "utf8");
+    expect(diagnosticEntries.includes("safe diagnostic")).toBe(true);
+    expect(diagnosticEntries.includes(after)).toBe(false);
+    expect(store.session(session).sdkSessionFile).toBe(privateFile);
+    await runtime.send(session, "ordinary business continues");
+    await waitFor(() => requests.length === 5);
+    sendText(requests[4]!.reply, `business text ${after}`);
+    await waitFor(() => !runtime.snapshot().busySessionIds.includes(session));
+    expect(store.messages(session).at(-1)?.content).toBe(`business text ${after}`);
+    expect(settings.read()).toMatchObject({ revision: saved.revision, models: [{ apiKey: reference }] });
+    vi.stubEnv(name, " \t ");
+    await expect(runtime.send(session, "unaccepted input")).rejects.toMatchObject({ code: "API_KEY_ENV_UNAVAILABLE", message: expect.stringContaining("Main：") });
+    expect(requests).toHaveLength(5);
+    expect(store.messages(session).some(message => message.content === "unaccepted input")).toBe(false);
+
+    // An older database can contain SDK shorthand syntax. Keep it readable
+    // and correctable, but never resolve it or fall back on the idle path.
+    vi.stubEnv(name, after);
+    const legacyDb = new Database(settings.path);
+    try { legacyDb.prepare("UPDATE settings SET value=json_set(value, '$.models[0].apiKey', ?)").run("$_mainGateway2"); }
+    finally { legacyDb.close(); }
+    expect(settings.public().revision).toBe(saved.revision);
+    await expect(runtime.send(session, "invalid stored input")).rejects.toMatchObject({ code: "API_KEY_INVALID_SYNTAX" });
+    expect(requests).toHaveLength(5);
+    expect(settings.save({ ...main, id: saved.defaultModelId!, baseUrl: `http://127.0.0.1:${address.port}`,
+      apiKey: reference, expectedRevision: saved.revision })).toMatchObject({ revision: saved.revision + 1 });
+  } finally {
+    vi.unstubAllEnvs();
+    server.closeAllConnections(); await runtime.close(); store.close(); await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}, 15_000);
+
+it("uses only selected TaskLead and Worker references, preserving role errors and real protocol headers", async () => {
+  const requests: { path?: string; key: unknown; bearer: unknown }[] = [];
+  const server = createServer(async (request, reply) => {
+    for await (const _part of request) { /* drain request */ }
+    const path = request.url?.split("?", 1)[0];
+    requests.push({ path, key: request.headers["x-api-key"], bearer: request.headers.authorization });
+    const body = path?.endsWith("/messages") ? anthropicTextResponse("OK") :
+      `data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", model: "shared-id", choices: [
+        { index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" },
+      ] })}\n\ndata: [DONE]\n\n`;
+    reply.writeHead(200, { "content-type": "text/event-stream" }).end(body);
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); if (!address || typeof address === "string") throw Error("No server");
+  const root = await tempDir(), config = testConfig(root, root, 4310), store = new Store(":memory:");
+  const runtime = new Runtime(config, store), factory = runtime.factory, settings = factory.modelSettingsStore;
+  const task = store.insertTask(taskFixture(store, { status: "paused" }));
+  const session = store.createSession("Task", task.id);
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const leadKey = "lead-${PIDONE_UNUSED_TEST}", workerKey = "!worker literal$PIDONE_UNUSED_TEST";
+  vi.stubEnv("PIDONE_UNUSED_TEST", "would-be-replacement");
+  vi.stubEnv("missingMain", undefined); vi.stubEnv("leadRef", leadKey); vi.stubEnv("workerRef", undefined);
+  try {
+    await loadSettings(config);
+    const defaults = settings.save({ ...main, baseUrl, apiKey: "${missingMain}", expectedRevision: 0 });
+    settings.save({ ...main, baseUrl, apiKey: "${leadRef}", expectedRevision: 1, assignTo: "taskLead" });
+    settings.save({ ...main, baseUrl, protocol: "openai", apiKey: "${workerRef}", expectedRevision: 2, assignTo: "worker" });
+    const workerRef = managedExecutionModel(settings.read().models[2]!);
+    await expect(runtime.send(store.sessions().find(item => item.target === "main")!.id, "no request"))
+      .rejects.toMatchObject({ code: "API_KEY_ENV_UNAVAILABLE" });
+    await expect(factory.resolveModel("worker", "worker", undefined, workerRef)).rejects.toMatchObject({ code: "API_KEY_ENV_UNAVAILABLE", message: expect.stringContaining("Worker：") });
+    expect(requests).toHaveLength(0);
+    const catalog = await executionCandidates(factory);
+    expect(catalog.issues).toContainEqual(expect.objectContaining({ role: "worker", code: "API_KEY_ENV_UNAVAILABLE", message: expect.stringContaining("启动 PiDone") }));
+    expect(JSON.stringify(catalog)).not.toContain(leadKey);
+    await runtime.send(session.id, "TaskLead real request");
+    await waitFor(() => requests.length === 1 && !runtime.snapshot().busySessionIds.includes(session.id));
+    expect(requests[0]).toEqual({ path: "/v1/messages", key: leadKey, bearer: undefined });
+    vi.stubEnv("workerRef", workerKey); vi.stubEnv("leadRef", "");
+    const worker = await factory.createActor({ role: "worker", taskId: task.id, sessionId: session.id,
+      name: "Worker fixture", cwd: root, tools: [] });
+    try { await expect(worker.run("Worker real request")).resolves.toBe("OK"); }
+    finally { worker.dispose(); }
+    expect(requests[1]).toEqual({ path: "/chat/completions", key: undefined, bearer: `Bearer ${workerKey}` });
+    await expect(runtime.send(session.id, "lead no request")).rejects.toMatchObject({ code: "API_KEY_ENV_UNAVAILABLE", message: expect.stringContaining("TaskLead：") });
+    expect(requests).toHaveLength(2);
+    expect(settings.read().defaultModelId).toBe(defaults.defaultModelId);
+    for (const key of [leadKey, workerKey]) expect(JSON.stringify(store.eventList())).not.toContain(key);
+  } finally {
+    vi.unstubAllEnvs();
+    server.closeAllConnections(); await runtime.close(); store.close(); await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}, 15_000);
 
 it("keeps partial defaults correctable and confirms a legacy choice independently of current Pi or managed defaults", async () => {
   const root = await tempDir(), config = testConfig(root, root, 4310), store = new Store(":memory:");

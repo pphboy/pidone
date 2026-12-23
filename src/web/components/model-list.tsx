@@ -8,7 +8,9 @@ import { modelUiMessages as m } from "../i18n/model-ui.messages";
 import { Button } from "./ui";
 
 type ListFailure = "MODEL_NOT_FOUND" | "MODEL_LIST_AUTH" | "MODEL_LIST_UNAVAILABLE" | "MODEL_LIST_NETWORK" | "MODEL_LIST_TIMEOUT" | "MODEL_LIST_CANCELLED";
-type KeyFailure = "API_KEY_REQUIRED" | "MODEL_LIST_KEY_REQUIRED_FOR_ADDRESS";
+const keyFailures = ["API_KEY_REQUIRED", "MODEL_LIST_KEY_REQUIRED_FOR_ADDRESS", "API_KEY_INVALID_SYNTAX", "API_KEY_ENV_UNAVAILABLE"] as const;
+export type ModelListKeyFailure = typeof keyFailures[number];
+const isKeyFailure = (code: unknown): code is ModelListKeyFailure => keyFailures.some(value => value === code);
 type Result = { state: "loading" } | { state: "ready"; ids: string[] } | { state: "error"; code: ListFailure };
 
 function listFailure(error: unknown): ListFailure {
@@ -38,7 +40,7 @@ export function useProviderModelList(visible: boolean) {
     return abort;
   }, [visible, dismiss, abort]);
 
-  const fetchList = async (input: ModelListRequest, onKeyFailure: (code: KeyFailure) => void) => {
+  const fetchList = async (input: ModelListRequest, onKeyFailure: (code: ModelListKeyFailure) => void) => {
     if (!visible) return;
     abort();
     const current = new AbortController();
@@ -49,7 +51,7 @@ export function useProviderModelList(visible: boolean) {
       if (inFlight.current === current) setResult({ state: "ready", ids: response.modelIds });
     } catch (error) {
       if (inFlight.current !== current) return;
-      if (error instanceof ApiError && (error.code === "API_KEY_REQUIRED" || error.code === "MODEL_LIST_KEY_REQUIRED_FOR_ADDRESS")) {
+      if (error instanceof ApiError && isKeyFailure(error.code)) {
         setResult(null);
         onKeyFailure(error.code);
       } else setResult({ state: "error", code: listFailure(error) });

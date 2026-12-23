@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { createManagedModelRuntime, managedProviderId } from "./model-runtime.js";
+import { createManagedModelRuntimeFromSnapshots, managedProviderId, snapshotManagedConnection } from "./model-runtime.js";
 import type { StoredModel } from "./model-settings.js";
 import { AppError, errorText } from "./store.js";
-import { modelDiagnostic } from "./model-credentials.js";
+import { managedKeyMatches, modelDiagnostic } from "./model-credentials.js";
 
 /**
  * Only transport-level failures that prove the request never reached an HTTP
@@ -41,6 +41,8 @@ export interface TestModelConnectionOptions {
 }
 
 export async function testModelConnection(connection: StoredModel, options: TestModelConnectionOptions = {}) {
+  const snapshot = snapshotManagedConnection(connection);
+  const previous = options.previousKey === connection.apiKey ? [] : managedKeyMatches(options.previousKey);
   const timeoutMs = options.timeoutMs ?? 30_000;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
@@ -60,7 +62,7 @@ export async function testModelConnection(connection: StoredModel, options: Test
   });
   try {
     signal.throwIfAborted();
-    const runtime = await createManagedModelRuntime([connection], options.defaultWindow);
+    const runtime = await createManagedModelRuntimeFromSnapshots([snapshot], options.defaultWindow);
     signal.throwIfAborted();
     const model = runtime.getModel(managedProviderId(connection), connection.modelId)!;
     const result = await runtime.completeSimple(model, {
@@ -81,7 +83,7 @@ export async function testModelConnection(connection: StoredModel, options: Test
     // existing mapping even when their text mentions a connection timeout.
     if (connectFailure && !receivedResponse) throw new AppError(502, "MODEL_TEST_CONNECT", "");
     const message = errorText(error);
-    const detail = modelDiagnostic(message, connection.apiKey, options.previousKey).slice(0, 500);
+    const detail = modelDiagnostic(message, connection.apiKey, snapshot.requestKey, ...previous).slice(0, 500);
     if (status === 401 || status === 403 || /\b(401|403)\b|unauthori[sz]ed|authentication/i.test(message))
       throw new AppError(502, "MODEL_TEST_AUTH", `认证失败，请检查 API Key：${detail}`);
     if (status === 404 || /\b404\b|model.*(not found|does not exist|unavailable)/i.test(message))

@@ -24,11 +24,12 @@ import { fileURLToPath } from "node:url";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { roleConfig, loadSettings, type ServerConfig, type RoleConfig } from "./config.js";
 import { AppError, newId, now, errorText, Store } from "./store.js";
-import { modelDiagnostic } from "./model-credentials.js";
+import { isManagedKeyError, modelDiagnostic } from "./model-credentials.js";
 import { executionModelFingerprint, managedExecutionModel, ModelSettingsStore, type ModelConfiguration, type StoredModel } from "./model-settings.js";
 import type { ExecutionModel } from "../shared/execution-presets.js";
 import { executionModelsEqual } from "../shared/execution-presets.js";
-import { createManagedModelRuntime, mainManagedModel, managedProviderId, modelConnectionKey } from "./model-runtime.js";
+import { createManagedModelRuntimeFromSnapshots, mainManagedModel, managedProviderId, modelConnectionKey,
+  snapshotManagedConnection, type ManagedConnectionSnapshot } from "./model-runtime.js";
 import { piModelPaths, readPiModelDefaults, resolveLegacyModel } from "./legacy-models.js";
 import { createModelTransport, type ModelTransport } from "./model-transport.js";
 import { defaultContext, type ModelSettings, type ContextSettings } from "../shared/model-settings.js";
@@ -49,7 +50,7 @@ import { modelRetryFetch, type ModelAvailability, type ModelTransportProgress } 
 import { ModelActivityCollector } from "./model-activity.js";
 import { WorkerActivityCollector } from "./worker-activity.js";
 import { configureCompaction, hasCompactableHistory, localOverflow, preservePendingInput, requestBudget } from "./context-budget.js";
-import { localModelError, blockedModelStream, observeModelStream, type ModelStreamFailure } from "./model-stream.js";
+import { localModelError, blockedModelStream, observeModelStream, modelStreamDiagnostics, protectModelStream, type ModelStreamFailure } from "./model-stream.js";
 import type { ModelAttemptPurpose } from "../shared/contracts.js";
 
 const queuedInputWake = "pidone-queued-input";
@@ -133,6 +134,8 @@ export interface ModelResolution {
   key?: string;
   /** Stored connection backing a managed model, used for its transport policy. */
   connection?: StoredModel;
+  /** Actual managed credential pinned for the actor and all accepted continuations. */
+  requestKey?: string;
   context?: ContextSettings;
 }
 
@@ -204,7 +207,8 @@ export class BackgroundModelFailure extends AppError {
 
 export class AgentFactory {
   private legacyRuntime?: { revision: string; value: Promise<ModelRuntime> };
-  private managedRuntime?: { revision: number; value: Promise<ModelRuntime> };
+  private managedRevision?: number;
+  private managedRuntimes = new Map<string, { key: string; value: Promise<ModelRuntime> }>();
   public readonly modelTransport: ModelTransport = createModelTransport();
   readonly modelSettingsStore: ModelSettingsStore;
   readonly resources: AgentResources;
@@ -236,16 +240,20 @@ export class AgentFactory {
       this.legacyRuntime = { revision, value: ModelRuntime.create(paths) };
     return this.legacyRuntime.value;
   }
-  private managedModels(config: ModelConfiguration) {
-    if (this.managedRuntime?.revision !== config.revision)
-      this.managedRuntime = {
-        revision: config.revision,
-        value: createManagedModelRuntime(config.models, config.context.defaultWindow).catch(() => {
-          // Provider setup can fail on any record in this configuration.
-          throw new AppError(503, "MODEL_SETTINGS_UNAVAILABLE", "无法初始化模型连接，请检查模型配置");
-        }),
-      };
-    return this.managedRuntime.value;
+  private managedModel(config: ModelConfiguration, snapshot: ManagedConnectionSnapshot, key: string) {
+    if (this.managedRevision !== config.revision) {
+      this.managedRuntimes.clear();
+      this.managedRevision = config.revision;
+    }
+    const id = snapshot.record.id;
+    const cached = this.managedRuntimes.get(id);
+    if (cached?.key === key) return cached.value;
+    // Never update credentials in a runtime held by an accepted actor.
+    const value = createManagedModelRuntimeFromSnapshots([snapshot], config.context.defaultWindow).catch(() => {
+      throw new AppError(503, "MODEL_SETTINGS_UNAVAILABLE", "无法初始化模型连接，请检查模型配置");
+    });
+    this.managedRuntimes.set(id, { key, value });
+    return value;
   }
   async resolveModel(profileName: string, role?: Role, configuration?: ModelConfiguration, selected?: ExecutionModel, signal?: AbortSignal): Promise<ModelResolution> {
     signal?.throwIfAborted();
@@ -270,15 +278,18 @@ export class AgentFactory {
       const connection = global.models.find(item => item.id === id);
       if (!connection || (selected && !executionModelsEqual(selected, managedExecutionModel(connection)))) throw unavailable();
       try {
-        const modelRuntime = await this.managedModels(global);
+        const snapshot = snapshotManagedConnection(connection);
+        const key = modelConnectionKey(snapshot);
+        const modelRuntime = await this.managedModel(global, snapshot, key);
         signal?.throwIfAborted();
         const model = modelRuntime.getModel(managedProviderId(connection), connection.modelId);
         if (!model) throw unavailable();
         return {
           profile, defaults: {}, modelRuntime, model: modelRole !== "worker" ? mainManagedModel(model) : model,
-          key: [modelConnectionKey(connection), model.contextWindow, policyKey].join(":"), connection, context,
+          key: [key, model.contextWindow, policyKey].join(":"), connection, requestKey: snapshot.requestKey, context,
         };
       } catch (error) {
+        if (isManagedKeyError(error)) throw new AppError(error.status, error.code, `${roleName}：${error.message}`);
         if (selected) throw unavailable();
         throw error;
       }
@@ -505,13 +516,13 @@ export class AgentFactory {
           .errors.map((e) => e.error)
           .join("\n")),
       );
-    const { modelRuntime, model } = prepared;
+    const { modelRuntime, model, requestKey } = prepared;
     summaryReserve = configureCompaction(settingsManager, model, policy);
     // A queued prompt can overlap the current turn. Keep its diagnostics separate.
     type CallDiagnostics = { key?: string; started: boolean };
     const diagnostics = new AsyncLocalStorage<CallDiagnostics>();
     const withModelErrors = async <T>(action: () => Promise<T>): Promise<T> => {
-      const context: CallDiagnostics = { key: prepared.connection?.apiKey, started: false };
+      const context: CallDiagnostics = { key: requestKey, started: false };
       try {
         return await diagnostics.run(context, action);
       } catch (error) {
@@ -522,7 +533,7 @@ export class AgentFactory {
           const legacy = await modelRuntime.getAuth(model).catch(() => undefined);
           key = legacy?.auth.apiKey;
         }
-        const detail = key ? modelDiagnostic(errorText(error), key) : "模型调用失败，请检查模型连接";
+        const detail = key ? modelDiagnostic(errorText(error), key, prepared.connection?.apiKey) : "模型调用失败，请检查模型连接";
         // SDK errors may also carry request headers in a nested cause.
         if (error instanceof BackgroundModelFailure) throw new BackgroundModelFailure(detail);
         if (error instanceof AppError) throw new AppError(error.status, error.code, detail);
@@ -619,7 +630,12 @@ export class AgentFactory {
       };
     }
     // Wrap this session only, preserving SDK request preparation and provider routing.
-    const streamFunction = session.agent.streamFunction;
+    const sdkStream = session.agent.streamFunction;
+    // Keep authentication diagnostics out of SDK assistant entries as well as
+    // public errors, without filtering the actual assistant message content.
+    const cleanDiagnostics = requestKey ? modelStreamDiagnostics(requestKey, prepared.connection?.apiKey) : undefined;
+    const streamFunction: typeof sdkStream = cleanDiagnostics ? (...args) =>
+      protectModelStream(args[0], () => sdkStream(...args), cleanDiagnostics) : sdkStream;
     let transportAbort = new AbortController();
     let transportActive = false;
     let callPurpose: ModelAttemptPurpose = "unknown";
@@ -691,8 +707,8 @@ export class AgentFactory {
         budgetError = undefined;
       }
       if (skillContent) skillProjected = true;
-      // A tool continuation or SDK retry can use a new key in the same run.
-      // Use the SDK's prepared request without a second credential resolution.
+      // Legacy auth can change during a continuation or retry. Observe the
+      // SDK's prepared auth without fetching credentials a second time.
       const diagnostic = prepared.connection ? undefined : diagnostics.getStore();
       if (diagnostic) {
         diagnostic.started = true;
@@ -733,7 +749,7 @@ export class AgentFactory {
           const notify = handoff.onMainResponseHeaders;
           handoff.onMainResponseHeaders = undefined;
           try {
-            notify({ model, apiKey: options?.apiKey, fetch: requestFetch,
+            notify({ model, apiKey: requestKey ?? options?.apiKey, fetch: requestFetch,
               executionId: record.id, sdkSessionId: sdkSessionId! });
           } catch { /* Naming cannot affect the Main response stream. */ }
         } : progress, protectRequest),

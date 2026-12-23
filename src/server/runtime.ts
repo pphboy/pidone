@@ -5,7 +5,7 @@ import { basename, join, sep } from "node:path";
 import { homedir } from "node:os";
 import { MemoryService } from "./memory.js";
 import { memoryCreateSchema, memoryScopeSchema, memoryTypeSchema } from "../shared/memory.js";
-import { modelDiagnostic } from "./model-credentials.js";
+import { isManagedKeyError, modelDiagnostic } from "./model-credentials.js";
 import { fetchSingleModelRequest } from "./model-transport.js";
 import { executionStrategySchema, roleSchema, sessionNameSchema } from "../shared/contracts.js";
 import type { ExecutionRole, ExecutionTeam } from "../shared/execution-presets.js";
@@ -593,7 +593,7 @@ export class Runtime {
     return teamSummary(this.store, taskId, (this.taskLayer.scopes.get(taskId)?.workerJobs ?? new WorkerPool()).unstarted(task, this.store));
   }
   executionMonitor(taskId: string, executionId: string) {
-    return executionDetail(this.store, taskId, executionId, this.factory.modelSettingsStore.savedKeysForExport());
+    return executionDetail(this.store, taskId, executionId, this.factory.modelSettingsStore.savedKeyInputs());
   }
   private scopeFacts(taskId: string) {
     const {prototypes, ...task} = this.store.task(taskId);
@@ -644,7 +644,7 @@ export class Runtime {
         ...item, reason: reason?.slice(0, 240), reasonTruncated: !!reason && reason.length > 240,
       })) : undefined;
     const handoff = lead && changed?.length
-      ? { changed, keys: this.factory.modelSettingsStore.savedKeysForExport() } : undefined;
+      ? { changed, keys: this.factory.modelSettingsStore.savedKeyInputs() } : undefined;
     return { ...facts, ...evidence(this.store, task, handoff).summary, workItems };
   }
   private async taskModel(taskId: string, role: ExecutionRole) {
@@ -1911,29 +1911,25 @@ export class Runtime {
       // Shared catalog initialization is not owned by this request. Stop waiting
       // for it on disconnect/stop; the resolver checks again before using it.
       const prepared = await Promise.race([
-        resolution.catch(() => { throw failed(503); }),
+        resolution.catch(error => { if (isManagedKeyError(error)) throw error; throw failed(503); }),
         aborted(signal, resolution).then((): never => { throw signal.reason; }),
       ]);
       signal.throwIfAborted();
       const transport = (prepared.connection && this.factory.modelTransport.fetchFor(prepared.connection, { singleRequest: true }))
         ?? fetchSingleModelRequest;
-      let requestKey: string | undefined;
-      const fetch: typeof globalThis.fetch = (input, init) => {
-        // A redirect would send a second request and could move credentials or the first question.
-        const request = new Request(input, { ...init, redirect: "error" });
-        requestKey = request.headers.get("x-api-key") ?? request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-        return transport(request);
-      };
+      // A redirect would send a second request and could move credentials or the first question.
+      const fetch: typeof globalThis.fetch = (input, init) => transport(new Request(input, { ...init, redirect: "error" }));
       const name = await generateSessionName({ prepared, model: prepared.model, fetch, signal, user, store: this.store,
         usageOwner: { sessionId, executionId: null },
       });
       signal.throwIfAborted();
-      if (!name || modelDiagnostic(name, prepared.connection?.apiKey, requestKey) !== name) throw failed(502);
+      if (!name) throw failed(502);
       return { name };
     } catch (error) {
       this.store.session(sessionId); // Deletion wins over a late naming response.
       if (requestSignal.aborted || this.titleAbort.signal.aborted) throw failed(499);
       if (deadline.aborted) throw failed(504);
+      if (isManagedKeyError(error)) throw error;
       // Never pass SDK diagnostics or arbitrary upstream content to callers.
       throw failed(error instanceof AppError && error.code === "SESSION_NAME_SUGGESTION_FAILED" ? error.status : 502);
     } finally { release(); }
@@ -2854,7 +2850,8 @@ export class Runtime {
             if (control || scope.control || !scope.lead || this.scheduledLead.getStore()?.taskId !== taskId ||
                 !this.isScheduledLead(taskId, sessionId) || args.goalRevision !== task.goalRevision)
               throw new AppError(409, "STALE_GOAL", "仅可为当前后台实施目标声明策略");
-            const strategyReason = modelDiagnostic(args.summary, ...this.factory.modelSettingsStore.savedKeysForExport());
+            const strategyReason = modelDiagnostic(args.summary, scope.lead.preparedModel?.requestKey,
+              ...this.factory.modelSettingsStore.savedKeyInputs());
             const lead = scope.lead.record;
             const decision = { executionStrategy: args.executionStrategy, strategyReason, goalRevision: args.goalRevision };
             this.store.recordStrategy(taskId, lead, decision);

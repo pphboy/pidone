@@ -4,6 +4,7 @@ import {
 } from "../shared/execution-presets.js";
 import { executionModelReference, type AgentFactory } from "./agents.js";
 import { managedExecutionModel } from "./model-settings.js";
+import { isManagedKeyError } from "./model-credentials.js";
 import { AppError } from "./store.js";
 
 export class ExecutionSelectionError extends AppError {
@@ -21,6 +22,7 @@ export class ExecutionSelectionError extends AppError {
 
 function modelIssue(role: ExecutionRole, error: unknown): ExecutionSelectionIssue {
   const label = role === "taskLead" ? "TaskLead" : "Worker";
+  if (isManagedKeyError(error)) return { role, kind: "model", code: error.code, message: error.message };
   const code = error instanceof AppError ? error.code : "EXECUTION_MODEL_UNAVAILABLE";
   const reasons: Record<string, string> = {
     MODEL_CONFIGURATION_REQUIRED: "没有可用的默认模型，请检查连接或选择其他模型",

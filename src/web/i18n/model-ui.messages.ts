@@ -9,7 +9,7 @@ export const modelUiMessages = defineMessages({
  globalSettings: "全局设置", globalScope: "本机当前用户的所有项目共用模型设置。更改从下一次空闲开始的模型调用生效。",
  homeSetupNotice: "尚未连接模型。可以先添加项目，对话前再设置。", connectModel: "连接模型",
  setupFirst: "连接第一个模型", setupIntro: "对话和执行任务都需要模型。设置一次，所有项目共用。", setupShared: "共用此模型",
- apiKey: "API Key", testSuccess: "连接测试成功", setupKeyHint: "API Key 仅由本机 PiDone 服务保存，不写入浏览器存储。", setupTestSuccess: "连接测试成功。当前输入尚未保存。",
+ apiKey: "API Key", keyReferenceHint: "填写普通 Key 或完整环境变量引用，如 ${OPENAI_API_KEY}。", testSuccess: "连接测试成功", setupKeyHint: "API Key 仅由本机 PiDone 服务保存，不写入浏览器存储。", setupTestSuccess: "连接测试成功。当前输入尚未保存。",
  setupLater: "稍后设置", setupSaveDefault: "保存为默认模型", reloadDiscard: "放弃草稿并重新读取",
 }, {
  delete: "Delete model", deleteNamed: "Delete {model} ({address})", deleteTitle: "Delete {model}?", deleteBlocked: "Cannot delete {model}", deleteCancel: "Cancel deletion", deleteConfirm: "Confirm deletion", deleteJump: "Go to assignments", deleteAdd: "Add a replacement model", deleteLast: "This is the last connection. Add a replacement, then change assignments.", deleteAssigned: "Change these assignments before requesting deletion again: {roles}.", deleteImpact: "Removes the connection and local key from all projects, without revoking the provider key. Tasks and plans depending on it cannot call it; history, usage and in-flight calls remain.", deleteReload: "Reload and review again", deleted: "Model deleted", saved: "Model saved", assigned: "Model assignment updated",
@@ -21,6 +21,6 @@ export const modelUiMessages = defineMessages({
  globalSettings: "Global settings", globalScope: "All projects for your user account on this device share model settings. Changes apply to calls started after becoming idle.",
  homeSetupNotice: "No model connected. You can add projects now and connect a model before starting a conversation.", connectModel: "Connect model",
  setupFirst: "Connect your first model", setupIntro: "Conversations and tasks need a model. Set it up once for all your projects.", setupShared: "Share this model",
- apiKey: "API Key", testSuccess: "Connection test passed", setupKeyHint: "PiDone saves the API key on this device, not in your browser.", setupTestSuccess: "Connection test passed. Your inputs haven’t been saved.",
+ apiKey: "API Key", keyReferenceHint: "Enter a key or a whole environment reference, e.g. ${OPENAI_API_KEY}.", testSuccess: "Connection test passed", setupKeyHint: "PiDone saves the API key on this device, not in your browser.", setupTestSuccess: "Connection test passed. Your inputs haven’t been saved.",
  setupLater: "Set up later", setupSaveDefault: "Save as default model", reloadDiscard: "Discard draft and reload",
 });

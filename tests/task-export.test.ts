@@ -50,7 +50,8 @@ it("downloads independent task directories with attributed history and offline m
     await expect(stat(cfg.globalModelSettingsFile)).rejects.toMatchObject({ code: "ENOENT" });
 
     const settings = new ModelSettingsStore(cfg.globalModelSettingsFile);
-    const secret = "fixture-model-export-key";
+    const secret = "fixture-model-export-key", reference = "${_exportFixture2}";
+    vi.stubEnv("_exportFixture2", secret);
     const privateDir = join(cfg.dataDir, protectedPrototype.path);
     await mkdir(privateDir);
     await writeFile(join(privateDir, "index.html"), "<p>Private</p>");
@@ -58,8 +59,9 @@ it("downloads independent task directories with attributed history and offline m
     store.patchTask(task.id, { prototypes: [prototype, missingPrototype, protectedPrototype] });
     const model = { protocol: "anthropic" as const, baseUrl: "https://example.test", modelId: "fixture" };
     settings.save({ ...model, apiKey: secret.slice(0, -4), expectedRevision: 0 });
-    settings.save({ ...model, apiKey: secret, expectedRevision: 1 });
+    settings.save({ ...model, apiKey: reference, expectedRevision: 1 });
     settings.close();
+    const configurationBeforeExport = await readFile(cfg.globalModelSettingsFile);
 
     const main = store.session(task.originMainSessionId);
     const session = store.createSession("Task", task.id);
@@ -78,7 +80,7 @@ it("downloads independent task directories with attributed history and offline m
       store.message(session.id, "user", "file", { attachments: [{ id, name: "image.png", mimeType: "image/png", size: 3 }] });
       await writeFile(join(cfg.dataDir, "attachments", id), bytes);
     }
-    for (const [id, name, content] of [["A-cc", secret + ".txt", "safe"], ["A-dd", "private.txt", secret]] as const) {
+    for (const [id, name, content] of [["A-cc", `${secret}-${reference}.txt`, "safe"], ["A-dd", "private.txt", `${secret} ${reference}`]] as const) {
       store.message(session.id, "user", "file", { attachments: [{ id, name, mimeType: "text/plain", size: content.length }] });
       await writeFile(join(cfg.dataDir, "attachments", id), content);
     }
@@ -90,7 +92,7 @@ it("downloads independent task directories with attributed history and offline m
     const proposalMessage = store.message(main.id, "assistant", "proposal with notes", {
       proposal: { ...proposal, attachmentIds: [attachmentId], attachments: [store.attachment(attachmentId)] },
     });
-    store.message(session.id, "assistant", "export check " + secret);
+    store.message(session.id, "assistant", `export check ${secret} ${reference}`);
     store.message(main.id, "assistant", "delivery", { taskId: task.id, type: "completion" });
     for (const id of ["worker-a", "worker-b"]) {
       store.putExecution({ id, role: "worker", sessionId: session.id, taskId: task.id, model: "test",
@@ -126,11 +128,15 @@ it("downloads independent task directories with attributed history and offline m
     expect(response.headers["content-disposition"]).toMatch(/^attachment; filename="pidone-tasks-\d{8}T\d{6}Z\.zip"$/);
     const files = unzipSync(response.rawPayload);
     const read = (name: string) => strFromU8(files[task.id + "/" + name]!);
-    expect(Object.keys(files).join("\n")).not.toContain(secret);
-    for (const content of Object.values(files)) {
-      expect(Buffer.from(content).includes(secret)).toBe(false);
+    for (const credential of [secret, reference]) {
+      expect(Object.keys(files).join("\n")).not.toContain(credential);
+      expect(Object.values(files).every(content => !Buffer.from(content).includes(credential))).toBe(true);
     }
-    expect(read("messages.json")).toContain("export check [REDACTED]");
+    expect(read("attachments/A-cc/[REDACTED]-[REDACTED].txt")).toBe("safe");
+    expect(read("messages.json")).toContain("export check [REDACTED] [REDACTED]");
+    expect(await readFile(join(cfg.dataDir, "attachments", "A-dd"), "utf8")).toBe(`${secret} ${reference}`);
+    expect(await readFile(cfg.globalModelSettingsFile)).toEqual(configurationBeforeExport);
+    expect(configurationBeforeExport.includes(secret)).toBe(false);
     expect(read("monitor.json")).toContain("[REDACTED]");
     expect(read("task.json")).toContain("[REDACTED]");
     expect(read("previews/" + preview.messageId + ".json")).toContain("example [REDACTED]");
@@ -208,6 +214,7 @@ it("downloads independent task directories with attributed history and offline m
     expect(unavailable.json().code).toBe("MODEL_SETTINGS_UNAVAILABLE");
     expect(await readFile(cfg.globalModelSettingsFile, "utf8")).toBe("unreadable model settings");
   } finally {
+    vi.unstubAllEnvs();
     await runtime.close();
     await app.close();
     store.close();
@@ -302,22 +309,26 @@ it("snapshots saved keys per download without applying drafts or retired keys", 
   const task = store.insertTask(taskFixture(store));
   const session = store.createSession("Task", task.id);
   const model = { protocol: "anthropic" as const, baseUrl: "https://example.test", modelId: "fixture" };
-  const original = "first-key second-key draft-key";
+  const original = "${exportCurrent} first-key second-key ${exportDraft} draft-key ${exportMissing}";
   store.message(session.id, "user", original);
+  vi.stubEnv("exportCurrent", "first-key");
+  vi.stubEnv("exportDraft", "draft-key");
+  vi.stubEnv("exportMissing", undefined);
   const read = async (stream: ReturnType<typeof exportTasks>) => {
     const files = unzipSync(await buffer(stream));
     return JSON.parse(strFromU8(files[task.id + "/messages.json"]!))[0].content;
   };
   try {
-    const first = settings.save({ ...model, apiKey: "first-key", expectedRevision: 0 });
+    settings.save({ ...model, apiKey: "${exportCurrent}", expectedRevision: 0 });
+    settings.save({ ...model, apiKey: "${exportMissing}", expectedRevision: 1 });
     const before = exportTasks(runtime, [task.id]);
-    settings.save({ ...model, id: first.defaultModelId!, apiKey: "second-key", expectedRevision: first.revision });
-    settings.draft({ ...model, apiKey: "draft-key" });
+    vi.stubEnv("exportCurrent", "second-key");
+    settings.draft({ ...model, apiKey: "${exportDraft}" });
     const after = exportTasks(runtime, [task.id]);
-    expect(await read(after)).toBe("first-key [REDACTED] draft-key");
-    expect(await read(before)).toBe("[REDACTED] second-key draft-key");
+    expect(await read(after)).toBe("[REDACTED] first-key [REDACTED] ${exportDraft} draft-key [REDACTED]");
+    expect(await read(before)).toBe("[REDACTED] [REDACTED] second-key ${exportDraft} draft-key [REDACTED]");
     expect(store.messages(session.id)[0]?.content).toBe(original);
-  } finally { await runtime.close(); store.close(); }
+  } finally { vi.unstubAllEnvs(); await runtime.close(); store.close(); }
 });
 
 it("names task exports with the request's UTC second", async () => {

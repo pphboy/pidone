@@ -21,6 +21,7 @@ const requests: Record<string, { query: string; scope: "project" | "global"; act
   global: { query: "preview-global-guide", scope: "global" },
   partial: { query: "preview-partial-guide", scope: "global", action: "load_and_enable_main", resume: true },
   resume: { query: "preview-resume-guide", scope: "project", action: "use_once" },
+  "resume-without-key": { query: "preview-resume-key-guide", scope: "project", action: "enable_main", resume: true },
   conflict: { query: "preview-conflict-guide", scope: "project", action: "enable_main" },
   disconnect: { query: "preview-disconnect-guide", scope: "project", action: "enable_main" },
 };
@@ -45,7 +46,9 @@ export async function startMainSkillActionsPreview(port: number, host: string) {
   await mkdir(retained, { recursive: true });
   await writeFile(join(retained, "SKILL.md"), "---\nname: preview-retained-guide\ndescription: Existing global selection retained by preview loading.\n---\n");
   const counts = { proposalCalls: 0, continuationCalls: 0, mainRequests: 0 };
+  let upstreamRequests = 0;
   const model = createServer(async (request, response) => {
+    upstreamRequests += 1;
     if (request.method !== "POST" || !request.url?.startsWith("/v1/messages")) { response.writeHead(404).end(); return; }
     try {
       const buffers: Buffer[] = [];
@@ -116,7 +119,7 @@ export async function startMainSkillActionsPreview(port: number, host: string) {
     await Promise.all([project, dir].map(path => rm(path, { recursive: true, force: true })));
   } });
   app.get("/__test/main-skill-actions/preview", (_request, reply) => reply.redirect(entry));
-  app.get("/__test/main-skill-actions/info", () => ({ projectId: projectRecord.id, entry, prompts: Object.keys(requests).map(key => prefix + key), counts }));
+  app.get("/__test/main-skill-actions/info", () => ({ projectId: projectRecord.id, entry, prompts: Object.keys(requests).map(key => prefix + key), counts, upstreamRequests }));
   // Deliberately change the actual source *after* proposal; conflict/read-back
   // are still handled by the production decision route with real resource state.
   app.post("/__test/main-skill-actions/change-source", async () => {

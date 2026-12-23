@@ -7,7 +7,8 @@ const providerPath = "/api/models/list";
 const statsPath = "/__test/models/list-stats";
 const primary = "catalog/Primary", mini = "catalog/Mini-42";
 type Provider = { protocol: "anthropic" | "openai"; baseUrl: string; apiKey: string };
-type Fixture = { project: string; modelIds: string[]; openai: Provider; anthropic: Provider; slow: string; once: string; empty: string; unavailable: string; network: string };
+type Fixture = { project: string; modelIds: string[]; openai: Provider; anthropic: Provider; slow: string; once: string; empty: string; unavailable: string; network: string;
+  references: Record<"openai" | "anthropic" | "missing", string> };
 type Stats = { calls: { path: string; authenticated: boolean }[]; cancelled: number; tests: number };
 const fixture = async (request: APIRequestContext): Promise<Fixture> => (await request.get("/__test/models/list-fixture")).json();
 const stats = async (request: APIRequestContext): Promise<Stats> => (await request.get(statsPath)).json();
@@ -19,7 +20,7 @@ const key = (dialog: Locator) => dialog.getByLabel("API Key", { exact: true });
 const address = (dialog: Locator, en = false) => dialog.getByLabel(en ? "API address" : "API 地址", { exact: true });
 const listbox = (dialog: Locator) => dialog.getByRole("listbox");
 const popup = (dialog: Locator) => dialog.locator(".model-list-popover");
-const entry = (dialog: Locator, model: string) => dialog.locator(".model-library-row").filter({ hasText: model }).getByRole("button");
+const entry = (dialog: Locator, model: string) => dialog.locator(".model-library-row").filter({ hasText: model }).locator("button[data-model-edit]");
 
 async function connectFields(dialog: Locator, input: Provider, en = false) {
   await dialog.getByRole("combobox", name(en ? "API type" : "接口类型")).selectOption(input.protocol);
@@ -42,6 +43,15 @@ async function capture(page: Page, file: string) {
   }
 }
 
+async function expectNoStoredCredentials(page: Page, ...credentials: string[]) {
+  const storage = JSON.stringify(await page.context().storageState({ indexedDB: true }));
+  const session = await page.evaluate(() => JSON.stringify(sessionStorage));
+  for (const credential of credentials) {
+    expect(storage).not.toContain(credential);
+    expect(session).not.toContain(credential);
+  }
+}
+
 test.beforeEach(async ({ request }) => {
   expect((await request.post("/__test/models/reset", { data: { unconfigured: true } })).ok()).toBe(true);
   expect((await request.post(`${statsPath}/reset`)).ok()).toBe(true);
@@ -52,7 +62,7 @@ test.afterEach(async ({ request }) => {
 });
 
 test("first run fetches only on request, filters the live input and separates choice from test and save", async ({ page, request }) => {
-  const { openai, modelIds } = await fixture(request);
+  const { openai, modelIds, references } = await fixture(request);
   const before = await settings(request);
   expect(before.source).toBe("unconfigured");
   const requests: string[] = [];
@@ -60,6 +70,11 @@ test("first run fetches only on request, filters the live input and separates ch
   await page.goto("/");
   const dialog = page.getByRole("dialog", name("欢迎使用 PiDone"));
   await button(dialog, "连接模型").click();
+  await expect(key(dialog)).toHaveAccessibleDescription(/\$\{OPENAI_API_KEY\}/);
+  const hint = dialog.getByText("填写普通 Key 或完整环境变量引用，如 ${OPENAI_API_KEY}。", { exact: true });
+  await hint.scrollIntoViewIfNeeded();
+  await expect(hint).toBeInViewport({ ratio: 0.99 });
+  await capture(page, "key-first-run-zh-desktop");
   const input = id(dialog), open = button(dialog, "获取模型列表");
   await input.fill("manual");
   await input.clear();
@@ -80,7 +95,8 @@ test("first run fetches only on request, filters the live input and separates ch
   await expect(dialog.getByRole("alert")).toContainText("请填写 API Key");
   expect(requests).toEqual([]);
   expect((await stats(request)).calls).toEqual([]);
-  await connectFields(dialog, openai);
+  await connectFields(dialog, { ...openai, apiKey: references.openai });
+  await expectNoStoredCredentials(page, openai.apiKey, references.openai);
   await dialog.getByRole("combobox", name("上下文窗口")).selectOption("custom");
   await expect(dialog.getByLabel("自定义窗口（tokens）")).toHaveValue("");
 
@@ -151,8 +167,17 @@ test("first run fetches only on request, filters the live input and separates ch
   expect(saved.roles).toEqual(before.roles);
   await button(dialog, "稍后设置").click();
   await button(page.getByRole("banner"), "全局设置").click();
-  await expect(entry(page.getByRole("dialog", name("全局设置")), "outside-catalog/manual")).toBeVisible();
-  expect(JSON.stringify(await page.context().storageState({ indexedDB: true }))).not.toContain(openai.apiKey);
+  const home = page.getByRole("dialog", name("全局设置"));
+  await entry(home, "outside-catalog/manual").click();
+  await expect(key(home)).toHaveValue("");
+  await expect(key(home)).toHaveAttribute("placeholder", "已保存，留空保留原 Key");
+  await expect(key(home)).toHaveAccessibleDescription(/\$\{OPENAI_API_KEY\}/);
+  await button(home, "测试连接").click();
+  await expect(home.locator(".model-settings-test-result")).toHaveText("连接测试成功");
+  await expectNoStoredCredentials(page, openai.apiKey, references.openai);
+  const publicSettings = JSON.stringify(saved);
+  expect(publicSettings).not.toContain(openai.apiKey);
+  expect(publicSettings).not.toContain(references.openai);
 });
 
 for (const host of ["first run", "home settings"] as const) {
@@ -271,9 +296,9 @@ test("home settings recover from real HTTP failures and preserve the draft throu
   expect(await settings(request)).toEqual(original);
 });
 
-test("project settings keep a long ID readable at 360px, with stored credentials and no assignment changes", async ({ page, request }) => {
-  const { project, anthropic, modelIds } = await fixture(request);
-  const before = await seed(request, anthropic);
+test("project settings keep a long ID readable at 360px, with a saved reference and no assignment changes", async ({ page, request }) => {
+  const { project, anthropic, modelIds, references } = await fixture(request);
+  const before = await seed(request, { ...anthropic, apiKey: references.anthropic });
   await page.setViewportSize({ width: 360, height: 640 });
   await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
   await page.goto(project);
@@ -282,6 +307,14 @@ test("project settings keep a long ID readable at 360px, with stored credentials
   await button(dialog, "Global settings").click();
   await entry(dialog, primary).click();
   const input = id(dialog, "Model ID"), open = button(dialog, "Fetch model list");
+  await expect(key(dialog)).toHaveValue("");
+  await expect(key(dialog)).toHaveAttribute("placeholder", "Saved; leave blank to keep the existing key");
+  await expect(key(dialog)).toHaveAccessibleDescription(/\$\{OPENAI_API_KEY\}/);
+  const hint = dialog.getByText("Enter a key or a whole environment reference, e.g. ${OPENAI_API_KEY}.", { exact: true });
+  await hint.scrollIntoViewIfNeeded();
+  await expect(hint).toBeInViewport({ ratio: 0.99 });
+  expect(await hint.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await capture(page, "key-project-en-360");
   await input.clear();
   await open.click();
   const list = listbox(dialog), longId = modelIds.at(-1)!;
@@ -323,11 +356,61 @@ test("project settings keep a long ID readable at 360px, with stored credentials
   await button(page, "Settings").click();
   await button(dialog, "Global settings").click();
   await entry(dialog, longId).click();
+  await expect(key(dialog)).toHaveValue("");
   await open.click();
   await expect(list.getByRole("option", name(longId))).toBeVisible();
+  expect((await stats(request)).calls.every(call => call.authenticated)).toBe(true);
+  await expectNoStoredCredentials(page, anthropic.apiKey, references.anthropic);
   await button(dialog, "Close settings").click();
   await expect(dialog).toBeHidden();
   await expect(button(page, "Settings")).toBeFocused();
+});
+
+test("home settings explain malformed and missing references and let a plain key repair the draft", async ({ page, request }) => {
+  const { anthropic, references } = await fixture(request);
+  const before = await seed(request, anthropic);
+  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
+  await page.goto("/");
+  await button(page.getByRole("banner"), "Global settings").click();
+  const dialog = page.getByRole("dialog", name("Global settings"));
+  await button(dialog, "Add model").click();
+  const malformed = "$PIDONE_E2E_MODEL_KEY_ANTHROPIC";
+  await connectFields(dialog, { ...anthropic, apiKey: malformed }, true);
+  await id(dialog, "Model ID").fill("catalog");
+  await button(dialog, "Save model").click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("Invalid API key format");
+  await expect(key(dialog)).toHaveValue(malformed);
+  expect(await settings(request)).toEqual(before);
+  await button(dialog, "Fetch model list").click();
+  await expect(key(dialog)).toBeFocused();
+  await expect(key(dialog)).toHaveAccessibleDescription(/Invalid API key format/);
+
+  await key(dialog).fill(references.missing);
+  await button(dialog, "Fetch model list").click();
+  await expect(key(dialog)).toBeFocused();
+  await expect(key(dialog)).toHaveAttribute("aria-invalid", "true");
+  const missing = /environment variable is unset or empty.+restart PiDone/;
+  await expect(alert).toHaveText(missing);
+  await button(dialog, "Test connection").click();
+  await expect(dialog.locator(".model-settings-test-result")).toHaveText(missing);
+  await expect(key(dialog)).toHaveValue(references.missing);
+  await expect(id(dialog, "Model ID")).toHaveValue("catalog");
+  expect(await stats(request)).toEqual({ calls: [], cancelled: 0, tests: 0 });
+  await expectNoStoredCredentials(page, malformed, references.missing, anthropic.apiKey);
+
+  await key(dialog).fill(anthropic.apiKey);
+  await expect(alert).toHaveCount(0);
+  await button(dialog, "Fetch model list").click();
+  await listbox(dialog).getByRole("option", name(mini)).click();
+  await button(dialog, "Test connection").click();
+  await expect(dialog.locator(".model-settings-test-result")).toHaveText("Connection test passed");
+  await button(dialog, "Save model").click();
+  await entry(dialog, mini).click();
+  await expect(key(dialog)).toHaveValue("");
+  await button(dialog, "Test connection").click();
+  await expect(dialog.locator(".model-settings-test-result")).toHaveText("Connection test passed");
+  await expectNoStoredCredentials(page, malformed, references.missing, anthropic.apiKey);
 });
 
 test("a late provider failure and a timeout cannot overwrite a newer or closed list", async ({ page, request }) => {

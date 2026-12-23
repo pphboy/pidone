@@ -24,6 +24,7 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   const results = await Promise.allSettled(cleanups.splice(0).reverse().map(cleanup => cleanup()));
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const result of results) if (result.status === "rejected") throw result.reason;
 });
 
@@ -55,7 +56,7 @@ async function fixture(logRequests = false) {
   return { config, app, projects, get, post, openRuntime, changed, failureLog, logs, close };
 }
 
-async function upstream() {
+async function upstream(extraKeys: Record<string, string> = {}) {
   const calls: Array<{
     method?: string; path?: string; bearer: string | boolean; key: string | boolean;
     version?: string | string[]; body: string; finished: boolean; closed: boolean;
@@ -66,7 +67,7 @@ async function upstream() {
     if (header === prefix + temporary) return "temporary";
     if (header === prefix + firstKey) return "first";
     if (header === prefix + secondKey) return "second";
-    return "unexpected";
+    return Object.entries(extraKeys).find(([, value]) => header === prefix + value)?.[0] ?? "unexpected";
   };
   let send = (response: ServerResponse) => response.end(JSON.stringify({ data: [{ id: "Model/Full-ID" }] }));
   const server = createServer(async (request, response) => {
@@ -201,7 +202,8 @@ it("uses the named saved Key and neither changes configuration nor sends it to a
   const [f, provider, elsewhere] = await Promise.all([fixture(), upstream(), upstream()]);
   const baseUrl = provider.baseUrl + "/gateway/v1/" + "?tenant=B";
   const draft = { protocol: "openai", baseUrl };
-  for (const [expectedRevision, apiKey] of [firstKey, secondKey].entries()) {
+  vi.stubEnv("list_alt2", secondKey);
+  for (const [expectedRevision, apiKey] of [firstKey, "${list_alt2}"].entries()) {
     const result = await f.post({ ...draft, apiKey, modelId: "same-model", expectedRevision, assignTo: "worker" }, "/api/models");
     expect(result.statusCode).toBe(200);
   }
@@ -245,17 +247,51 @@ it("uses the named saved Key and neither changes configuration nor sends it to a
 it("keeps temporary and saved credentials, provider headers and diagnostics out of real service logs", async () => {
   const [f, provider] = await Promise.all([fixture(true), upstream()]);
   const draft = { protocol: "anthropic", baseUrl: provider.baseUrl };
-  const saved = (await f.post({ ...draft, modelId: "fixture", apiKey: firstKey, expectedRevision: 0 }, "/api/models")).json<ModelSettings>();
+  vi.stubEnv("LIST_SAVED_TEST", firstKey);
+  vi.stubEnv("LIST_DRAFT_TEST", temporary);
+  const saved = (await f.post({ ...draft, modelId: "fixture", apiKey: "${LIST_SAVED_TEST}", expectedRevision: 0 }, "/api/models")).json<ModelSettings>();
   provider.body(401, raw);
-  expectFailure(await f.post({ ...draft, id: saved.defaultModelId!, apiKey: temporary }), 502, "MODEL_LIST_AUTH");
+  expectFailure(await f.post({ ...draft, id: saved.defaultModelId!, apiKey: "${LIST_DRAFT_TEST}" }), 502, "MODEL_LIST_AUTH");
   provider.body(200, JSON.stringify({ data: [{ id: "Model/Full-ID" }] }));
   expect((await f.post({ ...draft, id: saved.defaultModelId! })).statusCode).toBe(200);
   expect(provider.calls.map(call => call.key)).toEqual(["temporary", "first"]);
   const captured = await f.logs!.tail();
   expect(captured.includes('"path":"/api/models/list","statusCode":502')).toBe(true);
   expect(captured.includes('"path":"/api/models/list","statusCode":200')).toBe(true);
-  for (const secret of [firstKey, temporary, raw, "x-api-key", "anthropic-version"])
+  for (const secret of [firstKey, temporary, raw, "${LIST_SAVED_TEST}", "${LIST_DRAFT_TEST}", "x-api-key", "anthropic-version"])
     expect(captured.includes(secret)).toBe(false);
+});
+
+it.each(["openai", "anthropic"] as const)("resolves %s list drafts literally and isolates invalid references", async protocol => {
+  const name = "_listGateway2", reference = "${_listGateway2}", actual = "!list literal-$LIST_CANNOT_EXPAND${LIST_CANNOT_EXPAND} $$";
+  vi.stubEnv("LIST_CANNOT_EXPAND", "must-not-appear");
+  vi.stubEnv(name, undefined);
+  const [f, provider] = await Promise.all([fixture(), upstream({ literal: actual })]);
+  const draft = { protocol, baseUrl: provider.baseUrl + "/gateway/v1" };
+  const created = await f.post({ ...draft, modelId: "fixture", apiKey: reference, expectedRevision: 0 }, "/api/models");
+  expect(created.statusCode).toBe(200);
+  const edit = { ...draft, id: created.json<ModelSettings>().defaultModelId! };
+  for (const value of [undefined, "", " \t "]) {
+    vi.stubEnv(name, value);
+    expectFailure(await f.post(edit), 400, "API_KEY_ENV_UNAVAILABLE");
+  }
+  for (const apiKey of ["${_listGateway", "$LOCAL_LIST", "pre${_listGateway2}", "!invalid fixture", "$(fixture)"]) {
+    const result = await f.post({ ...edit, apiKey });
+    expectFailure(result, 400, "API_KEY_INVALID_SYNTAX");
+    expect(result.body).not.toContain(apiKey);
+  }
+  expect(provider.calls).toEqual([]);
+  expect((await f.post({ ...edit, apiKey: temporary })).json()).toEqual({ modelIds: ["Model/Full-ID"] });
+  vi.stubEnv(name, actual);
+  provider.body(200, JSON.stringify({ data: [
+    { id: reference }, { id: `Bearer ${actual}` }, { id: "Safe/Model" },
+  ] }));
+  expect((await f.post({ ...draft, apiKey: reference })).json()).toEqual({ modelIds: ["Safe/Model"] });
+  expect((await f.post(edit)).json()).toEqual({ modelIds: ["Safe/Model"] });
+  expect(provider.calls.map(call => [call.bearer, call.key])).toEqual(["temporary", "literal", "literal"].map(label =>
+    protocol === "openai" ? [label, false] : [false, label]));
+  expect((await f.get()).body).not.toContain(reference);
+  expect(f.failureLog).not.toHaveBeenCalled();
 });
 
 it("rejects credentials in URL queries and invalid bodies without logging them", async () => {

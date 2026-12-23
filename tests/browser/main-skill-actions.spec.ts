@@ -2,6 +2,8 @@ import { expect, test, type Locator, type Page, type TestInfo } from "@playwrigh
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentResourcesView, DiscoveredSkillsView } from "../../src/shared/agent-resources.js";
+import type { MainSkillActionCard } from "../../src/shared/main-skill-actions.js";
+import type { ModelSettings } from "../../src/shared/model-settings.js";
 
 const preview = "/__test/main-skill-actions";
 const draft = (page: Page) => page.locator("#chat-draft");
@@ -22,7 +24,9 @@ async function shot(page: Page, info: TestInfo, name: string) {
 async function start(page: Page, locale: keyof typeof labels, width: number) {
   const l = labels[locale];
   await page.setViewportSize({ width, height: 850 });
-  await page.addInitScript(lang => localStorage.setItem("pidone.language", lang), locale);
+  await page.addInitScript(lang => {
+    if (!localStorage.getItem("pidone.language")) localStorage.setItem("pidone.language", lang);
+  }, locale);
   await page.goto(`${preview}/preview`);
   await expect(draft(page)).toBeVisible();
   await page.locator(".deck-controls").getByRole("button", { name: l.newMain, exact: true }).click();
@@ -238,4 +242,50 @@ test("one-time material resumes the original chat and its result is separate", a
   await expect(page.getByText("Fixture resumed with the selected Skill material.")).toBeVisible();
   await expect.poll(() => proposalCounts(page)).toEqual({ proposalCalls: before.proposalCalls + 1, continuationCalls: before.continuationCalls + 1, mainRequests: before.mainRequests + 4 });
   await shot(page, info, "skill-actions-en-resumed");
+});
+
+test("an applied Skill reports an unavailable credential without calling upstream", async ({ page }, info) => {
+  const l = await start(page, "en", 1280);
+  const card = await propose(page, "resume-without-key", "preview-resume-key-guide");
+  await expect(page.locator(".deck-activity")).toHaveCount(0);
+  const { upstreamRequests: before } = await (await page.request.get(`${preview}/info`)).json() as { upstreamRequests: number };
+  expect(before).toBeGreaterThan(0);
+  const settings = await (await page.request.get("/api/model-settings")).json() as ModelSettings;
+  const { id, modelId, protocol, baseUrl } = settings.models.find(model => model.id === settings.defaultModelId)!;
+  const saveKey = (apiKey: string, expectedRevision: number) => page.request.post("/api/models", {
+    data: { id, modelId, protocol, baseUrl, apiKey, expectedRevision },
+  });
+  const saved = await saveKey("${PIDONE_E2E_SKILL_UNSET_KEY}", settings.revision);
+  expect(saved.ok()).toBeTruthy();
+  const { revision } = await saved.json() as ModelSettings;
+  try {
+    await card.getByRole("button", { name: l.confirm }).click();
+    await expect(card.locator('[data-step="enable_main"]')).toHaveAttribute("data-status", "succeeded");
+    const status = card.locator(".skill-action-continuation");
+    await expect(status).toContainText("Give it a non-empty value in the environment that launches PiDone, then restart PiDone.");
+    await expect(status).toContainText("Saved settings are unaffected.");
+    await expect(status).not.toContainText("PIDONE_E2E_SKILL_UNSET_KEY");
+    expect((await (await page.request.get(`${preview}/info`)).json()).upstreamRequests).toBe(before);
+    await shot(page, info, "skill-actions-en-missing-credential");
+    await page.evaluate(() => localStorage.setItem("pidone.language", "zh"));
+    await page.reload();
+    await expect(status).toContainText("请在启动 PiDone 的环境中将该变量设为非空，再重启 PiDone。");
+
+    // Invalid stored syntax cannot be saved via the production API. Exercise
+    // the real card's rendering with only the persisted error code substituted.
+    let code = "API_KEY_INVALID_SYNTAX";
+    const cardId = await card.getAttribute("data-skill-action-id");
+    await page.route("**/skill-actions", async route => {
+      const response = await route.fetch();
+      const cards = await response.json() as MainSkillActionCard[];
+      await route.fulfill({ response, json: cards.map(item => item.id === cardId ? { ...item, continuation: { status: "failed", code } } : item) });
+    });
+    await page.reload();
+    await expect(status).toContainText("请填写普通 Key 或完整引用（如 ${OPENAI_API_KEY}）。");
+    code = "PRIVATE_FIXTURE_OTHER_ERROR";
+    await page.reload();
+    await expect(status).toHaveText("继续原请求: 续接失败，未重试。 已保存的设置不受影响。");
+  } finally {
+    expect((await saveKey("synthetic-offline-key", revision)).ok()).toBeTruthy();
+  }
 });

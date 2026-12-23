@@ -4,6 +4,7 @@ import { Check, X } from "lucide-react";
 import type { MainSkillAction, MainSkillActionCard, MainSkillActionStep, MainSkillSource, SkillActionDecision } from "../../shared/main-skill-actions";
 import { ApiError, mainSkillActionsKey, submitMainSkillDecision } from "../api";
 import { useI18n } from "../i18n";
+import { errorMessages } from "../i18n/errors.messages";
 import { mainSkillActionMessages as m } from "../i18n/main-skill-actions.messages";
 import { Button } from "./ui";
 
@@ -79,6 +80,9 @@ export function MainSkillAction({ card, readError, recheck }: {
   const uncertain = pending && attempt && attempt.status !== "pending";
   const attemptReason = attempt?.error instanceof ApiError ? reason(attempt.error.code) : undefined;
   const continuation = card.continuation;
+  const continuationCode = continuation?.status === "failed" ? continuation.code : undefined;
+  const credentialHint = continuationCode === "API_KEY_ENV_UNAVAILABLE" || continuationCode === "API_KEY_INVALID_SYNTAX"
+    ? t(errorMessages, continuationCode) : undefined;
   const continuationLabel = continuation?.status !== "failed" ? continuation?.status
     : continuation.code === "SKILL_CONTINUATION_UNKNOWN" ? "resumeUnknown"
     : continuation.code === "SKILL_CONTINUATION_STOPPED" || continuation.code === "SKILL_CONTINUATION_INTERRUPTED" ? "interrupted" : "resumeFailed";
@@ -125,7 +129,8 @@ export function MainSkillAction({ card, readError, recheck }: {
       <ul className="skill-action-result">{result.map(step => <Step key={step.step} step={step} />)}</ul>
     </div>}
     {continuationLabel && <p className="skill-action-continuation" role="status"><strong>{t(m, "continuation")}: </strong>
-      {t(m, continuationLabel)} {continuation?.status === "failed" && t(m, card.action === "use_once" ? "noConfigChange" : "savedUnaffected")}
+      {t(m, continuationLabel)} {credentialHint && <>{credentialHint}{" "}</>}
+      {continuation?.status === "failed" && t(m, card.action === "use_once" ? "noConfigChange" : "savedUnaffected")}
     </p>}
   </section>;
 }
