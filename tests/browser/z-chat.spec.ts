@@ -5,6 +5,7 @@ import {
   type APIRequestContext,
 } from "@playwright/test";
 import { test, expectBrowserZoom } from "./task-detail-zoom.fixture";
+import { oldScopeFirstLine, oldScopeNestedHeading, scopeSamples, type ScopeLanguage } from "./scope-review.fixture";
 import type {
   ChatSession,
   MainSettings,
@@ -964,6 +965,286 @@ test("reviews scope and the actual change artifacts before starting a new task",
   await expect(pending.text).toHaveCount(0);
   await expect(pending.message).not.toContainText(proposalPendingText.zh);
   await expect(card.locator(".selection-hint")).toHaveText("仅供回看");
+});
+
+const scopeLabels = {
+  zh: { submit: "按此范围拟提案", expand: "展开完整范围", collapse: "收起范围", pending: "待确认", confirmed: "已确认", updated: "已更新", input: "输入消息", send: "发送消息", proposal: "查看提案", split: "与任务看板并排", hint: "不会创建任务" },
+  en: { submit: "Draft proposal for this scope", expand: "Expand full scope", collapse: "Collapse scope", pending: "Awaiting confirmation", confirmed: "Confirmed", updated: "Superseded", input: "Enter message", send: "Send message", proposal: "View proposal", split: "Split with task board", hint: "not create a task" },
+};
+
+const scopeCard = (page: Page) => page.locator("article.scope-review");
+const messageRow = (card: Locator) => card.locator("xpath=ancestor::*[@data-message-id][1]");
+
+async function sendScopePrompt(page: Page, language: ScopeLanguage, variant: string, uiLanguage = language) {
+  const labels = scopeLabels[uiLanguage];
+  const composer = page.getByRole("textbox", { name: labels.input });
+  await composer.fill(`fixture:scope-review:${language}:${variant}`);
+  await page.getByRole("button", { name: labels.send, exact: true }).click();
+}
+
+async function expectScopeTip(page: Page, label: string) {
+  const tip = page.locator(".scope-action-tip").filter({ hasText: label });
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText(label);
+  await expect(tip).toBeInViewport({ ratio: 1 });
+  expect(await tip.evaluate(el => {
+    // Hit-test the label's corners too: a normal viewport check alone does
+    // not catch overflow clipping or another UI surface painting over it.
+    const { top, right, bottom, left } = el.getBoundingClientRect();
+    el.style.pointerEvents = "auto";
+    const visible = [left + 4, right - 4].every(x =>
+      [top + 4, bottom - 4].every(y => document.elementFromPoint(x, y) === el));
+    el.style.removeProperty("pointer-events");
+    return visible && el.scrollWidth === el.clientWidth;
+  })).toBe(true);
+}
+
+async function expectScopeAction(button: Locator, width: number) {
+  await expect(button).toBeVisible();
+  await expect(button).toHaveText("");
+  await expect(button.locator("svg")).toHaveCount(1);
+  const box = (await button.boundingBox())!;
+  const size = width <= 640 ? 40 : 36;
+  expect(box.width).toBeGreaterThanOrEqual(size);
+  expect(box.height).toBeGreaterThanOrEqual(size);
+}
+
+async function expectNoChatOverflow(page: Page) {
+  const sizes = await page.locator(".messages").evaluate(el => [
+    document.documentElement.scrollWidth - document.documentElement.clientWidth, el.scrollWidth - el.clientWidth,
+  ]);
+  expect(sizes).toEqual([0, 0]);
+}
+
+for (const language of ["zh", "en"] as const) for (const layout of ["standalone", "split", 360, 390] as const) {
+  test(`inline scope ${language} ${layout}: read long and short, confirm and revisit`, async ({ page, request }, info) => {
+    const width = typeof layout === "number" ? layout : 1440;
+    await page.setViewportSize({ width, height: 820 });
+    const session = await openMain(page, request, `Controlled scope ${language} ${layout}`);
+    const labels = scopeLabels[language];
+    const sample = scopeSamples[language];
+    if (language === "en") {
+      await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
+      await page.reload();
+      await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Chat" }).click();
+    }
+    if (layout === "split") {
+      await page.getByRole("button", { name: labels.split }).click();
+      await expect(page.locator(".workbench")).toHaveClass(/workbench-split/);
+    }
+    const proposal = page.getByRole("button", { name: labels.proposal, exact: true });
+    const scope = scopeCard(page).first();
+    const markdown = scope.locator(".scope-markdown");
+    const footer = scope.locator("footer");
+    const submit = footer.getByRole("button", { name: labels.submit, exact: true });
+    const title = scope.getByRole("heading", { name: sample.title, exact: true });
+    await sendScopePrompt(page, language, "long");
+    await expect(scope.locator(".scope-status")).toHaveText(labels.pending);
+    await expect(scope.getByRole("button")).toHaveCount(1);
+    await expect(proposal).toHaveCount(0);
+    await expect(title).toHaveCount(1);
+    await expect(title.getByRole("link")).toHaveAttribute("href", "https://example.com/piwork");
+    await expect(markdown.locator("p").first()).toHaveText(sample.conclusion);
+    await expect(markdown.getByRole("heading", { level: 2 })).toHaveText([sample.requirements, sample.coverage, sample.exclusions, sample.checks]);
+    await expect(markdown.locator("ul > li")).toHaveCount(3);
+    await expect(markdown.locator("ol > li")).toHaveCount(3);
+    await expect(markdown.locator("strong")).toHaveText(["600", "400"]);
+    await expect(markdown.locator("ul")).toHaveCSS("list-style-type", "disc");
+    await expect(markdown.locator("ol")).toHaveCSS("list-style-type", "decimal");
+    await expect(markdown.locator("ul > li").nth(1)).toHaveCSS("margin-top", "5px");
+    await expect(markdown.locator("strong").first()).toHaveCSS("font-weight", "650");
+    await expect(markdown.getByText(sample.lastCheck, { exact: true })).toBeVisible();
+    await expect(footer).toContainText(labels.hint);
+    await expectNoChatOverflow(page);
+    const lead = await markdown.evaluate(el => {
+      const title = el.querySelector("h1")!, para = el.querySelector("p")!;
+      return { width: el.clientWidth, contentWidth: (para as HTMLElement).clientWidth, title: title.getBoundingClientRect().bottom, conclusion: para.getBoundingClientRect().top };
+    });
+    expect(lead.contentWidth).toBeGreaterThan(lead.width - 36);
+    expect(lead.title).toBeLessThan(lead.conclusion);
+    await title.scrollIntoViewIfNeeded();
+    await expect(title).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("long-pending-top.png") });
+    const scroller = page.locator(".messages");
+    const before = await scroller.evaluate(el => el.scrollTop);
+    await submit.scrollIntoViewIfNeeded();
+    const after = await scroller.evaluate(el => el.scrollTop);
+    if (width < 640 || layout === "split") expect(after).toBeGreaterThan(before);
+    await expectScopeAction(submit, width);
+    await submit.hover();
+    await expectScopeTip(page, labels.submit);
+    await page.screenshot({ path: info.outputPath("long-pending-footer.png") });
+    await page.mouse.move(0, 0);
+    await expect(page.locator(".scope-action-tip")).toHaveCount(0);
+    const originalText = await markdown.innerText();
+    const doSubmit = async () => {
+      if (layout === 390) return submit.click();
+      await title.getByRole("link").focus();
+      await page.keyboard.press("Tab");
+      await expect(submit).toBeFocused();
+      await expect(submit).toHaveCSS("outline-style", "solid");
+      await expect(submit).toHaveCSS("outline-width", "2px");
+      await expectScopeTip(page, labels.submit);
+      await page.keyboard.press("Enter");
+    };
+    const confirmRequests: string[] = [];
+    page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/confirm")) confirmRequests.push(req.url()); });
+    await doSubmit();
+    await expect(proposal).toBeVisible();
+    await expect(scope.locator(".scope-status")).toHaveText(labels.confirmed);
+    await expect(footer).toHaveCount(0);
+    await expect(title).toBeVisible();
+    await expect(markdown.locator("p").first()).toBeHidden();
+    const reply = page.locator(".message.user").filter({ has: page.getByText(labels.submit, { exact: true }) });
+    await expect(reply).toHaveCount(1);
+    await expect(reply.locator(".markdown")).toHaveText(labels.submit);
+    await expect(reply.locator(".reply-reference")).toHaveCount(0);
+    expect(confirmRequests).toEqual([]);
+    const snapshot = await (await request.get("/api/projects/P-000000000001/snapshot")).json() as Snapshot;
+    expect(snapshot.tasks.some(task => task.originMainSessionId === session.id)).toBe(false);
+    const sessionUrl = `/api/projects/P-000000000001/sessions/${session.id}/messages`;
+    const messages = await (await request.get(sessionUrl)).json();
+    const expand = scope.getByRole("button", { name: labels.expand, exact: true });
+    const collapse = scope.getByRole("button", { name: labels.collapse, exact: true });
+    await expectScopeAction(expand, width);
+    if (layout !== 390) await expect(expand).toBeFocused();
+    await expand.hover();
+    await expectScopeTip(page, labels.expand);
+    await page.screenshot({ path: info.outputPath("confirmed-collapsed.png") });
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
+    await title.getByRole("link").focus();
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("Shift+Tab");
+    await expect(expand).toBeFocused();
+    await expectScopeTip(page, labels.expand);
+    await page.keyboard.press("Space");
+    await expect(collapse).toBeFocused();
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expectScopeTip(page, labels.collapse);
+    expect(await markdown.innerText()).toBe(originalText);
+    await expect(title).toHaveCount(1);
+    await expectNoChatOverflow(page);
+    await page.screenshot({ path: info.outputPath("confirmed-expanded.png") });
+    await page.keyboard.press("Enter");
+    await expect(expand).toBeFocused();
+    await expect(markdown.locator("p").first()).toBeHidden();
+    expect((await (await request.get(sessionUrl)).json()).map((row: { id: string }) => row.id)).toEqual(messages.map((row: { id: string }) => row.id));
+    await page.reload();
+    const navigation = page.getByRole("navigation", { name: language === "en" ? "Workspace navigation" : "工作区导航" });
+    if (!await page.getByRole("textbox", { name: labels.input }).isVisible()) await navigation.getByRole("button", { name: "Chat" }).click();
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
+    await expect(markdown.locator("p").first()).toBeHidden();
+    if (layout === "split" && !(await page.locator(".workbench").getAttribute("class"))?.includes("workbench-split")) {
+      await page.getByRole("button", { name: labels.split }).click();
+    }
+    await sendScopePrompt(page, language, "short");
+    const short = scopeCard(page).last();
+    await expect(scopeCard(page)).toHaveCount(2);
+    await expect(short.locator(".scope-status")).toHaveText(labels.pending);
+    const shortMarkdown = short.locator(".scope-markdown");
+    await expect(shortMarkdown.getByRole("heading")).toHaveText(sample.shortTitle);
+    await expect(shortMarkdown.locator("p")).toHaveText(sample.shortBody);
+    await expect(shortMarkdown.getByRole("list")).toHaveCount(0);
+    await expectScopeAction(short.getByRole("button", { name: labels.submit }), width);
+    await short.scrollIntoViewIfNeeded();
+    await expectNoChatOverflow(page);
+    await page.screenshot({ path: info.outputPath("short-pending.png") });
+  });
+}
+
+test("scope feedback replaces the current card; legacy text, failed submission and message location stay intact", async ({ page, request }, info) => {
+  const { submit, expand, collapse, input, send, proposal, updated, pending } = scopeLabels.zh;
+  const sessionName = "Controlled legacy scope";
+  const session = await openMain(page, request, sessionName);
+  const sessionUrl = `/api/projects/P-000000000001/sessions/${session.id}`;
+  expect((await request.put(`${sessionUrl}/name`, { data: { name: sessionName } })).ok()).toBe(true);
+  const posts: string[] = [];
+  page.on("request", req => { if (req.method() === "POST" && /\/(answers|confirm)$/.test(req.url())) posts.push(req.url()); });
+  await sendScopePrompt(page, "zh", "legacy");
+  const legacy = scopeCard(page).first();
+  await expect(legacy.locator(".scope-status")).toHaveText(pending);
+  const legacyContent = await legacy.locator(".scope-markdown").innerText();
+  await expect(legacy.getByText(oldScopeFirstLine, { exact: true })).toBeVisible();
+  await expect(legacy.getByRole("heading", { name: oldScopeNestedHeading })).toBeVisible();
+  await expect(legacy.locator("[data-scope-topic]")).toHaveCount(0);
+  await sendScopePrompt(page, "zh", "short");
+  const short = scopeCard(page).nth(1);
+  await expect(legacy.locator(".scope-status")).toHaveText(updated);
+  await expect(legacy.getByText(oldScopeFirstLine, { exact: true })).toBeHidden();
+  await expect(legacy.getByRole("button", { name: submit })).toHaveCount(0);
+  await expect(messageRow(legacy).locator(".message-type")).toHaveCount(0);
+  await expect(short.getByRole("button", { name: submit })).toBeVisible();
+  await expect(page.getByRole("button", { name: proposal })).toHaveCount(0);
+  expect(posts).toEqual([]);
+  await page.reload();
+  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Chat" }).click();
+  await expect(legacy.locator(".scope-status")).toHaveText(updated);
+  await expect(legacy.getByRole("button", { name: expand })).toHaveAttribute("aria-expanded", "false");
+  const shortTitle = scopeSamples.zh.shortTitle;
+  await page.locator(".message-trigger").click();
+  const panel = page.locator("#message-center-panel");
+  const pendingList = panel.locator("section").filter({ has: page.getByRole("heading", { name: "待处理", exact: true }) });
+  const currentReminder = pendingList.getByRole("button").filter({ hasText: shortTitle }).filter({ hasText: sessionName });
+  await expect(currentReminder).toBeVisible();
+  await expect(pendingList.getByRole("button", { name: /引用中的标题不是评审主题/ })).toHaveCount(0);
+  await currentReminder.click();
+  await expect(messageRow(short)).toBeFocused();
+  await legacy.getByRole("button", { name: expand }).click();
+  expect(await legacy.locator(".scope-markdown").innerText()).toBe(legacyContent);
+  await expect(short.getByRole("heading", { name: shortTitle })).toBeVisible();
+  await expect(short.getByRole("button", { name: submit })).toBeVisible();
+  await legacy.getByRole("button", { name: collapse }).click();
+  await expect(legacy.getByText(oldScopeFirstLine, { exact: true })).toBeHidden();
+  await legacy.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("superseded-no-topic.png") });
+  await page.getByRole("textbox", { name: input }).fill("补充说明留在原输入框");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`${sessionUrl}/answers`, async route => { await gate; await route.abort("failed"); });
+  const button = short.getByRole("button", { name: submit });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(button).toBeDisabled();
+  await expect.poll(() => posts.length).toBe(1);
+  release();
+  await expect(page.getByRole("alert")).toContainText("发送状态未确认");
+  await expect(button).toBeEnabled();
+  await expect(page.getByRole("textbox", { name: input })).toHaveText("补充说明留在原输入框");
+  await expect(short.locator(".scope-status")).toHaveText(pending);
+  const afterFailure = await (await request.get(`${sessionUrl}/messages`)).json();
+  expect(afterFailure.filter((row: { replyToQuestionId?: string }) => row.replyToQuestionId)).toHaveLength(0);
+  await page.unroute(`${sessionUrl}/answers`);
+  await button.press("Enter");
+  await expect(page.getByRole("button", { name: proposal })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(posts.map(url => new URL(url).pathname)).toEqual([`${sessionUrl}/answers`, `${sessionUrl}/answers`]);
+  await expect(short.getByRole("heading", { name: shortTitle })).toBeVisible();
+  await short.getByRole("button", { name: expand }).click();
+  await expect(short.locator(".scope-reading").getByRole("heading")).toHaveCount(0);
+  await expect(short.getByText(scopeSamples.zh.shortBody, { exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: input }).fill("fixture:question:text");
+  await page.getByRole("button", { name: send, exact: true }).click();
+  await page.getByRole("textbox", { name: "你的回答" }).fill("用普通回复回答提问");
+  await page.getByRole("button", { name: "确认发送" }).click();
+  await expect(page.locator(".message.user .reply-reference")).toHaveText("回复：你希望最终交付什么？");
+});
+
+test("wide scope content wraps prose and keeps horizontal scrolling local to tables and code", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 360, height: 820 });
+  await openMain(page, request, "Controlled wide Markdown scope");
+  await sendScopePrompt(page, "en", "wide", "zh");
+  // The content language and UI language are independent; use the zh UI for this check.
+  const reading = scopeCard(page).locator(".scope-reading");
+  await expect(reading.locator("pre code")).toContainText("wide-code-");
+  await expectNoChatOverflow(page);
+  for (const selector of [".markdown-table-scroll", "pre"]) {
+    const layout = await reading.locator(selector).evaluate(el => ({ overflow: getComputedStyle(el).overflowX, excess: el.scrollWidth - el.clientWidth }));
+    expect(layout.overflow).toMatch(/auto|scroll/);
+    expect(layout.excess).toBeGreaterThan(0);
+  }
+  await reading.locator("pre").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("local-markdown-scroll.png") });
 });
 
 for (const width of [1280, 360]) for (const language of ["zh", "en"] as const) {

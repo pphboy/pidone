@@ -70,6 +70,30 @@ const userPlugins: NonNullable<Options["remarkPlugins"]> = [
   },
 ];
 
+type ScopeBlock = { type: string; tagName?: string; children?: unknown[]; properties?: Record<string, unknown> };
+
+export const ScopeMarkdown = memo(function ScopeMarkdown({ children, bodyId, open }: { children: string; bodyId: string; open: boolean }) {
+  return <div className="markdown scope-markdown">
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={components} rehypePlugins={[
+      function groupScopeBody() {
+        return (tree: { children: ScopeBlock[] }) => {
+          // Only the first top-level rendered Markdown block can be the topic.
+          // CommonMark already recognizes ATX and Setext; never split the source
+          // or parse the title separately (e.g. links defined later still work).
+          const first = tree.children[0];
+          const topic = first?.type === "element" && /^h[1-6]$/.test(first.tagName ?? "") && first.children?.length ? first : null;
+          if (topic) topic.properties = { ...topic.properties, dataScopeTopic: true };
+          const body: ScopeBlock = {
+            type: "element", tagName: "div", properties: { id: bodyId, hidden: !open, className: ["scope-reading"] },
+            children: topic ? tree.children.slice(1) : tree.children,
+          };
+          tree.children = topic ? [topic, body] : [body];
+        };
+      },
+    ]}>{children}</ReactMarkdown>
+  </div>;
+});
+
 export const ChatMarkdown = memo(function ChatMarkdown({ children, user = false }: { children: string; user?: boolean }) {
   return (
     <div className="markdown">

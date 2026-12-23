@@ -21,6 +21,7 @@ import { previewHttpsProxy } from "../scripts/https-preview-proxy.js";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { workbenchBench, taskOutput, textPieces, type WorkbenchSeed } from "./browser/workbench-updates.fixture.js";
+import { scopeSample, wideScopeMarkdown } from "./browser/scope-review.fixture.js";
 import Database from "better-sqlite3";
 import { anthropicInterruptedText, anthropicTextResponse, anthropicToolResponse, sessionNamingFixture, sessionSuggestionFixture } from "./model-http.js";
 import { AppError } from "../src/server/store.js";
@@ -125,6 +126,15 @@ const fixture = controlledFactory(
         return "";
       }
       if (text.includes("只讨论B")) return "这是 B 的独立讨论。";
+      const inlineScope = /^fixture:scope-review:(zh|en):(long|short|legacy|wide)$/.exec(text);
+      if (inlineScope) {
+        const language = inlineScope[1] === "en" ? "en" : "zh";
+        const variant = inlineScope[2];
+        const scope = scopeSample(language, variant === "short" || variant === "legacy" ? variant : "long")
+          + (variant === "wide" ? `\n\n${wideScopeMarkdown}` : "");
+        await invoke(input, "review_task_scope", { scope }, signal);
+        return "Controlled scope review / 受控范围评审。";
+      }
       if (text.includes("fixture:scoped-proposal")) {
         const scope = text.includes("fixture:scoped-proposal:long")
           ? "为既有工作台审阅计划。\n\n入口与样式：保留聊天中的配置入口，项目顶栏继续提供设置，并让全局设置和项目设置各自保持清晰的归属。\n\n分类按数据归属拆分：全局设置包含模型库、默认模型、角色模型分配、通知和语言；项目设置包含模型用量、角色配置、回收站和任务执行记录。\n\n只做必要改动：复用现有页面与业务规则，保留当前项目草稿，不增加新的设置项。对话中的配置入口继续通往对应配置页。\n\n验收：从首页和两个项目检查配置边界；桌面与窄屏均能操作，模型库保存后从另一个入口重读一致，项目的设置互不影响。\n\n- 保留会话\n- 审阅真实工件"
@@ -3342,6 +3352,16 @@ app.post<{ Body: { sessionId: string } }>(
 // This server exposes powerful test controls; never bind it to a network interface.
 const host = process.env.HOST ?? "127.0.0.1";
 if (host !== "127.0.0.1" && host !== "localhost") throw new Error("E2E server requires loopback HOST");
+if (process.env.PIDONE_SCOPE_REVIEW_PREVIEW === "1") {
+  const title = "受控范围评审 / Controlled scope review";
+  const session = store.createSession(title);
+  store.renameSession(session.id, title);
+  runtime.reviewTaskScope(session.id, scopeSample("zh", "legacy"));
+  runtime.reviewTaskScope(session.id, scopeSample("zh", "long"));
+  const entry = `/projects/P-000000000001?chat=${session.id}`;
+  app.get("/__test/scope-review/preview", (_request, reply) => reply.redirect(entry));
+  console.log(`Controlled scope review fixture: /__test/scope-review/preview → ${entry}`);
+}
 if (process.env.PIDONE_SESSION_PICKER_PREVIEW === "1") {
   const selected = store.createSession("会话列表：桌面、键盘和触屏操作的验收记录");
   const deletable = store.createSession("会话列表：可永久删除的空闲 Main 会话");

@@ -1958,12 +1958,14 @@ function ChatMessageBody({
     proposal = message.role === "assistant" ? message.proposal : null,
     sameDelivery = task?.result && message.delivery && task.result.deliveryRevision === message.delivery.deliveryRevision,
     delivery = showDelivery ? (sameDelivery ? task.result : message.delivery) : null,
-    typeLabel =
-      message.role === "assistant" ? messageTypeLabel(message.type) : null;
+    // Scope cards already show status from the same pending/answer facts as their action.
+    typeLabel = message.role === "assistant" && message.question?.purpose !== "task-scope"
+      ? messageTypeLabel(message.type) : null;
   const onError = (value: string | import("../state").ChatError, code?: string) => onMessageError(message.sessionId, value, code);
   const time = useMemo(() => new Date(message.createdAt).toLocaleTimeString(locale, {
     hour: "2-digit", minute: "2-digit",
   }), [message.createdAt, locale]);
+  const scopeReply = message.role === "user" && replyQuestion?.question?.purpose === "task-scope";
   const ordinaryUser = message.role === "user" && !message.preview && !message.question && !message.proposal && !replyQuestion && !message.replyActivity;
   const confirm = async (action: "confirm" | "reject") => {
     setConfirming(action);
@@ -2006,7 +2008,7 @@ function ChatMessageBody({
         <time>{time}</time>
       </div>
       {message.replyActivity && <ChatReplyActivity activity={message.replyActivity} />}
-      {replyQuestion && (
+      {replyQuestion && !scopeReply && (
         <div className="reply-reference">{t(m, "reply")}{replyQuestion.content}</div>
       )}
       {message.reviewAttention && message.role === "assistant" && message.type === "attention" && message.taskId === message.reviewAttention.taskId
@@ -2023,7 +2025,7 @@ function ChatMessageBody({
       ) : proposal?.review ? (
         pending ? <ChatMarkdown>{t(m, "proposalPending")}</ChatMarkdown> : null
       ) : (
-        <ChatMarkdown user={ordinaryUser}>{replyQuestion?.question?.purpose === "task-scope" ? t(m, "approveScope")
+        <ChatMarkdown user={ordinaryUser}>{scopeReply ? t(m, "approveScope")
           : message.role === "user" && message.proposal?.review ? t(m, "proposalCreate")
           : message.role === "system" ? presentRuntimeFact(locale, message.content) : message.content}</ChatMarkdown>
       )}
