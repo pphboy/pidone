@@ -46,6 +46,7 @@ import {
   deliveryDecisionInputSchema, deliveryEvidenceParamsSchema, deliveryRequestInputSchema, deliveryVersionParamsSchema,
 } from "../shared/delivery.js";
 import { DeliveryDecisionCredentials, currentDeliveryReview } from "./delivery-credentials.js";
+import { skillActionDecisionSchema } from "../shared/main-skill-actions.js";
 
 const idParams = z.object({ id: z.string().regex(/^[A-Za-z0-9-]+$/) });
 const deliveryPath = "/tasks/:id/deliveries";
@@ -62,11 +63,11 @@ function deliveryInput<T>(schema: z.ZodType<T>, input: unknown): T {
   return result.data;
 }
 
-function assertWorkbenchOrigin(request: FastifyRequest) {
+function assertWorkbenchOrigin(request: FastifyRequest, message = "验收操作仅接受同源工作台请求") {
   // app.ts has already validated the local Host. The supported HTTPS proxy maps
   // its own trusted origin to this exact upstream Host; never trust forwarded headers.
   if (request.headers.origin !== `http://${request.headers.host}`)
-    throw new AppError(403, "INVALID_ORIGIN", "验收操作仅接受同源工作台请求");
+    throw new AppError(403, "INVALID_ORIGIN", message);
 }
 
 function registerDeliveryRoutes(app: FastifyInstance) {
@@ -247,6 +248,32 @@ export function registerRuntimeRoutes(app: FastifyInstance, projects: ProjectAcc
     const { cursor } = z.object({ cursor: z.string().min(1).max(1024).optional() }).strict().parse(request.query);
     reply.header("Cache-Control", "no-store");
     return store.messageCenter(cursor);
+  });
+  app.get("/sessions/:id/skill-actions", (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    emptyQuery.parse(request.query);
+    return projectRuntime(request).listMainSkillActions(idParams.extend({ projectId: projectIdSchema }).strict().parse(request.params).id);
+  });
+  app.post("/sessions/:id/skill-actions/:cardId/decision", {
+    onRequest: async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      assertWorkbenchOrigin(request, "Skill 决定仅接受同源工作台请求");
+      // Unlike a plain Origin header, page JavaScript cannot set Sec-Fetch-Site.
+      // The trusted local proxy preserves it while mapping the Origin/Host pair.
+      if (request.headers["sec-fetch-site"] !== "same-origin")
+        throw new AppError(403, "INVALID_ORIGIN", "Skill 决定仅接受同源工作台请求");
+    },
+  }, async (request) => {
+    const { id, cardId } = idParams.extend({ projectId: projectIdSchema, cardId: z.string().regex(/^SC-[a-f0-9]{12}$/) }).strict().parse(request.params);
+    emptyQuery.parse(request.query);
+    const runtime = projectRuntime(request);
+    const card = await runtime.decideMainSkillAction(id, cardId, skillActionDecisionSchema.parse(request.body));
+    if (card.result?.steps.some(step => step.step !== "use_once" && (step.status === "succeeded" || step.status === "unknown"))) {
+      const shared = card.result.steps.some(step => step.step === "load_global" && (step.status === "succeeded" || step.status === "unknown"));
+      try { resourcesChanged(runtime, "Main Skill 选择已更新，请重新核对", shared); }
+      catch (error) { request.log.warn({ err: error }, "Skill settings invalidation failed"); }
+    }
+    return card;
   });
   app.get("/sessions/:id/messages", async (request) =>
     projectRuntime(request).store.messages(idParams.parse(request.params).id),

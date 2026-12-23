@@ -7,6 +7,7 @@ import { FileMoves, type PrototypeFiles } from "./prototype-files.js";
 import type { PrototypeReference } from "../shared/prototype.js";
 import Database from "better-sqlite3";
 import { MemoryHistory } from "./memory-history.js";
+import { MainSkillActionStore } from "./main-skill-action-store.js";
 import { ModelActivityStore } from "./model-activity-store.js";
 import { initializeModelUsage } from "./model-usage.js";
 import { recoverLegacyChatOrder } from "./legacy-chat-order.js";
@@ -305,6 +306,7 @@ function monitorFacts(value: ExecutionMonitorSnapshot) {
 }
 
 export class Store {
+  readonly mainSkillActions: MainSkillActionStore;
   readonly memoryHistory: MemoryHistory;
   readonly modelActivity: ModelActivityStore;
   readonly raw: Database.Database;
@@ -352,6 +354,7 @@ export class Store {
         CREATE TABLE IF NOT EXISTS skill_usage (id TEXT PRIMARY KEY, taskId TEXT NOT NULL, eventKey TEXT NOT NULL, skillId TEXT NOT NULL, skillName TEXT NOT NULL, source TEXT NOT NULL, memberId TEXT NOT NULL, memberName TEXT NOT NULL, role TEXT NOT NULL, usedAt TEXT NOT NULL, UNIQUE(taskId,eventKey,skillId));
         CREATE INDEX IF NOT EXISTS skill_usage_task ON skill_usage(taskId, usedAt);
       `);
+      this.mainSkillActions = new MainSkillActionStore(this.raw);
       initializeModelUsage(this.raw);
       const monitorColumns = this.raw.pragma("table_info(execution_monitor_snapshots)") as { name: string }[];
       if (!monitorColumns.some(column => column.name === "cacheHitRate"))

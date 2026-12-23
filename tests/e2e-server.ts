@@ -37,6 +37,12 @@ import { DeliveryStore } from "../src/server/delivery-store.js";
 initializeAgentProcessEnvironment();
 // PIDONE_E2E_PORT remains the Playwright override; PORT/HOST allow managed previews.
 const port = Number(process.env.PIDONE_E2E_PORT ?? process.env.PORT ?? 4410);
+if (process.env.PIDONE_MAIN_SKILL_ACTIONS_PREVIEW === "1") {
+  const { startMainSkillActionsPreview } = await import("./main-skill-actions-preview.js");
+  await startMainSkillActionsPreview(port, process.env.HOST ?? "127.0.0.1");
+  // Do not initialize the other fixtures (or their unrelated data sources).
+  await new Promise<never>(() => {});
+}
 const root = await gitProject(),
   data = await tempDir(),
   serviceRoot = join(data, "service"),
