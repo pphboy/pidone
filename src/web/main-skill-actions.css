@@ -1,0 +1,48 @@
+.skill-action-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--aw-line);
+  border-radius: var(--aw-radius-lg);
+  background: var(--aw-sidebar);
+  color: var(--aw-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.skill-action-card p { margin: 0; }
+.skill-action-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.skill-action-head h3 { margin: 0; color: var(--aw-ink); font-size: var(--aw-text-body); font-weight: 650; }
+.skill-action-head p { color: var(--aw-accent); font-size: 12px; }
+.skill-action-source { display: grid; gap: 2px; }
+.skill-action-source code { font: 12px/1.45 var(--aw-mono); }
+.skill-action-source code:last-child { color: var(--aw-muted); }
+.skill-action-options { display: grid; gap: 2px; min-width: 0; }
+.skill-action-options legend, .skill-action-impact h4 { color: var(--aw-ink); font-weight: 600; }
+.skill-action-options label { display: flex; gap: 8px; align-items: center; min-height: var(--aw-field-height); padding: 4px 8px; border-radius: var(--aw-radius-md); }
+.skill-action-options input { flex: none; accent-color: var(--aw-accent); }
+.skill-action-options label:has(:checked) { background: var(--aw-selected); color: var(--aw-accent); }
+.skill-action-impact { display: grid; gap: 5px; padding: 8px 10px; background: var(--aw-canvas); border: 1px solid var(--aw-line); border-radius: var(--aw-radius-md); }
+.skill-action-impact h4 { margin: 0; }
+.skill-action-controls { display: flex; justify-content: flex-end; gap: 8px; position: relative; padding-bottom: 23px; }
+.skill-action-controls .btn { flex: none; width: 38px; height: 38px; }
+.skill-action-controls .btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+.skill-action-hint {
+  visibility: hidden;
+  position: absolute;
+  inset: 42px 0 auto auto;
+  pointer-events: none;
+  padding: 1px 6px;
+  border-radius: var(--aw-radius-md);
+  background: var(--aw-ink);
+  color: var(--aw-canvas);
+  font-size: 12px;
+}
+.skill-action-controls:has(.btn:first-child:is(:hover, :focus-visible)):not(:has(.btn:nth-child(2):hover)) .confirm,
+.skill-action-controls:has(.btn:nth-child(2):is(:hover, :focus-visible)):not(:has(.btn:first-child:hover)) .reject { visibility: visible; }
+.skill-action-result { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; }
+.skill-action-result [data-status="succeeded"] strong { color: var(--aw-success); }
+.skill-action-result [data-status="failed"] strong { color: var(--aw-danger); }
+.skill-action-result [data-status="unknown"] strong { color: var(--aw-attention); }
+.skill-action-continuation { border-top: 1px solid var(--aw-line); padding-top: 8px; }
+.skill-action-card > .btn { justify-self: start; height: auto; min-height: 32px; white-space: normal; }

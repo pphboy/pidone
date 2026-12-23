@@ -123,6 +123,23 @@ In the library, open a name to browse files, inspect source and path, or retry a
 
 The project matrix supports search and source/scope filters; selecting does not open a file, and browsing does not change selection. Confirm a source replacement after checking both paths. The Agent selector can read supporting files without changing checks; deselection does not delete directories. Each role's instructions save independently and may be empty.
 
+### Find and use Skills in Main Chat
+
+Ask Main, for example: “Find the newly installed `my-skill`, enable it for this project’s Main, then use it to analyze the project.” Main checks on demand and distinguishes what is available in the current call from saved changes not yet in effect, loaded Skills, discovered candidates, and unavailable sources. You can ask it to rescan supported locations; it does not install or download Skills or query other projects’ private Skills. Main can use enabled Skills on demand as before. Ordinary `$` references need no extra confirmation. Explicit-only Skills require you to explicitly ask to use them; mentioning a name to look it up or enable it is not enough.
+
+When a decision is needed, the card appears next to the original request. Check the name, source, and full path. If several sources share a name, first tell Main which one you want. The card offers only eligible actions:
+
+| Action | Effect |
+| --- | --- |
+| Use once | Provide the selected Skill’s main instructions and directory when resuming the original request. No change to the global library, role assignments, or future `$` suggestions. An unloaded global external Skill cannot be used directly. |
+| Load into global library only | Add a discovered global external Skill to this OS user’s library without removing other entries; existing references may become active again. This does not assign a project role. |
+| Enable for this project’s Main | Save only this project’s Main selection. If the name is already assigned, check both paths before replacing the source in one change. |
+| Load and enable | Confirm once to add to the global library, then enable for this project’s Main. The card reports both steps separately. |
+
+If there are several eligible options, choose one first; none is preselected. A single eligible action still needs confirmation. Use the check icon to confirm or the cross to cancel; hover or tab to either icon to see its name. An ordinary chat reply is not confirmation. Saved changes apply to new calls started from idle, not calls already accepted or queued, other roles, or existing Task teams. Saving settings alone does not call the model or create a Task. If you choose **Use once**, or explicitly ask to use the Skill after enabling and the card indicates resumption, Main resumes the original request once when the same chat can start a new call. Your current draft is not sent.
+
+The card reports each step and any resumption separately. A later step or resumption failure does not undo a saved change. If the connection drops or the outcome is unknown, recheck the card without resending the decision. You can verify saved selections in the existing Skills or Agent settings. If the card expires, reports a conflict, or the source changes, review the source and request a new action.
+
 ## Tasks and communication
 
 Board cards prioritize the full task title and do not display Task IDs. You can still search the board by all or part of a Task ID, or use the copy icon in the top-right corner of a card to copy the full ID without opening details. In task details, the complete actual Task ID appears under the title with a copy button. If copying fails, retry or select the value manually. For a new draft, the system appends six random lowercase hexadecimal digits to a short English action phrase (up to 32 ASCII characters, including hyphens) to form the Change Name. On confirmation, it prefixes the full Change Name with `T-` to form the Task ID. For example, `hide-change-name-align-icons-398e9a` becomes `T-hide-change-name-align-icons-398e9a`; the maximum lengths are 39 and 41 characters, respectively. Existing tasks and proposals are not renamed, whether they have the original eight-digit suffix or independent names such as `T-b0590b18eeed` and `task-15a54db68325`. Historical links and archives remain usable.

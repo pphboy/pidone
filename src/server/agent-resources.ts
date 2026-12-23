@@ -5,6 +5,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -34,7 +35,13 @@ import {
   type SkillImportInput,
 } from "../shared/agent-resources.js";
 import type { Role } from "../shared/contracts.js";
-import { ExternalSkillsDiscovery, externalRoots } from "./external-skills.js";
+import { ExternalSkillsDiscovery, externalRoots, type ExternalScan } from "./external-skills.js";
+import { readSkillMaterial } from "./chat-candidates.js";
+import type {
+  MainSkillAction, MainSkillActionOption, MainSkillActionResult, MainSkillActionStep,
+  MainSkillInvocation, MainSkillSearchEntry, MainSkillSearchResult, MainSkillSource,
+  ProposeSkillActionInput, SearchSkillsInput,
+} from "../shared/main-skill-actions.js";
 import { ExternalSkillCache } from "./external-skill-cache.js";
 import type { DiscoveredSkillsView, GlobalSkillSummary } from "../shared/agent-resources.js";
 import {
@@ -46,6 +53,8 @@ interface IndexedSkill extends ExecutionSkillOption {
   dir: string;
   external: boolean;
   version: string;
+  invocation: MainSkillInvocation;
+  sourceDirectory: string;
 }
 
 type ExecutionSkillCheck = IndexedSkill | ExecutionSkillIssue;
@@ -58,6 +67,49 @@ interface SkillRecord {
   version: number;
 }
 
+interface MainSkillIdentity {
+  source: MainSkillSource;
+  version: string;
+  mainVersion: string;
+  /** Canonical entry path and filesystem identity, not a user-provided path. */
+  entryPath: string;
+  directoryKey: string;
+  entryKey: string;
+}
+
+/** Internal, serializable card data. Only target and options are public. */
+export interface MainSkillActionPlan {
+  projectKey: string;
+  target: MainSkillSource;
+  options: MainSkillActionOption[];
+  identity: MainSkillIdentity;
+  selectionVersion: number;
+  globalRevision: number;
+  replacement?: { identity: MainSkillIdentity; selectionVersion: number };
+}
+
+/** Issued only after the original action succeeds; never sent to the browser or model. */
+export interface MainSkillMaterialAuthorization {
+  projectKey: string;
+  mode: "once" | "enabled";
+  identity: MainSkillIdentity;
+}
+
+export interface MainSkillActionApplication {
+  result: MainSkillActionResult;
+  authorization?: MainSkillMaterialAuthorization;
+}
+
+interface MainSkillCandidate {
+  source: MainSkillSource;
+  description: string;
+  invocation: MainSkillInvocation | null;
+  live: boolean;
+  assignable: boolean;
+}
+
+interface GlobalSelection { revision: number; skills: GlobalSkillSummary[] }
+
 export interface RoleResources {
   role: Role;
   key: string;
@@ -65,6 +117,8 @@ export interface RoleResources {
   skillDirs: string[];
   skillVersions?: string[];
   skillCatalog?: { id: string; name: string; description: string }[];
+  /** Management projection only; does not expand the $ candidates or actor index. */
+  mainSkillSources?: { source: MainSkillSource; invocation: MainSkillInvocation; indexed: boolean }[];
   /** Explicit selections only: invalid items excluded from this call's index. */
   skillIssues?: ExecutionSkillIssue[];
   readAcceptedExternalFile?: (id: string, relative: string) => Promise<string>;
@@ -83,6 +137,20 @@ const emptyVersion = hash("");
 const recordName = "resource.json";
 const instructionName = "AGENTS.md";
 const skillIdPattern = /^S-[a-z0-9]+$/;
+const mainSkillSearchLimit = 40;
+const mainSkillConflict = () => new AppError(409, "RESOURCE_VERSION_CONFLICT", "Skill 或选择已更新，请重新查询并核对来源");
+const mainSkillNotAvailable = () => new AppError(409, "SKILL_ACTION_UNAVAILABLE", "该来源不可用或不符合此操作的条件");
+const invocation = (disabled: boolean): MainSkillInvocation => disabled ? "explicit_only" : "on_demand";
+
+function sameData(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+function sameExternalSource(a: GlobalSkillSummary, b: GlobalSkillSummary) {
+  return a.id === b.id && a.name === b.name && a.directory === b.directory && a.scope === b.scope;
+}
+function mainSkillSource({ id, name, scope, ownership, sources, directory, sourceDirectory }: GlobalSkillSummary): MainSkillSource {
+  return { id, name, scope, ownership, sources: [...sources].sort(), directory, sourceDirectory };
+}
 
 const mimeTypes: Record<string, string> = {
   ".md": "text/markdown",
@@ -184,15 +252,16 @@ export class AgentResources {
     this.removedRoot = join(globalRoot, ".removed");
   }
 
-  private locked<T>(action: () => Promise<T>): Promise<T> {
-    const run = this.tail.then(() => this.coordinated(action), () => this.coordinated(action));
+  private locked<T>(action: () => Promise<T>, initializeSelections = true): Promise<T> {
+    const coordinate = () => this.coordinated(action, initializeSelections);
+    const run = this.tail.then(coordinate, coordinate);
     this.tail = run.then(
       () => {},
       () => {},
     );
     return run;
   }
-  private async coordinated<T>(action: () => Promise<T>): Promise<T> {
+  private async coordinated<T>(action: () => Promise<T>, initializeSelections: boolean): Promise<T> {
     await this.ensureRoot();
     if (!this.db) {
       this.db = new Database(join(dirname(this.skillsRoot), "coordination.sqlite"));
@@ -208,23 +277,28 @@ export class AgentResources {
     }
     try {
       db.exec("CREATE TABLE IF NOT EXISTS leases (token TEXT PRIMARY KEY, pid INTEGER NOT NULL, skill_id TEXT NOT NULL)");
-      if ("dataDir" in this.config) await this.loadSelections();
+      if ("dataDir" in this.config) await this.loadSelections(initializeSelections);
       const result = await action();
       db.exec("COMMIT");
       return result;
     } catch (error) {
-      db.exec("ROLLBACK");
+      if (db.inTransaction) db.exec("ROLLBACK");
       throw error;
     }
   }
-  private async loadSelections() {
-    try {
-      const data = JSON.parse(await readFile(this.selectionsPath, "utf8"));
+  private async readSelections(): Promise<{ selections: AgentResources["selections"]; warnings: string[] } | undefined> {
+    try { return JSON.parse(await readFile(this.selectionsPath, "utf8")); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return undefined;
+    }
+  }
+  private async loadSelections(initialize: boolean) {
+    const data = await this.readSelections();
+    if (data) {
       this.selections = data.selections;
       this.migrationWarnings = data.warnings;
       return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     this.selections = {};
     this.migrationWarnings = [];
@@ -235,7 +309,12 @@ export class AgentResources {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       entries = [];
     }
-    for (const id of entries.filter((item) => skillIdPattern.test(item))) {
+    const legacyIds = entries.filter((item) => skillIdPattern.test(item));
+    if (!initialize) {
+      if (legacyIds.length) throw mainSkillConflict(); // Never migrate while querying or deciding a card.
+      return;
+    }
+    for (const id of legacyIds) {
       const legacyPath = join(legacyRoot, id);
       try {
         for (const path of [legacyRoot, legacyPath, join(legacyPath, recordName), join(legacyPath, "content")]) {
@@ -297,9 +376,10 @@ export class AgentResources {
     if (!skill || skill.name !== name || !skillDescriptionSchema.safeParse(skill.description).success)
       throw new Error("主说明无效");
   }
-  private async saveSelections() {
+  private async saveSelections(selections = this.selections) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
-    await this.atomicWrite(this.selectionsPath, JSON.stringify({ selections: this.selections, warnings: this.migrationWarnings }, null, 2) + "\n");
+    await this.atomicWrite(this.selectionsPath, JSON.stringify({ selections, warnings: this.migrationWarnings }, null, 2) + "\n");
+    this.selections = selections;
   }
   private async ensureRoot() {
     await Promise.all(
@@ -547,15 +627,19 @@ export class AgentResources {
     return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n# ${name}\n\n## 使用方法\n\n在此填写该 Skill 的工作方法。\n`;
   }
 
-  private async globalSelection(): Promise<{ revision: number; skills: GlobalSkillSummary[] }> {
+  private get globalSelectionPath(): string { return join(dirname(this.skillsRoot), "external-selection.json"); }
+  private async globalSelection(): Promise<GlobalSelection> {
     try {
-      const value = JSON.parse(await readFile(join(dirname(this.skillsRoot), "external-selection.json"), "utf8"));
+      const value = JSON.parse(await readFile(this.globalSelectionPath, "utf8"));
       if (!Number.isSafeInteger(value.revision) || value.revision < 0 || !Array.isArray(value.skills)) throw new Error("Invalid external selection");
       return value;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return { revision: 0, skills: [] };
       throw error;
     }
+  }
+  private async saveGlobalSelection(value: GlobalSelection) {
+    await this.atomicWrite(this.globalSelectionPath, JSON.stringify(value, null, 2) + "\n");
   }
   private async discoveredLocked(): Promise<DiscoveredSkillsView> {
     const scan = await this.globalCache.read();
@@ -588,7 +672,7 @@ export class AgentResources {
         if (!resolved && !saved) throw new AppError(409, "SKILL_NOT_FOUND", "Skill 不可用，请重新扫描");
         next.push(resolved && (!saved || saved.name === resolved.name) ? this.externalMetadata(resolved) : saved!);
       }
-      await this.atomicWrite(join(dirname(this.skillsRoot), "external-selection.json"), JSON.stringify({ revision: current.revision + 1, skills: next }, null, 2) + "\n");
+      await this.saveGlobalSelection({ revision: current.revision + 1, skills: next });
       return { ...await this.discoveredLocked(), addedCount: ids.filter(id => !old.has(id)).length };
     });
   }
@@ -630,7 +714,7 @@ export class AgentResources {
   refreshProject(): Promise<AgentResourcesView> {
     return this.locked(async () => { await this.globalCache.refresh(); await this.projectCache?.refresh(); }).then(() => this.list());
   }
-  private async resolveExternalLocked(id: string, options?: { accepted?: boolean; expectedName?: string; explicit?: boolean }): Promise<GlobalSkillSummary> {
+  private async resolveExternalLocked(id: string, options?: { accepted?: boolean; expectedName?: string; explicit?: boolean }): Promise<GlobalSkillSummary & { disableModelInvocation: boolean }> {
     const global = await this.globalCache.read();
     const project = await this.projectCache?.read();
     const cache = global.skills.some(item => item.id === id) ? this.globalCache : project?.skills.some(item => item.id === id) ? this.projectCache : undefined;
@@ -643,10 +727,10 @@ export class AgentResources {
     const live = await cache.discovery.resolve(id);
     const projectSaved = selectedExternal;
     if (!live || (!options?.accepted && ((saved && saved.name !== live.name) || (projectSaved && projectSaved.name !== live.name))) || (options?.expectedName && options.expectedName !== live.name)) throw new AppError(404, "SKILL_NOT_FOUND", "Skill 不可用");
-    return this.externalMetadata(live);
+    return { ...this.externalMetadata(live), disableModelInvocation: live.disableModelInvocation };
   }
   resolveExternal(id: string, options?: { accepted?: boolean; expectedName?: string }): Promise<GlobalSkillSummary> {
-    return this.locked(() => this.resolveExternalLocked(id, options));
+    return this.locked(async () => this.externalMetadata(await this.resolveExternalLocked(id, options)));
   }
   private async resolveExternalFileLocked(id: string, relative: string, options?: { accepted?: boolean; expectedName?: string }): Promise<string> {
     resourcePathSchema.parse(relative);
@@ -985,20 +1069,24 @@ export class AgentResources {
           if (same.length !== 1 || same[0] !== replace.skillId || !old?.roles[role] || old.version !== replace.expectedVersion) throw conflict();
         } else if (same.length) throw conflict();
       }
-      const next = { ...this.selections };
-      if (replace) {
-        const old = next[replace.skillId]!;
-        next[replace.skillId] = { ...old, roles: { ...old.roles, [role]: false }, version: old.version + 1 };
-      }
-      next[skillId] = {
-        roles: { ...emptyRoles(), ...existing?.roles, [role]: selected },
-        version: (existing?.version ?? 0) + 1,
-        ...(!managed && (target || existing?.external) ? { external: target ? this.externalMetadata(target) : existing!.external } : {}),
-      };
-      this.selections = next;
-      await this.saveSelections();
+      await this.saveSelections(this.nextRoleSkill(role, skillId, selected,
+        !managed ? target ?? existing?.external : undefined, replace?.skillId));
       return this.roleView(role);
     });
+  }
+  private nextRoleSkill(role: Role, skillId: string, selected: boolean, external?: GlobalSkillSummary, replaceId?: string) {
+    const next = { ...this.selections };
+    if (replaceId) {
+      const old = next[replaceId]!;
+      next[replaceId] = { ...old, roles: { ...old.roles, [role]: false }, version: old.version + 1 };
+    }
+    const existing = next[skillId];
+    next[skillId] = {
+      roles: { ...emptyRoles(), ...existing?.roles, [role]: selected },
+      version: (existing?.version ?? 0) + 1,
+      ...(external && { external: this.externalMetadata(external) }),
+    };
+    return next;
   }
   writeInstruction(
     role: Role,
@@ -1089,6 +1177,274 @@ export class AgentResources {
         .map(issue => ({ role, kind: "skill" as const, ...issue })));
     });
   }
+  private mainProjectKey(): string {
+    if (!("project" in this.config)) throw new Error("Project resources require project configuration");
+    return JSON.stringify([this.config.project, this.root]);
+  }
+  private async mainSkillScan(cache: ExternalSkillCache | undefined, refresh = false): Promise<ExternalScan> {
+    if (!cache) return { skills: [], scanStatus: "ready" };
+    try { return await (refresh ? cache.refresh() : cache.read()); }
+    catch { return { skills: [], scanStatus: "failed" }; }
+  }
+  private async mainSkillCandidate(id: string, saved?: GlobalSkillSummary, cached?: GlobalSkillSummary, previous?: MainSkillSource): Promise<MainSkillCandidate | undefined> {
+    const assigned = this.selections[id];
+    const projectSaved = assigned && agentResourceRoles.some(role => assigned.roles[role]) ? assigned.external : undefined;
+    if (id.startsWith("S-x")) {
+      const fallback = projectSaved ?? saved ?? cached;
+      const cache = (cached ?? fallback ?? previous)?.scope === "global" ? this.globalCache : this.projectCache;
+      const live = await cache?.discovery.resolve(id);
+      const available = !!live && (!saved || sameExternalSource(saved, live)) && (!projectSaved || sameExternalSource(projectSaved, live));
+      const metadata = available ? live : fallback;
+      if (!metadata) return undefined;
+      return { source: mainSkillSource(metadata), description: metadata.description, live: available,
+        invocation: available ? invocation(live.disableModelInvocation) : null,
+        assignable: available && (live.scope === "project" || !!saved) };
+    }
+    const managed = await this.hasManagedLibrary() ? await this.checkedManagedRecord(id).catch(() => undefined) : undefined;
+    if (!managed) return undefined;
+    const directory = this.contentRoot(managed);
+    const checked = await this.checkManagedSkill(id, false, managed, true).catch(() => undefined);
+    return { source: mainSkillSource({ id, name: managed.name, scope: "global", ownership: "managed", sources: ["pidone"],
+      directory, sourceDirectory: managed.sourceDirectory, description: "", available: !!checked }),
+      description: checked?.description ?? "", invocation: checked?.invocation ?? null, live: !!checked, assignable: !!checked };
+  }
+  /** Inventory only: never returns the role instruction, complete Skill text or an authorization. */
+  searchMainSkills(accepted: RoleResources, input: SearchSkillsInput): Promise<MainSkillSearchResult> {
+    if (accepted.role !== "main") throw new AppError(400, "INVALID_ROLE", "仅 Main 可查询此清单");
+    return this.locked(async () => {
+      const scope = input.scope ?? "current";
+      const global = await this.globalSelection();
+      const assigned = Object.entries(this.selections).filter(([, selected]) => selected.roles.main).map(([id]) => id);
+      const current = new Map(accepted.mainSkillSources?.map(item => [item.source.id, item]));
+      const acceptedIds = new Set(accepted.mainSkillSources ? current.keys() : accepted.skillIds);
+      const inventory = scope === "discovered" || scope === "all";
+      const library = scope === "library" || scope === "all";
+      const [globalScan, projectScan] = await Promise.all([
+        input.refresh || inventory || library || assigned.some(id => id.startsWith("S-x")) ? this.mainSkillScan(this.globalCache, input.refresh) : undefined,
+        inventory || (scope === "current" && (input.refresh || assigned.some(id => this.selections[id]?.external?.scope === "project"))) ? this.mainSkillScan(this.projectCache, input.refresh) : undefined,
+      ]);
+      const cached = new Map([...(globalScan?.skills ?? []), ...(projectScan?.skills ?? [])].map(skill => [skill.id, skill]));
+      const managed = library ? (await this.records()).map(record => record.id) : [];
+      const loaded = new Map(global.skills.map(skill => [skill.id, skill]));
+      const ids = new Set([
+        ...(scope === "current" || scope === "all" ? [...assigned, ...accepted.skillIds] : []),
+        ...(library ? [...managed, ...loaded.keys()] : []),
+        ...(inventory ? cached.keys() : []),
+      ]);
+      const skills: MainSkillSearchEntry[] = [];
+      const positions = new Map(accepted.skillIds.map((id, index) => [id, index]));
+      const previousCatalog = new Map(accepted.skillCatalog?.map(skill => [skill.id, skill]));
+      const query = (input.query ?? "").toLowerCase();
+      for (const id of ids) {
+        const snapshot = current.get(id);
+        const candidate = await this.mainSkillCandidate(id, loaded.get(id), cached.get(id), snapshot?.source);
+        const fromSnapshot = acceptedIds.has(id);
+        const directory = accepted.skillDirs[positions.get(id) ?? -1];
+        const previous = previousCatalog.get(id);
+        const source = candidate?.source ?? snapshot?.source;
+        const name = source?.name ?? previous?.name ?? id;
+        const description = candidate?.live ? candidate.description : (candidate?.description || previous?.description || "");
+        if (![id, name, description, source?.directory, source?.sourceDirectory, directory].some(value => value?.toLowerCase().includes(query))) continue;
+        const assignedToMain = this.selections[id]?.roles.main ?? false;
+        const assignable = candidate?.assignable ?? false;
+        const pending = fromSnapshot && (!assignedToMain || !assignable) ? "disable"
+          : !fromSnapshot && assignedToMain && assignable ? "enable"
+          : fromSnapshot && (candidate?.invocation !== snapshot?.invocation || candidate?.description !== previous?.description || candidate?.source.directory !== directory) ? "update" : null;
+        skills.push({ id, name, description: description.slice(0, 1024),
+          ownership: source?.ownership ?? (id.startsWith("S-x") ? "external" : "managed"),
+          scope: source?.scope ?? (!id.startsWith("S-x") ? "global" : null),
+          sources: source?.sources ?? [], directory: source?.directory ?? directory ?? null, sourceDirectory: source?.sourceDirectory ?? "",
+          discovered: cached.has(id), inLibrary: loaded.has(id) || candidate?.source.ownership === "managed", loadedGlobally: loaded.has(id),
+          assignedToMain, available: candidate?.live ?? false, assignable, invocation: candidate?.invocation ?? null,
+          current: fromSnapshot && directory ? { directory, invocation: snapshot?.invocation ?? null, indexed: snapshot?.indexed ?? null } : null, pending,
+        });
+      }
+      skills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      return { skills: skills.slice(0, mainSkillSearchLimit), moreMatches: skills.length > mainSkillSearchLimit,
+        scanStatus: { global: globalScan?.scanStatus ?? null, project: projectScan?.scanStatus ?? null } };
+    }, false);
+  }
+  private async checkedMainSkill(identitySource: MainSkillSource): Promise<MainSkillIdentity> {
+    const { id, directory, scope, ownership, name } = identitySource;
+    let main: string;
+    let version: string;
+    if (ownership === "external") {
+      const cache = scope === "global" ? this.globalCache : this.projectCache;
+      const file = await cache?.discovery.resolveFile(id, "SKILL.md");
+      if (!file) throw mainSkillNotAvailable();
+      main = file;
+      version = "";
+    } else {
+      const checked = await this.checkManagedSkill(id, true, undefined, true);
+      if (checked.dir !== directory || checked.name !== name) throw mainSkillNotAvailable();
+      main = join(directory, "SKILL.md");
+      version = checked.version;
+    }
+    const dirInfo = await lstat(directory), entryInfo = await lstat(main);
+    if (!dirInfo.isDirectory() || !entryInfo.isFile() || entryInfo.size > resourceLimits.fileBytes) throw mainSkillNotAvailable();
+    if (ownership === "external" && this.nativeSkill(join(directory, "SKILL.md"))?.name !== name) throw mainSkillNotAvailable();
+    const entry = await this.readTargetFile(main, "SKILL.md");
+    if (entry.binary) throw mainSkillNotAvailable();
+    const fileKey = ({ dev, ino, birthtimeMs }: typeof entryInfo) => `${dev}:${ino}:${birthtimeMs}`;
+    return { source: identitySource, version: version || entry.version, mainVersion: entry.version,
+      entryPath: await realpath(main), directoryKey: fileKey(dirInfo), entryKey: fileKey(entryInfo) };
+  }
+  private async mainSkillActionPlan(input: ProposeSkillActionInput, global: GlobalSelection): Promise<MainSkillActionPlan> {
+    const projectKey = this.mainProjectKey();
+    const { skillId, action, resume } = input;
+    const [globalScan, projectScan] = await Promise.all([this.mainSkillScan(this.globalCache), this.mainSkillScan(this.projectCache)]);
+    const scans = new Map([...globalScan.skills, ...projectScan.skills].map(item => [item.id, item]));
+    const candidateFor = (id: string) => this.mainSkillCandidate(id, global.skills.find(skill => skill.id === id), scans.get(id));
+    const target = await candidateFor(skillId);
+    if (!target?.live) throw mainSkillNotAvailable();
+    const identity = await this.checkedMainSkill(target.source);
+    const selected = this.selections[skillId];
+    const assigned = selected?.roles.main ?? false;
+    const canLoad = target.source.ownership === "external" && target.source.scope === "global" && !target.assignable;
+    const options: MainSkillActionOption[] = [];
+    const wants = (candidate: MainSkillAction) => !action || action === candidate;
+    if (!assigned && target.assignable && wants("use_once")) options.push({ action: "use_once", resume: true });
+    if (canLoad && wants("load_global")) options.push({ action: "load_global", resume: false });
+    let replacement: MainSkillActionPlan["replacement"];
+    const projectAction = canLoad ? "load_and_enable_main" : "enable_main";
+    if ((canLoad || (target.assignable && !assigned)) && wants(projectAction)) {
+      const same: string[] = [];
+      for (const [id, item] of Object.entries(this.selections)) {
+        if (id === skillId || !item.roles.main) continue;
+        const record = item.external ?? (!id.startsWith("S-x") && await this.checkedManagedRecord(id).catch(() => undefined));
+        if (record && record.name === target.source.name) same.push(id);
+      }
+      let canEnable = same.length === 0;
+      if (same.length === 1 && !assigned) {
+        const oldId = same[0]!;
+        const oldCandidate = await candidateFor(oldId);
+        if (oldCandidate?.live) {
+          const oldIdentity = await this.checkedMainSkill(oldCandidate.source).catch(() => undefined);
+          if (oldIdentity) {
+            replacement = { identity: oldIdentity, selectionVersion: this.selections[oldId]!.version };
+            canEnable = true;
+          }
+        }
+      }
+      if (canEnable) options.push({ action: projectAction, resume: resume === true,
+        ...(replacement && { replacement: replacement.identity.source }) });
+    }
+    if (!options.length) throw mainSkillNotAvailable();
+    return { projectKey, target: target.source, options, identity, selectionVersion: selected?.version ?? 0,
+      globalRevision: global.revision, ...(replacement && { replacement }) };
+  }
+  prepareMainSkillAction(input: ProposeSkillActionInput): Promise<MainSkillActionPlan> {
+    return this.locked(async () => this.mainSkillActionPlan(input, await this.globalSelection()), false);
+  }
+  /** A file write can fail after publishing. Determine what is on disk; never retry the write. */
+  private async mainSkillCommit<T>(step: MainSkillActionStep["step"], before: T, next: T,
+    save: (value: T) => Promise<void>, inspect: () => Promise<T>): Promise<MainSkillActionStep> {
+    try { await save(next); }
+    catch {
+      try {
+        const actual = await inspect();
+        if (sameData(actual, next)) return { step, status: "succeeded" };
+        if (sameData(actual, before)) return { step, status: "failed", code: "RESOURCE_SAVE_FAILED" };
+      } catch { /* Cannot tell whether the file was published. */ }
+      return { step, status: "unknown", code: "RESOURCE_SAVE_UNKNOWN" };
+    }
+    return { step, status: "succeeded" };
+  }
+  /** Called once for a server-owned plan after the original card's user decision is claimed. */
+  async applyMainSkillAction(plan: MainSkillActionPlan, action: MainSkillAction): Promise<MainSkillActionApplication> {
+    const order: MainSkillActionStep["step"][] = action === "load_and_enable_main" ? ["load_global", "enable_main"] : [action];
+    const steps: MainSkillActionStep[] = [];
+    let authorization: MainSkillMaterialAuthorization | undefined;
+    try {
+      await this.locked(async () => {
+        const requested = plan.options.find(option => option.action === action);
+        if (!requested || plan.projectKey !== this.mainProjectKey()) throw mainSkillConflict();
+        const global = await this.globalSelection();
+        const load = order.includes("load_global"), enable = order.includes("enable_main");
+        const externalGlobal = plan.target.ownership === "external" && plan.target.scope === "global";
+        const oldSource = enable ? plan.replacement?.identity.source : undefined;
+        if ((load || externalGlobal || oldSource?.scope === "global" && oldSource.ownership === "external")
+          && plan.globalRevision !== global.revision) throw mainSkillConflict();
+        const fresh = await this.mainSkillActionPlan({ skillId: plan.target.id, action, resume: requested.resume }, global);
+        if (!sameData(fresh.identity, plan.identity) || fresh.selectionVersion !== plan.selectionVersion
+          || (enable && !sameData(fresh.replacement, plan.replacement))) throw mainSkillConflict();
+        const selected = this.selections[plan.target.id]?.roles.main ?? false;
+        const cache = externalGlobal ? this.globalCache : this.projectCache;
+        const metadata = plan.target.ownership === "external" ? await cache?.discovery.resolve(plan.target.id) : undefined;
+        if (plan.target.ownership === "external" && (!metadata || !sameData(mainSkillSource(metadata), plan.target))) throw mainSkillConflict();
+        // Compute both writes before publishing either one. Existing references to the
+        // exact identity are restored by loading; do not create a second assignment.
+        const before = this.selections;
+        const nextRole = enable && !selected ? this.nextRoleSkill("main", plan.target.id, true, metadata ?? undefined, plan.replacement?.identity.source.id) : undefined;
+        if (load) {
+          const next = { revision: global.revision + 1, skills: [...global.skills, this.externalMetadata(metadata!)] };
+          const result = await this.mainSkillCommit("load_global", global, next,
+            value => this.saveGlobalSelection(value), () => this.globalSelection());
+          steps.push(result);
+          if (result.status !== "succeeded") {
+            if (enable) steps.push({ step: "enable_main", status: "skipped" });
+            return;
+          }
+        }
+        if (enable) {
+          // External directory owners are not participants in our lock. After
+          // the global write, check both identities again before project save.
+          if (load && (!sameData(fresh.identity, await this.checkedMainSkill(fresh.target)) ||
+              (oldSource && !sameData(fresh.replacement?.identity, await this.checkedMainSkill(oldSource))))) throw mainSkillConflict();
+          steps.push(nextRole ? await this.mainSkillCommit("enable_main", before, nextRole,
+            value => this.saveSelections(value), async () => (await this.readSelections())?.selections ?? {})
+            : { step: "enable_main", status: "succeeded", unchanged: true });
+        }
+        if (action === "use_once") steps.push({ step: action, status: "succeeded" });
+        if (requested.resume && steps.every(step => step.status === "succeeded")) authorization = {
+          projectKey: plan.projectKey, mode: action === "use_once" ? "once" : "enabled", identity: fresh.identity,
+        };
+      }, false);
+    } catch (error) {
+      // Selection files are not part of SQLite's coordination transaction. A
+      // post-write coordination error cannot undo a known file commit.
+      if (steps.length < order.length) {
+        steps.push({ step: order[steps.length]!, status: "failed", code: error instanceof AppError ? error.code : "SKILL_ACTION_UNAVAILABLE" });
+        for (const step of order.slice(steps.length)) steps.push({ step, status: "skipped" });
+      }
+    }
+    return { result: { steps }, ...(authorization && { authorization }) };
+  }
+  /** Isolated materials for one accepted continuation. Do not pass them to actor creation or $ candidates. */
+  acquireMainSkillMaterial(authorization: MainSkillMaterialAuthorization, accepted?: RoleResources): Promise<{
+    material: Awaited<ReturnType<typeof readSkillMaterial>>; release: () => void;
+  }> {
+    return this.locked(async () => {
+      if (authorization.projectKey !== this.mainProjectKey() || (accepted && accepted.role !== "main")) throw mainSkillConflict();
+      const { source } = authorization.identity;
+      const global = await this.globalSelection();
+      const [globalScan, projectScan] = await Promise.all([this.mainSkillScan(this.globalCache), this.mainSkillScan(this.projectCache)]);
+      const cached = [...globalScan.skills, ...projectScan.skills].find(skill => skill.id === source.id);
+      const target = await this.mainSkillCandidate(source.id, global.skills.find(skill => skill.id === source.id), cached);
+      if (!target?.assignable) throw mainSkillNotAvailable();
+      const identity = await this.checkedMainSkill(target.source);
+      if (!sameData(identity, authorization.identity)) throw mainSkillConflict();
+      if (authorization.mode === "enabled") {
+        const index = accepted?.skillIds.indexOf(source.id) ?? -1;
+        if (!this.selections[source.id]?.roles.main || index < 0 || accepted?.skillDirs[index] !== source.directory
+          || accepted.skillVersions?.[index] !== identity.version) throw mainSkillConflict();
+      }
+      const resources: RoleResources = {
+        role: "main", key: "", instruction: "", instructionVersion: "", skillIds: [source.id], skillDirs: [source.directory],
+        skillVersions: [identity.version], skillCatalog: [{ id: source.id, name: source.name, description: target.description }],
+      };
+      const release = await this.reserve(resources);
+      // If reading fails, the enclosing coordination transaction rolls back the managed lease.
+      const material = await readSkillMaterial(resources, source.id, source.name, async () => {
+        const current = await this.checkedMainSkill(target.source);
+        if (!sameData(identity, current)) throw mainSkillConflict();
+        const file = await this.readTargetFile(current.entryPath, "SKILL.md");
+        if (file.binary || file.version !== identity.mainVersion) throw mainSkillConflict();
+        return file.content;
+      });
+      return { material, release };
+    }, false);
+  }
   private async hasManagedLibrary() {
     try {
       return (await lstat(dirname(this.skillsRoot))).isDirectory() && (await lstat(this.skillsRoot)).isDirectory();
@@ -1110,27 +1466,41 @@ export class AgentResources {
           const native = this.nativeSkill(join(skill.directory, "SKILL.md"));
           if (!native || native.name !== name) throw new Error("Invalid external Skill entry point");
           return { id, name, description: native.description, scope: skill.scope, sources: skill.sources,
-            available: true, dir: skill.directory, external: true, version: includeVersion ? await this.fileVersion(file) : "" };
+            available: true, dir: skill.directory, external: true, version: includeVersion ? await this.fileVersion(file) : "",
+            invocation: invocation(native.disableModelInvocation), sourceDirectory: skill.sourceDirectory };
         }
-        if (!managedLibraryAvailable || !(await lstat(this.skillRoot(id))).isDirectory() || !(await lstat(this.recordPath(id))).isFile())
-          throw new Error("Invalid managed Skill directory");
-        const record = await this.readRecord(id);
-        name = skillNameSchema.parse(record.name);
-        if (name !== record.name) throw new Error("Invalid managed Skill name");
-        const dir = this.contentRoot(record), main = join(dir, "SKILL.md");
-        for (const path of [dirname(dir), dir, main]) {
-          const info = await lstat(path);
-          if (path === main ? !info.isFile() : !info.isDirectory()) throw new Error("Unexpected managed Skill path");
-        }
-        const meta = this.nativeSkill(main);
-        if (!meta || meta.name !== name) throw new Error("Invalid managed Skill entry point");
-        return { id, name, description: meta.description, scope: "global", sources: ["pidone"],
-          available: true, dir, external: false, version: includeVersion ? await this.directoryVersion(dir) : "" };
+        if (!managedLibraryAvailable) throw new Error("Invalid managed Skill directory");
+        const record = await this.checkedManagedRecord(id);
+        name = record.name;
+        return await this.checkManagedSkill(id, includeVersion, record);
       } catch (error) {
         return { code: error instanceof AppError && error.code === "SKILL_NOT_LOADED" ? "SKILL_NOT_LOADED" : "SKILL_UNAVAILABLE",
           skillId: id, ...(name && { name }) };
       }
     }));
+  }
+  private async checkedManagedRecord(id: string): Promise<SkillRecord> {
+    if (!(await lstat(this.skillRoot(id))).isDirectory() || !(await lstat(this.recordPath(id))).isFile())
+      throw new Error("Invalid managed Skill directory");
+    const record = await this.readRecord(id);
+    const name = skillNameSchema.parse(record.name);
+    if (name !== record.name) throw new Error("Invalid managed Skill name");
+    return record;
+  }
+  private async checkManagedSkill(id: string, includeVersion: boolean, record?: SkillRecord, bounded = false): Promise<IndexedSkill> {
+    record ??= await this.checkedManagedRecord(id);
+    const name = record.name;
+    const dir = this.contentRoot(record), main = join(dir, "SKILL.md");
+    for (const path of [dirname(dir), dir, main]) {
+      const info = await lstat(path);
+      if (path === main ? !info.isFile() || (bounded && info.size > resourceLimits.fileBytes) : !info.isDirectory())
+        throw new Error("Unexpected managed Skill path");
+    }
+    const meta = this.nativeSkill(main);
+    if (!meta || meta.name !== name) throw new Error("Invalid managed Skill entry point");
+    return { id, name, description: meta.description, scope: "global", sources: ["pidone"],
+      available: true, dir, external: false, version: includeVersion ? await this.directoryVersion(dir) : "",
+      invocation: invocation(meta.disableModelInvocation), sourceDirectory: record.sourceDirectory };
   }
   private nativeSkill(path: string) {
     if (!("project" in this.config)) throw new Error("Project resources require project configuration");
@@ -1159,14 +1529,16 @@ export class AgentResources {
     }
     await this.ensureRoot();
     const records = (await this.records()).filter((record) => record.roles[role]);
-    const selected: Pick<IndexedSkill, "id" | "name" | "description" | "version" | "dir" | "external">[] = [];
+    const selected: IndexedSkill[] = [];
     for (const record of records) {
       const dir = this.contentRoot(record);
       try {
         await this.fileVersion(join(dir, "SKILL.md"));
         const version = await this.directoryVersion(dir);
         const meta = await this.skillMeta(record);
-        selected.push({ id: record.id, name: meta.name, description: meta.description, version, dir, external: false });
+        selected.push({ id: record.id, name: meta.name, description: meta.description, version, dir, external: false,
+          scope: "global", sources: ["pidone"], available: true, sourceDirectory: record.sourceDirectory,
+          invocation: invocation(meta.disableModelInvocation) });
       } catch {
         // A skill whose content is missing is not loaded for the call.
       }
@@ -1177,16 +1549,19 @@ export class AgentResources {
         const skill = await this.resolveExternalLocked(id);
         const file = await this.resolveExternalFileLocked(id, "SKILL.md");
         const version = await this.fileVersion(file);
-        selected.push({ id, name: skill.name, description: skill.description, version, dir: skill.directory, external: true });
+        selected.push({ id, name: skill.name, description: skill.description, version, dir: skill.directory, external: true,
+          scope: skill.scope, sources: skill.sources, available: true, sourceDirectory: skill.sourceDirectory,
+          invocation: invocation(skill.disableModelInvocation) });
       } catch {
         // Unavailable external selections remain saved but are not enabled.
       }
     }
     return this.roleSnapshot(role, selected);
   }
-  private async roleSnapshot(role: Role, selected: Pick<IndexedSkill, "id" | "name" | "description" | "version" | "dir" | "external">[], skillIssues?: ExecutionSkillIssue[]): Promise<RoleResources> {
+  private async roleSnapshot(role: Role, selected: IndexedSkill[], skillIssues?: ExecutionSkillIssue[]): Promise<RoleResources> {
     const external = new Map(selected.filter(skill => skill.external).map(skill => [skill.id, skill]));
     const instruction = await this.instruction(role);
+    const seenNames = new Set<string>();
     const resolveAcceptedExternalFile = (id: string, relative: string) => this.locked(async () => {
       const skill = external.get(id);
       if (!skill) throw new AppError(404, "SKILL_NOT_FOUND", "Skill 不属于已受理快照");
@@ -1208,6 +1583,12 @@ export class AgentResources {
       skillDirs: selected.map((skill) => skill.dir),
       skillVersions: selected.map((skill) => skill.version),
       skillCatalog: selected.map(({ id, name, description }) => ({ id, name, description })),
+      ...(role === "main" && { mainSkillSources: selected.map(skill => {
+        const indexed = !seenNames.has(skill.name) && skill.invocation === "on_demand";
+        seenNames.add(skill.name);
+        return { source: mainSkillSource({ ...skill, directory: skill.dir, ownership: skill.external ? "external" : "managed" }),
+          invocation: skill.invocation, indexed };
+      }) }),
       ...(skillIssues && { skillIssues }),
       resolveAcceptedExternalFile,
       readAcceptedExternalFile: async (id, relative) => readFile(await resolveAcceptedExternalFile(id, relative), "utf8"),

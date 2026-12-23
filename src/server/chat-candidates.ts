@@ -60,13 +60,14 @@ export function skillCandidates(resources: RoleResources, query: string) {
     `${skill.name} ${skill.description}`.toLowerCase().includes(needle)).slice(0, 100);
 }
 
-export async function readSkillMaterial(resources: RoleResources, id: string, expectedName?: string) {
+export async function readSkillMaterial(resources: RoleResources, id: string, expectedName?: string, readCheckedMain?: () => Promise<string>) {
   const directory = resources.skillDirs[resources.skillIds.indexOf(id)];
   const label = expectedName ? `$${expectedName}` : id;
   const metadata = roleSkillCatalog(resources).find(skill => skill.id === id);
   if (!directory || !metadata || (expectedName !== undefined && metadata.name !== expectedName))
     throw new AppError(400, "INVALID_REFERENCE", `${label}：Skill 已不可用`);
   try {
+    if (readCheckedMain) return { id, name: metadata.name, directory, content: await readCheckedMain() };
     if (id.startsWith("S-x")) {
       if (!resources.readAcceptedExternalFile) throw new Error("Missing accepted external reader");
       const content = await resources.readAcceptedExternalFile(id, "SKILL.md");

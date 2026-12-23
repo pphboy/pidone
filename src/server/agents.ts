@@ -38,6 +38,8 @@ import { ProjectUsageCollector } from "./model-usage.js";
 import { compactionLabels, type CompactionActivity, OVERSIZED_TEXT_LENGTH, type Execution, type Role, type MainSettings, type TaskLeadSettings, type ThinkingLevel, type ReplyActivity, type ReplyActivityKind, type ReplyFailureReason, type ReplySegment, type ReplyTool } from "../shared/contracts.js";
 import { exists, existingWithin, within } from "./engineering.js";
 import { AgentResources, type RoleResources } from "./agent-resources.js";
+import type { MainSkillRequest } from "./main-skill-action-store.js";
+import type { readSkillMaterial } from "./chat-candidates.js";
 import { bundledOpenSpecBashPrefix, bundledOpenSpecPowerShellPrefix } from "./openspec-runtime.js";
 import { gitDiagnostic } from "./git-executor.js";
 import type { MemoryService } from "./memory.js";
@@ -51,6 +53,13 @@ import { localModelError, blockedModelStream, observeModelStream, type ModelStre
 import type { ModelAttemptPurpose } from "../shared/contracts.js";
 
 const queuedInputWake = "pidone-queued-input";
+export const mainSkillWake = "<!--pidone-main-skill-continuation-->";
+function isMainSkillWake(message: { role: string; content?: unknown }) {
+  if (message.role !== "user") return false;
+  const { content } = message;
+  return content === mainSkillWake || Array.isArray(content) && content.length === 1 &&
+    content[0]?.type === "text" && content[0].text === mainSkillWake;
+}
 
 type PromptSource = "prompt" | "delegation";
 
@@ -68,6 +77,7 @@ export interface RunHandoff {
   cancelled?(): boolean;
   supplement?: boolean;
   background?: boolean;
+  mainSkill?: { request: MainSkillRequest; material: Awaited<ReturnType<typeof readSkillMaterial>> };
 }
 interface SkillPrompt {
   skills: { id: string; name: string }[];
@@ -109,6 +119,7 @@ export interface ActorInput {
   name: string;
   cwd: string;
   tools: ToolDefinition[];
+  mainSkillTools?: (accepted: RoleResources, origin: (signal?: AbortSignal) => MainSkillRequest | undefined) => ToolDefinition[];
   thinkingLevel?: ThinkingLevel;
   persistConversation?: boolean;
   /** Resources accepted for this call; omitted callers snapshot the role now. */
@@ -547,6 +558,13 @@ export class AgentFactory {
     const sessionManager = saved
       ? SessionManager.open(uiSession.sdkSessionFile!, sessionDir, input.cwd)
       : SessionManager.create(input.cwd, sessionDir);
+    let mainSkillOrigin: (signal?: AbortSignal) => MainSkillRequest | undefined = () => undefined;
+    const sdkSkills = new Map(selectedSkills.skills.map(skill => [skill.filePath, skill]));
+    const mainSkillSources: RoleResources["mainSkillSources"] = roleResources.mainSkillSources?.map(entry => {
+      const sdkSkill = sdkSkills.get(join(entry.source.directory, "SKILL.md"));
+      return { ...entry, indexed: !!sdkSkill && !sdkSkill.disableModelInvocation,
+        invocation: sdkSkill ? (sdkSkill.disableModelInvocation ? "explicit_only" : "on_demand") : entry.invocation };
+    });
     const { session } = await withModelErrors(async () => this.create({
       cwd: input.cwd,
       agentDir: this.config.piDir,
@@ -559,7 +577,8 @@ export class AgentFactory {
       sessionManager,
       settingsManager,
       resourceLoader: loader,
-      customTools: input.tools,
+      customTools: input.role === "main" && input.mainSkillTools
+        ? [...input.tools, ...input.mainSkillTools({ ...roleResources, mainSkillSources }, signal => mainSkillOrigin(signal))] : input.tools,
     }));
     await withModelErrors(() => session.bindExtensions({}));
     const finishTurn = session.agent.finishTurn;
@@ -624,6 +643,10 @@ export class AgentFactory {
     let modelActivity: ModelActivityCollector | undefined;
     let monitor: ExecutionMonitorCollector | undefined;
     let mainHandoff: RunHandoff | undefined;
+    let currentMainUser: UserMessage | undefined;
+    let skillWakeInput: UserMessage | undefined;
+    let skillProjected = false;
+    let skillContinuationContent: UserMessage["content"] | undefined;
     const requestHandoffs = new WeakMap<AbortSignal, RunHandoff>();
     session.agent.streamFunction = (model, context, options) => {
       input.submission?.checkGeneration();
@@ -638,6 +661,18 @@ export class AgentFactory {
         return blockedModelStream(model, failedStream, signal.aborted);
       }
       if (signal.aborted) return localModelError(model, "Model call cancelled", true);
+      const skillContent = turn && currentMainUser && currentMainUser === skillWakeInput ? skillContinuationContent : undefined;
+      if (skillContent) {
+        const i = context.messages.findLastIndex(isMainSkillWake);
+        const wake = context.messages[i];
+        if (wake?.role !== "user") return localModelError(model, "Main Skill continuation input unavailable");
+        // Only the provider projection carries the materials, including for
+        // budget checks. SDK history and compaction never retain the body.
+        context = { ...context, messages: context.messages.flatMap((message, index) => index === i
+          ? [{ ...wake, content: skillContent }] : isMainSkillWake(message) ? [] : [message]) };
+      } else if (input.role === "main" && context.messages.some(isMainSkillWake)) {
+        context = { ...context, messages: context.messages.filter(message => !isMainSkillWake(message)) };
+      }
       if (turn) {
         const { exhausted, reached } = requestBudget(model, context, policy.thresholdPercent);
         const enabled = settingsManager.getCompactionEnabled();
@@ -655,6 +690,7 @@ export class AgentFactory {
         }
         budgetError = undefined;
       }
+      if (skillContent) skillProjected = true;
       // A tool continuation or SDK retry can use a new key in the same run.
       // Use the SDK's prepared request without a second credential resolution.
       const diagnostic = prepared.connection ? undefined : diagnostics.getStore();
@@ -718,7 +754,7 @@ export class AgentFactory {
     // AgentSession expands references and constructs new SDK user objects.
     // Bind the actual object at dispatch; identical prompts remain distinct.
     const submission = new AsyncLocalStorage<{
-      userId?: string; started?: boolean; cancelled?(): boolean; supplement?: boolean;
+      userId?: string; started?: boolean; cancelled?(): boolean; supplement?: boolean; skillWake?: boolean;
       beforeStart(): Promise<void>;
     }>();
     let mainRunFinished: Promise<void> | undefined;
@@ -744,6 +780,10 @@ export class AgentFactory {
         const batch = Array.isArray(message) ? message : [message];
         const index = batch.findIndex(row => row.role === "user");
         const user = batch[index];
+        if (dispatch?.started && dispatch.skillWake && user?.role === "user") {
+          if (dispatch.cancelled?.()) throw new DOMException("Main Skill continuation stopped", "AbortError");
+          skillWakeInput = user;
+        }
         if (dispatch?.started && dispatch.userId && user?.role === "user") {
           await dispatch.beforeStart();
           inputIds.set(user, dispatch.userId);
@@ -754,6 +794,15 @@ export class AgentFactory {
           if (heldInputs.length) message = [...batch.slice(0, index), ...heldInputs.splice(0), ...batch.slice(index)];
         }
         return submission.exit(() => prompt(message));
+      };
+      mainSkillOrigin = signal => {
+        const message = currentMainUser;
+        const requestId = message && inputIds.get(message);
+        if (!requestId || !transportActive || transportAbort.signal.aborted || signal?.aborted) return;
+        const sdkSessionFile = session.sessionManager.getSessionFile();
+        // Identity (not text or the latest UI message) binds the actual SDK entry.
+        const source = session.sessionManager.getBranch().findLast(row => row.type === "message" && row.message === message);
+        if (sdkSessionFile && source) return { requestId, sdkEntryId: source.id, sdkSessionFile };
       };
       const steer = session.agent.steer.bind(session.agent);
       session.agent.steer = message => {
@@ -937,7 +986,7 @@ export class AgentFactory {
     const outputs = new Map<string, ActivityOutput>();
     const leadToolsInFlight = new Set<string>();
     const writeCalls = new Map<string, string>();
-    const hiddenTools = new Set(["read_scope", "get_task", "list_tasks", "read_memory", "propose_memory"]);
+    const hiddenTools = new Set(["read_scope", "get_task", "list_tasks", "read_memory", "propose_memory", "search_skills", "propose_skill_action"]);
     const startMessage = () => {
       messageOutput?.flush();
       messageActivityId = input.taskId ? newId("msg") : undefined;
@@ -995,7 +1044,10 @@ export class AgentFactory {
         case "summarization_retry_scheduled": modelActivity?.scheduleRetry(true); break;
         case "summarization_retry_finished": modelActivity?.finishRetry(true); break;
         case "message_start":
-          if (input.role === "main" && event.message.role === "user") adoptMainInput(inputIds.get(event.message));
+          if (input.role === "main" && event.message.role === "user") {
+            currentMainUser = event.message;
+            adoptMainInput(event.message === skillWakeInput ? mainHandoff?.mainSkill?.request.requestId : inputIds.get(event.message));
+          }
           // The SDK emits a synthetic failed result for every tool in a
           // length-truncated message. No tool actually ran in this case.
           if (event.message.role === "user" ||
@@ -1280,6 +1332,7 @@ export class AgentFactory {
       workerActivity?.start();
       segment = undefined;
       anchorUserMessageId = undefined;
+      currentMainUser = undefined;
       if (input.role !== "worker") beginReply();
       this.store.putExecution(record, input.implementationWorker);
     };
@@ -1419,6 +1472,7 @@ export class AgentFactory {
             throw new DOMException("Agent execution aborted", "AbortError");
         };
         const ordinary = !!handoff?.userMessageId;
+        const continuation = input.role === "main" ? handoff?.mainSkill : undefined;
         let ownsRun = false;
         let releaseRun: (() => void) | undefined;
         const startRun = () => {
@@ -1439,7 +1493,22 @@ export class AgentFactory {
           // Wait for our previous execution to finish publishing its reply.
           if (mainRunFinished && (session.isIdle || session.agent.signal?.aborted)) await mainRunFinished;
           const cancelled = () => revision !== abortRevision || !!handoff?.cancelled?.();
-          const dispatch = { userId: handoff?.userMessageId, started: false, cancelled, supplement: handoff?.supplement,
+          if (continuation) {
+            if (cancelled() || !session.isIdle) throw new DOMException("Main Skill continuation unavailable", "AbortError");
+            const { request, material } = continuation;
+            const source = session.sessionManager.getSessionFile() === request.sdkSessionFile
+              ? session.sessionManager.getBranch().find(entry => entry.id === request.sdkEntryId) : undefined;
+            if (source?.type !== "message" || source.message.role !== "user")
+              throw new AppError(409, "SKILL_REQUEST_UNAVAILABLE", "找不到原 Main 请求的会话记录");
+            skillProjected = false;
+            skillContinuationContent = [
+              { type: "text", text: `用户已通过原会话操作卡确认使用以下 Skill，继续原请求；不需要再次确认。使用指定来源，不以同名项替换。\nSkill ${material.name}（ID ${material.id}，目录 ${JSON.stringify(material.directory)}）：\n${material.content}\n\n原用户请求和当时接受的参考资料：` },
+              ...(typeof source.message.content === "string" ? [{ type: "text" as const, text: source.message.content }]
+                : settingsManager.getBlockImages() ? source.message.content.map(part => part.type === "image"
+                  ? { type: "text" as const, text: "Image reading is disabled." } : part) : source.message.content),
+            ];
+          }
+          const dispatch = { userId: handoff?.userMessageId, started: false, cancelled, supplement: handoff?.supplement, skillWake: !!continuation,
             beforeStart: async () => {
               if (ownsRun) return;
               if (mainRunFinished) await mainRunFinished;
@@ -1472,6 +1541,8 @@ export class AgentFactory {
           }));
           if (!ownsRun) return "";
           checkAbort();
+          if (continuation && !skillProjected)
+            throw new AppError(409, "SKILL_CONTINUATION_FAILED", "未向模型发送原请求的 Skill 材料");
           return resultOfRun();
         } catch (error) {
           const failure = revision !== abortRevision
@@ -1480,6 +1551,10 @@ export class AgentFactory {
           if (ownsRun) failedRun(failure);
           throw failure;
         } finally {
+          if (continuation) {
+            skillWakeInput = undefined;
+            skillContinuationContent = undefined;
+          }
           if (ownsRun) {
             try { finishRun(); }
             finally {
