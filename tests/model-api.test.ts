@@ -3,7 +3,10 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { join } from "node:path";
 import { buildFixtureServer as buildServer } from "./project-server.js";
-import { loadSettings } from "../src/server/config.js";
+import { loadSettings, serviceConfig } from "../src/server/config.js";
+import { buildServer as buildServiceServer } from "../src/server/app.js";
+import { ProjectRegistry, prepareServiceRoot } from "../src/server/project-registry.js";
+import { ProjectRuntimeManager } from "../src/server/project-runtime.js";
 import { Runtime } from "../src/server/runtime.js";
 import { Store } from "../src/server/store.js";
 import { attachFixtureRuntime as registerRuntimeRoutes } from "./project-server.js";
@@ -15,8 +18,9 @@ import { anthropicTextResponse as success } from "./model-http.js";
 
 const headers = { host: "127.0.0.1:4310", origin: "http://127.0.0.1:4310" };
 const input = { protocol: "anthropic" as const, baseUrl: "https://example.test", modelId: "test-model", apiKey: "secret-model-api-test-key" };
-async function appFixture() {
+async function appFixture(sharedLibrary = false) {
   const root = await tempDir(), config = testConfig(root, root, 4310), store = new Store(":memory:");
+  if (sharedLibrary) config.globalModelSettingsFile = join(root, "model-settings.sqlite");
   await loadSettings(config);
   const controlled = controlledFactory(config, store, async () => "unused");
   const runtime = new Runtime(config, store, controlled.factory);
@@ -321,5 +325,55 @@ it("keeps omitted windows, resets explicit null and never publishes a saved key"
     const reset = await post({ ...edit, expectedRevision: 2, contextWindow: null });
     expect(reset.json().models[0]).toMatchObject({ effectiveWindow: 256000, windowSource: "default", hasApiKey: true });
     expect(reset.body).not.toContain(input.apiKey);
+  } finally { await app.close(); }
+});
+
+
+it("deletes through the home API with no running project", async () => {
+  const root = await tempDir();
+  const config = prepareServiceRoot(serviceConfig(4310, join(root, "app"), join(root, "pi")));
+  const registry = new ProjectRegistry(config);
+  const openRuntime = vi.fn((...args: ConstructorParameters<typeof Runtime>) => new Runtime(...args));
+  const projects = new ProjectRuntimeManager(config, registry, openRuntime);
+  const app = await buildServiceServer(config, projects, { logger: false, onClose: async () => registry.close() });
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers, payload });
+  try {
+    expect((await post("/api/models", { ...input, expectedRevision: 0 })).statusCode).toBe(200);
+    const created = await post("/api/models", { ...input, baseUrl: "https://other.test", expectedRevision: 1 });
+    expect(created.statusCode).toBe(200);
+    const id = created.json().models[1].id;
+    const deleted = await post("/api/models/delete", { id, expectedRevision: 2 });
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    const read = await app.inject({ url: "/api/model-settings", headers });
+    expect(read.statusCode).toBe(200);
+    expect(read.json().revision).toBe(3);
+    expect(read.json().models.map((item: { id: string }) => item.id)).not.toContain(id);
+    expect((await app.inject({ url: "/api/projects", headers })).json()).toEqual([]);
+    expect(openRuntime).not.toHaveBeenCalled();
+  } finally { await app.close(); }
+});
+
+it("shares strict model deletion between home and project entry points", async () => {
+  const { app } = await appFixture(true);
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers, payload });
+  const home = "/api", project = "/api/projects/P-000000000001";
+  try {
+    let response = await post(`${home}/models`, { ...input, expectedRevision: 0 });
+    expect(response.statusCode).toBe(200);
+    response = await post(`${project}/models`, { ...input, baseUrl: "https://other.test", expectedRevision: 1 });
+    expect(response.statusCode).toBe(200);
+    let settings = response.json(), id = settings.models[1].id;
+    for (const payload of [{ id, expectedRevision: 2, secretField: input.apiKey }, { id: "", expectedRevision: 2 }, { id, expectedRevision: -1 }]) {
+      response = await post(`${home}/models/delete`, payload);
+      expect(response.statusCode).toBe(400); expect(response.body).not.toContain(input.apiKey);
+    }
+    response = await post(`${home}/models/delete`, { id, expectedRevision: 2 });
+    expect(response.statusCode).toBe(200); expect(response.body).not.toContain(input.apiKey);
+    expect((await app.inject({ url: `${project}/model-settings`, headers })).json().models).toHaveLength(1);
+    response = await post(`${home}/models`, { ...input, baseUrl: "https://third.test", expectedRevision: 3 });
+    settings = response.json(); id = settings.models[1].id;
+    response = await post(`${project}/models/delete`, { id, expectedRevision: 4 });
+    expect(response.statusCode).toBe(200);
+    expect((await app.inject({ url: `${home}/model-settings`, headers })).json().models).toHaveLength(1);
   } finally { await app.close(); }
 });

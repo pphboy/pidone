@@ -132,3 +132,38 @@ it("upgrades old settings on read and validates atomic context edits", async () 
     expect(store.read().models).toEqual(before.models);
   } finally { db.close(); store.close(); }
 });
+
+
+it("deletes only the confirmed unassigned identity atomically and survives reopen", async () => {
+  const path = join(await tempDir(), "models.sqlite"), store = new ModelSettingsStore(path);
+  try {
+    const first = store.save({ ...connection, expectedRevision: 0 });
+    const id = first.models[0]!.id;
+    expect(() => store.delete({ id, expectedRevision: 1 })).toThrowError(expect.objectContaining({ code: "MODEL_DELETE_LAST" }));
+    const second = store.save({ ...connection, baseUrl: "https://another.example.test", apiKey: "other-secret", expectedRevision: 1 });
+    const other = second.models[1]!.id;
+    expect(() => store.delete({ id, expectedRevision: 2 })).toThrowError(expect.objectContaining({ code: "MODEL_DELETE_ASSIGNED" }));
+    for (const role of ["main", "taskLead", "worker"] as const) {
+      const assigned = store.assign({ expectedRevision: store.read().revision, roles: { [role]: other } });
+      expect(() => store.delete({ id: other, expectedRevision: assigned.revision })).toThrowError(expect.objectContaining({ code: "MODEL_DELETE_ASSIGNED" }));
+      store.assign({ expectedRevision: assigned.revision, roles: { [role]: null } });
+    }
+    const before = store.public();
+    expect(() => store.delete({ id: other, expectedRevision: before.revision - 1 })).toThrowError(expect.objectContaining({ code: "MODEL_SETTINGS_CONFLICT" }));
+    expect(() => store.delete({ id: "missing", expectedRevision: before.revision })).toThrowError(expect.objectContaining({ code: "MODEL_NOT_FOUND" }));
+    const db = new Database(path);
+    db.exec("CREATE TRIGGER reject_delete BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'write failed'); END");
+    expect(() => store.delete({ id: other, expectedRevision: before.revision })).toThrowError(expect.objectContaining({ code: "MODEL_SETTINGS_UNAVAILABLE" }));
+    expect(store.public()).toEqual(before);
+    db.exec("DROP TRIGGER reject_delete"); db.close();
+    const after = store.delete({ id: other, expectedRevision: before.revision });
+    expect(after.models.map(row => row.id)).toEqual([id]);
+    expect(JSON.stringify(after)).not.toContain("secret");
+    expect(store.read().models.map(row => row.apiKey)).toEqual([connection.apiKey]);
+    expect(() => store.delete({ id: other, expectedRevision: before.revision })).toThrowError(expect.objectContaining({ code: "MODEL_SETTINGS_CONFLICT" }));
+    expect(() => store.delete({ id: other, expectedRevision: after.revision })).toThrowError(expect.objectContaining({ code: "MODEL_NOT_FOUND" }));
+    store.close();
+    const reopened = new ModelSettingsStore(path);
+    try { expect(reopened.public()).toEqual(after); } finally { reopened.close(); }
+  } finally { store.close(); }
+});

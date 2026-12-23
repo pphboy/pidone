@@ -136,9 +136,13 @@ test("model and skills drafts survive switching, test and save use the actual mo
   await dialog.getByRole("button", { name: "连接模型", exact: true }).click();
   await expect(dialog.getByLabel("API Key", { exact: true })).toHaveValue("offline-skill-key");
   await dialog.getByRole("button", { name: "测试连接" }).click();
-  await expect(dialog.getByRole("status")).toContainText("连接测试成功");
+  await expect(dialog.locator(".model-settings-test-result")).toContainText("连接测试成功");
   await dialog.getByRole("button", { name: "保存为默认模型" }).click();
   await expect(row(page, "alpha-kit").getByRole("checkbox")).toBeChecked();
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已保存" })).toBeVisible();
+  await expect(page.locator(".settings-toast")).toHaveText("模型已保存");
+  await expect(dialog.getByRole("status").filter({ hasText: "模型已保存" })).toHaveCount(0, { timeout: 5000 });
+  await expect(page.locator(".settings-toast")).toHaveText("");
   await dialog.getByRole("button", { name: "加载所选" }).click();
   await expect(dialog.getByText("已加载 1 个全局 Skills")).toBeVisible();
   await page.screenshot({ path: info.outputPath("first-run-completed.png") });

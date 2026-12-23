@@ -24,6 +24,7 @@ import { SkillRoleAssignment } from "./skill-role-assignment";
 import { GlobalSkillLoading } from "./global-skill-loading";
 import { SkillIcon, SkillsSearch } from "./skills-settings-controls";
 import "./agent-resources.css";
+import { useToast } from "./toast";
 
 const sourceName = (source: string) => ({ pidone: "PiDone", claude: "Claude", codex: "Codex", shared: "Shared (.agents)", universal: "Universal" } as Record<string, string>)[source] ?? source;
 const roleList: { id: Role; name: string }[] = [
@@ -206,6 +207,7 @@ function SkillsSettings({ enabled, projectName }: { enabled: boolean; projectNam
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<unknown>(null);
   const [message, setMessage] = useState<Notice | null>(null);
+  const showToast = useToast();
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
@@ -237,11 +239,7 @@ function SkillsSettings({ enabled, projectName }: { enabled: boolean; projectNam
       [skill.name, skill.description, skill.directory].some(text => text.toLowerCase().includes(needle)));
   }, [search, source, scope, skills]);
 
-  useEffect(() => {
-    if (!message) return;
-    const timeout = setTimeout(() => setMessage(null), 3200);
-    return () => clearTimeout(timeout);
-  }, [message]);
+  useEffect(() => { if (message) { showToast(noticeText(message, t)); setMessage(null); } }, [message, showToast, t]);
   useLayoutEffect(() => {
     if (!enabled) return;
     if (view === "file") back.current?.focus({ preventScroll: true });
@@ -533,7 +531,6 @@ function SkillsSettings({ enabled, projectName }: { enabled: boolean; projectNam
     {importError != null && <p className="ar-import-error" role="alert">{operationError(importError)}</p>}
     <DeleteConfirmation busy={busy} impact={currentProjectId && deleting?.kind === "skill" ? (impact.isFetching || impact.isError || !impact.data ? null : impact.data.roles.filter(role => role.skillIds.includes(deleting.skillId)).map(role => role.role)) : undefined}
       target={deleting} onClose={() => { if (!busy) setDeleting(null); }} onConfirm={confirmDelete} restoreFocus={restoreFocus} />
-    {message && <div className="ar-toast" role="status">{noticeText(message, t)}</div>}
   </div>;
 }
 
@@ -661,12 +658,9 @@ function AgentSettings({ enabled, projectName }: { enabled: boolean; projectName
   const chooseSkillsButtons = useRef<Partial<Record<Role, HTMLButtonElement | null>>>({});
   const returnedToSkill = useRef<{ role: Role; id: string; focus: HTMLButtonElement } | null>(null);
   const [message, setMessage] = useState<Notice | null>(null);
+  const showToast = useToast();
   const [error, setError] = useState<unknown>(null);
-  useEffect(() => {
-    if (!message) return;
-    const timeout = setTimeout(() => setMessage(null), 3200);
-    return () => clearTimeout(timeout);
-  }, [message]);
+  useEffect(() => { if (message) { showToast(noticeText(message, t)); setMessage(null); } }, [message, showToast, t]);
   useEffect(() => {
     const previous = returnedToSkill.current;
     if (!enabled || !previous || !library.data || library.data.roles.find(role => role.role === previous.role)?.skillIds.includes(previous.id)) return;
@@ -753,7 +747,6 @@ function AgentSettings({ enabled, projectName }: { enabled: boolean; projectName
       }} />}
     {projectOpener && <ProjectInstructions onClose={() => setProjectOpener(null)}
       onCloseAutoFocus={(event) => restoreDialogFocus(event, projectOpener)} />}
-    {message && <div className="ar-toast" role="status">{noticeText(message, t)}</div>}
   </div>;
 }
 
