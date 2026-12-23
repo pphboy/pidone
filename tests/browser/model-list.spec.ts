@@ -20,7 +20,7 @@ const key = (dialog: Locator) => dialog.getByLabel("API Key", { exact: true });
 const address = (dialog: Locator, en = false) => dialog.getByLabel(en ? "API address" : "API 地址", { exact: true });
 const listbox = (dialog: Locator) => dialog.getByRole("listbox");
 const popup = (dialog: Locator) => dialog.locator(".model-list-popover");
-const entry = (dialog: Locator, model: string) => dialog.locator(".model-library-row").filter({ hasText: model }).getByRole("button");
+const entry = (dialog: Locator, model: string) => dialog.locator(".model-library-row").filter({ hasText: model }).locator("button[data-model-edit]");
 
 async function connectFields(dialog: Locator, input: Provider, en = false) {
   await dialog.getByRole("combobox", name(en ? "API type" : "接口类型")).selectOption(input.protocol);
