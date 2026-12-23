@@ -3,7 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import ReactMarkdown from "react-markdown";
 import {
-  ArrowLeft, BarChart3, Check, ChevronDown, ChevronRight, FileText, Folder, FolderInput,
+  ArrowLeft, BarChart3, Check, ChevronDown, ChevronRight, FileText, FilterX, Folder, FolderInput,
   Eye, Info, Layers, MoreHorizontal, Pencil, Plus, RefreshCw, Save, Search, Trash2, X,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ import { getLocale } from "../i18n";
 import { presentError } from "../presentation";
 import { SkillRoleAssignment } from "./skill-role-assignment";
 import { GlobalSkillLoading } from "./global-skill-loading";
+import { SkillIcon, SkillsSearch } from "./skills-settings-controls";
 import "./agent-resources.css";
 
 const sourceName = (source: string) => ({ pidone: "PiDone", claude: "Claude", codex: "Codex", shared: "Shared (.agents)", universal: "Universal" } as Record<string, string>)[source] ?? source;
@@ -80,10 +81,6 @@ function SkillContent({ path, file }: { path: string; file: SkillFileView }) {
       <ReactMarkdown>{file.content.replace(/^---\n[\s\S]*?\n---\n?/, "")}</ReactMarkdown>
     </div>;
   return <pre className="ar-code"><code>{file.content}</code></pre>;
-}
-
-function SkillIcon({ label, className, ...props }: React.ComponentPropsWithRef<"button"> & { label: string }) {
-  return <Button type="button" className={cn("ar-skill-icon", className)} aria-label={label} data-tip={label} {...props} />;
 }
 
 function SkillActions({ target, label, onDelete }: { target: DeleteTarget; label: string; onDelete(target: DeleteTarget, trigger: HTMLButtonElement): void }) {
@@ -420,10 +417,8 @@ function SkillsSettings({ enabled, projectName }: { enabled: boolean; projectNam
         <p className="ar-page-scope">{projectName ? t(m, "matrixProject", { project: projectName }) : t(m, "globalLibraryScope")}</p>
       </header>
       <div className="ar-list-toolbar">
-        <label className="ar-search"><Search size={14} aria-hidden="true" />
-          <input ref={searchField} aria-label={t(m, "searchSkillLibrary")} placeholder={t(m, "searchSkillLibrary")} value={search}
-            onChange={event => { setSearch(event.target.value); resetListScroll(); }} />
-        </label>
+        <SkillsSearch inputRef={searchField} label={t(m, "searchSkillLibrary")} value={search}
+          onChange={value => { setSearch(value); resetListScroll(); }} />
         <div className="ar-matrix-filters">
           <Select aria-label={t(m, "source")} value={source} onChange={event => { setSource(event.target.value); resetListScroll(); }}>
             <option value="">{t(m, "allSources")}</option>{["pidone", "claude", "codex", "shared", "universal"].map(item => <option key={item} value={item}>{sourceName(item)}</option>)}
@@ -442,8 +437,11 @@ function SkillsSettings({ enabled, projectName }: { enabled: boolean; projectNam
       {error != null && view === "list" && <p className="ar-import-error" role="alert">{operationError(error)}</p>}
       {libraryQuery.error ? readError(t(m, "skillsReadError"), libraryQuery.error, () => void libraryQuery.refetch()) : !skills ?
         <p className="ar-state" role="status">{t(m, "loadingProjectSkills")}</p> :
+        <>
+        <div className={cn("ar-list-head", projectName && "ar-matrix-head")} aria-hidden="true">
+          <span>Skill</span>{projectName && roleList.map(item => <span key={item.id}>{item.name}</span>)}
+        </div>
         <div className="ar-explorer-list" ref={list} role="list" aria-label="Skills">
-          {projectName && visible.length > 0 && <div className="ar-matrix-head" aria-hidden="true"><span>Skill</span>{roleList.map(item => <span key={item.id}>{item.name}</span>)}</div>}
           {visible.map(skill => {
             const assignment = projectSkillsById.get(skill.id);
             const origin = metadata(skill);
@@ -461,14 +459,14 @@ function SkillsSettings({ enabled, projectName }: { enabled: boolean; projectNam
             </div>;
           })}
           {!visible.length && <div className="ar-list-empty">
-            {skills.length ? <><Search size={22} aria-hidden="true" /><strong>{t(m, "noMatchingSkills")}</strong>
-              <Button type="button" size="small" variant="outline" onClick={() => { setSearch(""); setSource(""); setScope(""); resetListScroll(); searchField.current?.focus(); }}>{t(m, "clearSkillFilters")}</Button></>
+            {(skills.length > 0 || search || source || scope) ? <><Search size={22} aria-hidden="true" /><strong>{t(m, "noMatchingSkills")}</strong>
+              <SkillIcon label={t(m, "clearSkillFilters")} onClick={() => { setSearch(""); setSource(""); setScope(""); resetListScroll(); searchField.current?.focus(); }}><FilterX size={16} aria-hidden="true" /></SkillIcon></>
               : <><Folder size={22} aria-hidden="true" /><strong>{t(m, "noProjectSkillsYet")}</strong><p>{t(m, "emptySkillLibraryHint")}</p></>}
           </div>}
-        </div>}
+        </div></>}
     </div>
     {view === "loading" && <div className="ar-loading-view"><GlobalSkillLoading mode="settings" onCancel={backToList}
-      onSaved={result => { backToList(); void refresh(); setMessage({ raw: t(m, "loadingSaved", { count: result.addedCount }) }); }} /></div>}
+      onSaved={async result => { await refresh(); backToList(); setMessage({ raw: t(m, "loadingSaved", { count: result.addedCount }) }); }} /></div>}
     {view === "new" && <>
       <header className="ar-view-header">{backIcon()}<h3>{t(m, "newSkill")}</h3></header>
       <form className="ar-add-form" onSubmit={createSkill}>

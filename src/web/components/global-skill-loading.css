@@ -1,7 +1,46 @@
 .global-skill-loading{display:flex;flex-direction:column;min-height:0;flex:1;gap:10px;color:var(--aw-ink)}
 .global-skill-loading p{margin:0;color:var(--aw-secondary)}
-.gsl-heading,.gsl-filters,.gsl-summary,.global-skill-loading footer{display:flex;align-items:center;gap:8px}.gsl-heading h2{font-size:17px;margin:0;flex:1}.gsl-filters input{min-width:0;flex:1;border:1px solid var(--aw-line);border-radius:7px;padding:0 10px;height:32px}.gsl-filters select{max-width:43%}.gsl-summary{justify-content:space-between;background:var(--aw-well);padding:7px 10px;color:var(--aw-secondary)}.gsl-summary label,.gsl-row label{display:flex;align-items:center;gap:10px}.gsl-list{overflow:auto;min-height:100px;flex:1}.gsl-row{display:flex;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--aw-line);padding:5px 8px}.gsl-row label{min-width:0;flex:1;cursor:pointer}.gsl-row label>span:first-of-type{min-width:0;flex:1;overflow-wrap:anywhere}.gsl-row small{display:block;color:var(--aw-secondary)}.gsl-origin{text-align:right;color:var(--aw-secondary);overflow-wrap:anywhere}.gsl-row button{border:0;background:transparent;cursor:pointer;padding:8px}.gsl-row button[aria-expanded=true] svg{transform:rotate(90deg)}.gsl-path{width:100%;padding:4px 0 8px 26px;overflow-wrap:anywhere;color:var(--aw-secondary);font-family:var(--aw-mono)}.global-skill-loading footer{border-top:1px solid var(--aw-line);padding:10px 0;flex-wrap:wrap}.global-skill-loading footer span{margin-right:auto}.global-skill-loading .gsl-warning{background:var(--aw-attention-bg);color:var(--aw-attention);padding:8px}
+.gsl-heading,.gsl-filters,.gsl-summary,.global-skill-loading footer{display:flex;align-items:center;gap:8px}.gsl-heading h2{font-size:17px;margin:0;flex:1}.gsl-filters input{min-width:0;flex:1;border:1px solid var(--aw-line);border-radius:7px;padding:0 10px;height:32px}.gsl-filters select{max-width:43%}.gsl-summary{justify-content:space-between;background:var(--aw-well);padding:7px 10px;color:var(--aw-secondary)}.gsl-summary label,.gsl-row label{display:flex;align-items:center;gap:10px}.gsl-list{overflow:auto;min-height:100px;flex:1}.gsl-row{display:flex;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--aw-line);padding:5px 8px}.gsl-row label{min-width:0;flex:1;cursor:pointer}.gsl-row label>span:first-of-type{min-width:0;flex:1;overflow-wrap:anywhere}.gsl-row small{display:block;color:var(--aw-secondary)}.gsl-origin{text-align:right;color:var(--aw-secondary);overflow-wrap:anywhere}.gsl-row button{border:0;background:transparent;cursor:pointer;padding:8px}.gsl-row button[aria-expanded=true] svg{transform:rotate(90deg)}.gsl-path{width:100%;padding:4px 0 8px 26px;overflow-wrap:anywhere;color:var(--aw-secondary);font-family:var(--aw-mono)}.global-skill-loading footer{border-top:1px solid var(--aw-line);padding:10px 0;flex-wrap:wrap}.global-skill-loading footer span{margin-right:auto}
 @media(max-width:500px){.gsl-row label{align-items:flex-start}.gsl-origin{max-width:35%}.gsl-filters{flex-wrap:wrap}.gsl-filters input{flex-basis:100%}.gsl-filters select{max-width:100%;flex:1}}
 
 .model-settings-dialog .global-skill-loading input[type=checkbox]{display:inline-block;width:16px;min-width:16px;min-height:16px;height:16px;margin:0;padding:0;accent-color:var(--aw-accent)}
 .model-settings-dialog .global-skill-loading .gsl-filters select{width:auto}
+
+/* Settings uses the surrounding Skills layout; the onboarding view keeps its own. */
+.gsl-settings { gap:0; }
+.gsl-settings > .ar-page-header > .ar-page-scope { margin-top:4px; }
+.gsl-settings-toolbar { display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:8px; padding:8px var(--settings-content-inset); }
+.gsl-settings-actions { display:flex; flex:none; gap:4px; margin-inline-start:auto; }
+.gsl-settings-actions .ar-skill-icon[data-skills-back]::after { right:0; left:auto; }
+.gsl-settings-toolbar .select-control { flex:0 1 auto; width:auto; max-width:155px; }
+.gsl-settings .gsl-summary { flex:none; padding:7px var(--settings-content-inset); border-block:1px solid var(--aw-line); background:var(--aw-sidebar); }
+.gsl-settings .gsl-summary label { min-height:18px; }
+.gsl-settings .gsl-summary > span { flex:none; }
+.gsl-settings .gsl-list { min-height:0; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.gsl-settings .gsl-list > p { padding:14px var(--settings-content-inset); }
+.gsl-settings .gsl-row { min-height:52px; padding:4px var(--settings-content-inset); gap:0 8px; }
+.gsl-settings .gsl-row:hover,.gsl-settings .gsl-row:focus-within { background:var(--aw-hover); }
+.gsl-settings .gsl-row .ar-skill-icon::after { right:calc(100% + 2px); top:50%; transform:translateY(-50%); }
+.gsl-settings .gsl-description { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gsl-settings .is-expanded .gsl-description { white-space:normal; }
+.gsl-settings .gsl-origin { max-width:32%; }
+.gsl-settings .gsl-path { padding-inline-start:26px; }
+.gsl-settings > p { padding:5px var(--settings-content-inset); background:var(--aw-sidebar); overflow-wrap:anywhere; }
+.gsl-settings > p .ar-skill-icon::after { top:auto; bottom:calc(100% + 2px); }
+.gsl-settings footer { flex:none; flex-wrap:nowrap; padding:8px var(--settings-content-inset); }
+.gsl-settings footer .ar-skill-icon::after { top:auto; bottom:calc(100% + 2px); }
+.gsl-counts { flex:1; display:flex; flex-wrap:wrap; gap:2px 10px; color:var(--aw-secondary); }
+.gsl-settings .gsl-counts span { margin:0; }
+.gsl-removing { color:var(--aw-attention); }
+.gsl-settings .ar-skill-icon.btn-primary { color:var(--aw-on-accent); }
+.gsl-settings .ar-skill-icon.btn-primary:hover:not(:disabled) { color:var(--aw-on-accent); background:var(--aw-action-hover); }
+
+@media (max-width:700px) {
+  .gsl-settings-toolbar { gap:6px; }
+  .gsl-settings-toolbar .select-control { flex:1; max-width:none; }
+}
+@media (max-width:500px) {
+  .gsl-settings .gsl-row label { display:grid; grid-template-columns:16px minmax(0,1fr); gap:2px 10px; align-items:center; }
+  .gsl-settings .gsl-origin { grid-column:2; max-width:none; text-align:start; }
+  .gsl-settings .gsl-origin small { display:inline; margin-inline-start:6px; }
+}
