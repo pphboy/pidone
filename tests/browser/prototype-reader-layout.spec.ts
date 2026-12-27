@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { strFromU8, unzipSync } from "fflate";
 // Matches tests/project-server.ts without loading server dependencies into Playwright.
 const fixtureProjectId = "P-000000000001";
 const fixtureApi = `/api/projects/${fixtureProjectId}`;
@@ -13,19 +14,14 @@ const fixturePage = `/projects/${fixtureProjectId}`;
  * this spec does not read baseline files. It reuses the controlled production
  * fixture, viewports and Chinese locale for the original nine cases, asserts
  * that the real canvas/source now fill the bounded reader, and writes screenshots
- * and measurements to `.pidone/prototype-reader-evidence/test-output` by default
- * (overridable with PIDONE_PROTOTYPE_EVIDENCE_DIR).
+ * and measurements to the isolated Playwright output directory by default
+ * (overridable with PIDONE_PROTOTYPE_EVIDENCE_DIR for the nine-case comparison).
  *
  * Run after `pnpm build` with Chromium installed:
  *   pnpm exec playwright test tests/browser/prototype-reader-layout.spec.ts
  */
 
-const evidenceRoot = join(
-  process.cwd(),
-  ".pidone",
-  "prototype-reader-evidence",
-);
-const evidenceDir = process.env.PIDONE_PROTOTYPE_EVIDENCE_DIR ?? join(evidenceRoot, "test-output");
+const evidenceOverride = process.env.PIDONE_PROTOTYPE_EVIDENCE_DIR;
 // All nine captured pre-change cases measured 220px for canvas and source.
 const baselineHeight = 220;
 
@@ -425,7 +421,7 @@ async function readLayout(page: Page): Promise<Layout> {
       );
     const toolbarButtons = [
       ...root.querySelectorAll<HTMLElement>(
-        ".prototype-detail-tools button, .prototype-detail-tools a",
+        ".prototype-mode-toggle button, .prototype-detail-tools button, .prototype-detail-tools a",
       ),
     ];
     const modeButtons = [
@@ -549,6 +545,18 @@ async function readLayout(page: Page): Promise<Layout> {
   });
 }
 
+async function expectCenteredTaskDialog(page: Page) {
+  const modal = page.locator(".task-material-reader:modal");
+  await expect(modal).toBeVisible();
+  const { width, height, x, y } = (await modal.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(width).toBe(Math.min(1040, viewport.width - 32));
+  expect(height).toBe(Math.min(720, viewport.height - 32));
+  expect(x).toBeCloseTo((viewport.width - width) / 2, 0);
+  expect(y).toBeCloseTo((viewport.height - height) / 2, 0);
+  return modal;
+}
+
 function bottomGap(pane: Rect | null, content: Rect | null) {
   if (!pane || !content) return null;
   return Math.round(Math.max(0, pane.bottom - content.bottom) * 10) / 10;
@@ -598,6 +606,7 @@ for (const scenario of ["task", "pending", "history"] as const) {
       await expect(frame.locator("#reader-view")).toHaveAttribute("data-view", "details");
       const expanded = await attachment.boundingBox();
       expect(expanded!.width).toBeGreaterThan(initial!.width);
+      if (scenario === "task") await expectCenteredTaskDialog(page);
       await page.screenshot({ path: testInfo.outputPath(`${scenario}-expanded.png`) });
       await page.getByRole("button", { name: "还原阅读" }).click();
       await expect(frame.locator("#reader-input")).toHaveValue("未提交的原型输入");
@@ -613,6 +622,184 @@ for (const scenario of ["task", "pending", "history"] as const) {
   });
 }
 
+test("task opens the exact running prototype from preview and source in both reader layers", async ({ page, request }, info) => {
+  test.setTimeout(100_000);
+  page.setDefaultTimeout(15_000);
+  const setup = await request.post("/__test/prototype-reader/setup", { data: { windowVersions: true } });
+  expect(setup.ok()).toBeTruthy();
+  const fixture = await setup.json() as Fixture;
+  const [first, second, missing] = fixture.task.prototypes!;
+  expect(first!.title).toBe(second!.title);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const detail = await openTask(page, fixture, false);
+    const attachment = await openTaskPrototype(page, detail, fixture);
+    const frame = attachment.frameLocator("iframe");
+    const originInput = frame.locator("#reader-input");
+    const view = frame.locator("#reader-view");
+    const link = attachment.locator("[data-reader-external]");
+    const zoom = attachment.getByRole("button", { name: "内容比例" });
+    const source = attachment.getByRole("button", { name: "只读源码" });
+    const preview = attachment.getByRole("button", { name: "渲染效果" });
+    const expand = attachment.locator("[data-reader-expand]");
+    const changeZoom = async (label: string) => {
+      await zoom.click();
+      await attachment.getByRole("button", { name: label, exact: true }).click();
+    };
+    const openWindow = async (path: string, expectedView?: "details" | "overview", screenshot?: string) => {
+      const popup = await Promise.all([page.waitForEvent("popup"), link.click()]).then(([popup]) => popup);
+      await popup.waitForLoadState("domcontentloaded");
+      const url = new URL(popup.url());
+      expect(url.pathname).toBe(`${fixturePage}/preview`);
+      expect(Object.fromEntries(url.searchParams)).toEqual({ task: fixture.task.id, prototype: path });
+      expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+      await expect(popup.locator(".task-details-sheet, .prototype-detail-bar, .prototype-file-list, pre, .vp-choices, .vp-toolbar")).toHaveCount(0);
+      if (!expectedView) {
+        await expect(popup.getByText(/原型文件不可用/)).toBeVisible();
+        await expect(popup.getByRole("button", { name: "刷新" })).toBeVisible();
+        await expect(popup.locator("iframe")).toHaveCount(0);
+      } else {
+        await expect(popup.locator("iframe")).toHaveCount(1);
+        await expect(popup.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+        const running = popup.frameLocator("iframe");
+        await expect(running.locator("#reader-view")).toHaveAttribute("data-view", expectedView);
+        const input = running.locator("#reader-input");
+        await expect(input).toHaveValue("");
+        if (screenshot) await popup.screenshot({ path: info.outputPath(screenshot) });
+        await input.fill("只在新窗口输入");
+        await running.locator("#reader-toggle").click();
+      }
+      await popup.close();
+      return url;
+    };
+    await expect(attachment.locator(".prototype-render")).toHaveAttribute("data-state", "ready");
+    await changeZoom("75%");
+    await changeZoom("150%");
+    await changeZoom("恢复 100%");
+    await changeZoom("90%");
+    await originInput.fill("原窗口未提交输入");
+    await frame.locator("#reader-toggle").click();
+    await expect(link).toHaveAccessibleName("在新窗口打开");
+    await expect(link).toHaveAttribute("href", /details/);
+    await openWindow(first!.path, "details", "task-real-external-window.png");
+    await expect(preview).toHaveAttribute("aria-pressed", "true");
+
+    await expand.click();
+    const modal = await expectCenteredTaskDialog(page);
+    await expect(modal).toHaveAccessibleName(first!.title);
+    await expect(expand).toBeFocused();
+    await openWindow(first!.path, "details");
+    await expect(modal).toBeVisible();
+    await expect(originInput).toHaveValue("原窗口未提交输入");
+    await expect(view).toHaveAttribute("data-view", "details");
+    const more = attachment.getByRole("button", { name: "更多" });
+    await more.click();
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    await expect(modal).toBeVisible();
+    await frame.locator("body").press("Escape");
+    await expect(modal).toHaveCount(0);
+    await expect(expand).toBeFocused();
+    await expect(originInput).toHaveValue("原窗口未提交输入");
+    await expect(view).toHaveAttribute("data-view", "details");
+
+    await source.click();
+    await expect(link).toHaveAccessibleName("在新窗口运行原型");
+    await expect(zoom).toHaveText("100%");
+    const css = attachment.getByRole("button", { name: "style.css" });
+    await css.click();
+    const pre = attachment.locator("pre");
+    await expect(pre).toContainText(".reader-section-120");
+    await changeZoom("75%");
+    await changeZoom("150%");
+    await changeZoom("恢复 100%");
+    await changeZoom("125%");
+    const position = () => pre.evaluate(node => node.scrollTop);
+    await pre.evaluate(node => { node.scrollTop = Math.round((node.scrollHeight - node.clientHeight) / 2); });
+    const middle = await position();
+    expect(middle).toBeGreaterThan(800);
+    await openWindow(first!.path, "details");
+    expect(await position()).toBe(middle);
+    await expand.click();
+    await expectCenteredTaskDialog(page);
+    expect(await position()).toBe(middle);
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: info.outputPath("task-source-125-centered.png") });
+    await openWindow(first!.path, "details");
+    await expect(modal).toBeVisible();
+    await expect(source).toHaveAttribute("aria-pressed", "true");
+    await expect(css).toHaveAttribute("aria-pressed", "true");
+    await expect(zoom).toHaveText("125%");
+    expect(await position()).toBe(middle);
+    await expand.click();
+    await expect(expand).toBeFocused();
+    expect(await position()).toBe(middle);
+    await expect(css).toHaveAttribute("aria-pressed", "true");
+    await expect(zoom).toHaveText("125%");
+
+    await more.click();
+    const downloadPromise = page.waitForEvent("download");
+    await attachment.getByRole("button", { name: "导出 ZIP" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("task-reader-v1.zip");
+    const zip = unzipSync(await readFile((await download.path())!));
+    const names = ["app.js", "index.html", "style.css"];
+    expect(Object.keys(zip).sort()).toEqual(names.map(name => `task-reader-v1/${name}`));
+    expect(strFromU8(zip["task-reader-v1/style.css"]!)).toContain(".reader-section-120");
+    const offline = await page.context().newPage();
+    for (const name of names) await writeFile(info.outputPath(name), zip[`task-reader-v1/${name}`]!);
+    await offline.goto(new URL(`file://${info.outputPath("index.html")}`).href);
+    await offline.locator("#reader-toggle").click();
+    await expect(offline.locator("#reader-view")).toHaveAttribute("data-view", "details");
+    await offline.close();
+    await preview.click();
+    await expect(zoom).toHaveText("90%");
+    await expect(originInput).toHaveValue("原窗口未提交输入");
+    await expect(attachment.locator("iframe")).not.toHaveAttribute("src", /reload=1/);
+    await attachment.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(link).not.toHaveAttribute("href", /#/);
+    await expect(attachment.locator("iframe")).toHaveAttribute("src", /reload=1/);
+    await expect(originInput).toHaveValue("");
+    await expect(view).toHaveAttribute("data-view", "overview");
+    await frame.locator("#reader-toggle").click();
+    await expect(link).toHaveAttribute("href", /details/);
+
+    await expand.click();
+    const materials = modal.getByRole("combobox", { name: "阅读资料" });
+    await expect(materials.locator("option").filter({ hasText: first!.title })).toHaveText([`${first!.title} · v1`, `${first!.title} · v2`, `${first!.title} · v3`]);
+    await materials.selectOption(second!.path);
+    await expect(modal.getByRole("combobox", { name: "阅读资料" })).toBeFocused();
+    // v2 is a real same-name reference, and deliberately never declares a view.
+    await expect(frame.locator("#reader-view")).toHaveAttribute("data-view", "overview");
+    await frame.locator("#reader-toggle").click();
+    expect((await openWindow(second!.path, "overview")).hash).toBe("");
+    await materials.selectOption(missing!.path);
+    await openWindow(missing!.path);
+    await expect(modal).toBeVisible();
+    await materials.selectOption("change");
+    await expect(modal.locator("[data-reader-external]")).toHaveCount(0);
+    await expect(modal.getByRole("button", { name: "还原阅读" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(modal).toHaveCount(0);
+    await expect(detail.locator("[data-reader-expand]")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(detail.getByRole("button", { name: "查看 OpenSpec Change" })).toBeFocused();
+
+    const task = fixture.task.id;
+    const other = `tasks/T-wrong-owner/attachments/task-reader-v1/`;
+    const existingUnregistered = second!.path.replace(/-v2\/$/, "-v4/");
+    const rejectedWindow = await page.context().newPage();
+    for (const path of [other, existingUnregistered, second!.path.replace(/-v2\/$/, "-v9/")]) {
+      await rejectedWindow.goto(`${fixturePage}/preview?${new URLSearchParams({ task, prototype: path })}`);
+      await expect(rejectedWindow.getByText(/此预览不可用/)).toBeVisible();
+      await expect(rejectedWindow.locator("iframe")).toHaveCount(0);
+    }
+    await rejectedWindow.close();
+  } finally {
+    await request.post("/__test/prototype-reader/cleanup");
+  }
+});
+
 test("nine production reader cases fill the bounded canvas and source with after evidence", async ({
   context,
   request,
@@ -621,6 +808,7 @@ test("nine production reader cases fill the bounded canvas and source with after
   const setup = await request.post("/__test/prototype-reader/setup");
   expect(setup.ok()).toBeTruthy();
   const fixture = (await setup.json()) as Fixture;
+  const evidenceDir = evidenceOverride ?? testInfo.outputPath("nine-reader-layouts");
   await mkdir(evidenceDir, { recursive: true });
   const results: unknown[] = [];
   try {
@@ -1226,7 +1414,7 @@ test("proposal browsing keeps the real file selection, scroll and layered return
     await expect(reopened).toBeVisible();
 
     await page.screenshot({
-      path: join(evidenceDir, "proposal-return-narrow.png"),
+      path: testInfo.outputPath("proposal-return-narrow.png"),
     });
     await testInfo.attach("proposal-return", {
       body: Buffer.from(
@@ -1586,7 +1774,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
     assertWithinPane(layout, "preview");
     expect(layout.attachment?.right).toBeLessThanOrEqual(390);
     await page.screenshot({
-      path: join(evidenceDir, "english-390-preview.png"),
+      path: testInfo.outputPath("english-390-preview.png"),
     });
 
     const zoom = attachment.getByRole("button", { name: "Content zoom" });
@@ -1625,7 +1813,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
     expect(layout.source.rect?.height).toBeGreaterThan(240);
     assertWithinPane(layout, "source");
     await page.screenshot({
-      path: join(evidenceDir, "english-390-source.png"),
+      path: testInfo.outputPath("english-390-source.png"),
     });
 
     // A failed export keeps the real source readable and reports the failure.
@@ -1722,7 +1910,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(360);
     await page.screenshot({
-      path: join(evidenceDir, "english-360-preview.png"),
+      path: testInfo.outputPath("english-360-preview.png"),
     });
 
     // A failed iframe load reports its own error and the toolbar refresh
@@ -1754,7 +1942,7 @@ test("English narrow reader keeps long titles, paths, tools and failure recovery
     expect(layout.render.rect?.height).toBeGreaterThan(240);
     assertWithinPane(layout, "preview");
     await page.screenshot({
-      path: join(evidenceDir, "english-360-recovered.png"),
+      path: testInfo.outputPath("english-360-recovered.png"),
     });
     expect(mutations).toEqual([]);
 

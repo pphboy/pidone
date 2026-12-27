@@ -79,22 +79,31 @@ Open `http://127.0.0.1:4179/__test/task-execution-team/preview`. In **执行方�
 
 ### Materials and prototype reader
 
-After `pnpm build`, run the task and proposal reader tests and the relevant Chat and execution-preset cases. These tests do not replace a browser walkthrough.
+Check types, translations, prototypes and access validation, then build and run the task and proposal reader tests and the relevant Chat and execution-preset cases. These tests do not replace a browser walkthrough.
 
 ```sh
+pnpm typecheck
+pnpm exec vitest run tests/i18n.test.ts tests/prototype.test.ts tests/app.test.ts
+pnpm build
 pnpm test:e2e tests/browser/task-details-reader.spec.ts tests/browser/task-detail-reflow.spec.ts tests/browser/change-reader-chapters.spec.ts tests/browser/prototype-reader-layout.spec.ts --workers=1
-pnpm test:e2e tests/browser/z-chat.spec.ts --workers=1 --grep 'proposal reading|docked Chat fills|directory preview|Main previews|HTML preview dialog|historical single-file|English 390px preview|single picture|the chosen prototype|no prototype requests|expanded history'
+pnpm test:e2e tests/browser/z-chat.spec.ts --workers=1 --grep 'proposal reading|docked Chat fills|directory preview|Main previews|HTML preview dialog|historical single-file|English 390px preview|single picture|the chosen prototype|no prototype requests|expanded history|attachment-only messages'
 pnpm test:e2e tests/browser/execution-presets.spec.ts --workers=1
 PIDONE_PROTOTYPE_READER_PREVIEW=1 pnpm test:e2e tests/browser/prototype-reader-walkthrough.spec.ts --workers=1
 ```
 
-The last command looks up the sample IDs using the isolated preview service, visits all three entry points, and saves screenshots in the Playwright output directory. For isolated manual exploration, use a temporary project and controlled replies, without external models or paid services. After building, start on an available managed loopback port:
+The last command looks up the sample IDs through the isolated preview route, opens the task, proposal and new Main message card, and saves screenshots in the Playwright output directory. For the manual walkthrough, use a temporary project, separate data and controlled replies. Do not use everyday sessions or credentials, external models or paid services. The service exposes privileged test endpoints: bind only to `127.0.0.1` and never expose it externally. After building, start it in the managed environment on a free port (replace 4179 if busy and leave `PIDONE_E2E_PORT` unset so it does not override `PORT`):
 
 ```sh
-HOST=127.0.0.1 PORT=<available-port> PIDONE_PROTOTYPE_READER_PREVIEW=1 pnpm exec tsx tests/e2e-server.ts
+HOST=127.0.0.1 PORT=4179 PIDONE_PROTOTYPE_READER_PREVIEW=1 pnpm exec tsx tests/e2e-server.ts
 ```
 
-Request `GET /__test/prototype-reader/preview` from that service for the current sample identifiers. Open `/projects/P-000000000001?task=<task.id>` and `/projects/P-000000000001?chat=<session.id>`; send `fixture:visual-preview` in a new isolated Main to inspect the message card. Check task materials, proposals and the card in both languages, desktop and 360/390px, standalone and side-by-side Chat; check layered exit and focus, heading resume, prototype input across enlargement and scaling, source and ZIP, failure recovery and the new window. The service exposes powerful test endpoints: bind loopback only and never expose it externally. Do not use everyday sessions or credentials; stop it after use. Build and verify candidate and merged versions separately and record actual results.
+Request `GET /__test/prototype-reader/preview` for the current sample identifiers. Open `/projects/P-000000000001?task=<task.id>` and `/projects/P-000000000001?chat=<session.id>`. Send `fixture:visual-preview` in a new isolated Main to display the prototype message card.
+
+1. **Six new-window paths:** Select **↗** directly from the Chat prototype card, the task prototype preview and task read-only source. Then enlarge each and select **↗** in the dialog header. The source action should say **Run prototype in new window**. In a real browser window or tab, verify the current source, version and option. Verify that a valid short view identifier restores the declared location; without one, the prototype starts at its entry point. Check that only the runtime canvas is present, `window.opener` is `null`, there are no source, option or workbench tools, no inputs or drafts are copied, and each window operates independently. Opening a window does not change the original mode or close its dialog. Invalid, expired, missing or mismatched references report failure without showing substitute content.
+2. **State and recovery:** Use a controlled task fixture with a scrollable `style.css` and read partway down the file at 125%. Enlarge, open in a new window and restore, then verify the same file, scale and position. Use Esc through a menu or temporary directory, dialog and origin in order, with focus restored at each step. Exiting from inside the canvas must not skip a layer. Verify that enlargement and restoration keep live canvas input, that a Chat option change carries back to its card, and that Chat and question drafts, unsent attachments and message position are preserved. Switch among actual task materials inside the dialog. OpenSpec has no **↗** and retains read-only source, version, chapter navigation and reading position. Check independent 75%–150% scaling and 100% reset for all three reading modes, available manual refresh and failure recovery, and a real ZIP export that runs after extraction.
+3. **Layout and unchanged flows:** Check both languages on desktop, standalone and actual side-by-side Chat, and long titles at 360/390 CSS px. The centered Chat dialog is at most 1040 × 720 CSS px. Measure the task toolbar, directory rows and chapter rows against the 38, 26 and 28 CSS px references, respectively, and check that icons and scale values are vertically centered. Controls must not overlap or cause page overflow, and the body text must not shrink. Check bilingual accessible names, hover and keyboard hints, visible focus and touch targets for the icons. Recheck pending and historical **View proposal** snapshots, the existing enlarge, team and human-review choices and confirmation boundary, plus diagrams and ordinary attachments. Trying a prototype must not answer, send or create a task.
+
+Build the candidate and merged versions separately and walk through both in a real browser on the isolated workbench. Record the commands and actual results, representative implementation screenshots and key measurements. A design prototype or simulated new window is not implementation evidence. Stop the service after use.
 
 <a id="native-mcp-validation"></a>
 

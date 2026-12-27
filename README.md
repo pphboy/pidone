@@ -88,7 +88,7 @@ The release archive, `pnpm start`, and `pnpm dev` all use `http://127.0.0.1:1431
 
 Use Main to clarify the goal, try a prototype, and review the scope. The OpenSpec proposal exposes the task checklist and relevant designs, specifications, or reference materials. Before creating the task, use the project defaults or [choose a TaskLead and Worker team](docs/usage.en.md#execution-presets-and-task-handoff). You can save reusable presets for your other projects. Formal implementation starts only after confirmation. For an existing task, [open the sliders beside Team → Members](docs/usage.en.md#change-the-execution-preset-for-an-existing-task) to review and apply a configuration for future work.
 
-Read task materials and proposals side by side where space permits, or enlarge the reader across the workbench; try chat prototypes in place. See [reading materials and prototypes](docs/usage.en.md#prototypes-in-main-chat) for navigation and version boundaries.
+Read task materials side by side where space permits, or enlarge them in a centered dialog. Proposals still enlarge to fill the workbench. Try Chat prototypes in place or in a centered dialog; **↗** runs the current prototype in a separate browser window or tab, directly from Chat or from a task’s preview or read-only source. See [reading materials and prototypes](docs/usage.en.md#prototypes-in-main-chat) for navigation and version boundaries.
 
 ![Reviewing an OpenSpec proposal in Main](docs/assets/screenshots/02-planning.png)
 

@@ -55,7 +55,7 @@ export function ProposalReviewCard({ sessionId, proposal, pending, children }: {
   const [hasChange, setHasChange] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const reader = useRef<ChangeReaderHandle>(null);
-  const prototypeControls = useRef<{ closeTransient(): boolean; showCanvas(): void }>(null);
+  const prototypeControls = useRef<{ closeTransient(): boolean }>(null);
   const prototypeOrigin = useRef<HTMLButtonElement>(null);
   const refresh = () => Promise.all([
     client.invalidateQueries({ queryKey: ["snapshot"] }),

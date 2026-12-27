@@ -161,22 +161,31 @@ HOST=127.0.0.1 PORT=4179 PIDONE_TASK_EXECUTION_TEAM_PREVIEW=1 pnpm exec tsx test
 
 ### 资料与原型阅读器
 
-先运行 `pnpm build`，再运行任务与提案阅读器、相关 Chat 用例和执行设置回归。这些检查不代替实际浏览器走查。
+先做类型、翻译及原型与访问校验检查，再构建并运行任务与提案阅读器、相关 Chat 用例和执行设置回归。这些检查不代替实际浏览器走查。
 
 ```sh
+pnpm typecheck
+pnpm exec vitest run tests/i18n.test.ts tests/prototype.test.ts tests/app.test.ts
+pnpm build
 pnpm test:e2e tests/browser/task-details-reader.spec.ts tests/browser/task-detail-reflow.spec.ts tests/browser/change-reader-chapters.spec.ts tests/browser/prototype-reader-layout.spec.ts --workers=1
-pnpm test:e2e tests/browser/z-chat.spec.ts --workers=1 --grep 'proposal reading|docked Chat fills|directory preview|Main previews|HTML preview dialog|historical single-file|English 390px preview|single picture|the chosen prototype|no prototype requests|expanded history'
+pnpm test:e2e tests/browser/z-chat.spec.ts --workers=1 --grep 'proposal reading|docked Chat fills|directory preview|Main previews|HTML preview dialog|historical single-file|English 390px preview|single picture|the chosen prototype|no prototype requests|expanded history|attachment-only messages'
 pnpm test:e2e tests/browser/execution-presets.spec.ts --workers=1
 PIDONE_PROTOTYPE_READER_PREVIEW=1 pnpm test:e2e tests/browser/prototype-reader-walkthrough.spec.ts --workers=1
 ```
 
-最后一组用批准的隔离预览入口查询样例标识，实际打开三个入口并将截图存入 Playwright 用例输出目录。隔离手动试用使用临时项目和受控回复，不访问外部模型或付费服务。先构建，再在受管的可用回环端口启动：
+最后一组用隔离预览入口查询样例标识，实际打开任务、提案和新 Main 的消息卡，并将截图存入 Playwright 用例输出目录。手动走查同样使用临时项目、独立数据与受控回复，不使用日常会话或凭据，不访问外部模型或付费服务。服务含强权限测试端点，只绑定 `127.0.0.1`，绝不向外暴露。构建后在受管环境启动，使用空闲端口（若 4179 不空闲则替换，勿保留 `PIDONE_E2E_PORT` 覆盖）：
 
 ```sh
-HOST=127.0.0.1 PORT=<可用端口> PIDONE_PROTOTYPE_READER_PREVIEW=1 pnpm exec tsx tests/e2e-server.ts
+HOST=127.0.0.1 PORT=4179 PIDONE_PROTOTYPE_READER_PREVIEW=1 pnpm exec tsx tests/e2e-server.ts
 ```
 
-对该服务请求 `GET /__test/prototype-reader/preview` 获取本次样例标识，打开 `/projects/P-000000000001?task=<task.id>` 和 `/projects/P-000000000001?chat=<session.id>`；在隔离的新 Main 发送 `fixture:visual-preview` 查看消息卡。分别检查任务资料、提案和消息卡，包括双语、桌面及 360/390px、独立和并排 Chat、分层退出与焦点、章节续读、原型输入在放大和缩放后保留、源码及 ZIP、错误恢复和新窗口。服务含强权限测试端点，只能绑定回环，绝不向外暴露；不用日常会话或凭据，试用结束后停止。候选和合入版本应分别构建并验证，记录实际结果。
+请求 `GET /__test/prototype-reader/preview` 获取本次样例标识；打开 `/projects/P-000000000001?task=<task.id>` 和 `/projects/P-000000000001?chat=<session.id>`。在隔离的新 Main 发送 `fixture:visual-preview` 查看原型消息卡。
+
+1. **六条另开路径：**在 Chat 原型卡、任务原型预览、任务只读源码中分别直接点 **↗**，再各自放大后从弹窗头部点 **↗**。源码提示应为「在新窗口运行原型」。在实际新窗口或标签页读回当前来源、版本和方案；有合法短视图标识时恢复对应试用位置，无声明时从该原型入口开始。确认只有运行画布、`window.opener` 为 `null`，不带源码、方案或工作台工具，输入与草稿不复制，两窗操作互不影响。另开不改变原处模式或关闭弹窗；错误、过期、缺失与归属不符的引用明确提示且不回退到其他内容。
+2. **状态与恢复：**用含可滚动 `style.css` 的受控任务样例，以 125% 阅读文件中段，放大、另开、还原后读回同一文件、比例和位置。检查菜单或临时目录、弹窗、来源逐层 Esc 和回焦，从画布内退出也不跳层。放大、还原保留同一画布输入，切换 Chat 方案后保留到原卡；检查聊天与问题草稿、待发附件和原消息位置。任务弹窗可切换实际资料，OpenSpec 无 **↗**，保留只读来源、版本、章节定位和段落续读。核对三个阅读模式各自 75%–150% 比例及恢复 100%、可用的手动刷新与失败恢复、真实 ZIP 导出及解压后运行。
+3. **布局和非目标回归：**检查中英文桌面、独立和实际并排 Chat，以及 360/390 CSS px 长标题。Chat 居中弹窗最大 1040 × 720 CSS px；任务以工具栏 38、目录文件行 26、章节行 28 CSS px 为参照，实测边界与图标、比例的垂直对齐，检查无控件重叠或页面横溢、正文不缩小，核对图标的双语可访问名称、悬停与键盘提示、可见焦点和触控热区。回归「查看提案」待确认与历史快照、原有放大、团队和人工验收选择与确认边界，以及说明图和普通附件。试用不会作答、发送或创建任务。
+
+候选和实际合入版本分别构建，并在隔离工作台用真实浏览器走查。记录实际命令和结果、代表性实装截图与关键尺寸；不用演示原型或模拟外窗代替。试用结束后停止服务。
 
 <a id="native-mcp-validation"></a>
 

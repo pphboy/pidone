@@ -1389,6 +1389,8 @@ test("docked Chat fills the dialog and older proposals do not backfill files", a
   const reader = dialog.locator("[data-change-reader]");
   const measure = async (stage: string) => {
     await expect(reader).toHaveAttribute("data-layout", "split");
+    // Compare the same pending layout after the proposal's workbench state arrives.
+    if (stage !== "docked-history") await expect(dialog.getByRole("checkbox", { name: "合并前需要人工验收" })).toBeVisible();
     const geometry = await dialog.evaluate(el => {
       const d = el.getBoundingClientRect();
       const w = el.querySelector(".proposal-workspace")!.getBoundingClientRect();
@@ -3631,11 +3633,24 @@ test("directory preview recovers unavailable metadata with nearby refresh", asyn
   await expect(card.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
 });
 
+async function openPreview(link: Locator, page: Page) {
+  await expect(link).toHaveAttribute("target", "_blank");
+  const opened = page.context().waitForEvent("page");
+  await link.click();
+  const viewer = await opened;
+  await expect(viewer.locator("iframe")).toHaveCount(1);
+  expect(await viewer.evaluate(() => window.opener === null)).toBe(true);
+  await expect(viewer.locator(".vp-tools, .prototype-file-list, .prototype-actions, .vp-choices, .workbench, pre")).toHaveCount(0);
+  await expect(viewer.getByRole("link")).toHaveCount(0);
+  return viewer;
+}
+
+const windowUnavailable = "此预览不可用。请回到原处打开当前预览。";
+
 test("Main previews hand off a local view and record only the explicit answer", async ({
   page,
   request,
-  context,
-}) => {
+}, testInfo) => {
   const session = await openMain(page, request);
   const questionId = await sendQuestion(
     page,
@@ -3652,20 +3667,35 @@ test("Main previews hand off a local view and record only the explicit answer", 
   await frame.getByRole("button", { name: "查看日志" }).click();
   await expect(frame.getByText("测试已通过")).toBeVisible();
   const expand = card.getByRole("button", { name: "放大预览" });
-  await expect(card.getByRole("link")).toHaveCount(0);
   const input = page.getByRole("textbox", { name: "输入消息" });
+  const draftInput = frame.locator("#reader-input");
+  const openLink = card.getByRole("link", { name: "在新窗口打开" });
+  await draftInput.fill("留在原画布");
   await input.fill("保留聊天草稿");
+  await choose(page, [file("preview-draft.md")]);
+  await expect(openLink).toHaveAttribute("href", /logs/);
+  const originalHref = (await openLink.getAttribute("href"))!;
+  const direct = await openPreview(openLink, page);
+  await expect(direct.locator("iframe")).toHaveAttribute("src", /details-b-v1\/files\/index\.html.*logs/);
+  await expect(direct.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
+  await expect(direct.frameLocator("iframe").locator("#reader-input")).toHaveValue("");
+  await direct.frameLocator("iframe").locator("#reader-input").fill("只在独立窗口");
+  await direct.close();
+  await page.bringToFront();
+  await expect(page.getByRole("dialog", { name: "任务详情原型" })).toHaveCount(0);
+  await expect(draftInput).toHaveValue("留在原画布");
+
   await expand.focus();
   await expand.press("Enter");
   const dialog = page.getByRole("dialog", { name: "任务详情原型" });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "关闭预览" })).toBeFocused();
   await expect(dialog.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
-  await expect(dialog.getByRole("link", { name: "在新窗口打开" })).toHaveAttribute("href", /logs/);
-  const open = context.waitForEvent("page");
-  await dialog.getByRole("link", { name: "在新窗口打开" }).click();
-  const viewer = await open;
-  const trigger = viewer.getByRole("button", { name: "预览工具" });
-  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const dialogLink = dialog.getByRole("link", { name: "在新窗口打开" });
+  await expect(dialogLink).toHaveAttribute("href", originalHref);
+  const viewer = await openPreview(dialogLink, page);
+  await expect(viewer.locator("iframe")).toHaveAttribute("src", /details-b-v1\/files\/index\.html.*logs/);
+  await expect(viewer.frameLocator("iframe").locator("#reader-input")).toHaveValue("");
   await expect(
     viewer.frameLocator("iframe").getByText("测试已通过"),
   ).toBeVisible();
@@ -3698,23 +3728,22 @@ test("Main previews hand off a local view and record only the explicit answer", 
     await viewer.setViewportSize(size);
     const full = { x: 0, y: 0, ...size };
     await expect.poll(() => content.boundingBox()).toEqual(full);
-    await trigger.focus();
-    await trigger.press("Escape");
-    await expect(trigger).toBeFocused();
-    await expect(viewer.locator(".vp-panel")).toBeHidden();
-    expect(await content.boundingBox()).toEqual(full);
-    await trigger.press("Enter");
-    await expect(viewer.locator(".vp-panel")).toBeVisible();
+    await viewer.screenshot({ path: testInfo.outputPath(`detached-${size.width}.png`) });
   }
-  await viewer.getByRole("link", { name: "打开原对话" }).click();
-  await expect(viewer.locator(".vp-card")).toBeVisible();
   await viewer.close();
   await page.bringToFront();
+  await expect(dialog).toBeVisible();
+  await expect(draftInput).toHaveValue("留在原画布");
   await page.keyboard.press("Escape");
   await expect(card.getByRole("group", { name: "任务详情原型" })).toHaveClass(/vp-embedded/);
   await expect(expand).toBeFocused();
   await expect(input).toHaveJSProperty("textContent", "保留聊天草稿");
   await expect(question.getByRole("textbox")).toHaveValue("默认展示日志");
+  await expect(page.getByRole("button", { name: "移除附件 preview-draft.md" })).toBeVisible();
+  await expect(question.getByRole("radio", { name: "独立页面" })).not.toBeChecked();
+  const snapshot = await (await request.get("/api/projects/P-000000000001/snapshot")).json() as Snapshot;
+  expect(snapshot.tasks.some(task => task.originMainSessionId === session.id)).toBe(false);
+  await expect(page.locator(".message.user")).toHaveCount(1);
   await question.getByRole("radio", { name: "右侧抽屉" }).check();
   await question.getByRole("button", { name: "确认发送" }).click();
   await expect(card.getByText("已调整的详情")).toBeVisible();
@@ -3725,21 +3754,41 @@ test("Main previews hand off a local view and record only the explicit answer", 
   await expect(question).toHaveAttribute("aria-label", "已回答的问题");
   await page.getByRole("button", { name: "与任务看板并排" }).click();
   await expect(page.locator(".vp-card")).toBeVisible();
+  const past = await page.context().newPage();
+  await past.goto(originalHref);
+  await expect(past.locator(".vp-status")).toHaveText(windowUnavailable);
+  await expect(past.locator("iframe")).toHaveCount(0);
+  await past.close();
 });
 
 for (const layout of ["wide", "split", "narrow"] as const) {
   test(`HTML preview dialog preserves selection and layout in ${layout} Chat`, async ({ page, request }, testInfo) => {
     await page.setViewportSize(layout === "narrow" ? { width: 360, height: 800 } : { width: 1440, height: 900 });
     const session = await openMain(page, request);
-    if (layout === "split") await page.getByRole("button", { name: "与任务看板并排" }).click();
+    if (layout === "split") {
+      await page.getByRole("button", { name: "与任务看板并排" }).click();
+      await expect(page.locator(".workbench")).toHaveClass(/workbench-split/);
+      await expect(page.locator(".task-area")).toBeVisible();
+    }
+    const longTitle = "并排 Chat 会话中的长标题测试".repeat(9);
+    await page.route("**/sessions/*/previews/*", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), title: longTitle } });
+    });
     await sendQuestion(page, request, session, "fixture:visual-preview");
     const card = page.locator(".vp-html-card");
     const bar = card.locator(".vp-preview-bar");
     const title = bar.locator("strong"), choices = bar.getByRole("group"), expand = bar.getByRole("button", { name: "放大预览" });
     await expect(card.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
-    await expect(card.getByRole("link")).toHaveCount(0);
-    await expect(card.getByRole("button", { name: /源码|导出|刷新/ })).toHaveCount(0);
-    const titleBox = (await title.boundingBox())!, choicesBox = (await choices.boundingBox())!, expandBox = (await expand.boundingBox())!;
+    await expect(card.getByRole("button", { name: "右侧抽屉" })).toHaveAttribute("aria-pressed", "true");
+    const external = bar.getByRole("link", { name: "在新窗口打开" });
+    await expect(external).toBeVisible();
+    await expect(title).toHaveAttribute("title", longTitle);
+    await expect(card.getByRole("button", { name: /源码|导出|刷新|内容比例|更多/ })).toHaveCount(0);
+    const titleBox = (await title.boundingBox())!, choicesBox = (await choices.boundingBox())!, expandBox = (await expand.boundingBox())!, externalBox = (await external.boundingBox())!;
+    expect(externalBox.x).toBeLessThan(expandBox.x);
+    expect(externalBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+    expect(externalBox.y).toBe(expandBox.y);
     expect(Math.abs(titleBox.y - expandBox.y)).toBeLessThan(20);
     if (layout === "narrow" || layout === "split") expect(choicesBox.y).toBeGreaterThan(titleBox.y + titleBox.height);
     else expect(Math.abs(choicesBox.y - titleBox.y)).toBeLessThan(20);
@@ -3751,19 +3800,25 @@ for (const layout of ["wide", "split", "narrow"] as const) {
     const messages = page.getByLabel("聊天消息", { exact: true });
     const scroll = await messages.evaluate(el => el.scrollTop);
     await expand.click();
-    const dialog = page.getByRole("dialog", { name: "任务详情原型" });
+    const dialog = page.getByRole("dialog", { name: longTitle });
     await expect(dialog).toBeVisible();
+    const close = dialog.getByRole("button", { name: "关闭预览" });
+    const viewport = page.viewportSize()!;
+    const width = Math.min(1040, viewport.width - 32), height = Math.min(720, viewport.height - 32);
+    expect(await dialog.boundingBox()).toEqual({ x: (viewport.width - width) / 2, y: (viewport.height - height) / 2, width, height });
+    expect((await close.boundingBox())!.x).toBeGreaterThan((await dialog.getByRole("link", { name: "在新窗口打开" }).boundingBox())!.x);
+    await expect(dialog.getByRole("button", { name: /源码|导出|刷新|内容比例|更多/ })).toHaveCount(0);
     await expect(dialog.frameLocator("iframe").locator("#reader-input")).toHaveValue("未提交的原型输入");
-    await dialog.getByRole("button", { name: "内容比例" }).click();
-    await page.getByRole("button", { name: "125%", exact: true }).click();
-    await expect(dialog.frameLocator("iframe").locator("#reader-input")).toHaveValue("未提交的原型输入");
-    await dialog.frameLocator("iframe").locator("#logs").click();
-    await dialog.getByRole("button", { name: "内容比例" }).click();
+    await testInfo.attach("chat-layout", { body: JSON.stringify({ viewport, dialog: await dialog.boundingBox(), titleBox, choicesBox, expandBox, externalBox }), contentType: "application/json" });
+    if (layout === "split") {
+      const viewer = await openPreview(dialog.getByRole("link", { name: "在新窗口打开" }), page);
+      await expect(viewer.frameLocator("iframe").getByText("任务概览")).toBeVisible();
+      await viewer.close();
+      await page.bringToFront();
+    }
     await dialog.frameLocator("iframe").locator("#reader-input").press("Escape");
-    await expect(dialog).toHaveClass(/vp-expanded/);
-    await dialog.getByRole("button", { name: "只读源码" }).click();
-    await expect(dialog.locator("pre")).toBeVisible();
-    await dialog.getByRole("button", { name: "关闭预览" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(expand).toBeFocused();
     await expect(card.frameLocator("iframe").locator("#reader-input")).toHaveValue("未提交的原型输入");
     await expand.click();
     await dialog.getByRole("button", { name: "独立页面" }).click();
@@ -3775,10 +3830,18 @@ for (const layout of ["wide", "split", "narrow"] as const) {
     await expect(card.getByRole("button", { name: "独立页面" })).toHaveAttribute("aria-pressed", "true");
     await expect(card.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
     expect(await messages.evaluate(el => el.scrollTop)).toBe(scroll);
+    if (layout === "split") {
+      const viewer = await openPreview(external, page);
+      await expect(viewer.frameLocator("iframe").getByText("测试已通过")).toBeVisible();
+      await viewer.close();
+      await page.bringToFront();
+      await expect(dialog).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "独立页面" })).toHaveAttribute("aria-pressed", "true");
+    }
   });
 }
 
-test("historical single-file preview supports native Escape and a new window", async ({ page, request, context }, testInfo) => {
+test("historical single-file preview supports native Escape and a new window", async ({ page, request }, testInfo) => {
   const session = await openMain(page, request);
   const questionId = await sendQuestion(page, request, session, "fixture:visual-preview:with-history");
   const card = page.locator(".vp-html-card").filter({ hasText: "早期单文件原型" });
@@ -3786,6 +3849,10 @@ test("historical single-file preview supports native Escape and a new window", a
   await expect(group).toBeVisible();
   await expect(card.getByRole("dialog")).toHaveCount(0);
   await expect(group.frameLocator("iframe").getByText("早期方案正文")).toBeVisible();
+  const direct = await openPreview(group.getByRole("link", { name: "在新窗口打开" }), page);
+  await expect(direct.frameLocator("iframe").getByText("早期方案正文")).toBeVisible();
+  await direct.close();
+  await page.bringToFront();
   const question = page.locator(`[data-question-id="${questionId}"]`);
   await question.getByRole("textbox").fill("问题草稿");
   const composer = page.getByRole("textbox", { name: "输入消息" });
@@ -3794,19 +3861,10 @@ test("historical single-file preview supports native Escape and a new window", a
   await expand.click();
   const dialog = page.getByRole("dialog", { name: "早期单文件原型" });
   await expect(dialog).toHaveAttribute("aria-modal", "true");
-  await expect(dialog.getByRole("button", { name: /源码|导出/ })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "内容比例" }).click();
-  await page.getByRole("button", { name: "125%", exact: true }).click();
-  await expect(dialog.locator(".vp-legacy-scale")).toHaveCSS("transform", "matrix(1.25, 0, 0, 1.25, 0, 0)");
-  const zoom = dialog.getByRole("button", { name: "内容比例" });
-  await zoom.click();
-  await expect(zoom).toHaveAttribute("aria-expanded", "true");
-  await page.keyboard.press("Escape");
-  await expect(zoom).toHaveAttribute("aria-expanded", "false");
-  await expect(dialog).toBeVisible();
-  const opened = context.waitForEvent("page");
-  await dialog.getByRole("link", { name: "在新窗口打开" }).click();
-  const viewer = await opened;
+  await expect(dialog.getByRole("button")).toHaveCount(1);
+  await expect(dialog.getByRole("link")).toHaveCount(1);
+  await expect(dialog.getByRole("group")).toHaveCount(0);
+  const viewer = await openPreview(dialog.getByRole("link", { name: "在新窗口打开" }), page);
   await expect(viewer.frameLocator("iframe").getByText("早期方案正文")).toBeVisible();
   await viewer.close();
   await page.bringToFront();
@@ -3819,29 +3877,129 @@ test("historical single-file preview supports native Escape and a new window", a
   await expect(question.getByRole("button", { name: "确认发送" })).toBeVisible();
 });
 
-test("English 390px preview keeps draft and opens a clean new window", async ({ page, request, context }) => {
+test("English 390px preview keeps draft and opens a clean new window", async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 800 });
   const session = await openMain(page, request);
   await sendQuestion(page, request, session, "fixture:visual-preview");
   await page.evaluate(() => localStorage.setItem("pidone.language", "en"));
+  const title = "An unusually long interactive preview title for the current conversation ".repeat(2).trim();
+  await page.context().route("**/sessions/*/previews/*", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), title } });
+  });
   await page.goto(`/projects/P-000000000001?chat=${session.id}`);
   const card = page.locator(".vp-html-card");
   await expect(card.getByRole("button", { name: "Enlarge preview" })).toHaveCSS("border-radius", "7px");
   await expect(card.locator(".vp-preview-bar .vp-choices button").first()).toHaveCSS("border-radius", "7px");
   await card.frameLocator("iframe").locator("#reader-input").fill("private input");
+  const titleBar = card.locator(".vp-preview-bar > strong");
+  expect(await titleBar.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expectNoChatOverflow(page);
+  const cardLink = card.getByRole("link", { name: "Open in new window" });
+  await cardLink.focus();
+  await page.mouse.move(0, 0);
+  await page.keyboard.press("Tab");
+  const expand = card.getByRole("button", { name: "Enlarge preview" });
+  await expect(expand).toBeFocused();
+  await expect(expand).toHaveAttribute("data-hover-intent", "keyboard");
+  await expect(expand.locator(".vp-tooltip")).toBeVisible();
+  await expect(expand).toHaveCSS("outline-width", "2px");
+  await cardLink.hover();
+  await expect(expand.locator(".vp-tooltip")).toBeHidden();
+  await expect(cardLink).toHaveAttribute("data-hover-intent", "pointer");
+  await expect(cardLink.locator(".vp-tooltip")).toBeVisible();
+  await expect(cardLink.locator(".vp-tooltip")).toHaveCSS("opacity", "1");
   const composer = page.getByRole("textbox", { name: "Message" });
   await composer.fill("draft retained");
-  await card.getByRole("button", { name: "Enlarge preview" }).click();
-  const dialog = page.locator(".vp-expanded");
-  const opened = context.waitForEvent("page");
-  await dialog.getByRole("link", { name: "Open in new window" }).click();
-  const viewer = await opened;
+  await expand.click();
+  const dialog = page.getByRole("dialog", { name: title });
+  expect(await dialog.boundingBox()).toEqual({ x: 16, y: 40, width: 358, height: 720 });
+  await page.screenshot({ path: testInfo.outputPath("en-390-dialog.png") });
+  const viewer = await openPreview(dialog.getByRole("link", { name: "Open in new window" }), page);
   await expect(viewer.frameLocator("iframe").locator("#reader-input")).toHaveValue("");
   await viewer.close();
   await page.bringToFront();
   await dialog.getByRole("button", { name: "Close preview" }).click();
   await expect(card.frameLocator("iframe").locator("#reader-input")).toHaveValue("private input");
   await expect(composer).toHaveJSProperty("textContent", "draft retained");
+});
+
+test("Main previews reject stale, missing, wrong and mixed-source links without reading a different canvas", async ({ page, request, context }) => {
+  const session = await openMain(page, request);
+  await sendQuestion(page, request, session, "fixture:visual-preview");
+  const card = page.locator(".vp-html-card");
+  await expect(card.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
+  const link = await card.getByRole("link", { name: "在新窗口打开" }).getAttribute("href");
+  const url = new URL(link!, page.url());
+  const viewer = await context.newPage();
+  const reads: string[] = [];
+  viewer.on("request", req => {
+    const path = new URL(req.url()).pathname;
+    if (path.includes("/prototypes/")) reads.push(path);
+  });
+  for (const mutate of [
+    (params: URLSearchParams) => params.set("revision", "999"),
+    (params: URLSearchParams) => params.delete("revision"),
+    (params: URLSearchParams) => params.set("variant", "unknown"),
+    (params: URLSearchParams) => params.delete("variant"),
+    (params: URLSearchParams) => params.append("variant", "b"),
+    (params: URLSearchParams) => params.set("session", "S-other"),
+    (params: URLSearchParams) => params.set("message", "msg-dead"),
+    (params: URLSearchParams) => params.set("task", "T-other"),
+    (params: URLSearchParams) => params.set("prototype", `sessions/${session.id}/attachments/details-a-v1/`),
+  ]) {
+    const invalid = new URL(url);
+    mutate(invalid.searchParams);
+    await viewer.goto(invalid.href);
+    await expect(viewer.locator(".vp-status")).toContainText(windowUnavailable);
+    await expect(viewer.locator("iframe, .vp-tools")).toHaveCount(0);
+  }
+  expect(reads).toEqual([]);
+
+  // A bad view position must never leak through to the running sandbox.
+  const position = { tab: "logs", draft: "not a legal view" };
+  url.hash = encodeURIComponent(JSON.stringify(position));
+  await viewer.goto(url.href);
+  await expect(viewer.frameLocator("iframe").getByText("任务概览")).toBeVisible();
+  await expect(viewer.locator("iframe")).not.toHaveAttribute("src", /#/);
+
+  await page.bringToFront();
+  await card.frameLocator("iframe").locator("#logs").click();
+  await expect(card.getByRole("link", { name: "在新窗口打开" })).toHaveAttribute("href", /logs/);
+  await card.getByRole("button", { name: "独立页面" }).click();
+  await expect(card.getByRole("link", { name: "在新窗口打开" })).not.toHaveAttribute("href", /#/);
+  await expect(card.frameLocator("iframe").getByText("任务概览")).toBeVisible();
+  await viewer.close();
+});
+
+test("directory preview recovers from a detached launch failure without bringing back tools", async ({ page, request, context }) => {
+  const session = await openMain(page, request);
+  await sendQuestion(page, request, session, "fixture:visual-preview");
+  const card = page.locator(".vp-html-card");
+  await expect(card.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
+  const link = card.getByRole("link", { name: "在新窗口打开" });
+  let missing = true;
+  await context.route("**/details-a-v1/info", route => missing
+    ? route.fulfill({ status: 404, json: { message: "missing" } })
+    : route.continue());
+  let broken = true;
+  await context.route("**/details-a-v1/files/app.js", route => broken
+    ? route.fulfill({ status: 404, body: "" })
+    : route.continue());
+  const opened = context.waitForEvent("page");
+  await link.click();
+  const viewer = await opened;
+  await expect(viewer.getByRole("main").getByRole("status")).toContainText("原型文件不可用");
+  await expect(viewer.locator("iframe")).toHaveCount(0);
+  missing = false;
+  await viewer.getByRole("button", { name: "刷新" }).click();
+  await expect(viewer.getByRole("main").getByRole("status")).toContainText("原型渲染失败");
+  broken = false;
+  await viewer.getByRole("button", { name: "刷新" }).click();
+  await expect(viewer.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
+  await expect(viewer.getByRole("button")).toHaveCount(0);
+  await expect(viewer.locator(".vp-tools")).toHaveCount(0);
+  await viewer.close();
 });
 
 test("a single picture opens fitted to the viewport and missing previews report failure", async ({
@@ -3871,8 +4029,21 @@ test("a single picture opens fitted to the viewport and missing previews report 
   });
   await expect(viewer.locator(".vp-panel")).toBeVisible();
   await expect(viewer.locator(".vp-choices")).toHaveCount(0);
-  await viewer.goto("/projects/P-000000000001/preview?session=S-missing&message=msg-dead");
-  await expect(viewer.locator(".vp-status")).toContainText("此会话的预览不可用。");
+  const tools = viewer.getByRole("button", { name: "预览工具" });
+  await tools.focus();
+  await tools.press("Escape");
+  await expect(tools).toHaveAttribute("aria-expanded", "false");
+  await expect(tools).toBeFocused();
+  await expect(viewer.locator(".vp-panel")).toBeHidden();
+  await expect(picture).toBeVisible();
+  await tools.press("Enter");
+  await expect(viewer.getByRole("link", { name: "打开原对话" })).toBeVisible();
+  await viewer.reload();
+  await expect(tools).toHaveAttribute("aria-expanded", "true");
+  await viewer.getByRole("link", { name: "打开原对话" }).click();
+  await expect(viewer.locator(".vp-card").getByRole("img")).toBeVisible();
+  await viewer.goto("/projects/P-000000000001/preview?session=S-missing&message=msg-dead&revision=1&variant=flow");
+  await expect(viewer.locator(".vp-status")).toContainText(windowUnavailable);
 });
 
 test("the chosen prototype is readable in its goal card, downloaded folder and task detail", async ({
@@ -3926,23 +4097,23 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     status: 409, json: { code: "PROPOSAL_CHANGED" },
   }), { times: 1 });
   await review.locator(".proposal-prototypes button").first().click();
-  const file = review.locator(".prototype-attachment");
-  await expect(file.getByText("此原型与提案发布时的版本不一致", { exact: false })).toBeVisible();
-  await expect(file.locator("iframe")).toHaveCount(0);
-  await file.locator('button[data-tooltip="刷新"]').click();
-  await file.frameLocator("iframe").getByRole("button", { name: "查看日志" }).press("Escape");
-  await expect(file).toBeHidden();
+  const reviewedFile = review.locator(".prototype-attachment");
+  await expect(reviewedFile.getByText("此原型与提案发布时的版本不一致", { exact: false })).toBeVisible();
+  await expect(reviewedFile.locator("iframe")).toHaveCount(0);
+  await reviewedFile.locator('button[data-tooltip="刷新"]').click();
+  await reviewedFile.frameLocator("iframe").getByRole("button", { name: "查看日志" }).press("Escape");
+  await expect(reviewedFile).toBeHidden();
   await expect(review).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(review).toBeHidden();
   await goalCard.getByRole("button", { name: "查看提案" }).click();
   await review.locator(".proposal-prototypes button").first().click();
-  await file.getByRole("button", { name: "只读源码" }).click();
-  await file
+  await reviewedFile.getByRole("button", { name: "只读源码" }).click();
+  await reviewedFile
     .getByRole("group", { name: "源文件" })
     .getByRole("button", { name: "app.js" })
     .click();
-  await expect(file.locator("pre")).toContainText("function show");
+  await expect(reviewedFile.locator("pre")).toContainText("function show");
   await review.getByRole("button", { name: "创建并执行" }).click();
   await expect
     .poll(
@@ -3955,13 +4126,44 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     .toMatch(/^tasks\/T-.*\/details-b-v1\/$/);
   const card = page.locator(".vp-card");
   await card.getByRole("button", { name: "独立页面" }).click();
+  const linked = card.getByRole("link", { name: "查看关联 Task" });
+  await expect(linked).toBeVisible();
   await card.getByRole("button", { name: "放大预览" }).click();
-  const opened = context.waitForEvent("page");
-  await page.getByRole("dialog").getByRole("link", { name: "在新窗口打开" }).click();
-  const viewer = await opened;
-  await viewer.getByRole("link", { name: "查看关联 Task" }).click();
-  await expectBrowserZoom(viewer);
-  const sheet = viewer.locator(".task-details-sheet");
+  const dialog = page.getByRole("dialog", { name: "已调整的详情" });
+  await expect(dialog.getByRole("link", { name: "查看关联 Task" })).toHaveCount(0);
+  const viewer = await openPreview(dialog.getByRole("link", { name: "在新窗口打开" }), page);
+  await expect(viewer.locator("iframe")).toHaveAttribute("src", /prototypes\/tasks\/[^/]+\/details-b-v1\/files\/index\.html/);
+  const { tasks } = await (await request.get("/api/projects/P-000000000001/snapshot")).json() as Snapshot;
+  const adopted = tasks.find(task => task.originMainSessionId === session.id)!;
+  const taskPreview = new URL(viewer.url());
+  taskPreview.search = new URLSearchParams({ task: adopted.id, prototype: adopted.prototypes![0]!.path }).toString();
+  taskPreview.hash = "";
+  await viewer.goto(taskPreview.href);
+  await expect(viewer.frameLocator("iframe").getByRole("button", { name: "查看日志" })).toBeVisible();
+  const requests: string[] = [];
+  viewer.on("request", req => {
+    if (new URL(req.url()).pathname.includes("/prototypes/")) requests.push(req.url());
+  });
+  // The other variant actually exists, but the task did not adopt it.
+  taskPreview.searchParams.set("prototype", `sessions/${session.id}/attachments/details-a-v1/`);
+  await viewer.goto(taskPreview.href);
+  await expect(viewer.locator(".vp-status")).toHaveText(windowUnavailable);
+  await expect(viewer.locator("iframe")).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await viewer.close();
+  await page.bringToFront();
+  await dialog.getByRole("button", { name: "关闭预览" }).click();
+  await page.getByRole("textbox", { name: "输入消息" }).fill("任务关联后的原始草稿");
+  await choose(page, [file("linked-draft.md")]);
+  const sheet = page.locator(".task-details-sheet");
+  await linked.click();
+  await expect(sheet).toBeVisible();
+  await sheet.locator(".sheet-close").click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveText("任务关联后的原始草稿");
+  await expect(page.getByRole("button", { name: "移除附件 linked-draft.md" })).toBeVisible();
+  await linked.click();
+  await expectBrowserZoom(page);
   if (process.env.PIDONE_DETAIL_REAL_ZOOM === "1") {
     await expect(sheet.getByRole("tab", { name: "任务", exact: true })).toHaveAttribute("aria-selected", "true");
   }
@@ -3978,11 +4180,11 @@ test("the chosen prototype is readable in its goal card, downloaded folder and t
     detail.frameLocator("iframe").getByText("测试已通过"),
   ).toBeVisible();
   await detail.getByRole("button", { name: "更多" }).click();
-  const downloading = viewer.waitForEvent("download");
+  const downloading = page.waitForEvent("download");
   await detail.getByRole("button", { name: "导出 ZIP" }).click();
   const dl = await downloading;
   const verifyLeadChat = async () => {
-    const openLead = viewer.waitForResponse(response => response.url().endsWith("/api/projects/P-000000000001/sessions") && response.request().method() === "POST");
+    const openLead = page.waitForResponse(response => response.url().endsWith("/api/projects/P-000000000001/sessions") && response.request().method() === "POST");
     await sheet.getByRole("button", { name: "与 TaskLead 对话" }).click();
     const openedLead = await (await openLead).json();
     const taskId = ((await (await request.get("/api/projects/P-000000000001/snapshot")).json()) as Snapshot).tasks.find(task => task.originMainSessionId === session.id)!.id;

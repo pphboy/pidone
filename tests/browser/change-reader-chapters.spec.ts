@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("Change reader locates rendered chapters and restores a file after switching", async ({ page, request }) => {
+test("Change reader locates rendered chapters and restores a file after switching", async ({ page, request }, info) => {
   const setup = await request.post("/__test/change/setup");
   expect(setup.ok()).toBeTruthy();
   const { worktree } = await setup.json();
@@ -55,8 +55,24 @@ test("Change reader locates rendered chapters and restores a file after switchin
   await reader.locator(".reader-zoom-panel").getByRole("button", { name: "125%" }).click();
   await expect.poll(async () => Math.abs(await offset())).toBeLessThan(150);
   const zoomedOffset = await offset();
-  await detail.getByRole("button", { name: "放大阅读" }).click();
-  await page.getByRole("button", { name: "还原阅读" }).click();
+  const expand = detail.getByRole("button", { name: "放大阅读" });
+  await expand.click();
+  const modal = page.getByRole("dialog", { name: "OpenSpec Change" });
+  await expect(modal).toBeVisible();
+  await expect(modal.locator("[data-change-directory]")).toBeVisible();
+  await expect(modal.getByRole("link", { name: /新窗口/ })).toHaveCount(0);
+  await expect(modal.getByRole("button", { name: "内容比例" })).toHaveText("125%");
+  const chapters = modal.getByRole("button", { name: "章节目录" });
+  await chapters.click();
+  await expect(chapterMenu.getByRole("button").last()).toBeVisible();
+  await page.screenshot({ path: info.outputPath("openspec-chapters-centered.png") });
+  await page.keyboard.press("Escape");
+  await expect(chapters).toBeFocused();
+  await expect(modal).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect(expand).toBeFocused();
+  await expect(detail).toBeVisible();
   await expect.poll(offset).toBeCloseTo(zoomedOffset, 0);
   await file("notes/no-heading.md").click();
   await expect(body).toContainText("NO-HEADING");
@@ -67,6 +83,7 @@ test("Change reader locates rendered chapters and restores a file after switchin
   await prototype.click();
   await expect(detail.locator(".prototype-attachment iframe")).toBeVisible();
   await detail.getByRole("button", { name: "查看 OpenSpec Change" }).click();
+  await expect(reader.getByRole("button", { name: "内容比例" })).toHaveText("125%");
   await expect.poll(async () => Math.abs(await offset())).toBeLessThan(150);
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");

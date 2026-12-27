@@ -970,16 +970,22 @@ Scope: 受控浏览器夹具
     );
     await writeFile(
       join(directory, "style.css"),
-      "body { margin: 0; font-family: sans-serif } main { padding: 16px; color: rgb(33, 44, 55) } button { padding: 6px 12px }\n",
+      "body { margin: 0; font-family: sans-serif }\nmain { padding: 16px; color: rgb(33, 44, 55) }\nbutton { padding: 6px 12px }\n" +
+        Array.from({ length: 240 }, (_, index) => `.reader-section-${index + 1} { margin-block: 12px; color: rgb(33, 44, 55); }`).join("\n") + "\n",
     );
     await writeFile(
       join(directory, "app.js"),
       `const view = document.getElementById("reader-view");
 const button = document.getElementById("reader-toggle");
-button.addEventListener("click", () => {
-  const next = view.dataset.view === "overview" ? "details" : "overview";
+function show(next) {
   view.dataset.view = next;
   view.textContent = next === "details" ? "${changeFixtureMarkers.prototype.details}" : "概览";
+}
+show(window.piPreview?.view?.page === "details" ? "details" : "overview");
+button.addEventListener("click", () => {
+  const next = view.dataset.view === "overview" ? "details" : "overview";
+  show(next);
+  window.piPreview?.setView({ page: next });
 });
 `,
     );
@@ -1142,11 +1148,12 @@ async function createPrototypeReaderAttachment(
 async function createTaskPrototypeReaderAttachment(
   taskId: string,
   definition: PrototypeReaderDefinition,
+  version = 1,
 ) {
   const ref = {
     type: "prototype" as const,
     title: definition.title,
-    path: `tasks/${taskId}/attachments/${definition.slug}-v1/`,
+    path: `tasks/${taskId}/attachments/${definition.slug}-v${version}/`,
   };
   const directory = runtime.prototypeFiles.absolute(ref);
   await mkdir(directory, { recursive: true });
@@ -1238,7 +1245,7 @@ async function cleanupPrototypeReaderFixtures() {
 
 // One isolated fixture serves both proposal hosts and the Task material host.
 // It is exposed through a test-only route and only seeded at startup on opt-in.
-async function setupPrototypeReaderFixture(extended = false) {
+async function setupPrototypeReaderFixture(extended = false, windowVersions = false) {
   await cleanupPrototypeReaderFixtures();
   const stamp = Date.now().toString(16);
   const taskFixture = await createTaskChangeFixture(
@@ -1262,13 +1269,27 @@ async function setupPrototypeReaderFixture(extended = false) {
       : [],
   );
   let task = store.task(taskFixture.task.id);
+  if (windowVersions) {
+    // Real, same-name second version with no view bridge, a missing registered
+    // directory, and a real but unregistered directory under the same task.
+    const versionTwo = await createTaskPrototypeReaderAttachment(task.id, {
+      title: changeFixtureMarkers.prototype.title,
+      slug: "task-reader",
+      rows: 12,
+    }, 2);
+    const missing = { ...versionTwo, path: versionTwo.path.replace(/-v2\/$/, "-v3/") };
+    await createTaskPrototypeReaderAttachment(task.id, { title: missing.title, slug: "task-reader" }, 4);
+    store.patchTask(task.id, { prototypes: [...(task.prototypes ?? []), versionTwo, missing] });
+    task = store.task(task.id);
+  }
   if (extended) {
     const extra = await createTaskPrototypeReaderAttachment(
       task.id,
       prototypeReaderExtraMarkers.task,
     );
+    const extraEnglish = windowVersions ? await createTaskPrototypeReaderAttachment(task.id, prototypeReaderExtraMarkers.en) : null;
     store.patchTask(task.id, {
-      prototypes: [...(task.prototypes ?? []), extra],
+      prototypes: [...(task.prototypes ?? []), extra, ...(extraEnglish ? [extraEnglish] : [])],
     });
     task = store.task(task.id);
   }
@@ -2557,9 +2578,9 @@ app.post("/__test/change/cleanup", async () => {
   await cleanupChangeFixtures();
   return { removed: true };
 });
-app.post<{ Body?: { extended?: boolean } }>(
+app.post<{ Body?: { extended?: boolean; windowVersions?: boolean } }>(
   "/__test/prototype-reader/setup",
-  async (request) => setupPrototypeReaderFixture(request.body?.extended === true),
+  async (request) => setupPrototypeReaderFixture(request.body?.extended === true, request.body?.windowVersions === true),
 );
 app.post("/__test/prototype-reader/cleanup", async () => {
   await cleanupPrototypeReaderFixtures();
@@ -3581,7 +3602,7 @@ if (process.env.PIDONE_EVOLUTION_PREVIEW === "1") {
   console.log(`Evolution fixture: ${JSON.stringify(seeded)}`);
 }
 if (process.env.PIDONE_PROTOTYPE_READER_PREVIEW === "1") {
-  const seeded = await setupPrototypeReaderFixture();
+  const seeded = await setupPrototypeReaderFixture(true, true);
   app.get("/__test/prototype-reader/preview", () => seeded);
   console.log(`Prototype reader fixture: ${JSON.stringify(seeded)}`);
 }

@@ -1,6 +1,6 @@
 import { PrototypeAttachment } from "./components/prototype-attachment";
 import { MaterialSwitcher, ReaderExpand, prototypeMaterialLabels } from "./components/material-switcher";
-import { PreviewFrame } from "./components/preview-frame";
+import { ReaderIcon } from "./components/reader-tools";
 import { ChangeReader, type ChangeReaderHandle } from "./components/change-reader";
 import type { PrototypeReference } from "../shared/prototype";
 import { useTaskTrashAction, taskOutcomeUncertain } from "./components/trash-settings";
@@ -626,10 +626,18 @@ const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory
   }, [chatVisible, compactChat]);
   const [reading, setReading] = useState<"goal" | "change" | PrototypeReference | null>(null);
   const [readerExpanded, setReaderExpanded] = useState(false);
+  const [changeZoom, setChangeZoom] = useState(100);
+  const readerDialog = useRef<HTMLDialogElement>(null);
+  const prototypes = task?.prototypes ?? [];
+  const prototypeLabels = prototypeMaterialLabels(prototypes);
+  const materials = [
+    ...((task?.changeName || task?.changeRoot) ? [{ value: "change", label: t(boardMessages, "changeMaterial") }] : []),
+    ...prototypes.map((item, index) => ({ value: item.path, label: prototypeLabels[index]! })),
+  ];
   const [logReading, setLogReading] = useState(false);
   const [selectedExecution, setSelectedExecution] = useState<{ id: string; origin: HTMLElement } | null>(null);
   const changeReader = useRef<ChangeReaderHandle>(null);
-  const prototypeControls = useRef<{ closeTransient(): boolean; showCanvas(): void }>(null);
+  const prototypeControls = useRef<{ closeTransient(): boolean }>(null);
   const teamReader = useRef<TaskTeamHandle>(null);
   const taskContent = useRef<HTMLDivElement>(null);
   const readingOrigin = useRef<HTMLElement>(null);
@@ -646,10 +654,46 @@ const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory
       ? next.path === reading.path : next === reading;
     if (same) closeReading(); else setReading(next);
   };
-  const toggleReaderExpanded = () => {
-    setReaderExpanded(value => !value);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(".task-details-sheet [data-reader-expand]")?.focus({ preventScroll: true }));
+  const materialReading = reading !== null && reading !== "goal";
+  const modalReading = readerExpanded && tab === "task" && materialReading;
+  useLayoutEffect(() => {
+    const dialog = readerDialog.current;
+    if (!dialog) return;
+    // Promote the same element to the browser's top layer without reparenting
+    // the live iframe or replacing the source scroller.
+    const wasModal = dialog.matches(":modal");
+    if (wasModal === modalReading && dialog.open) return;
+    if (dialog.open) dialog.close();
+    if (modalReading) dialog.showModal(); else dialog.open = true;
+    if (modalReading || wasModal) dialog.querySelector<HTMLElement>("[data-reader-expand]")?.focus({ preventScroll: true });
+  }, [materialReading, modalReading]);
+  const toggleMaterialDialog = () => {
+    prototypeControls.current?.closeTransient();
+    changeReader.current?.closeTransient();
+    changeReader.current?.rememberLayout();
+    setReaderExpanded(!modalReading);
   };
+  const exitMaterialLayer = () => {
+    if (prototypeControls.current?.closeTransient() || changeReader.current?.closeTransient()) return;
+    if (modalReading) toggleMaterialDialog(); else closeReading();
+  };
+  const materialValue = typeof reading === "object" ? reading?.path : reading;
+  const switchMaterial = (value: string) => {
+    const panel = taskContent.current;
+    const prototype = task?.prototypes?.find(item => item.path === value);
+    if (prototype) {
+      readingOrigin.current = panel?.querySelector<HTMLElement>(`[data-material-path="${CSS.escape(value)}"]`) ?? null;
+      setReading(prototype);
+    } else if (value === "change" && (task?.changeName || task?.changeRoot)) {
+      readingOrigin.current = panel?.querySelector<HTMLElement>("[data-material-change]") ?? null;
+      setReading("change");
+    }
+  };
+  const materialTitle = materials.find(option => option.value === materialValue)?.label;
+  const switcher = modalReading && materialValue && (materials.length > 1
+    ? <MaterialSwitcher taskReader value={materialValue} options={materials} onChange={switchMaterial} />
+    : <strong className="task-reader-title" title={materialTitle}>{materialTitle}</strong>);
+  const expandMaterial = <ReaderExpand expanded={modalReading} dialog onClick={toggleMaterialDialog} />;
   useLayoutEffect(() => {
     const closing = readingReturn.current;
     readingReturn.current = null;
@@ -669,7 +713,13 @@ const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory
     return () => cancelAnimationFrame(frame);
   }, [reading, tab, selectedTask]);
   useEffect(() => {
-    if (tab === "task" && reading) readingHeading.current?.focus({ preventScroll: true });
+    if (tab !== "task" || !reading) return;
+    const dialog = readerDialog.current;
+    if (dialog?.matches(":modal")) {
+      // A material switch can remove its former toolbar. If needed continue
+      // at the new selector, never at the parent sheet or the board.
+      if (!dialog.contains(document.activeElement)) dialog.querySelector<HTMLElement>(".material-switcher, [data-reader-expand]")?.focus({ preventScroll: true });
+    } else readingHeading.current?.focus({ preventScroll: true });
   }, [tab, reading]);
   const writeTask = (action: "delete" | "restore" | "purge") => {
     if (!task) return;
@@ -747,7 +797,7 @@ const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory
           {pending === "delete" ? <LoaderCircle className="task-request-spinner" size={15} aria-hidden="true" /> : <Trash2 size={15} aria-hidden="true" />}
         </Button>}
       </>}
-      className={cn("task-details-sheet", (readerActive || sideChat) && "task-details-expanded", readerExpanded && "task-reader-fullscreen")}
+      className={cn("task-details-sheet", (readerActive || sideChat) && "task-details-expanded")}
       onEscapeKeyDown={event => {
         if (confirmPurge && !readerActive && !chatVisible) {
           event.preventDefault();
@@ -759,9 +809,7 @@ const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory
           event.preventDefault();
         } else if (tab === "task" && reading) {
           event.preventDefault();
-          if (!prototypeControls.current?.closeTransient() && !changeReader.current?.closeTransient()) {
-            if (readerExpanded) toggleReaderExpanded(); else closeReading();
-          }
+          exitMaterialLayer();
         }
       }}
     >
@@ -918,25 +966,28 @@ const TaskDetails = memo(function TaskDetails({ data, selectedTask, onOpenMemory
               </div>
             </section>
             </div>
-            {reading && <section className="task-reading-pane" aria-labelledby="task-reading-heading">
-              <header className={cn("task-reading-header", reading !== "goal" && "task-reading-label")}>
-                {reading !== "change" && <button type="button" aria-label={t(boardMessages, "backToTask")} title={t(boardMessages, "backToTask")} onClick={closeReading}><ArrowLeft size={16} aria-hidden="true" /></button>}
-                <h3 id="task-reading-heading" ref={readingHeading} tabIndex={-1}>
-                  {reading === "goal" ? t(boardMessages, "taskGoal") : reading === "change" ? t(boardMessages, "changeMaterial") : reading.title}
-                </h3>
+            {reading === "goal" && <section className="task-reading-pane" aria-labelledby="task-reading-heading">
+              <header className="task-reading-header">
+                <button type="button" aria-label={t(boardMessages, "backToTask")} title={t(boardMessages, "backToTask")} onClick={closeReading}><ArrowLeft size={16} aria-hidden="true" /></button>
+                <h3 id="task-reading-heading" ref={readingHeading} tabIndex={-1}>{t(boardMessages, "taskGoal")}</h3>
               </header>
-              {reading === "change" ? <ChangeReader ref={changeReader} identity={`task:${task.id}`} active={tab === "task"} expanded={readerExpanded}
-                toolbarStart={readerExpanded && <MaterialSwitcher value="change" options={[...((task.changeName || task.changeRoot) ? [{ value: "change", label: t(boardMessages, "changeMaterial") }] : []), ...(task.prototypes ?? []).map((item, index) => ({ value: item.path, label: prototypeMaterialLabels(task.prototypes ?? [])[index]! }))]} onChange={value => { const item = task.prototypes?.find(p => p.path === value); if (item) { readingOrigin.current = document.querySelector<HTMLElement>(`[data-material-path="${CSS.escape(value)}"]`); setReading(item); } }} />}
-                toolbarEnd={<ReaderExpand expanded={readerExpanded} onClick={toggleReaderExpanded} />}
+              <div className="task-reading-document"><p className="task-goal-full" data-task-goal-full>{task.confirmedGoal}</p></div>
+            </section>}
+            {materialReading && <dialog ref={readerDialog} className="task-reading-pane task-material-reader" role={modalReading ? "dialog" : "region"} aria-labelledby="task-reading-heading" aria-modal={modalReading || undefined}
+              onCancel={event => { event.preventDefault(); exitMaterialLayer(); }}>
+              <header className="task-reading-header task-reading-label">
+                <h3 id="task-reading-heading" ref={readingHeading} tabIndex={-1}>{reading === "change" ? t(boardMessages, "changeMaterial") : reading.title}</h3>
+              </header>
+              {reading === "change" ? <ChangeReader ref={changeReader} identity={`task:${task.id}`} active={tab === "task"} expanded={modalReading}
+                taskZoom={{ zoom: changeZoom, setZoom: setChangeZoom }} toolbarStart={switcher} toolbarEnd={expandMaterial}
                 directoryUrl={`/api/tasks/${task.id}/change`} fileUrl={`/api/tasks/${task.id}/change/file`} back={closeReading} onBackLabel={t(boardMessages, "backToTask")} />
-                : reading === "goal" ? <div className="task-reading-document"><p className="task-goal-full" data-task-goal-full>{task.confirmedGoal}</p></div>
                 : <div className="task-reading-document task-reading-document-prototype">
                   <PrototypeAttachment key={reading.path} item={reading} detail inline controlsRef={prototypeControls}
-                    toolbarStart={<>{!readerExpanded && <button type="button" className="task-prototype-back change-reader-icon-button" aria-label={t(boardMessages, "backToTask")} title={t(boardMessages, "backToTask")} onClick={closeReading}><ArrowLeft size={16} aria-hidden="true" /></button>}{readerExpanded && <MaterialSwitcher value={reading.path} options={[...((task.changeName || task.changeRoot) ? [{ value: "change", label: t(boardMessages, "changeMaterial") }] : []), ...(task.prototypes ?? []).map((item, index) => ({ value: item.path, label: prototypeMaterialLabels(task.prototypes ?? [])[index]! }))]} onChange={value => { const item = task.prototypes?.find(p => p.path === value); readingOrigin.current = value === "change" ? document.querySelector<HTMLElement>("[data-material-change]") : document.querySelector<HTMLElement>(`[data-material-path="${CSS.escape(value)}"]`); setReading(item ?? "change"); }} />}</>}
-                    toolbarEnd={<ReaderExpand expanded={readerExpanded} onClick={toggleReaderExpanded} />}
-                    frame={(source, onRetry) => <PreviewFrame key={source} source={source} title={reading.title} onRetry={onRetry} onEscape={() => { if (!prototypeControls.current?.closeTransient()) { if (readerExpanded) toggleReaderExpanded(); else closeReading(); } }} />} />
+                    taskPreview={{ id: task.id, onEscape: exitMaterialLayer }}
+                    toolbarStart={!modalReading && <ReaderIcon className="task-prototype-back" label={t(boardMessages, "backToTask")} onClick={closeReading}><ArrowLeft size={16} aria-hidden="true" /></ReaderIcon>}
+                    toolbarMiddle={switcher} toolbarEnd={expandMaterial} />
                 </div>}
-            </section>}
+            </dialog>}
             </div>
             <div className="task-team-panel" id="task-detail-panel-team" role="tabpanel" aria-labelledby="task-detail-tab-team" data-active={tab === "team"} aria-hidden={tab !== "team"} inert={tab !== "team"}>
               {teamVisited && <TaskTeam ref={teamReader} key={task.id} task={task} active={tab === "team"} reading={logReading}

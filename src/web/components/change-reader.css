@@ -536,3 +536,55 @@
 .change-reader[data-layout="split"] .change-reader-body[data-fill="true"] ~ * { min-width: 0; }
 .change-reader-chapters { max-height: min(60vh, 480px); overflow: auto; }
 .change-reader-chapters button { display: block; width: 100%; text-align: start; }
+
+/* Task materials follow the same baseline as the prototype tools. The proposal
+   host and document typography keep their existing spacing. */
+.task-material-reader .change-reader { overflow: visible; border-radius: inherit; }
+.task-material-reader .change-reader-head {
+  height: var(--task-reader-row);
+  gap: 2px;
+  padding: 0 5px 0 8px;
+  position: relative;
+  z-index: 1;
+}
+.task-material-reader .change-reader-context { align-items: center; gap: 4px; }
+.task-material-reader .change-reader-heading { flex: 0 1 auto; flex-direction: row; align-items: center; gap: 6px; }
+.task-material-reader .change-reader-context > .material-switcher { flex-basis: 230px; }
+.task-material-reader .change-reader-heading h2,
+.task-material-reader .change-reader-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-material-reader .change-reader-meta { display: block; flex: none; }
+.task-material-reader .change-reader-meta > span + span { margin-inline-start: 3px; }
+.task-material-reader .change-reader-back {
+  width: var(--task-reader-tool);
+  height: var(--task-reader-tool);
+  margin-inline-start: -4px;
+}
+.task-material-reader:modal .change-reader[data-layout="split"] .change-reader-directory { border-radius: calc(var(--aw-radius-lg) - 1px) 0 0 calc(var(--aw-radius-lg) - 1px); }
+.task-material-reader:modal .change-reader-head { border-start-end-radius: calc(var(--aw-radius-lg) - 1px); }
+.task-material-reader:modal .change-reader[data-layout="focus"] .change-reader-head { border-start-start-radius: calc(var(--aw-radius-lg) - 1px); }
+.task-material-reader:modal .change-reader-body { border-end-end-radius: calc(var(--aw-radius-lg) - 1px); }
+.task-material-reader .change-reader-directory { padding: 5px 6px; }
+.task-material-reader .change-reader-directory-head { padding: 4px 6px 5px; }
+.task-material-reader :is(.change-reader-file, .change-reader-folder > summary) { min-height: var(--task-reader-file); padding-block: 0; }
+.task-material-reader :is(.change-reader-file, .change-reader-folder > summary) code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-material-reader .change-reader-chapters:popover-open { gap: 0; padding: 4px; }
+.task-material-reader .change-reader-chapters button { min-height: var(--task-reader-chapter); padding-block: 3px; padding-inline-end: 6px; line-height: 1.4; border-radius: var(--aw-radius-md); }
+.task-material-reader .change-reader-chapters button:is(:hover, :focus-visible) { background: var(--aw-selected); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .task-material-reader :is(.change-reader-file, .change-reader-folder > summary, .change-reader-chapters button) { transition: background-color var(--aw-hover-out) var(--aw-hover-ease); }
+  .task-material-reader :is(.change-reader-file, .change-reader-folder > summary, .change-reader-chapters button):hover:not([aria-current="true"]) { transition-duration: var(--aw-hover-in); }
+  .task-material-reader :is(.change-reader-file, .change-reader-folder > summary, .change-reader-chapters button):is(:focus-visible, :active, [aria-current="true"]) { transition: none; }
+}
+.task-material-reader .change-reader-source-details p { margin: 0; }
+.task-material-reader .change-reader-context .reader-icon::after { inset-inline: 0 auto; }
+@container (width < 510px) {
+  .task-material-reader .change-reader-meta { display: none; }
+}
+@container (width < 440px) {
+  .task-material-reader .change-reader-context:has(.material-switcher) .change-reader-heading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}

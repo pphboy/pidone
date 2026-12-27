@@ -17,6 +17,7 @@ import {
   ChevronRight,
   FileText,
   Folder,
+  Info,
   List,
   RotateCw,
 } from "lucide-react";
@@ -38,6 +39,8 @@ export type ChangeReaderHandle = {
   /** Close the on-demand directory on narrow layouts and restore focus to its toggle. */
   closeDirectory(): boolean;
   closeTransient(): boolean;
+  /** Capture the current paragraph before the task reader changes geometry. */
+  rememberLayout(): void;
 };
 
 export type ChangeReaderProps = {
@@ -53,6 +56,8 @@ export type ChangeReaderProps = {
   /** When false, no new directory or file request is made; current state stays mounted. */
   active?: boolean;
   expanded?: boolean;
+  /** The task owns its OpenSpec zoom across material switches. Proposals keep their existing local state. */
+  taskZoom?: { zoom: number; setZoom: (value: number) => void };
   toolbarStart?: ReactNode;
   toolbarEnd?: ReactNode;
   back?: () => void;
@@ -72,7 +77,8 @@ const SPLIT_MIN_WIDTH = 620;
 const MAX_REMEMBERED_SELECTIONS = 80;
 const MAX_REMEMBERED_SCROLLS = 240;
 const selectionBySource = new Map<string, string>();
-const scrollByFile = new Map<string, { top: number; index: number; offset: number }>();
+type ReadingPosition = { top: number; index: number; offset: number };
+const scrollByFile = new Map<string, ReadingPosition>();
 const scrollByDirectory = new Map<string, number>();
 // Individual list items remain useful anchors even in lists spanning many screens.
 const SCROLL_ANCHORS = ".proposal-markdown > :not(ul):not(ol), .proposal-markdown > :is(ul, ol) > li";
@@ -319,6 +325,7 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
       identity,
       active = true,
       expanded = false,
+      taskZoom,
       toolbarStart,
       toolbarEnd,
       back,
@@ -340,9 +347,12 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
     const toggle = useRef<HTMLButtonElement>(null);
     const directoryId = useId();
     const [measuredWide, setWide] = useState(true);
-    const wide = measuredWide && !expanded;
+    const wide = measuredWide && (!expanded || !!taskZoom);
     const menu = useReaderMenu();
-    const { zoom, setZoom } = useReaderZoom();
+    const sourceTrigger = useRef<HTMLButtonElement>(null);
+    const localZoom = useReaderZoom();
+    const { zoom, setZoom } = taskZoom ?? localZoom;
+    const layoutScroll = useRef<{ key: string; position: ReadingPosition } | null>(null);
     const [chapters, setChapters] = useState<{ text: string; level: number }[]>([]);
     const [directoryOpen, setDirectoryOpen] = useState(false);
     const [selection, setSelection] = useState<{
@@ -458,7 +468,6 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
     }, [directoryOpen, wide]);
 
     const closeTransient = useCallback(() => menu.close() || closeDirectory(), [menu.close, closeDirectory]);
-    useImperativeHandle(ref, () => ({ closeDirectory, closeTransient }), [closeDirectory, closeTransient]);
 
     useLayoutEffect(() => {
       const node = root.current;
@@ -527,14 +536,27 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
       if (!wide && directoryOpen) return;
       const node = body.current;
       if (!node) return;
-      const saved = scrollByFile.get(currentScrollKey);
-      const blocks = node.querySelectorAll<HTMLElement>(SCROLL_ANCHORS);
-      const anchor = saved && blocks[saved.index];
-      node.scrollTop = anchor ? anchor.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop - saved.offset : saved?.top ?? 0;
-    }, [active, contentReady, currentScrollKey, directoryOpen, wide, zoom]);
+      const restore = () => {
+        const pending = layoutScroll.current;
+        const saved = pending?.key === currentScrollKey ? pending.position : scrollByFile.get(currentScrollKey);
+        const blocks = node.querySelectorAll<HTMLElement>(SCROLL_ANCHORS);
+        const anchor = saved && blocks[saved.index];
+        node.scrollTop = anchor ? anchor.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop - saved.offset : saved?.top ?? 0;
+      };
+      // The task's parent layout effect promotes/demotes the same native dialog.
+      // Reapply the captured paragraph after that change and any directory reflow.
+      if (layoutScroll.current) {
+        const frame = requestAnimationFrame(() => {
+          restore();
+          layoutScroll.current = null;
+        });
+        return () => cancelAnimationFrame(frame);
+      }
+      restore();
+    }, [active, contentReady, currentScrollKey, directoryOpen, expanded, wide, zoom]);
 
     const saveScroll = () => {
-      if (!currentScrollKey) return;
+      if (!currentScrollKey || layoutScroll.current) return;
       // A hidden body no longer has a meaningful scroll position to save.
       if (!active || !contentReady || (!wide && directoryOpen)) return;
       const node = body.current;
@@ -550,6 +572,16 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
         MAX_REMEMBERED_SCROLLS,
       );
     };
+
+    useImperativeHandle(ref, () => ({
+      closeDirectory,
+      closeTransient,
+      rememberLayout() {
+        saveScroll();
+        const position = scrollByFile.get(currentScrollKey);
+        if (position) layoutScroll.current = { key: currentScrollKey, position };
+      },
+    }));
 
     const retryFile = () => {
       if (staleFile) {
@@ -731,7 +763,7 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
         }}
       >
         {!showExtra && <header className="change-reader-head">
-          {toolbarStart}
+          {!taskZoom && toolbarStart}
           <div className="change-reader-context">
             {back && !wide && !expanded && (
               <button
@@ -748,6 +780,10 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
                 <ArrowLeft size={17} aria-hidden="true" />
               </button>
             )}
+            {taskZoom && !wide && <ReaderIcon ref={toggle} className="change-reader-directory-toggle" data-change-directory-toggle
+              label={t(m, directoryOpen ? "hideDirectory" : "showDirectory")} aria-expanded={directoryOpen} aria-controls={directoryId} onClick={openDirectory}>
+              <Folder size={16} aria-hidden="true" />
+            </ReaderIcon>}
             <div className="change-reader-heading">
               <h2
                 ref={heading}
@@ -759,7 +795,7 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
                     : undefined
                 }
               >
-                {currentTitle}
+                {taskZoom ? currentTitle.split("/").at(-1) : currentTitle}
               </h2>
               <p className="change-reader-meta">
                 {sourceName && <span>{sourceName}</span>}
@@ -767,8 +803,18 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
                 <span>{t(m, "readonly")}</span>
               </p>
             </div>
+            {taskZoom && directory.data && <>
+              <ReaderIcon ref={sourceTrigger} label={t(m, "sourceDetails")} aria-expanded={menu.active === "source"}
+                onClick={event => menu.set(menu.active === "source" ? null : "source", event.currentTarget)}><Info size={15} aria-hidden="true" /></ReaderIcon>
+              <ReaderPopover open={menu.active === "source"} triggerRef={sourceTrigger} onClose={menu.close} className="change-reader-source-details">
+                <p>{sourceName} · {t(m, "readonly")}</p>
+                <p>{t(m, "version", { version: directory.data.version })}</p>
+                {selectedPath && <code>{selectedPath}</code>}
+              </ReaderPopover>
+            </>}
+            {taskZoom && toolbarStart}
           </div>
-          {!wide && (
+          {!taskZoom && !wide && (
             <button
               ref={toggle}
               type="button"
@@ -787,7 +833,7 @@ export const ChangeReader = forwardRef<ChangeReaderHandle, ChangeReaderProps>(
             </button>
           )}
           {!showExtra && file.data?.kind === "markdown" && chapters.length > 0 && <>
-            <ReaderIcon ref={menu.triggerRef} label={t(m, "chapters")} aria-expanded={menu.active === "chapters"} onClick={() => menu.set(menu.active === "chapters" ? null : "chapters")}><List size={17} /></ReaderIcon>
+            <ReaderIcon ref={menu.triggerRef} label={t(m, "chapters")} aria-expanded={menu.active === "chapters"} onClick={() => menu.set(menu.active === "chapters" ? null : "chapters")}><List size={16} aria-hidden="true" /></ReaderIcon>
             <ReaderPopover open={menu.active === "chapters"} triggerRef={menu.triggerRef} onClose={menu.close} className="change-reader-chapters">
               {chapters.map((chapter, index) => <button type="button" key={index} style={{ paddingInlineStart: `${8 + (chapter.level - 1) * 12}px` }} onClick={() => {
                 const nodes = body.current?.querySelectorAll<HTMLElement>("[data-change-file-kind=markdown] .proposal-markdown h1, [data-change-file-kind=markdown] .proposal-markdown h2, [data-change-file-kind=markdown] .proposal-markdown h3, [data-change-file-kind=markdown] .proposal-markdown h4, [data-change-file-kind=markdown] .proposal-markdown h5, [data-change-file-kind=markdown] .proposal-markdown h6");

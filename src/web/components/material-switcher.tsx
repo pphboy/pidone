@@ -1,15 +1,17 @@
 import { useI18n, defineMessages } from "../i18n";
 import { ReaderIcon } from "./reader-tools";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2, Minimize2, X } from "lucide-react";
+import { Select } from "./ui";
 
 const messages = defineMessages(
   { material: "阅读资料", expand: "放大阅读", restore: "还原阅读" },
   { material: "Reading material", expand: "Expand reader", restore: "Restore reader" },
 );
-export function MaterialSwitcher({ value, options, onChange }: { value: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
+export function MaterialSwitcher({ value, options, onChange, taskReader = false }: { value: string; options: { value: string; label: string }[]; onChange: (value: string) => void; taskReader?: boolean }) {
   const { t } = useI18n();
   if (options.length < 2) return null;
-  return <select className="material-switcher" aria-label={t(messages, "material")} value={value} onChange={event => onChange(event.currentTarget.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>;
+  const Control = taskReader ? Select : "select";
+  return <Control className="material-switcher" aria-label={t(messages, "material")} title={taskReader ? options.find(option => option.value === value)?.label : undefined} value={value} onChange={event => onChange(event.currentTarget.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Control>;
 }
 export function prototypeMaterialLabels(items: { title: string; path: string }[]) {
   const labels = items.map(item => {
@@ -18,7 +20,8 @@ export function prototypeMaterialLabels(items: { title: string; path: string }[]
   });
   return labels.map((label, index) => labels.filter(other => other === label).length > 1 ? `${label} · ${items[index]!.path}` : label);
 }
-export function ReaderExpand({ expanded, onClick }: { expanded: boolean; onClick: () => void }) {
+export function ReaderExpand({ expanded, onClick, dialog = false }: { expanded: boolean; onClick: () => void; dialog?: boolean }) {
   const { t } = useI18n();
-  return <ReaderIcon label={t(messages, expanded ? "restore" : "expand")} onClick={onClick} data-reader-expand>{expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</ReaderIcon>;
+  const Icon = expanded ? (dialog ? X : Minimize2) : Maximize2;
+  return <ReaderIcon label={t(messages, expanded ? "restore" : "expand")} aria-haspopup={dialog && !expanded ? "dialog" : undefined} onClick={onClick} data-reader-expand><Icon size={16} aria-hidden="true" /></ReaderIcon>;
 }
