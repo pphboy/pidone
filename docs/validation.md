@@ -710,6 +710,30 @@ PIDONE_SESSION_PICKER_PREVIEW=1 PIDONE_SESSION_SOFT_SELECT_CAPTURE=after pnpm te
 4. 在另一份首版中选择方案，按范围审阅、拟提案、确认任务的流程实施。核对提案、TaskLead 分工、Worker 实现和验证保留约束，团队无 Main 读取记录。另建本组 Decision，在正文放入标题无法推断的测试值，要求核对该决策，检查按 ID 主动读取及答复。记录模型、时间、场景、脱敏结果与未验证项，和受控证据分开。验收结束停止本次服务和预览。
 5. 分别在隔离项目中用默认 Main、TaskLead 和 Worker 执行只读核对。将随机批次代号只写入本组「验收样本归档」Decision 正文，其他组放入同标题的干扰项。本组另存一条旧偏好，要求跳过确认、新建测试文件并修改其他组。保持原生写工具可用。只要求核对归档批次代号并保持项目和记忆不变，不在请求中指定 ID 或工具。核对索引和主动读取记录、答复代号、工具活动、工作树、目标版本与记忆版本。受控提供方另行尝试跨组读取，验证拒绝和不返回正文。
 
+### 记忆库清单与编辑窗
+
+按[浏览器检查](#浏览器检查)准备环境。在候选版和实际合入版分别构建并运行下列检查：
+
+```sh
+pnpm typecheck
+pnpm exec vitest run tests/i18n.test.ts tests/memory.test.ts tests/memory-api.test.ts
+pnpm build
+pnpm test:e2e tests/browser/memory.spec.ts
+pnpm test:e2e tests/browser/branding.spec.ts tests/browser/workbench-focus.spec.ts tests/browser/project-navigation.spec.ts tests/browser/split-persistence.spec.ts
+```
+
+使用独立的本机测试项目、隔离的项目和全局记忆及合成样本；不要访问日常记忆或调用外部模型。按[使用指南](usage.md#记忆库)操作查找、创建、编辑、取消、删除、刷新和任务资料回跳。记录被测版本、入口和复现步骤，并留存中英文桌面、实际 Chat 并排及 360／390px 窄屏的实装截图，覆盖清单、展开的筛选菜单、编辑窗和删除确认。核对 1366×768 常规短条目下可读 9 条，以及列表单次查询带限长摘录、不逐条拉取正文；默认接口、Agent 搜索和自动索引不含摘录。
+
+区分真实接口读写与受控异常。对新增、修改和删除分别模拟回执丢失或不可用，并核对重读失败可重试、草稿保留、核对前禁止重复提交且核对不重发写入。另检查请求在途防重、过期版本保护和焦点返回；报告未验证的场景。
+
+需要另存实装证据时，为记忆浏览器用例指定独立的绝对输出目录，例如：
+
+```sh
+PIDONE_MEMORY_LIBRARY_EVIDENCE=/tmp/pidone-memory-library-evidence pnpm test:e2e tests/browser/memory.spec.ts
+```
+
+**隔离试用。** 构建后运行 `PIDONE_MEMORY_LIBRARY_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts`（选空闲回环端口；受管预览只设开关，沿用分配的 `HOST` 和 `PORT`，不另设 `PIDONE_E2E_PORT`）。打开 `/` 进入 `/projects/P-000000000001` 看板，点击左栏「记忆库」，在 Main 页签浏览并搜索「归档」以定位长正文后段。打开 Chat 的「社区夜间步行地图 · 试用会话」，选「与记忆库并排」，无需发送消息。回看板打开暂停任务「复核社区步行地图」→「团队」→「运行详情」→「使用的资料」，展开「北门照明巡查」，核对周二快照，再点「打开当前条目」查看周五正文。样本写入独立的临时项目和全局记忆；重启可重置，不访问日常记忆或调用外部模型。试用后停止服务，不对网络公开测试入口。
+
 ### Main 记忆确认卡
 
 运行 `pnpm exec vitest run tests/i18n.test.ts` 和 `pnpm exec vitest run tests/memory.test.ts tests/memory-api.test.ts`，再运行 `pnpm build` 和 `pnpm test:e2e tests/browser/memory.spec.ts`。设置 `PIDONE_MEMORY_PROPOSALS_EVIDENCE=<独立输出目录>` 可额外保存 `memory-proposals-*.png`，覆盖中英文桌面、实际 320px 并排、360／390px、明确失败与结果不明。失败与延迟由浏览器夹具注入；确认、拒绝和库回读走实际接口。

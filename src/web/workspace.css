@@ -434,7 +434,7 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
   :is(.workspace-rail-entry button, .project-header .brand-home::before, .docked-chat .session-trigger, .session-row, .message-entry, .task-details-sheet .drawer-heading button, .task-reading-header button, .task-material-row button, .task-monitor-trigger, .task-team-arrows button, .task-team-icon, .task-team-member-row, .task-team-reader-back, .task-team-reader-sequence button, .project-files-row, .memory-results button, .settings-nav > button, .settings-scope-control button, .project-switcher, .project-directory-entries > button, .proposal-prototype-button) { transition: none !important; }
 }
 
-/* Use the board rhythm for the project list, file browser and memory editor. */
+/* Use the board rhythm for the project list and file browser. */
 @media (min-width: 900px) {
   .project-home .project-manager-content { max-width: 1240px; padding-block: 40px; }
   .project-home .home-project-toolbar {
@@ -451,8 +451,8 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
   .project-home .project-table-heading { border-radius: var(--aw-radius-lg) var(--aw-radius-lg) 0 0; }
   .project-home .project-table-row { padding-block: 14px; }
 }
-.workbench :is(.project-files-tree, .memory-list) { background: var(--aw-sidebar); }
-.workbench :is(.memory-head, .project-files-reader-head) {
+.workbench .project-files-tree { background: var(--aw-sidebar); }
+.workbench .project-files-reader-head {
   min-height: var(--aw-workspace-header);
   padding-inline: var(--aw-workspace-inset);
   border-bottom: 1px solid var(--aw-line);
@@ -461,8 +461,5 @@ body.chat-resizing { user-select: none; cursor: col-resize; }
 .workbench .project-files-tree .project-files-head h1 { font-size: var(--aw-text-section); }
 .workbench .project-files-search { background: var(--aw-canvas); border-radius: var(--aw-radius-md); }
 .workbench .project-files-row { min-height: 34px; border-radius: var(--aw-radius-md); }
-.workbench .memory-results button { border-radius: var(--aw-radius-md); padding-block: 12px; }
-.workbench .memory-results button strong { font-size: var(--aw-text-body); }
-.workbench .memory-tool-slot .btn { border-radius: var(--aw-radius-md); }
 
 .session-picker .session-row { border-radius: var(--aw-radius-md); }

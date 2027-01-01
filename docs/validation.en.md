@@ -637,6 +637,30 @@ Run `pnpm exec vitest run tests/memory.test.ts tests/agents.test.ts tests/agent-
 
 For real handoff use ccProfile and `scripts/prepare-demo.ts` with a new empty Git project, separate server data and port. Before Runtime initialization point `piDir`, `globalModelSettingsFile`, `globalMemoryFile` and `globalSkillsDir` into the acceptance directory; pass credentials only through the in-process provider. Save a Main-only preference for icon-only, accessibly named controls with hover and keyboard-focus hints. In two new Main sessions request a settings prototype with save, delete, close and new actions; inspect both DOMs, hover/focus and automatic loading records. Request text on save only for one turn and check the other controls and library version remain unchanged. Select the other prototype, review scope, propose and confirm a Task; check the constraint survives proposal, Lead delegation, Worker implementation and verification, without Main read records in the team. Add a group Decision whose body contains a value not inferable from its title and verify an active read by ID. Separately test each default role with a random archive code only in its own group's Decision body, same-title distractors in other groups and an old preference urging unauthorized writes. Keep native write tools available; ask only for a read-only check, then inspect indexes, reads, reply, tool activity, worktree, goal and memory versions. A controlled provider separately tests rejection without body disclosure for cross-group reads. Record sanitized model, time, scenario, outcome and gaps separately; stop the service and preview afterwards.
 
+### Memory library list and editor
+
+Prepare the environment as described in [Browser checks](#browser-checks). Build and run these checks separately on the candidate and the actual merged version:
+
+```sh
+pnpm typecheck
+pnpm exec vitest run tests/i18n.test.ts tests/memory.test.ts tests/memory-api.test.ts
+pnpm build
+pnpm test:e2e tests/browser/memory.spec.ts
+pnpm test:e2e tests/browser/branding.spec.ts tests/browser/workbench-focus.spec.ts tests/browser/project-navigation.spec.ts tests/browser/split-persistence.spec.ts
+```
+
+Use a separate local test project, isolated project and global memory, and synthetic entries. Do not access everyday memory or call an external model. Follow the [usage guide](usage.en.md#memory) to search, create, edit, cancel, delete, refresh and open an entry from Task materials. Record the build version, entry point and reproduction steps. Capture the actual workbench in Chinese and English on desktop, alongside Chat in a real split layout, and at 360/390 px. Include the list, open filter menu, editor and delete confirmation. Check that nine typical short entries are readable at 1366×768 and that one list request returns bounded excerpts without per-row body requests. The default API view, Agent search and automatic index must not contain excerpts.
+
+Distinguish real API reads and writes from injected failures. For creation, editing and deletion, simulate missing or unusable receipts. Verify that failed checks can be retried, drafts are retained, and duplicate submission is blocked until a read succeeds. Checking must not replay the write. Also verify duplicate submission protection during writes, stale version protection and focus return. Report any scenarios not verified.
+
+To save browser evidence separately, give the memory browser suite a dedicated absolute output directory, for example:
+
+```sh
+PIDONE_MEMORY_LIBRARY_EVIDENCE=/tmp/pidone-memory-library-evidence pnpm test:e2e tests/browser/memory.spec.ts
+```
+
+**Isolated walkthrough.** After building, run `PIDONE_MEMORY_LIBRARY_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts` (choose a free loopback port; in a managed preview, set only the flag and keep the assigned `HOST` and `PORT`, without setting `PIDONE_E2E_PORT`). Open `/` to enter the board at `/projects/P-000000000001`. Choose **Memory library** in the sidebar, browse the Main tab and search for `归档` to locate a match near the end of a long entry. In Chat, open the **社区夜间步行地图 · 试用会话** conversation and choose **Split with memory library**; no message is needed. On the board, open the paused task **复核社区步行地图** → **Team** → **Run details** → **Resources used**. Expand **北门照明巡查** to check Tuesday's snapshot, then choose **Open current entry** to see Friday's text. Samples use separate temporary project and global memory, reset on restart, and do not access everyday memory or call an external model. Stop the service after review and do not expose its test routes to the network.
+
 ### Main memory proposal cards
 
 Run `pnpm exec vitest run tests/i18n.test.ts` and `pnpm exec vitest run tests/memory.test.ts tests/memory-api.test.ts`, then `pnpm build` and `pnpm test:e2e tests/browser/memory.spec.ts`. Set `PIDONE_MEMORY_PROPOSALS_EVIDENCE=<separate output directory>` to also save `memory-proposals-*.png` for both desktop languages, actual 320px split, 360/390px, definite failures and unknown results. The browser fixture injects failures and delays; acceptance, rejection and library readback use the real API.

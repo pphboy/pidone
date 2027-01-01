@@ -439,7 +439,7 @@ function App({ project }: { project: ProjectSummary }) {
         </div>
       </main>
       <div className="workspace-files" hidden={view !== "files"}><ProjectFiles active={view === "files"} /></div>
-      <div className="workspace-files" hidden={view !== "memory"}><MemoryLibrary target={memoryTarget} clearTarget={() => setMemoryTarget(null)} /></div>
+      <div className="workspace-files" hidden={view !== "memory"}><MemoryLibrary active={view === "memory"} projectName={project.name} target={memoryTarget} clearTarget={() => setMemoryTarget(null)} /></div>
       <TaskDetails key={selectedTask ?? "closed"} selectedTask={selectedTask} data={data} reviewWide={viewportWidth >= 840}
         onOpenMemory={openMemory} onReturnFocus={returnFromTask} />
     </div>

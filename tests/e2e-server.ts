@@ -50,9 +50,10 @@ if (process.env.PIDONE_MAIN_SKILL_ACTIONS_PREVIEW === "1") {
   await new Promise<never>(() => {});
 }
 const memoryProposalsPreview = process.env.PIDONE_MEMORY_PROPOSALS_PREVIEW === "1";
+const memoryLibraryPreview = process.env.PIDONE_MEMORY_LIBRARY_PREVIEW === "1";
 const root = await gitProject(), data = await tempDir(), serviceRoot = join(data, "service");
 // An empty local MCP library lets the preview use the real Chat without an unrelated unavailable banner.
-const memoryPreviewMcp = memoryProposalsPreview ? new McpTestService(serviceRoot) : undefined;
+const memoryPreviewMcp = memoryProposalsPreview || memoryLibraryPreview ? new McpTestService(serviceRoot) : undefined;
 const memoryPreviewLifetime = new AbortController();
 const config = {
   ...serverConfig(root, data, port), appRoot: serviceRoot,
@@ -3757,6 +3758,57 @@ if (process.env.PIDONE_SCOPE_REVIEW_PREVIEW === "1") {
   const entry = `/projects/P-000000000001?chat=${session.id}`;
   app.get("/__test/scope-review/preview", (_request, reply) => reply.redirect(entry));
   console.log(`Controlled scope review fixture: /__test/scope-review/preview → ${entry}`);
+}
+if (memoryLibraryPreview) {
+  const title = "社区夜间步行地图 · 试用会话";
+  const initialMain = store.sessions().find(row => row.target === "main") ?? store.createSession(title);
+  const main = store.renameSession(initialMain.id, title);
+  store.message(main.id, "user", "步行地图已经试走一轮，下一步核对哪些内容？");
+  store.message(main.id, "assistant", "先核对公交末班时间和入口照明，再请志愿者按建议路线从头走一遍。", undefined, { role: "main" });
+
+  runtime.memory.create({
+    role: "main", scope: "project", type: "procedure", title: "夜间步行地图交接清单",
+    content: [
+      "交接前先核对路线图上的道路名称与现场标牌。路口如果只有一侧有过街设施，要在图上标清通行方向，不要仅靠颜色区分。",
+      "检查站点标注时，同时核对站名、行驶方向和步行入口。贴近商铺的候车点容易被临时摊位挡住，必要时补一张入口近照。",
+      "试走请从站点出口开始，按发布稿上的顺序记录经过的每处转弯。对背靠河道的支路，顺手核对夜间照明是否覆盖台阶。",
+      "拍摄定位照片时避开路人和车辆号牌。照片用地点名称命名；同一地点的几张照片按拍摄顺序编号。",
+      "联系维护方核对仍有疑问的出入口。确认前保留原路线，不要把候选绕行路径标成已经可走的主线。",
+      "用手机离线打开导出的地图，从图例走读到末页，确认缩放后仍能看清入口名称与必要的通行提示。",
+      "把纸质版留给值班同事试读，请对方复述起点和终点。若复述顺序和图中箭头不同，先修箭头再发下一版。",
+      "同步对照上一版的勘误清单，逐条标记已处理或待现场确认。未解决的问题和联系人要一起写入交接记录。",
+      "发布后，将路线图、已复核的照片和勘误记录一并归档，保存在当月巡查目录。",
+    ].join("\n\n"),
+  });
+  for (const [type, scope, title, content] of [
+    ["fact", "project", "河边入口开放时间", "北侧步道入口到晚上九点开放，东侧入口不受影响。"],
+    ["preference", "global", "地点说明先写地标", "写步行提示时先给可见地标，再补街道名称。"],
+    ["decision", "project", "夜间路线避开台阶", "正式推荐路线绕开堤岸台阶，从缓坡进入公园。"],
+    ["procedure", "global", "现场照片的命名方式", "用地点和拍摄方向命名，不写志愿者姓名。"],
+    ["fact", "project", "北门临时照明", "北门转角有一盏临时灯，雨天仍需再核对地面反光。"],
+    ["preference", "project", "地图图例优先用短词", "图例用「缓坡」「台阶」等短词，补充说明放在页末。"],
+    ["decision", "global", "公开地图不标私人入口", "仅收录公开可通行的入口，将私用车道排除在路线外。"],
+    ["procedure", "project", "复走前核对公交时刻", "出发前核对末班车，记下方向与站牌编号。"],
+    ["fact", "global", "纸张尺寸与打印比例", "A4 样张以实际大小打印，便于直接对照图上的比例尺。"],
+    ["preference", "project", "路口提示不单靠颜色", "颜色之外保留方向箭头，黑白打印也能看懂。"],
+    ["decision", "project", "周末安排一次雨后复走", "由两位志愿者从车站到公园复走，优先检查积水。"],
+    ["procedure", "global", "收集路线勘误", "记录地点、日期和现象，下次走访时逐项核实。"],
+  ] as const) runtime.memory.create({ role: "main", type, scope, title, content });
+
+  const task = store.insertTask(taskFixture(store, {
+    title: "复核社区步行地图", confirmedGoal: "核对夜间路线的入口和照明，并记录需复走的路段。",
+    criteria: ["标明现场核对结果和待复核路段"], status: "paused", phase: "已暂停", originMainSessionId: main.id,
+  }));
+  const session = store.createSession(task.title, task.id);
+  const entry = runtime.memory.create({ role: "worker", scope: "project", type: "fact", title: "北门照明巡查", content: "周二试走时，北门转角的灯尚未接通。" });
+  store.memoryHistory.record({ id: `W-${task.id}`, role: "worker", name: "路线复核", sessionId: session.id, taskId: task.id }, {
+    status: "read", sdkEntryId: "fixture-library-read", callId: "fixture-library-read", entry,
+  });
+  runtime.memory.update(entry.id, { title: entry.title, type: entry.type, content: "周五复核时，北门转角的灯已接通。", expectedVersion: entry.version });
+
+  const page = "/projects/P-000000000001";
+  if (!app.hasRoute({ method: "GET", url: "/" })) app.get("/", (_request, reply) => reply.redirect(page));
+  console.log(`Controlled memory library fixture: / → ${page}; task: ${task.title}; Chat: ${title}`);
 }
 if (memoryProposalsPreview) {
   const decisions = "记忆确认试用 · 三种操作 / Memory decisions";

@@ -3,15 +3,45 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import type { MemorySelection } from "../shared/memory.js";
 import { AppError } from "./store.js";
-import { memoryCreateSchema, memoryUpdateSchema, memorySearchSchema, type MemoryCreate, type MemoryEntry, type MemorySearch, type MemorySummary, type MemorySnapshot, type MemoryProposal } from "../shared/memory.js";
+import { memoryCreateSchema, memoryUpdateSchema, memorySearchSchema, type MemoryCreate, type MemoryEntry, type MemoryLibraryItem, type MemorySearch, type MemorySelection, type MemorySummary, type MemorySnapshot, type MemoryProposal } from "../shared/memory.js";
 import type { Role } from "../shared/contracts.js";
 
 const missing = () => new AppError(404, "MEMORY_NOT_FOUND", "记忆不存在");
 const conflict = () => new AppError(409, "MEMORY_CONFLICT", "记忆已变更或提案不可用");
 
 type Row = { id: string; role: MemoryEntry["role"]; scope: MemoryEntry["scope"]; type: MemoryEntry["type"]; title: string; content: string; version: number; createdAt: string; updatedAt: string };
+
+const summaryColumns = "id,role,scope,type,title,version,createdAt,updatedAt";
+const searchLimit = 100;
+const excerptLimit = 240;
+const excerptLead = 14;
+
+function memoryExcerpt(content: string, literalHit: number, first: string | null, second: string | null): string {
+  let hit = literalHit - 1; // SQLite instr is one-based and counts Unicode code points.
+  if (first && second) {
+    // Compare two highlights to find the first inserted marker without assuming
+    // either marker is absent from the original body.
+    let offset = 0;
+    while (offset < first.length && first[offset] === second[offset]) offset++;
+    // Inside the highlighted phrase, even embedded marker characters agree.
+    let end = offset + 1;
+    while (end < first.length && first[end] === second[end]) end++;
+    const match = first.slice(offset + 1, end);
+    if (match) {
+      // FTS can truncate its context at NUL. Use the original position and text.
+      const sourceOffset = content.indexOf(match, offset);
+      if (sourceOffset >= 0) hit = Array.from(content.slice(0, sourceOffset)).length;
+    }
+  }
+  const start = Math.max(0, hit - excerptLead);
+  let excerpt = "", i = 0;
+  for (const char of content) {
+    if (i >= start + excerptLimit) break;
+    if (i++ >= start) excerpt += char;
+  }
+  return excerpt;
+}
 
 // Only the reference block owns these delimiters, even when an entry contains markup.
 function memoryJson(value: unknown) {
@@ -43,6 +73,7 @@ export class MemoryService {
     catch (error) { this.project.close(); throw error; }
     try {
       for (const db of [this.project, this.global]) {
+        db.function("memory_excerpt", { deterministic: true }, memoryExcerpt);
         db.pragma("journal_mode = WAL");
         db.exec(`CREATE TABLE IF NOT EXISTS memory_entries (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, version INTEGER NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
           CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(id UNINDEXED, title, content);
@@ -102,15 +133,43 @@ export class MemoryService {
       .get(entry.id, entry.role, entry.scope);
   }
   search(input: MemorySearch): MemorySummary[] {
+    return this.searchRows(input, false);
+  }
+  searchLibrary(input: MemorySearch): MemoryLibraryItem[] {
+    return this.searchRows(input, true);
+  }
+  private searchRows(input: MemorySearch, library: false): MemorySummary[];
+  private searchRows(input: MemorySearch, library: true): MemoryLibraryItem[];
+  private searchRows(input: MemorySearch, library: boolean): MemorySummary[] {
     const { role, scope, type, q } = memorySearchSchema.parse(input);
-    const results: MemorySummary[] = [];
-    for (const db of scope ? [this.db(scope)] : [this.project, this.global]) {
-      // Quote FTS input as a literal phrase; instr is the short-word/substring fallback.
-      const phrase = `"${q.replaceAll('"', '""')}"`;
-      const rows = db.prepare(`SELECT id,role,scope,type,title,version,createdAt,updatedAt FROM memory_entries WHERE role=@role AND (@type IS NULL OR type=@type) AND (@q='' OR instr(lower(title),lower(@q))>0 OR instr(lower(content),lower(@q))>0 OR id IN (SELECT id FROM memory_fts WHERE memory_fts MATCH @phrase)) ORDER BY updatedAt DESC LIMIT 100`).all({ role, type: type ?? null, q, phrase }) as MemorySummary[];
-      results.push(...rows);
-    }
-    return results.sort ( (a,b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100);
+    // Quote FTS input as a literal phrase. NUL cannot be quoted in MATCH; keep its literal search.
+    const phrase = `"${q.includes("\0") ? "" : q.replaceAll('"', '""')}"`;
+    const literalHit = "instr(lower(content),lower(@q))";
+    const filter = `FROM memory_entries WHERE role=@role AND (@type IS NULL OR type=@type)
+      AND (@q='' OR instr(lower(title),lower(@q))>0 OR ${literalHit}>0
+        OR id IN (SELECT id FROM memory_fts WHERE memory_fts MATCH @phrase))
+      ORDER BY updatedAt DESC LIMIT ${searchLimit}`;
+    const summary = `SELECT ${summaryColumns} ${filter}`;
+    // Bound each store before projecting excerpts. FTS highlights only locate a body hit;
+    // the result excludes both the highlighted text and the complete source body.
+    const listing = `WITH selected AS MATERIALIZED (
+        SELECT ${summaryColumns}, content, ${literalHit} AS literalHit ${filter}
+      ), body_hits AS MATERIALIZED (
+        SELECT selected.id AS entryId,
+          highlight(memory_fts, 2, char(1), char(1)) AS first,
+          highlight(memory_fts, 2, char(2), char(2)) AS second
+        FROM memory_fts JOIN selected ON selected.id=memory_fts.id AND selected.literalHit=0
+        WHERE memory_fts MATCH @bodyPhrase
+      )
+      SELECT ${summaryColumns}, memory_excerpt(content,literalHit,first,second) AS excerpt
+      FROM selected LEFT JOIN body_hits ON selected.id=entryId
+      ORDER BY updatedAt DESC`;
+    const params = { role, type: type ?? null, q, phrase };
+    const results = (scope ? [this.db(scope)] : [this.project, this.global]).flatMap(db => library
+      ? db.prepare<typeof params & { bodyPhrase: string }, MemoryLibraryItem>(listing)
+        .all({ ...params, bodyPhrase: `content : ${phrase}` })
+      : db.prepare<typeof params, MemorySummary>(summary).all(params));
+    return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, searchLimit);
   }
   create(input: MemoryCreate): MemoryEntry {
     const value = memoryCreateSchema.parse(input), now = new Date().toISOString();

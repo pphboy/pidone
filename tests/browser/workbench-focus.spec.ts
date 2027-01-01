@@ -66,16 +66,22 @@ test("session, composer and memory edit perimeters follow the actual target", as
   const memorySearch = page.locator('.memory-search input');
   await expect(memorySearch).toHaveCSS('border-top-width', '0px');
   await expect(memorySearch).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await page.getByRole('button', { name: '新建记忆' }).click();
-  const title = page.getByLabel('标题', { exact: true });
+  const addMemory = page.getByRole('button', { name: '新建记忆' });
+  await addMemory.press('Enter');
+  const memoryDialog = page.getByRole('dialog', { name: '新建记忆', exact: true });
+  const title = memoryDialog.getByLabel('标题', { exact: true });
+  await expect(title).toBeFocused();
   await title.click();
   const color = await title.evaluate(el => getComputedStyle(el).outlineColor);
   await page.keyboard.press('Control+A');
   expect(await title.evaluate(el => getComputedStyle(el).outlineColor)).toBe(color);
-  await page.getByRole('textbox', { name: '正文' }).click();
-  await expect(page.locator('.memory-code')).toHaveCSS('outline-style', 'solid');
+  await memoryDialog.getByRole('textbox', { name: '正文' }).click();
+  await expect(memoryDialog.locator('.memory-code')).toHaveCSS('outline-style', 'solid');
   await page.emulateMedia({ forcedColors: 'active' });
-  await expect(page.locator('.memory-code')).toHaveCSS('outline-style', 'solid');
+  await expect(memoryDialog.locator('.memory-code')).toHaveCSS('outline-style', 'solid');
+  await page.keyboard.press('Escape');
+  await expect(memoryDialog).toHaveCount(0);
+  await expect(addMemory).toBeFocused();
 });
 
 test.describe('touch board search', () => {

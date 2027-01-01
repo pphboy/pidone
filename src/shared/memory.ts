@@ -13,6 +13,7 @@ export type MemoryUpdate = z.infer<typeof memoryUpdateSchema>;
 export type MemorySearch = z.infer<typeof memorySearchSchema>;
 export type MemoryEntry = MemoryCreate & { id: string; version: number; createdAt: string; updatedAt: string };
 export type MemorySummary = Omit<MemoryEntry, "content">;
+export type MemoryLibraryItem = MemorySummary & { excerpt: string };
 export interface MemorySelection {
   preferences: (MemoryEntry & { type: "preference" })[];
   index: MemorySummary[];

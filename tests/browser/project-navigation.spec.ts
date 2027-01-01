@@ -31,6 +31,13 @@ test("desktop navigation, split and real readonly project files preserve state",
   await expect(memory).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".memory-library")).toBeVisible();
   await expect(input).toBeVisible();
+  const addMemory = page.getByRole("button", { name: "新建记忆" });
+  await addMemory.click();
+  const memoryDialog = page.getByRole("dialog", { name: "新建记忆", exact: true });
+  await expect(memoryDialog.getByLabel("标题", { exact: true })).toBeFocused();
+  await memoryDialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(memoryDialog).toHaveCount(0);
+  await expect(addMemory).toBeFocused();
   await memory.click();
   await expect(input).toHaveText("draft retained");
   await files.click();
