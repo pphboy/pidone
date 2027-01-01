@@ -97,7 +97,7 @@ export function DialogCloseButton({ label, hint = label, className, ...props }: 
 }
 
 type ConfirmDialogProps = {
-  kind: "trash" | "task" | "session" | "preset" | "model" | "memory";
+  kind: "trash" | "task" | "session" | "preset" | "model" | "memory" | "memory-discard";
   title: string;
   children: React.ReactNode;
   cancel: string;

@@ -175,7 +175,7 @@ flowchart TD
 
 - **模型与执行方案。** [Pi SDK](docs/harness.md#默认包和配置)提供 Agent 会话和原生工具，托管连接接受 OpenAI 或 Anthropic 兼容接口。[执行方案](docs/usage.md#执行方案与任务交接)可跨项目复用 TaskLead 和 Worker 的配置；[调整已有任务的模型和 Skills](docs/usage.md#调整已创建任务的执行方案)只影响后续受理的工作，不切换在途调用。
 - **Main 回复中的文件。** 可请 Main 在同一条回复里发来报告、项目可见文件或任务验收材料，直接在 Chat 预览或下载。见[来源及限额](docs/usage.md#接收-main-发来的文件)。
-- **项目上下文。** 按项目和角色分配 [Skills](docs/usage.md#项目-skills-与-agent-设置)，单独授权具体的 [MCP 工具](docs/usage.md#mcp-服务器)（STDIO 或 Streamable HTTP），并维护[项目或全局记忆](docs/usage.md#记忆库)。已存的角色偏好及记忆标题可能随请求发送给模型；记忆不是自动学习的。
+- **项目上下文。** 按项目和角色分配 [Skills](docs/usage.md#项目-skills-与-agent-设置)，单独授权具体的 [MCP 工具](docs/usage.md#mcp-服务器)（STDIO 或 Streamable HTTP），并在可搜索的清单中浏览或编辑[项目和全局记忆](docs/usage.md#记忆库)。已存的角色偏好及记忆标题可能随请求发送给模型；记忆不是自动学习的。
 - **本机工作台，不是沙箱。** 服务默认监听回环地址，[项目数据](docs/usage.md#数据与配置)保存在 `~/.pidone/projects/<ProjectID>/`，模型及部分资源库由同一系统用户共享。已保存的模型 Key 不会返回浏览器；请求仍会发送到配置的模型服务，可能计费。Git worktree 分开的是任务改动，不是系统权限，Agent 仍有原生文件和命令能力。
 - **暂停和恢复。** 可以从看板暂停任务。正常停服会关掉受管的成果进程，代码和报告保留。重启后，中断的任务不会自动续跑。详见[项目运行生命周期](docs/usage.md#项目运行生命周期)。
 

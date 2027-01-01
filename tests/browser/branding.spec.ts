@@ -5,12 +5,26 @@ test("memory editor unsaved content still blocks brand navigation", async ({ pag
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
   await page.getByRole("button", { name: "新建记忆" }).click();
   await page.getByLabel("标题", { exact: true }).fill("unsaved memory");
+  const brand = page.locator(".brand-home");
+  const href = await brand.getAttribute("href");
+  expect(href).toBe("/");
+  let leaveDialogs = 0;
   const pending = page.waitForEvent("dialog");
-  const click = page.getByRole("link", { name: "PiDone — 返回项目首页" }).click();
+  page.on("dialog", () => { leaveDialogs++; });
+  const box = (await brand.boundingBox())!;
+  // The actual click falls on the backdrop, not the background link.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const confirm = page.getByRole("alertdialog", { name: "放弃未保存的修改？" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "取消" }).click();
+  expect(leaveDialogs).toBe(0);
+  // Trigger a real document navigation to the brand destination, rather than
+  // bypassing the modal's pointer protection by forcing a link click.
+  const leave = page.evaluate(destination => location.assign(destination!), href);
   const dialog = await pending;
   expect(dialog.type()).toBe("beforeunload");
   await dialog.dismiss();
-  await click;
+  await leave;
   await expect(page).toHaveURL(/\/projects\/P-000000000001$/);
   await expect(page.getByLabel("标题", { exact: true })).toHaveValue("unsaved memory");
 });

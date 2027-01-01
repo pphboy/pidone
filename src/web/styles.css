@@ -3085,7 +3085,7 @@ details[open] > summary > .disclosure-icon,
 @media (prefers-reduced-motion: reduce) { .reply-activity-old { display: none; } .reply-activity-new { animation: none; } }
 
 /* Keep actionable errors visible in the owning view. These are not receipts. */
-:is(.settings-panel, .mcp-dialog, .decision-dialog, .task-details-sheet, .ep-menu, .memory-library)
+:is(.settings-panel, .mcp-dialog, .decision-dialog, .task-details-sheet, .ep-menu, .memory-library, .memory-dialog)
 :is(.ar-state.error, .model-settings-error, .mcp-feedback[data-tone="error"], .decision-error, .ep-health, .memory-write-feedback) {
   position: relative;
   background: var(--aw-danger-bg);
@@ -3097,7 +3097,7 @@ details[open] > summary > .disclosure-icon,
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-:is(.settings-panel, .mcp-dialog, .decision-dialog, .task-details-sheet, .ep-menu, .memory-library)
+:is(.settings-panel, .mcp-dialog, .decision-dialog, .task-details-sheet, .ep-menu, .memory-library, .memory-dialog)
 :is(.ar-state.error, .model-settings-error, .mcp-feedback[data-tone="error"], .decision-error, .ep-health, .memory-write-feedback)::before {
   content: "";
   position: absolute;

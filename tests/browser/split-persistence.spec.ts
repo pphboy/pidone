@@ -19,6 +19,12 @@ for (const [name, selector] of [["任务看板", ".board"], ["项目文件", ".p
     await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
     await expect(separator).toHaveAttribute("aria-valuenow", width!);
     await expect(page.locator(selector)).toBeVisible();
+    if (name === "记忆库") {
+      const memory = page.getByRole("region", { name, exact: true });
+      await expect(memory.getByRole("searchbox", { name: "搜索标题或正文" })).toBeVisible();
+      await expect(memory.getByRole("button", { name: "新建记忆" })).toBeVisible();
+      await expect(memory.getByRole("dialog")).toHaveCount(0);
+    }
     await page.getByRole("button", { name: "退出并排" }).click();
     await page.reload();
     await expect(separator).toBeHidden();

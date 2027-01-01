@@ -17,7 +17,6 @@
 .gsl-filters .search-field > input { height: 100%; padding: 0; border: 0; }
 .session-search { height: var(--aw-field-height); }
 @media (pointer: coarse) { .session-search { height: 36px; } }
-.memory-filters .memory-search { grid-column: span 2; }
 .gsl-filters .skills-settings-search { flex: 1; }
 @media (max-width: 500px) { .gsl-filters .skills-settings-search { flex-basis: 100%; } }
 .search-field:has(> input:focus),

@@ -6,6 +6,7 @@ import { projectIdSchema } from "../shared/projects.js";
 import { memoryCreateSchema, memoryDeleteSchema, memorySearchSchema, memoryUpdateSchema } from "../shared/memory.js";
 
 const params = z.object({ projectId: projectIdSchema, id: z.string().regex(/^[A-Za-z0-9-]+$/) }).strict();
+const memoryListQuery = memorySearchSchema.extend({ view: z.literal("library").optional() });
 /** Register with the same instance used by Runtime; caller owns its lifecycle. */
 export function registerMemoryRoutes(app: FastifyInstance) {
   const mainSession = (store: Store, id: string) => {
@@ -38,11 +39,10 @@ export function registerMemoryRoutes(app: FastifyInstance) {
     return { entry: memory.decide(proposalId, id, accept) };
   });
   app.get("/memory", (request, reply) => {
-    const runtime = projectRuntime(request);
-    const memory = runtime.memory;
-    const store = runtime.store;
+    const { memory } = projectRuntime(request);
     reply.header("Cache-Control", "no-store");
-    return memory.search(memorySearchSchema.parse(request.query));
+    const { view, ...filters } = memoryListQuery.parse(request.query);
+    return view === "library" ? memory.searchLibrary(filters) : memory.search(filters);
   });
   app.get("/memory/:id", (request, reply) => {
     const runtime = projectRuntime(request);

@@ -2,7 +2,11 @@ import { test, expect, type APIRequestContext, type Locator, type Page } from "@
 import type { MemoryEntry, MemoryProposal, MemoryRecords } from "../../src/shared/memory";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { libraryEvidenceTests, memoryApi, project } from "./memory-library-evidence.fixture";
+import { libraryJourneyTests } from "./memory-library-journeys.fixture";
 
+libraryEvidenceTests();
+libraryJourneyTests();
 
 test("session memory chrome comparison evidence", async ({ page, request }) => {
   const session = await (await request.post("/api/projects/P-000000000001/sessions", { data: { name: "Chrome evidence" } })).json();
@@ -28,37 +32,6 @@ test("session memory chrome comparison evidence", async ({ page, request }) => {
 async function ensureSessions(page: Page) {
   if (!await page.locator(".session-picker").isVisible()) await page.locator(".session-trigger").click();
 }
-
-for (const narrow of [false, true]) test(`memory editing and filters (${narrow ? "narrow" : "desktop"})`, async ({ page }) => {
-  if (narrow) await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/projects/P-000000000001");
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
-  await page.getByRole("button", { name: "新建记忆" }).click();
-  await page.getByLabel("标题", { exact: true }).fill(`预览 ${narrow ? "mobile" : "desktop"}`);
-  await page.getByRole("textbox", { name: "正文" }).fill("原型 ZIP");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("已保存");
-  if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
-  await page.getByRole("searchbox", { name: "搜索标题或正文" }).fill("原型");
-  const entry = page.getByRole("button", { name: `预览 ${narrow ? "mobile" : "desktop"} Fact · Project` });
-  await expect(entry).toBeVisible();
-  await entry.click();
-  await page.getByLabel("标题", { exact: true }).fill("changed draft");
-  if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
-  page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("tab", { name: "Worker" }).click();
-  if (narrow) await entry.click();
-  await expect(page.getByLabel("标题", { exact: true })).toHaveValue("changed draft");
-  await page.getByRole("button", { name: "删除", exact: true }).click();
-  const decision = page.getByRole("alertdialog");
-  await expect(decision).toContainText(`预览 ${narrow ? "mobile" : "desktop"}`);
-  await expect(decision).toContainText("不可撤销");
-  await decision.getByRole("button", { name: "删除" }).click();
-  await expect(page.locator(".settings-toast")).toContainText("已删除");
-  await expect(entry).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "删除", exact: true })).toBeDisabled();
-  await expect(page.locator(".memory-results :focus").or(page.getByRole("searchbox").and(page.locator(":focus")))).toHaveCount(1);
-});
 
 for (const narrow of [false, true]) for (const en of [false, true]) test(`update decision preserves the historical snapshot (${narrow ? "360px" : "desktop"}, ${en ? "en" : "zh"})`, async ({ page, request }) => {
   if (narrow) await page.setViewportSize({ width: 360, height: 800 });
@@ -100,6 +73,10 @@ for (const narrow of [false, true]) for (const en of [false, true]) test(`update
   await expect(proposal).toHaveCount(0);
   expect((await (await request.get(`/api/projects/P-000000000001/memory/${setup.entry.id}`)).json()).content).toBe("确认后的当前正文");
 
+  await rail.getByRole("button", { name: en ? "Memory library" : "记忆库" }).click();
+  const search = page.getByRole("searchbox", { name: en ? "Search title or content" : "搜索标题或正文" });
+  await search.fill("outside-history-list-g7nr");
+  await expect(page.getByText(en ? "No matching memories" : "没有匹配的记忆", { exact: true })).toBeVisible();
   await rail.getByRole("button", { name: en ? "Task board" : "任务看板" }).click();
   await page.locator(`.task-card[data-task-id="${setup.task.id}"]`).click();
   await page.getByRole("tab", { name: en ? "Team" : "团队" }).click();
@@ -113,359 +90,24 @@ for (const narrow of [false, true]) for (const en of [false, true]) test(`update
   await expect(detail.getByText("确认后的当前正文")).toHaveCount(0);
   const open = detail.getByRole("button", { name: en ? "Open current entry" : "打开当前条目" });
   expect(await open.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const details: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(`${memoryApi}/`) && request.method() === "GET") details.push(path);
+  });
   await open.click();
-  await expect(page.getByLabel(en ? "Title" : "标题", { exact: true })).toHaveValue(setup.entry.title);
-  await expect(page.getByRole("textbox", { name: en ? "Content" : "正文" })).toHaveText("确认后的当前正文");
-});
-
-for (const narrow of [false, true]) test(`toolbar stays fixed and preserves failed drafts (${narrow ? "360px" : "desktop"})`, async ({ page }) => {
-  if (narrow) await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/projects/P-000000000001");
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
-  const buttons = ["新建记忆", "保存", "删除"].map(name => page.getByRole("button", { name, exact: true }));
-  const positions = async () => Promise.all(buttons.map(async b => { const box = await b.boundingBox(); if (!box) throw new Error("toolbar button missing"); return box; }));
-  const initial = await positions();
-  expect(initial[0]!.y).toBe(initial[1]!.y);
-  expect(initial[1]!.y).toBe(initial[2]!.y);
-  await expect(buttons[1]!).toBeDisabled();
-  await expect(buttons[2]!).toBeDisabled();
-  await page.keyboard.press("Tab");
-  await buttons[0]!.focus();
-  await expect(page.locator(".memory-tool-slot:has(button[aria-label='新建记忆']) .memory-tip")).toBeVisible();
-  await buttons[0]!.click();
-  await page.getByLabel("标题", { exact: true }).fill("filter fixture");
-  await page.getByRole("textbox", { name: "正文" }).fill("draft retained");
-  await page.getByRole("textbox", { name: "正文" }).fill(Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n"));
-  const panel = page.locator(".memory-editor");
-  await panel.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  expect(await panel.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-  const after = await positions();
-  for (let i = 0; i < 3; i++) { expect(after[i]!.x).toBe(initial[i]!.x); expect(after[i]!.y).toBe(initial[i]!.y); }
-  await page.getByRole("textbox", { name: "正文" }).fill("draft retained");
-  // Verify one hint at a time: Tab shows New memory, then pointer intent replaces it without taking focus.
-  await buttons[1]!.press("Shift+Tab");
-  await expect(buttons[0]!).toBeFocused();
-  await expect(page.locator(".memory-tip:visible")).toHaveText(["新建记忆"]);
-  await buttons[1]!.hover();
-  await expect(page.locator(".memory-tip:visible")).toHaveText(["保存"]);
-  await expect(buttons[0]!).toBeFocused();
-  await page.route("**/api/projects/P-000000000001/memory", route => route.request().method() === "POST" ? route.fulfill({ status: 400, json: { code: "INVALID_INPUT" } }) : route.continue());
-  await buttons[1]!.click();
-  await expect(page.getByRole("alert")).toHaveText(/未能保存“filter fixture”/);
-  await expect(buttons[1]!).toBeEnabled();
-  await expect(page.getByRole("textbox", { name: "正文" })).toHaveText("draft retained");
-  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("未保存");
-  await page.unroute("**/api/projects/P-000000000001/memory");
-  if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
-  await expect(page.getByRole("alert")).toBeVisible();
-  await page.getByRole("searchbox", { name: "搜索标题或正文" }).fill("filter");
-  await page.getByLabel("类型", { exact: true }).first().selectOption("preference");
-  if (narrow) await page.getByRole("button", { name: /filter fixture/ }).click();
-  await buttons[1]!.click();
-  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("已保存");
-  if (narrow) await page.getByRole("button", { name: "返回列表" }).click();
-  await expect(page.getByRole("searchbox", { name: "搜索标题或正文" })).toHaveValue("filter");
-  await expect(page.getByLabel("类型", { exact: true }).first()).toHaveValue("preference");
-  await buttons[2]!.click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "取消" }).click();
-  await expect(buttons[2]!).toBeEnabled();
-  await buttons[2]!.click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "删除" }).click();
-  await expect(buttons[2]!).toBeDisabled();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
-
-test("a lost create or delete receipt can be checked by reading the list without resubmitting", async ({ page, request }) => {
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.addInitScript(() => localStorage.setItem("pidone.language", "en"));
-  const path = "/api/projects/P-000000000001/memory";
-  const name = "Lost receipt fixture";
-  let created!: MemoryEntry;
-  let reads = 0, entryReads = 0, creates = 0, updates = 0, deletes = 0;
-  await page.route(url => url.pathname === path, async route => {
-    if (route.request().method() === "GET") {
-      if (++reads === 2) return route.fulfill({ status: 503 });
-      return route.continue();
-    }
-    creates++;
-    const response = await route.fetch({ maxRetries: 0 });
-    expect(response.status()).toBe(201);
-    created = await response.json();
-    await route.abort("failed");
-  });
-  await page.goto("/projects/P-000000000001");
-  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("button", { name: "Memory library" }).click();
-  const library = page.getByRole("region", { name: "Memory library" });
-  const alert = library.getByRole("alert");
-  const save = library.getByRole("button", { name: "Save", exact: true });
-  const refresh = library.getByRole("button", { name: "Refresh memory list" });
-  const title = library.getByLabel("Title", { exact: true });
-  const body = library.getByRole("textbox", { name: "Content" });
-  await expect.poll(() => reads).toBe(1);
-  await library.getByRole("button", { name: "New memory" }).click();
-  await title.fill(name);
-  await body.fill("Keep this draft even if the server wrote it.");
-  await save.press("Enter");
-  await expect(alert).toHaveText(`Could not confirm that “${name}” was saved. Refresh the list and check the entries and filters before deciding whether to save again.`);
-  await expect(save).toBeFocused();
-  await expect(save).toBeDisabled();
-  await save.press("Enter");
-  await expect(body).toHaveText("Keep this draft even if the server wrote it.");
-  await expect(library.locator(".memory-editor-head [role=status]")).toHaveText("Result unconfirmed");
-  await library.getByRole("button", { name: "Back to list" }).click();
-  await expect(alert).toBeVisible();
-  expect(creates).toBe(1);
-  expect(reads).toBe(1);
-  await refresh.press("Enter");
-  await expect(library.getByText("Could not read memories.")).toBeVisible();
-  await expect(refresh).toBeFocused();
-  await expect(save).toBeDisabled();
-  await expect(library.getByRole("button", { name: "Retry" })).toHaveCount(0);
-  expect(reads).toBe(2);
-  await refresh.press("Enter");
-  const serverRow = library.locator(`[data-memory-entry="${created.id}"]`);
-  await expect(serverRow).toBeVisible();
-  await expect(refresh).toBeFocused();
-  expect(reads).toBe(3);
-  expect(creates).toBe(1);
-  const draft = library.getByRole("button", { name: `${name} Result unconfirmed` });
-  await draft.click();
-  await expect(title).toBeFocused();
-  await expect(title).toHaveValue(name);
-  await expect(body).toHaveText(created.content);
-  await library.getByRole("button", { name: "Back to list" }).click();
-  page.once("dialog", dialog => dialog.accept());
-  await serverRow.click();
-  await expect(title).toHaveValue(name);
-  await expect(alert).toHaveCount(0);
-  await page.route(url => url.pathname === `${path}/${created.id}`, async route => {
-    if (route.request().method() === "GET") { entryReads++; return route.continue(); }
-    const updating = route.request().method() === "PUT";
-    if (updating) updates++;
-    else deletes++;
-    const response = await route.fetch({ maxRetries: 0 });
-    expect(response.status()).toBe(updating ? 200 : 204);
-    // An unusable success body is also not a confirmation.
-    await route.fulfill(updating ? { status: 200, json: {} } : { status: 503 });
-  });
-  await body.fill("Updated content to verify from the existing entry");
-  await save.press("Enter");
-  await expect(alert).toContainText("was saved");
-  await refresh.press("Enter");
-  await expect(serverRow).toBeVisible();
-  await expect(save).toBeEnabled();
-  page.once("dialog", dialog => dialog.accept());
-  await serverRow.click();
-  await expect(alert).toHaveCount(0);
-  await expect(body).toHaveText("Updated content to verify from the existing entry");
-  expect(entryReads).toBe(1);
-  expect(updates).toBe(1);
-  const remove = library.getByRole("button", { name: "Delete", exact: true });
-  await remove.press("Enter");
-  const decision = page.getByRole("alertdialog");
-  await expect(decision).toContainText(`Delete “${name}”? This cannot be undone.`);
-  await decision.getByRole("button", { name: "Delete" }).click();
-  await expect(alert).toContainText(`Could not confirm that “${name}” was deleted.`);
-  await expect(library.locator(".memory-editor-head [role=status]")).toHaveText("Result unconfirmed");
-  await expect(remove).toBeFocused();
-  await expect(remove).toBeDisabled();
-  await remove.press("Enter");
-  await refresh.press("Enter");
-  await expect(serverRow).toHaveCount(0);
-  await expect(refresh).toBeFocused();
-  await expect(alert).toHaveCount(1);
-  expect(reads).toBe(5);
-  expect(deletes).toBe(1);
-  expect(creates).toBe(1);
-  expect((await request.get(`${path}/${created.id}`)).status()).toBe(404);
-});
-
-test("saving locks the draft until the request completes", async ({ page }) => {
-  await page.goto("/projects/P-000000000001");
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
-  await page.getByRole("button", { name: "新建记忆" }).click();
-  const title = page.getByLabel("标题", { exact: true });
-  const body = page.getByRole("textbox", { name: "正文" });
-  await title.fill("pending save");
-  await body.fill("original draft");
-  let release!: () => void;
-  const waiting = new Promise<void>(resolve => { release = resolve; });
-  let started!: () => void;
-  const requested = new Promise<void>(resolve => { started = resolve; });
-  await page.route("**/api/projects/P-000000000001/memory", async route => {
-    if (route.request().method() !== "POST") return route.continue();
-    started(); await waiting; await route.continue();
-  });
-  await page.getByRole("button", { name: "保存", exact: true }).click();
-  await requested;
-  await expect(title).toBeDisabled();
-  await expect(page.getByRole("tab", { name: "Worker" })).toBeDisabled();
-  await expect(body).toHaveAttribute("contenteditable", "false");
-  release();
-  await expect(page.locator(".memory-editor-head [role=status]")).toHaveText("已保存");
-  await expect(title).toBeEnabled();
-  await expect(body).toHaveText("original draft");
-});
-
-test("a slow memory selection cannot retarget an open delete confirmation", async ({ page, request }) => {
-  const path = "/api/projects/P-000000000001/memory";
-  const add = async (title: string) => {
-    const response = await request.post(path, { data: { title, role: "main", scope: "project", type: "fact", content: title } });
-    expect(response.ok()).toBe(true);
-    return await response.json() as MemoryEntry;
-  };
-  const a = await add("Selected A"), b = await add("Pending B");
-  const deleted: string[] = [];
-  let release!: () => void;
-  const pending = new Promise<void>(resolve => { release = resolve; });
-  let held = false;
-  await page.route(`**${path}/*`, async route => {
-    const req = route.request();
-    if (req.method() === "DELETE") deleted.push(new URL(req.url()).pathname);
-    if (req.method() !== "GET" || !req.url().endsWith("/" + b.id)) return route.continue();
-    const response = await route.fetch();
-    held = true;
-    await pending;
-    await route.fulfill({ response }).catch(() => {}); // The selection may already be aborted.
-  });
-  try {
-    await page.goto("/projects/P-000000000001");
-    await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
-    const library = page.getByRole("region", { name: "记忆库" });
-    await library.locator(`[data-memory-entry="${a.id}"]`).click();
-    await expect(library.getByLabel("标题", { exact: true })).toHaveValue(a.title);
-    await library.locator(`[data-memory-entry="${b.id}"]`).click();
-    await expect.poll(() => held).toBe(true);
-    await library.getByRole("button", { name: "删除", exact: true }).click();
-    const dialog = library.getByRole("alertdialog");
-    await expect(dialog).toContainText(a.title);
-    release();
-    await expect(library.locator(`[data-memory-entry="${b.id}"]`)).not.toHaveAttribute("aria-busy", "true");
-    await expect(dialog).toContainText(a.title);
-    await dialog.getByRole("button", { name: "删除", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(deleted).toEqual([`${path}/${a.id}`]);
-    expect((await request.get(`${path}/${a.id}`)).status()).toBe(404);
-    expect((await request.get(`${path}/${b.id}`)).ok()).toBe(true);
-  } finally {
-    release();
-    for (const entry of [a, b]) await request.delete(`${path}/${entry.id}`, { data: { expectedVersion: entry.version } });
-  }
-});
-
-test("the memory library discards late reads in favor of the newest selection, editor input, or role", async ({ page, request }) => {
-  const path = "/api/projects/P-000000000001/memory";
-  const add = async (title: string) => {
-    const response = await request.post(path, { data: { title, role: "main", scope: "project", type: "fact", content: `${title} original` } });
-    expect(response.ok()).toBe(true);
-    return await response.json() as MemoryEntry;
-  };
-  const [a, b] = await Promise.all([add("race A"), add("race B")]);
-  let finish: (() => Promise<void>) | null = null;
-  await page.route(`**${path}/${a.id}`, async route => {
-    await new Promise<void>(resolve => {
-      finish = async () => {
-        await route.fulfill({ json: a }).catch(() => {});
-        resolve();
-      };
-    });
-  });
-  await page.goto("/projects/P-000000000001");
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
-  const library = page.getByRole("region", { name: "记忆库" });
-  const button = library.getByRole("button", { name: /race A/ });
-  const title = library.getByLabel("标题", { exact: true });
-  const body = library.getByRole("textbox", { name: "正文" });
-  const holdOld = async () => {
-    finish = null;
-    await button.click();
-    await expect(button).toHaveAttribute("aria-busy", "true");
-    await expect.poll(() => !!finish).toBe(true);
-  };
-  const deliverOld = async () => { await finish!(); };
-  await holdOld();
-  await library.getByRole("button", { name: /race B/ }).click();
-  await expect(title).toHaveValue(b.title);
-  await deliverOld();
-  await expect(title).toHaveValue(b.title);
-  await expect(library.getByText(/自动发给所选模型/).filter({ visible: true })).toHaveCount(1);
-  await holdOld();
-  await body.fill("newer typed input");
-  await deliverOld();
-  await expect(title).toHaveValue(b.title);
-  await expect(body).toHaveText("newer typed input");
-  page.once("dialog", dialog => dialog.accept());
-  await holdOld();
-  page.once("dialog", dialog => dialog.accept());
-  await library.getByRole("button", { name: "新建记忆" }).click();
-  await title.fill("newer draft");
-  await deliverOld();
-  await expect(title).toHaveValue("newer draft");
-  page.once("dialog", dialog => dialog.accept());
-  await holdOld();
-  page.once("dialog", dialog => dialog.accept());
-  await library.getByRole("tab", { name: "TaskLead" }).click();
-  await deliverOld();
-  await expect(library.getByRole("tab", { name: "TaskLead" })).toHaveAttribute("aria-selected", "true");
-  await expect(title).toHaveCount(0);
-  await expect(library.getByText("此角色还没有记忆")).toBeVisible();
-  await library.getByRole("tab", { name: "Main" }).click();
-  await expect(button).toBeVisible();
-  await page.unroute(`**${path}/${a.id}`);
-  await Promise.all([a, b].map(entry => request.delete(`${path}/${entry.id}`, { data: { expectedVersion: entry.version } })));
-});
-
-test("memory list and entry errors can be retried without replacing the current draft", async ({ page, request }) => {
-  await page.setViewportSize({ width: 390, height: 800 });
-  const path = "/api/projects/P-000000000001/memory";
-  const response = await request.post(path, { data: { title: "retry-source", role: "main", scope: "project", type: "fact", content: "confirmed body" } });
-  expect(response.ok()).toBe(true);
-  const entry: MemoryEntry = await response.json();
-  let listAttempts = 0, entryAttempts = 0;
-  await page.route(url => url.pathname === path, route => {
-    if (route.request().method() === "GET" && ++listAttempts === 1) return route.fulfill({ status: 500, json: { message: "list failure" } });
-    return route.continue();
-  });
-  await page.route(`**${path}/${entry.id}`, route => {
-    if (route.request().method() === "GET" && ++entryAttempts === 1) return route.fulfill({ status: 500, json: { message: "entry failure" } });
-    return route.continue();
-  });
-  await page.goto("/projects/P-000000000001");
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "记忆库" }).click();
-  const library = page.getByRole("region", { name: "记忆库" });
-  await expect(library.getByRole("alert")).toHaveText("无法读取记忆列表。");
-  await expect(library.getByText(/还没有记忆|没有匹配的记忆/)).toHaveCount(0);
-  await library.getByRole("button", { name: "重试" }).click();
-  const row = library.getByRole("button", { name: /retry-source/ });
-  await expect(row).toBeVisible();
-  const search = library.getByRole("searchbox");
+  await expect(detail).toHaveCount(0);
+  const editor = page.getByRole("dialog", { name: en ? "Edit memory" : "编辑记忆", exact: true });
+  await expect(editor.getByLabel(en ? "Title" : "标题", { exact: true })).toHaveValue(setup.entry.title);
+  await expect(editor.getByRole("textbox", { name: en ? "Content" : "正文" })).toHaveText("确认后的当前正文");
+  expect(details).toEqual([`${memoryApi}/${setup.entry.id}`]);
+  await editor.getByRole("button", { name: en ? "Cancel" : "取消", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Worker", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(search).toHaveValue("outside-history-list-g7nr");
   await expect(search).toBeFocused();
-  await search.fill("matches nothing 3f29");
-  await expect(library.getByText("没有匹配的记忆")).toBeVisible();
-  await search.fill("");
-  await library.getByRole("button", { name: "新建记忆" }).click();
-  await expect(library.getByText(/自动发给所选模型/).filter({ visible: true })).toHaveCount(1);
-  await expect(library.getByText(/全局记忆跨项目共享/).filter({ visible: true })).toHaveCount(1);
-  await library.getByLabel("标题", { exact: true }).fill("retained draft title");
-  await library.getByRole("button", { name: "返回列表" }).click();
-  const draft = library.getByRole("button", { name: /retained draft title/ });
-  await expect(draft).toBeFocused();
-  page.once("dialog", dialog => dialog.accept());
-  await row.click();
-  await expect(library.getByRole("alert")).toContainText("retry-source");
-  await expect(draft).toBeVisible();
-  page.once("dialog", dialog => dialog.accept());
-  await library.getByRole("button", { name: "重试" }).click();
-  await expect(library.getByLabel("标题", { exact: true })).toBeFocused();
-  await expect(library.getByRole("textbox", { name: "正文" })).toHaveText("confirmed body");
-  await expect(library.getByRole("alert")).toHaveCount(0);
-  expect(entryAttempts).toBe(2);
-  await request.delete(`${path}/${entry.id}`, { data: { expectedVersion: entry.version } });
+  await expect(page.locator(`[data-memory-entry="${setup.entry.id}"]`)).toHaveCount(0);
 });
 
-const project = "/projects/P-000000000001";
-const memoryApi = `/api${project}/memory`;
 const proposalCard = (page: Page, proposal: MemoryProposal) => page.locator(`[data-memory-proposal="${proposal.id}"]`);
 const decisionUrl = ({ id, sessionId }: MemoryProposal) => `/api${project}/sessions/${sessionId}/memory-proposals/${id}/decision`;
 const snapshot = (card: Locator, version: "before" | "after") => card.locator(`[data-memory-version="${version}"]`);
