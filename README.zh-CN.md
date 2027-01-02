@@ -85,7 +85,7 @@ git diff --cached
 
 暂存内容无误后，执行 `git commit -m "Configure OpenSpec"`。如果项目已有配置，用 `git show HEAD:openspec/config.yaml` 确认文件已提交，不用重新初始化。
 
-如果要试 Web 成果，安装与你所用 PiDone 版本匹配的 Playwright Chromium。[v0.17.0](https://github.com/pphboy/pidone/releases/tag/v0.17.0) 对应的命令是：
+如果要试 Web 成果，安装与你所用 PiDone 版本匹配的 Playwright Chromium。[v0.18.0](https://github.com/pphboy/pidone/releases/tag/v0.18.0) 对应的命令是：
 
 ```sh
 npx playwright@1.65.0 install chromium
