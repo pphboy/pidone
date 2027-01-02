@@ -425,7 +425,7 @@ test("unified settings keep a model draft while reminders change independently",
     const navigation = page.getByRole("tablist", { name: "设置分类" });
     await expect(navigation.getByRole("tab")).toHaveText(["模型用量", "Agent", "回收站", "导出任务"]);
     await page.getByRole("button", { name: "全局设置", exact: true }).click();
-    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "通知", "语言", "服务日志", "关于"]);
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "外观", "通知", "语言", "服务日志", "关于"]);
     await expect(page.getByRole("button", { name: "提醒设置", exact: true })).toHaveCount(0);
     await expect(page.locator(".model-settings-trigger")).toHaveText("");
     await page.getByRole("button", { name: "添加模型", exact: true }).click();
@@ -442,6 +442,8 @@ test("unified settings keep a model draft while reminders change independently",
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("tab", { name: "MCP", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("tab", { name: "外观", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
     expect((await readFixture(page)).permissionRequests).toBe(0);
     expect((await readFixture(page)).beeps).toBe(0);
@@ -456,7 +458,7 @@ test("unified settings keep a model draft while reminders change independently",
     await expect(page.getByLabel("模型 ID", { exact: true })).toHaveValue("retained-draft-model");
     await expect(page.getByLabel("API Key", { exact: true })).toHaveValue(model.apiKey);
     await expect(page.getByText("连接测试成功", { exact: true })).toBeVisible();
-    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "通知", "语言", "服务日志", "关于"]);
+    await expect(navigation.getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "外观", "通知", "语言", "服务日志", "关于"]);
     await page.getByRole("button", { name: "保存模型", exact: true }).click();
     await expect(page.locator(".model-settings-library-list")).toContainText("retained-draft-model");
     await expect(dialog).toBeVisible();
@@ -523,7 +525,7 @@ test("notification recovery works despite a model read failure and fits desktop 
     await expect(hint).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole("button", { name: "关闭设置", exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "通知", "语言", "服务日志", "关于"]);
+    await expect(page.getByRole("tablist", { name: "设置分类" }).getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "外观", "通知", "语言", "服务日志", "关于"]);
     await page.screenshot({ path: info.outputPath(`t2-notifications-${width}.png`) });
   }
   const models = page.getByRole("tab", { name: "模型", exact: true });
@@ -534,6 +536,8 @@ test("notification recovery works despite a model read failure and fits desktop 
   for (let index = 0; index < 2; index += 1) await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "MCP", exact: true })).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "外观", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "语言", exact: true })).toBeFocused();
@@ -543,7 +547,7 @@ test("notification recovery works despite a model read failure and fits desktop 
   await expect(about).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(models).toBeFocused();
-  for (let index = 0; index < 3; index += 1) await page.keyboard.press("ArrowRight");
+  for (let index = 0; index < 4; index += 1) await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "通知", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.evaluate(() => (window as unknown as { __alertFixture: { allowSound(): void } }).__alertFixture.allowSound());
   await page.getByRole("button", { name: "重新尝试", exact: true }).click();

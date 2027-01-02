@@ -85,10 +85,6 @@
 .memory-proposal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
 .memory-proposal-actions .btn { position: relative; min-height: 32px; padding-inline: 12px; white-space: nowrap; }
 .memory-proposal-actions .btn-outline:hover:not([aria-disabled="true"]) { background: var(--aw-hover); }
-.memory-proposal[data-operation="delete"] [data-memory-confirm] { background: var(--aw-danger); border-color: var(--aw-danger); }
-.memory-proposal[data-operation="delete"] [data-memory-confirm]:hover:not([aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--aw-danger) 84%, var(--aw-ink));
-}
 .memory-proposal-actions .btn[aria-disabled="true"] { opacity: .6; cursor: default; }
 .memory-proposal-actions .btn[aria-busy="true"] > span { visibility: hidden; }
 .memory-proposal-actions .btn > svg { position: absolute; }

@@ -713,7 +713,7 @@ function DeleteConfirmation({ target, impact, busy, onClose, onConfirm, restoreF
         </Dialog.Description>
         <footer className="decision-actions">
           <Button autoFocus data-dialog-dismiss type="button" variant="outline" size="small" disabled={busy} onClick={onClose}>{t(m, "cancel")}</Button>
-          <Button type="button" variant="primary" size="small" className="ar-delete-action" data-danger="true"
+          <Button type="button" variant="primary" size="small" data-danger="true"
             aria-disabled={busy} onClick={onConfirm}>{busy ? t(m, "deleting") : action}</Button>
         </footer>
       </Dialog.Content>

@@ -308,7 +308,7 @@ test.describe("English desktop", () => {
       await button(page.getByRole("dialog", { name: "Welcome to PiDone" }), "Set up later").click();
       await page.getByRole("button", { name: "Global settings", exact: true }).click();
       const home = page.getByRole("dialog", { name: "Global settings", exact: true });
-      await expect(home.getByRole("tab")).toHaveText(["Models", "Skills", "MCP", "Notifications", "Language", "Service logs", "About"]);
+      await expect(home.getByRole("tab")).toHaveText(["Models", "Skills", "MCP", "Appearance", "Notifications", "Language", "Service logs", "About"]);
       await home.getByRole("tab", { name: "Models", exact: true }).focus();
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("ArrowDown");

@@ -1,58 +1,11 @@
-import { expect, test as base, type Locator } from "@playwright/test";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { expect, type Locator } from "@playwright/test";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import pkg from "../../package.json" with { type: "json" };
-import type { Runtime } from "../../src/server/runtime.js";
-import type { ProjectRegistry } from "../../src/server/project-registry.js";
-import type { buildServer } from "../../src/server/app.js";
+import { repo, test } from "./settings-scope.fixture";
 
 const key = "journey-fake-key-never-return";
-const test = base.extend<{ service: { url: string; root: string; endpoint: string; starts: string[]; calls: string[]; runtimes: Map<string, Runtime> } }>({
-  service: async ({}, use) => {
-    const [{ buildServer }, { serviceConfig }, { ServiceLogs }, { freePort }, { prepareServiceRoot, ProjectRegistry }, { ProjectRuntimeManager }, { Runtime }, { tempDir }] = await Promise.all([
-      import("../../src/server/app.js"), import("../../src/server/config.js"), import("../../src/server/logs.js"), import("../../src/server/preview.js"), import("../../src/server/project-registry.js"), import("../../src/server/project-runtime.js"), import("../../src/server/runtime.js"), import("../helpers.js"),
-    ]);
-    const root = await tempDir(), pi = join(root, "pi");
-    const starts: string[] = [], calls: string[] = [], runtimes = new Map<string, Runtime>();
-    const upstream = createServer((req, res) => { calls.push(req.url ?? ""); res.writeHead(500).end(); });
-    let registry: ProjectRegistry | undefined, app: Awaited<ReturnType<typeof buildServer>> | undefined;
-    const logs = new ServiceLogs(join(root, "log-data"));
-    try {
-      await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
-      const address = upstream.address();
-      if (!address || typeof address === "string") throw new Error("No upstream port");
-      await mkdir(pi);
-      await logs.init(); logs.append(Buffer.from("scope journey process output\n"));
-      const config = prepareServiceRoot(serviceConfig(await freePort(), join(root, "data"), pi));
-      registry = new ProjectRegistry(config);
-      const manager = new ProjectRuntimeManager(config, registry, (cfg, store) => {
-        starts.push(cfg.projectId!);
-        const runtime = new Runtime(cfg, store); runtimes.set(cfg.projectId!, runtime); return runtime;
-      });
-      app = await buildServer(config, manager, { logger: false, logs });
-      const url = await app.listen({ host: config.host, port: config.port });
-      await use({ url, root, endpoint: `http://127.0.0.1:${address.port}`, starts, calls, runtimes });
-    } finally {
-      await app?.close(); registry?.close(); await logs.close();
-      if (upstream.listening) await new Promise<void>(resolve => { upstream.close(() => resolve()); upstream.closeAllConnections(); });
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-  baseURL: async ({ service }, use) => use(service.url),
-});
-
-async function repo(root: string, name: string) {
-  const { exec } = await import("../helpers.js");
-  const path = join(root, name);
-  await mkdir(join(path, "openspec"), { recursive: true });
-  await writeFile(join(path, "openspec", "config.yaml"), "schema: spec-driven\n");
-  await exec("git", ["init", "--initial-branch=main"], { cwd: path });
-  await exec("git", ["add", "."], { cwd: path });
-  await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@localhost", "-c", "commit.gpgsign=false", "commit", "-m", "fixture"], { cwd: path });
-  return path;
-}
 
 for (const locale of ["zh-CN", "en-US"]) for (const width of [1280, 360]) {
   test.describe(`About ${locale} ${width}px`, () => {
@@ -64,12 +17,12 @@ for (const locale of ["zh-CN", "en-US"]) for (const width of [1280, 360]) {
         home: "Global settings", settings: "Settings", models: "Models", usage: "Model usage", about: "About", close: "Close settings",
         welcome: "Welcome to PiDone", later: "Set up later", guide: "User guide", repository: "GitHub repository", input: "Enter message", modelId: "Model ID",
         intro: "PiDone is a local workbench for developing and delivering tasks with AI.", version: `Version ${pkg.version}`,
-        tabs: ["Models", "Skills", "MCP", "Notifications", "Language", "Service logs", "About"],
+        tabs: ["Models", "Skills", "MCP", "Appearance", "Notifications", "Language", "Service logs", "About"],
       } : {
         home: "全局设置", settings: "设置", models: "模型", usage: "模型用量", about: "关于", close: "关闭设置",
         welcome: "欢迎使用 PiDone", later: "稍后设置", guide: "使用指南", repository: "GitHub 仓库", input: "输入消息", modelId: "模型 ID",
         intro: "PiDone 是在本机与 AI 协作开发和交付任务的工作台。", version: `版本 ${pkg.version}`,
-        tabs: ["模型", "Skills", "MCP", "通知", "语言", "服务日志", "关于"],
+        tabs: ["模型", "Skills", "MCP", "外观", "通知", "语言", "服务日志", "关于"],
       };
       const external: string[] = [];
       // Keep the real new-tab navigation, but never contact GitHub or another host from CI.

@@ -7,15 +7,20 @@
   --aw-hover: #eef0f2;
   --aw-line: #dfe4e9;
   --aw-line-strong: #aebfcd;
+  --aw-control-line: #8394a4;
   --aw-ink: #34363c;
   --aw-secondary: #546271;
-  --aw-muted: #64717d;
+  --aw-muted: #616d79;
   --aw-accent: #345a74;
   --aw-brand: #30343b;
   --aw-action: #343940;
   --aw-action-hover: #4b5563;
+  --aw-on-action: #ffffff;
   --aw-on-accent: #ffffff;
   --aw-selected: #eaf0f5;
+  --aw-selection: #c8def0;
+  --aw-unread: #eff5fa;
+  --aw-unread-hover: #e6eff7;
   --aw-active: #3d705d;
   --aw-active-bg: #edf5f2;
   --aw-success: #386b52;
@@ -24,8 +29,36 @@
   --aw-attention-bg: #fbf4e8;
   --aw-danger: #9b4840;
   --aw-danger-bg: #fff2f0;
+  --aw-danger-action: #9b4840;
+  --aw-danger-action-hover: #8a3d37;
+  --aw-on-danger-action: #ffffff;
   --aw-focus: #567a9b;
+  --aw-tooltip: #34363c;
+  --aw-on-tooltip: #ffffff;
   --aw-scrim: rgb(38 48 68 / 14%);
+  --aw-media-scrim: rgb(24 38 48 / 70%);
+  --aw-shadow: rgb(38 48 71 / 12%);
+  --aw-brand-plate: #ffffff;
+  /* Quiet surfaces and dividers inside progress, review, and log readers. */
+  --aw-reader: #fafbfd;
+  --aw-reference: #285d80;
+  --aw-reference-bg: #e8f1f7;
+  --aw-reference-line: #c5dbe8;
+  --aw-review-done: #fcfdfc;
+  --aw-review-done-line: #dee6e1;
+  --aw-review-open: #fbfcfd;
+  --aw-review-open-line: #e4e9ee;
+  --aw-meter: #91a8bf;
+  --aw-meter-attention: #bd965e;
+  /* Distinct identities; the label-to-index mapping in tags.ts stays fixed. */
+  --aw-tag-0: #4f697d; --aw-tag-bg-0: #eef3f6; --aw-tag-line-0: #dbe5eb;
+  --aw-tag-1: #6e607d; --aw-tag-bg-1: #f3f0f6; --aw-tag-line-1: #e4dcea;
+  --aw-tag-2: #4f7362; --aw-tag-bg-2: #edf5f0; --aw-tag-line-2: #d7e8df;
+  --aw-tag-3: #7d6a45; --aw-tag-bg-3: #f8f3e8; --aw-tag-line-3: #eadfc8;
+  --aw-tag-4: #7d5a5f; --aw-tag-bg-4: #f8eff0; --aw-tag-line-4: #eadbdd;
+  --aw-tag-5: #476f73; --aw-tag-bg-5: #ecf5f5; --aw-tag-line-5: #d5e7e8;
+  --aw-tag-6: #555f85; --aw-tag-bg-6: #eff0f7; --aw-tag-line-6: #dadeeb;
+  --aw-tag-7: #696f47; --aw-tag-bg-7: #f3f4ea; --aw-tag-line-7: #e3e6d2;
   --aw-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --aw-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --aw-text-body: 14px;
@@ -48,7 +81,81 @@
   --aw-feedback-padding: 8px 10px;
   --aw-dialog-inset: 16px;
   --aw-dialog-header-height: 36px;
-  --aw-float: 0 6px 24px rgb(38 48 71 / 12%);
+  --aw-float: 0 6px 24px var(--aw-shadow);
+}
+
+:root[data-theme="dark"] {
+  --aw-canvas: #202327;
+  --aw-workspace: #16181c;
+  --aw-sidebar: #1b1e22;
+  --aw-well: #2a2e34;
+  --aw-hover: #30363d;
+  --aw-line: #363c44;
+  --aw-line-strong: #657385;
+  --aw-control-line: #748497;
+  --aw-ink: #e6e9ed;
+  --aw-secondary: #c1c9d3;
+  --aw-muted: #a2adb9;
+  --aw-accent: #add2f3;
+  --aw-brand: #eef1f4;
+  --aw-action: #d8e4ee;
+  --aw-action-hover: #bdcfe0;
+  --aw-on-action: #1a2733;
+  --aw-on-accent: #15283a;
+  --aw-selected: #2b3c4c;
+  --aw-selection: #395b78;
+  --aw-unread: #263544;
+  --aw-unread-hover: #304659;
+  --aw-active: #8ad6b0;
+  --aw-active-bg: #253b34;
+  --aw-success: #9bddbb;
+  --aw-success-bg: #203d34;
+  --aw-attention: #e8bb7d;
+  --aw-attention-bg: #403324;
+  --aw-danger: #f0a49a;
+  --aw-danger-bg: #402c2c;
+  --aw-danger-action: #edad9e;
+  --aw-danger-action-hover: #f7c4b7;
+  --aw-on-danger-action: #3b201c;
+  --aw-focus: #8bbbe5;
+  --aw-tooltip: #3a424d;
+  --aw-on-tooltip: #f6f8fa;
+  --aw-scrim: rgb(6 8 13 / 52%);
+  --aw-media-scrim: rgb(6 8 13 / 76%);
+  --aw-shadow: rgb(0 0 0 / 45%);
+  --aw-reader: #1b1e22;
+  --aw-reference: #acd2f3;
+  --aw-reference-bg: #283b50;
+  --aw-reference-line: #46637e;
+  --aw-review-done: #212b28;
+  --aw-review-done-line: #3f574e;
+  --aw-review-open: #252a31;
+  --aw-review-open-line: #3d4754;
+  --aw-meter: #8bbbe5;
+  --aw-meter-attention: #d9aa69;
+  --aw-tag-0: #afcce0; --aw-tag-bg-0: #263742; --aw-tag-line-0: #435a6b;
+  --aw-tag-1: #d2bce3; --aw-tag-bg-1: #382e43; --aw-tag-line-1: #584866;
+  --aw-tag-2: #a7d9c1; --aw-tag-bg-2: #263b33; --aw-tag-line-2: #3d5a50;
+  --aw-tag-3: #e7cb94; --aw-tag-bg-3: #403629; --aw-tag-line-3: #67583c;
+  --aw-tag-4: #eab7bd; --aw-tag-bg-4: #412e34; --aw-tag-line-4: #624852;
+  --aw-tag-5: #a4dadd; --aw-tag-bg-5: #273a3d; --aw-tag-line-5: #416162;
+  --aw-tag-6: #bdc8f0; --aw-tag-bg-6: #2e344b; --aw-tag-line-6: #4b5576;
+  --aw-tag-7: #cdd59f; --aw-tag-bg-7: #363a2a; --aw-tag-line-7: #565d40;
+}
+
+/* Static appearance illustrations intentionally show both palettes in either mode. */
+.appearance-mini[data-tone="light"] {
+  --aw-sample-workspace: #f4f6f8; --aw-sample-surface: #fff; --aw-sample-line: #d5dde4;
+  --aw-sample-ink: #8e9aa9; --aw-sample-brand: #6497ce; --aw-sample-active: #458569; --aw-sample-tag: #daeee6;
+}
+.appearance-mini[data-tone="dark"] {
+  --aw-sample-workspace: #16181c; --aw-sample-surface: #22262b; --aw-sample-line: #414953;
+  --aw-sample-ink: #939fae; --aw-sample-brand: #6497ce; --aw-sample-active: #8ad6b0; --aw-sample-tag: #385346;
+}
+
+:root[data-theme-switching] {
+  --aw-hover-in: 0ms;
+  --aw-hover-out: 0ms;
 }
 
 @media (max-width: 600px) {

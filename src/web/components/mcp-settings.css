@@ -14,7 +14,7 @@
 .mcp-icon:focus-visible,.mcp-dialog .dialog-close:focus-visible { outline:2px solid var(--aw-focus); outline-offset:-2px; }
 .mcp-icon[aria-disabled="true"] { opacity:.55; cursor:default; }
 .mcp-icon[data-tooltip]:is(:hover,:focus-visible):enabled { z-index:1; }
-.mcp-icon[data-tooltip]::after { content:attr(data-tooltip); position:absolute; z-index:2; inset-block-start:100%; inset-inline-end:0; width:max-content; max-width:180px; padding:5px 8px; border-radius:var(--aw-radius-md); background:var(--aw-ink); color:var(--aw-canvas); line-height:1.35; text-align:start; font-size:12px; font-weight:400; overflow-wrap:anywhere; pointer-events:none; }
+.mcp-icon[data-tooltip]::after { content:attr(data-tooltip); position:absolute; z-index:2; inset-block-start:100%; inset-inline-end:0; width:max-content; max-width:180px; padding:5px 8px; border-radius:var(--aw-radius-md); background:var(--aw-tooltip); color:var(--aw-on-tooltip); line-height:1.35; text-align:start; font-size:12px; font-weight:400; overflow-wrap:anywhere; pointer-events:none; }
 .mcp-icon.mcp-danger { color:var(--aw-danger); }
 .mcp-icon.mcp-danger:hover:enabled { background:var(--aw-danger-bg); }
 .mcp-power[aria-checked=true] { color:var(--aw-active); background:var(--aw-active-bg); }

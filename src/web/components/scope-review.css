@@ -50,8 +50,8 @@
   padding: 4px 8px;
   border-radius: var(--aw-radius-md);
   overflow-wrap: anywhere;
-  background: var(--aw-ink);
-  color: var(--aw-canvas);
+  background: var(--aw-tooltip);
+  color: var(--aw-on-tooltip);
   font-size: 12px;
   line-height: 1.5;
   pointer-events: none;

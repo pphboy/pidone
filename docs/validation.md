@@ -358,6 +358,16 @@ PIDONE_CHAT_SCROLL_BENCH=1 pnpm test:e2e tests/browser/workbench-updates-benchma
 
 后者各保留 1 倍 / 4 倍三轮：`workbench-updates-{1x,4x}.json` 给出工作台基准，`chat-foreground-{1x,4x}.json` 是当前长会话前台 90 片段 / 3 秒跟随、回看和切换的独立样本。核对完整正文、实际节奏、逐轮及中位数、输入和切换的绘制机会、主线程忙时、≥50 ms 长任务数量和最长时长；异常同条件配对复测，不跨机器比较。缓存切换可复用与实际生产构建匹配的同版和交错对照：若毫秒级差异与同版波动相当、未稳定复现明显变慢，且未见明显卡顿或其他可复现退化，记录初测、复测与采样局限即可，不要求连续合成帧归因，也不声称绝对无差异。确认本次引入的明显、可复现退化须修正后再验。候选和合入版本分别构建、启动并在实际浏览器复验首帧已到底、发送、上翻恢复、原消息定位及滚动写入与位移；版本不匹配的性能数据不得充当本版证据。
 
+### 工作台主题
+
+使用匹配的 Playwright Chromium 和独立浏览器，按[外观操作路径](usage.md#外观)验证。先执行 `pnpm typecheck`、`pnpm exec vitest run tests/i18n.test.ts` 和 `pnpm build`，再运行 `pnpm test:e2e tests/browser/workbench-theme.spec.ts`。使用隔离服务与合成数据，不接入日常项目、密钥或外部模型。
+
+**试用。** 构建后可运行 `PIDONE_WORKBENCH_PREVIEW=1 HOST=127.0.0.1 PORT=4410 pnpm exec tsx tests/e2e-server.ts`；选择空闲回环端口，受管预览沿用分配的 `HOST`／`PORT`。打开 `/__test/workbench-updates/preview` 进入 `BENCH-PAIR Main`，点「与任务看板并排」，再从项目齿轮进入外观。在不设 `PIDONE_WORKBENCH_PREVIEW` 的另一实例用 `/` 检查首页齿轮（预览模式的 `/` 会跳到项目）。两实例来源不同，不用它们互相证明偏好共享；同源恢复应在普通隔离实例内验证。试用结束后停止服务。
+
+**取证。** 使用实际产品控件和浏览器明暗偏好。无记录时模拟暗色系统；再经外观选择固定暗色并在浅色系统重开页面，采样最初的工作台画布及首个可见内容帧或保留连续画面，另核对固定浅色覆盖暗色系统。完成加载后的单张截图不能证明没有白闪。核对设置关闭后的系统变化、固定／自动切回、同源恢复、存储失败提示及并排草稿、附件、筛选、滚动、焦点和未保存表单。保留同数据、同视口的外观和并排明暗对照；检查简中／英文桌面和 360／390px、主要普通文字和必要非文字指示的对比度（WCAG AA 分别至少 4.5:1 和 3:1），以及原始媒体和原型是否保真。
+
+在隔离检出中分别构建、启动并检查实际候选和实际合入版；比较改前浅色时也从真实基线版本构建。分别记录 Git 版本、入口、语言、视口、命令与结果、证据路径及未覆盖项。不要用原型、注入颜色或其他版本截图代替当次验证。
+
 ### 设置范围检查
 
 构建前端后运行 `pnpm test:e2e tests/browser/settings-scope-journey.spec.ts`。综合用例从同一个隔离服务的空项目列表开始，检查首页和项目的全局设置重读，再用两个独立 Git 项目核对项目设置的数据边界。用例使用假 Key、独立 Pi 配置和服务数据，任务及用量为受控数据，不连接上游模型或改写日常配置；双语桌面及 360px 截图写入命令打印的 Playwright 输出目录。若 Node 24.2.0 下内联加载服务模块报告 `Unexpected module status 3`，使用较新的 Node 24（本次验证用 24.20.0）重试。`settings-layout`、`global-model-settings`、`model-settings`、`model-usage`、`agent-resources`、`logs-settings` 和 `task-export` 另有键盘和焦点、失败反馈、状态保留及下载的定向回归。涉及重置共享服务夹具的用例应在一次运行内使用 `--workers=1`；可并行启动多个隔离的 `pnpm test:e2e` 命令。

@@ -35,8 +35,8 @@
 .gsl-counts { flex:1; display:flex; flex-wrap:wrap; gap:2px 10px; color:var(--aw-secondary); }
 .gsl-settings .gsl-counts span { margin:0; }
 .gsl-removing { color:var(--aw-attention); }
-.gsl-settings .ar-skill-icon.btn-primary { color:var(--aw-on-accent); }
-.gsl-settings .ar-skill-icon.btn-primary:hover:not(:disabled) { color:var(--aw-on-accent); background:var(--aw-action-hover); }
+.gsl-settings .ar-skill-icon.btn-primary { color:var(--aw-on-action); }
+.gsl-settings .ar-skill-icon.btn-primary:hover:not(:disabled) { color:var(--aw-on-action); background:var(--aw-action-hover); }
 
 @media (max-width:700px) {
   .gsl-settings-toolbar { gap:6px; }

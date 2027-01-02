@@ -45,9 +45,6 @@
   display: block;
   border: 0;
 }
-.vp-surface iframe {
-  background: var(--aw-canvas);
-}
 .vp-surface img {
   object-fit: contain;
 }
@@ -69,7 +66,7 @@
   transform: translateX(-50%);
   bottom: 6px;
   max-width: calc(100% - 12px);
-  box-shadow: 0 2px 7px #243e4c20;
+  box-shadow: 0 2px 7px var(--aw-shadow);
 }
 .vp-choices button {
   flex: none;
@@ -83,7 +80,7 @@
 }
 .vp-choices button[aria-pressed="true"] {
   background: var(--aw-accent);
-  color: white;
+  color: var(--aw-on-accent);
 }
 .vp-choices button:focus-visible {
   outline-offset: -2px;
@@ -110,10 +107,10 @@
 }
 .vp-panel,
 .vp-trigger {
-  background: #fbfcfd;
-  color: #2b4354;
-  border: 1px solid #bccad3;
-  box-shadow: 0 4px 20px #21384c25;
+  background: var(--aw-reader);
+  color: var(--aw-ink);
+  border: 1px solid var(--aw-line-strong);
+  box-shadow: var(--aw-float);
 }
 .vp-trigger {
   display: flex;
@@ -145,11 +142,11 @@
 
 .prototype-list { margin-block: 8px; }
 .prototype-list h3 { font-size: 13px; margin: 0 0 6px; }
-.prototype-attachment { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 8px 10px; background: #fff; border: 1px solid #d9e0e5; border-radius: 7px; }
-.prototype-path, .prototype-attachment time { overflow-wrap: anywhere; font-size: 12px; color: #536673; }
+.prototype-attachment { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 8px 10px; background: var(--aw-canvas); border: 1px solid var(--aw-line); border-radius: 7px; }
+.prototype-path, .prototype-attachment time { overflow-wrap: anywhere; font-size: 12px; color: var(--aw-secondary); }
 .prototype-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.prototype-actions button, .prototype-actions a { border-radius: 4px; padding: 3px 7px; font-size: 12px; color: #354e61; cursor: pointer; }
-.prototype-actions button:hover, .prototype-actions button[aria-pressed="true"] { background: #e9f0f4; }
+.prototype-actions button, .prototype-actions a { border-radius: 4px; padding: 3px 7px; font-size: 12px; color: var(--aw-secondary); cursor: pointer; }
+.prototype-actions button:hover, .prototype-actions button[aria-pressed="true"] { background: var(--aw-selected); }
 .prototype-actions button:disabled { opacity: .55; cursor: default; }
 .prototype-render, .prototype-attachment pre { width: 100%; min-height: 130px; height: 220px; margin: 0; }
 .prototype-render { display: grid; min-width: 0; }
@@ -168,7 +165,7 @@
 .prototype-attachment pre { overflow: auto; font-size: 12px; }
 .prototype-file-list { display:flex; gap:4px; overflow-x:auto; flex-shrink:0; }
 .prototype-file-list button { white-space:nowrap; padding:3px 6px; cursor:pointer; }
-.prototype-file-list button:hover, .prototype-file-list button[aria-pressed="true"] { background:#e9f0f4; }
+.prototype-file-list button:hover, .prototype-file-list button[aria-pressed="true"] { background:var(--aw-selected); }
 
 .prototype-compact, .prototype-compact .prototype-render { width: 100%; height: 100%; min-height: 0; }
 .prototype-compact-status, .prototype-compact .prototype-render-status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: 16px; background: var(--aw-well); color: var(--aw-secondary); text-align: center; }
@@ -224,7 +221,7 @@
 .vp-icon { position: relative; display: inline-grid; place-items: center; width: var(--vp-action-size); height: var(--vp-action-size); flex: none; padding: 0; border: 0; border-radius: var(--aw-radius-md); color: var(--aw-accent); background: transparent; text-decoration: none; cursor: pointer; }
 .vp-icon:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { background: var(--aw-selected); }
 .vp-icon:focus-visible { outline: 2px solid var(--aw-focus); outline-offset: -2px; }
-.vp-tooltip { position: absolute; z-index: 2; top: calc(100% + 5px); right: 0; pointer-events: none; border-radius: 5px; padding: 4px 7px; color: var(--aw-canvas); background: var(--aw-ink); font-size: 13px; white-space: nowrap; }
+.vp-tooltip { position: absolute; z-index: 2; top: calc(100% + 5px); right: 0; pointer-events: none; border-radius: 5px; padding: 4px 7px; color: var(--aw-on-tooltip); background: var(--aw-tooltip); font-size: 13px; white-space: nowrap; }
 :is(.vp-icon, .vp-preview-bar .vp-choices button, .prototype-actions button, .prototype-actions a, .prototype-compact-status button, .prototype-compact .prototype-render-status button) { transition: background-color var(--aw-hover-out) var(--aw-hover-ease); }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   :is(.vp-icon, .vp-preview-bar .vp-choices button, .prototype-actions button, .prototype-actions a, .prototype-compact-status button, .prototype-compact .prototype-render-status button):hover:not(:disabled):not([aria-pressed="true"]) { transition-duration: var(--aw-hover-in); }

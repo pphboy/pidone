@@ -129,7 +129,7 @@ function ProposalCard({ proposal }: { proposal: MemoryProposal }) {
         <Button size="small" type="button" variant="outline" aria-label={reject} aria-disabled={busy} aria-busy={busy && attempt?.variables === false} onClick={() => submit(false)}>
           <span aria-hidden="true">{reject}</span>{busy && attempt?.variables === false && pendingIcon}
         </Button>
-        <Button size="small" type="button" variant="primary" data-memory-confirm="" aria-label={confirm} aria-disabled={busy} aria-busy={busy && attempt?.variables === true} onClick={() => submit(true)}>
+        <Button size="small" type="button" variant="primary" data-memory-confirm="" data-danger={proposal.operation === "delete" || undefined} aria-label={confirm} aria-disabled={busy} aria-busy={busy && attempt?.variables === true} onClick={() => submit(true)}>
           <span aria-hidden="true">{confirm}</span>{busy && attempt?.variables === true && pendingIcon}
         </Button>
       </div>

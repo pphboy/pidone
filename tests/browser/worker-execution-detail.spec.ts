@@ -23,14 +23,7 @@ for (const { width, language, colorScheme } of [
   } }));
   await page.setViewportSize({ width, height: 800 });
   await page.goto("/projects/P-000000000001");
-  // The workspace has no global dark-theme setting. Apply a dark token fixture
-  // to prove these views inherit colours, not merely the browser media query.
-  if (colorScheme === "dark") await page.addStyleTag({ content: `:root {
-    color-scheme: dark; --aw-canvas: #1d2126; --aw-workspace: #13161a; --aw-sidebar: #252b32;
-    --aw-hover: #2b333d; --aw-line: #373f49; --aw-line-strong: #66717c; --aw-ink: #edf1f5;
-    --aw-secondary: #c6cdd7; --aw-muted: #acb6c4; --aw-accent: #a2c7e7; --aw-selected: #263f52;
-    --aw-success: #85d2ad; --aw-attention: #edbf78; --aw-danger: #ffa096; --aw-focus: #a2c7e7;
-  }` });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
   await page.locator(`.task-card[data-task-id="${task.id}"]`).click();
   await page.getByRole("tab", { name: language === "en" ? "Team" : "团队" }).click();
   const card = page.locator(`.task-team-member[data-execution-id="${worker.id}"]`);
@@ -56,7 +49,18 @@ for (const { width, language, colorScheme } of [
   expect(monitorRequests).toBe(0);
   const overflow = await dialog.locator(".task-monitor-scroll").evaluate(el => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
-  if (colorScheme === "dark") await expect(dialog).toHaveCSS("background-color", "rgb(29, 33, 38)");
+  const surface = await dialog.evaluate(el => {
+    const { backgroundColor, color } = getComputedStyle(el);
+    const channelMean = (rgb: string) => [...rgb.matchAll(/\d+(?:\.\d+)?/g)].slice(0, 3).reduce((sum, value) => sum + Number(value[0]), 0) / 3;
+    return { background: channelMean(backgroundColor), text: channelMean(color) };
+  });
+  if (colorScheme === "dark") {
+    expect(surface.background).toBeLessThan(90);
+    expect(surface.text).toBeGreaterThan(170);
+  } else {
+    expect(surface.background).toBeGreaterThan(200);
+    expect(surface.text).toBeLessThan(100);
+  }
   const screenshot = info.outputPath(`execution-${width}-${language}-${colorScheme}.png`);
   await page.screenshot({ path: screenshot, animations: "disabled" });
   await info.attach("execution detail", { path: screenshot, contentType: "image/png" });
