@@ -279,8 +279,8 @@
 }
 .change-reader-note[data-change-note="limited"],
 .change-reader-note[data-change-note="legacy"] {
-  border-inline-start-color: #8399aa;
-  background: #eef3f6;
+  border-inline-start-color: var(--aw-line-strong);
+  background: var(--aw-well);
 }
 .change-reader-body-notices {
   display: none;
@@ -454,7 +454,7 @@
   gap: 9px;
   min-width: 0;
   padding: 11px 12px;
-  border: 1px solid #e4cbc4;
+  border: 1px solid color-mix(in srgb, var(--aw-danger) 25%, var(--aw-danger-bg));
   border-radius: var(--aw-radius-md);
   background: var(--aw-danger-bg);
   color: var(--aw-danger);
@@ -490,7 +490,7 @@
 }
 .change-reader-failure .change-reader-icon-button:hover,
 .change-reader-unavailable .change-reader-icon-button:hover {
-  background: #f7e4df;
+  background: var(--aw-danger-bg);
   color: var(--aw-danger);
 }
 .change-reader-file-path code {

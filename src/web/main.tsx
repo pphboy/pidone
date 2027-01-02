@@ -79,6 +79,7 @@ import { TaskMonitor } from "./components/task-monitor";
 import { LogIdentityAvatar } from "./components/task-log";
 import { TaskTeam, type TaskTeamHandle } from "./components/task-team";
 import { LanguageProvider, useI18n, translate, type Locale } from "./i18n";
+import { ThemeProvider } from "./theme";
 import { boardMessages } from "./i18n/board.messages";
 import { presentError, presentRuntimeFact } from "./presentation";
 import "./styles.css";
@@ -1129,10 +1130,12 @@ function Home() {
 installHoverIntent(document);
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <LanguageProvider>
-      <QueryClientProvider client={serviceClient}>
-        <ToastProvider>{currentProjectId ? <ProjectDocument/> : isProjectHome ? <Home/> : <ProjectStatusPage/>}</ToastProvider>
-      </QueryClientProvider>
-    </LanguageProvider>
+    <ThemeProvider>
+      <LanguageProvider>
+        <QueryClientProvider client={serviceClient}>
+          <ToastProvider>{currentProjectId ? <ProjectDocument/> : isProjectHome ? <Home/> : <ProjectStatusPage/>}</ToastProvider>
+        </QueryClientProvider>
+      </LanguageProvider>
+    </ThemeProvider>
   </React.StrictMode>,
 );

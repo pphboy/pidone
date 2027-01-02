@@ -531,7 +531,7 @@ test("saves without testing or opening a project, then shares edits, defaults an
   await expect(rolePicker(dialog, "Main")).toHaveValue("");
   await expect(rolePicker(dialog, "TaskLead")).toHaveValue("");
   await expect(page.locator(".settings-toast")).toBeEmpty();
-  await expect(dialog.getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "通知", "语言", "服务日志", "关于"]);
+  await expect(dialog.getByRole("tab")).toHaveText(["模型", "Skills", "MCP", "外观", "通知", "语言", "服务日志", "关于"]);
   await page.screenshot({ path: info.outputPath("04-model-library-zh.png"), animations: "disabled" });
 
   const shared = await readModelSettings(request);

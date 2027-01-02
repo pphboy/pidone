@@ -235,8 +235,8 @@
   pointer-events: none;
   padding: 4px 7px;
   border-radius: var(--aw-radius-md);
-  color: var(--aw-canvas);
-  background: var(--aw-ink);
+  color: var(--aw-on-tooltip);
+  background: var(--aw-tooltip);
   font: 400 12px/1.45 var(--aw-sans);
   text-align: start;
 }

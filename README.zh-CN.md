@@ -186,6 +186,7 @@ flowchart TD
 ## 文档导航
 
 - [使用指南](docs/usage.md)：[系统 Git](docs/usage.md#系统-git)、[项目导航](docs/usage.md#项目控制面板)、[任务看板](docs/usage.md#工作台与任务查找)、[在对话里试原型](docs/usage.md#在-main-对话中看图和试原型)、[附件及限制](docs/usage.md#chat-输入与参考材料)
+- **主题。** 从首页齿轮，或从项目齿轮切到「全局设置」，进入[外观](docs/usage.md#外观)可选「跟随系统」「浅色」或「暗色」。
 - 工作台操作：[反馈与 ID 复制](docs/usage.md#操作反馈与-id-复制)、[删除模型连接](docs/usage.md#设置窗口)、[永久删除 Main 会话的边界](docs/usage.md#永久删除-main-会话)
 - [Harness 维护指南](docs/harness.md) · [AGENTS 开发指引](AGENTS.md) · [OpenSpec 规格](openspec/specs/)
 - [验证指南](docs/validation.md) · [工作台交互回归](docs/validation.md#工作台交互回归) · [统一悬停提示（仓库版）](docs/validation.md#统一悬停提示) · [Harness Benchmark](benchmarks/harness/README.md) · [历史模型验收记录](docs/model-settings-validation.md)

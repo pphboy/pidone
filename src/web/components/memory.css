@@ -134,7 +134,6 @@
 .memory-code[data-long="true"] { height: clamp(140px, 35dvh, 360px); }
 .memory-code .cm-editor { height: 100%; font: var(--aw-text-body)/1.6 var(--aw-mono); }
 .memory-code .cm-scroller { font: inherit; overscroll-behavior: contain; }
-.memory-code .cm-gutters { background: var(--aw-sidebar); border-color: var(--aw-line); color: var(--aw-muted); }
 .memory-code .cm-content { padding-block: 6px; }
 .memory-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .73fr); gap: 12px; }
 .memory-fields .select-control { width: 100%; min-height: var(--memory-control); }

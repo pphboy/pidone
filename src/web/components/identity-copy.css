@@ -25,8 +25,8 @@
   max-width: 75vw;
   padding: 4px 7px;
   border-radius: var(--aw-radius-sm);
-  color: var(--aw-canvas);
-  background: var(--aw-ink);
+  color: var(--aw-on-tooltip);
+  background: var(--aw-tooltip);
   font: var(--aw-text-meta)/1.5 var(--aw-sans);
   pointer-events: none;
 }

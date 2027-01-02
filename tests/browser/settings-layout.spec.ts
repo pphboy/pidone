@@ -74,7 +74,7 @@ for (const locale of ["zh", "en"] as const) {
     await expect(close).toBeFocused();
     await expect(close).toHaveCSS('outline-style', /solid|auto/);
     const navBox = await nav.boundingBox();
-    await expect(nav.getByRole("tab")).toHaveText(locale === "en" ? ["Models", "Skills", "MCP", "Notifications", "Language", "Service logs", "About"] : ["模型", "Skills", "MCP", "通知", "语言", "服务日志", "关于"]);
+    await expect(nav.getByRole("tab")).toHaveText(locale === "en" ? ["Models", "Skills", "MCP", "Appearance", "Notifications", "Language", "Service logs", "About"] : ["模型", "Skills", "MCP", "外观", "通知", "语言", "服务日志", "关于"]);
     await dialog.getByRole("button", { name: locale === "en" ? "Project settings" : "项目设置" }).click();
     await expect(nav.getByRole("tab")).toHaveText(locale === "en" ? ["Model usage", "Agent", "Trash", exportName] : ["模型用量", "Agent", "回收站", exportName]);
     const newHeadingBox = await dialog.locator(".model-settings-heading").boundingBox();

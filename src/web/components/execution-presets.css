@@ -20,8 +20,8 @@
   pointer-events: none;
   width: max-content;
   max-width: min(220px, 66vw);
-  color: var(--aw-canvas);
-  background: var(--aw-ink);
+  color: var(--aw-on-tooltip);
+  background: var(--aw-tooltip);
   border-radius: var(--aw-radius-md);
   padding: 4px 7px;
   font: 400 13px/1.35 var(--aw-sans);
@@ -163,7 +163,7 @@
 .ep-form-error { padding-block: 7px; }
 .ep-follow { display: flex; align-items: center; gap: 8px; min-height: 34px; }
 .ep-scope-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 8px 10px; color: var(--aw-secondary); background: var(--aw-sidebar); border-radius: var(--aw-radius-md); }
-.ep-notice { position: absolute; z-index: 3; inset-inline-start: 50%; inset-block-end: 5px; transform: translateX(-50%); display: flex; align-items: center; gap: 5px; width: max-content; max-width: calc(100% - 16px); padding: 4px 8px; color: var(--aw-canvas); background: var(--aw-ink); border-radius: var(--aw-radius-md); box-shadow: var(--aw-float); font-size: 13px; overflow-wrap: anywhere; }
+.ep-notice { position: absolute; z-index: 3; inset-inline-start: 50%; inset-block-end: 5px; transform: translateX(-50%); display: flex; align-items: center; gap: 5px; width: max-content; max-width: calc(100% - 16px); padding: 4px 8px; color: var(--aw-on-tooltip); background: var(--aw-tooltip); border-radius: var(--aw-radius-md); box-shadow: var(--aw-float); font-size: 13px; overflow-wrap: anywhere; }
 .ep-notice .ep-icon { color: inherit; }
 .ep-notice .ep-icon:hover { color: var(--aw-ink); }
 

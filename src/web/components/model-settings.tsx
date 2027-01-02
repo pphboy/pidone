@@ -1,15 +1,17 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, Bell, Bot, Cpu, FileClock, Info, Languages, PlugZap, Settings, Sparkles, Trash2 } from "lucide-react";
+import { Activity, Bell, Blend, Bot, Cpu, FileClock, Info, Languages, PlugZap, Settings, Sparkles, Trash2 } from "lucide-react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { globalModelSettingsKey, serviceApi, useModelSettings } from "../api";
 import type { ModelSettings } from "../../shared/model-settings";
 import { Button, DialogCloseButton, DialogHeader, isComposingKey, restoreDialogFocus, Select } from "./ui";
 import { useI18n, type LanguagePreference } from "../i18n";
 import { commonMessages } from "../i18n/common.messages";
+import { appearanceMessages } from "../i18n/appearance.messages";
 import { mcpCategoryMessages, settingsMessages as s } from "../i18n/settings.messages";
 import { modelUiMessages as m } from "../i18n/model-ui.messages";
 import { presentError } from "../presentation";
+import { AppearanceSettings } from "./appearance-settings";
 import { NotificationSettings } from "./notification-settings";
 import { LogsSettings } from "./logs-settings";
 import { AboutSettings } from "./about-settings";
@@ -25,7 +27,7 @@ import "./model-settings.css";
 import "./global-settings.css";
 
 export const isModelConfigurationError = (code?: string) => ["MODEL_CONFIGURATION_REQUIRED", "MODEL_INTERFACE_UNSUPPORTED", "MODEL_SETTINGS_UNAVAILABLE", "INVALID_MODEL_REFERENCE"].includes(code ?? "");
-const globalCategories = [{ id: "models", icon: Cpu }, { id: "skills", icon: Sparkles }, { id: "mcp", icon: PlugZap }, { id: "notifications", icon: Bell }, { id: "language", icon: Languages }, { id: "logs", icon: Activity }, { id: "about", icon: Info }] as const;
+const globalCategories = [{ id: "models", icon: Cpu }, { id: "skills", icon: Sparkles }, { id: "mcp", icon: PlugZap }, { id: "appearance", icon: Blend }, { id: "notifications", icon: Bell }, { id: "language", icon: Languages }, { id: "logs", icon: Activity }, { id: "about", icon: Info }] as const;
 const projectCategories = [{ id: "usage", icon: Activity }, { id: "agent", icon: Bot }, { id: "trash", icon: Trash2 }, { id: "records", icon: FileClock }] as const;
 type Scope = "global" | "project";
 type Category = (typeof globalCategories | typeof projectCategories)[number]["id"];
@@ -76,7 +78,12 @@ export function SettingsDialog({ open, onClose, opener, project = false, project
   const skillsPanel = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const active = last[scope], categories = scope === "global" ? globalCategories : projectCategories;
-  const categoryTitle = (id: Category) => id === "language" ? t(commonMessages, "language") : id === "mcp" ? t(mcpCategoryMessages, "mcp") : t(s, id);
+  const categoryTitle = (id: Category) => {
+    if (id === "language") return t(commonMessages, "language");
+    if (id === "mcp") return t(mcpCategoryMessages, "mcp");
+    if (id === "appearance") return t(appearanceMessages, "appearance");
+    return t(s, id);
+  };
   const modelsVisible = scope === "global" && active === "models";
   const mcpVisible = scope === "global" && active === "mcp";
   const select = (id: Category) => {
@@ -141,8 +148,14 @@ export function SettingsDialog({ open, onClose, opener, project = false, project
             requestAnimationFrame(() => {
               if (document.activeElement !== target) return;
               const item = target.getBoundingClientRect(), viewport = nav.getBoundingClientRect();
-              if (vertical) nav.scrollTop += item.top < viewport.top ? item.top - viewport.top : Math.max(0, item.bottom - viewport.bottom);
-              else nav.scrollLeft += item.left < viewport.left ? item.left - viewport.left : Math.max(0, item.right - viewport.right);
+              const padding = getComputedStyle(nav);
+              if (vertical) {
+                const top = viewport.top + parseFloat(padding.paddingTop), bottom = viewport.bottom - parseFloat(padding.paddingBottom);
+                nav.scrollTop += item.top < top ? item.top - top : Math.max(0, item.bottom - bottom);
+              } else {
+                const left = viewport.left + parseFloat(padding.paddingLeft), right = viewport.right - parseFloat(padding.paddingRight);
+                nav.scrollLeft += item.left < left ? item.left - left : Math.max(0, item.right - right);
+              }
             });
           }
         }}><category.icon size={15} aria-hidden="true" /><span>{category.id === "records" ? t(s, "exportTasks") : categoryTitle(category.id)}</span></button>)}
@@ -150,6 +163,7 @@ export function SettingsDialog({ open, onClose, opener, project = false, project
         <section role="tabpanel" className="settings-panel global-settings-panel" id="settings-panel-models" aria-labelledby="settings-tab-models" hidden={!modelsVisible}><ModelConfiguration scope="global" visible={open && modelsVisible} query={query} pending={pending} setPending={setPending} onClose={onClose} homeSetup={!project} onFirstSaved={project ? undefined : onClose} />{onModelSaved && <ModelRefresh revision={query.data?.revision} onChange={onModelSaved} />}</section>
         <section role="tabpanel" className="settings-panel settings-skills" ref={skillsPanel} id="settings-panel-skills" aria-labelledby="settings-tab-skills" hidden={scope !== "global" || active !== "skills"}>{visitedSkills && <SkillsSettings projectName={projectName} enabled={scope === "global" && active === "skills"} />}</section>
         <section role="tabpanel" className="settings-panel settings-mcp" id="settings-panel-mcp" aria-labelledby="settings-tab-mcp" hidden={!mcpVisible}>{open && visitedMcp && <McpSettings project={project} visible={mcpVisible} />}</section>
+        <section role="tabpanel" className="settings-panel" id="settings-panel-appearance" aria-labelledby="settings-tab-appearance" hidden={scope !== "global" || active !== "appearance"}><AppearanceSettings /></section>
         <section role="tabpanel" className="settings-panel settings-notifications" id="settings-panel-notifications" aria-labelledby="settings-tab-notifications" hidden={scope !== "global" || active !== "notifications"}><NotificationSettings /></section>
         <section role="tabpanel" className="settings-panel settings-language" id="settings-panel-language" aria-labelledby="settings-tab-language" hidden={scope !== "global" || active !== "language"}><div className="language-settings"><h3 id="language-settings-title">{t(commonMessages, "language")}</h3><p>{t(s, "languageScope")}</p><Select aria-labelledby="language-settings-title" value={preference} onKeyDown={languageKey} onChange={e => setPreference(e.target.value as LanguagePreference)}>{languageChoices.map(([value, label]) => <option key={value} value={value}>{t(commonMessages, label)}</option>)}</Select>{!storageAvailable && <p role="status" className="language-storage">{t(commonMessages, "storageUnavailable")}</p>}</div></section>
         <section role="tabpanel" className="settings-panel settings-logs" id="settings-panel-logs" aria-labelledby="settings-tab-logs" hidden={scope !== "global" || active !== "logs"}>{scope === "global" && active === "logs" && <LogsSettings />}</section>
