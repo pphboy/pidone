@@ -578,53 +578,64 @@ for (const language of ["zh", "en"] as const) {
 }
 
 test("model drafts, focused log and CodeMirror reader survive live system changes", async ({ page, request }, info) => {
-  const before = await read(request, "/api/model-settings");
   const writes: string[] = [];
   page.on("request", req => {
     const path = new URL(req.url()).pathname;
     if (req.method() !== "GET" && /\/models(?:\/|$)|\/model-settings$/.test(path)) writes.push(path);
   });
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.goto(project);
-  const dialog = await settings(page);
-  const model = dialog.getByRole("textbox", { name: "模型 ID", exact: true });
-  const key = dialog.getByLabel("API Key", { exact: true });
-  await key.fill("theme-fixture-key-only");
-  await model.fill("unsaved-theme-model");
-  await tab(dialog, zh.appearance).click();
-  await pick(dialog, zh, "dark");
-  await applied(page, "dark");
-  await pick(dialog, zh, "auto");
-  await applied(page, "light");
-  await tab(dialog, zh.models).click();
-  await expect(key).toHaveValue("theme-fixture-key-only");
-  await expect(model).toHaveValue("unsaved-theme-model");
-  await model.evaluate((el: HTMLInputElement) => { el.focus(); el.setSelectionRange(2, 11); });
-  await page.emulateMedia({ colorScheme: "dark" });
-  await applied(page, "dark");
-  await expect(model).toBeFocused();
-  expect(await model.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([2, 11]);
-  await expect(model).toHaveValue("unsaved-theme-model");
-  await expect(key).toHaveValue("theme-fixture-key-only");
+  try {
+    await read(request, "/__test/models/reset", { unconfigured: true });
+    const before = await read<{ source: string; models: unknown[] }>(request, "/api/model-settings");
+    expect(before).toMatchObject({ source: "unconfigured", models: [] });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(project);
+    const dialog = await settings(page);
+    const model = dialog.getByRole("textbox", { name: "模型 ID", exact: true });
+    const key = dialog.getByLabel("API Key", { exact: true });
+    await key.fill("theme-fixture-key-only");
+    await model.fill("unsaved-theme-model");
+    await tab(dialog, zh.appearance).click();
+    await pick(dialog, zh, "dark");
+    await applied(page, "dark");
+    await pick(dialog, zh, "auto");
+    await applied(page, "light");
+    await tab(dialog, zh.models).click();
+    await expect(key).toHaveValue("theme-fixture-key-only");
+    await expect(model).toHaveValue("unsaved-theme-model");
+    await model.evaluate((el: HTMLInputElement) => { el.focus(); el.setSelectionRange(2, 11); });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await applied(page, "dark");
+    await expect(model).toBeFocused();
+    expect(await model.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([2, 11]);
+    await expect(model).toHaveValue("unsaved-theme-model");
+    await expect(key).toHaveValue("theme-fixture-key-only");
 
-  await tab(dialog, "服务日志").click();
-  const log = dialog.locator(".logs-output");
-  await expect(log).toHaveText("browser fixture old output");
-  const logDark = await assertContrast(log);
-  await log.focus();
-  await page.emulateMedia({ colorScheme: "light" });
-  await applied(page, "light");
-  await expect(log).toBeFocused();
-  await expect(log).toHaveText("browser fixture old output");
-  expect((await assertContrast(log)).bg).not.toEqual(logDark.bg);
-  await dismiss(page, dialog);
-  const reopened = await settings(page);
-  await expect(key).toHaveValue("");
-  await expect(model).toHaveValue("");
-  await dismiss(page, reopened);
-  expect(writes).toEqual([]);
-  expect(await read(request, "/api/model-settings")).toEqual(before);
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("theme-fixture-key-only");
+    // Compare the real fixture's service log tail, not any task log seeded by earlier tests.
+    const tail = await request.get("/api/logs/tail");
+    await expect(tail).toBeOK();
+    const originalLog = await tail.text();
+    expect(originalLog).toContain("browser fixture old output\n");
+    await tab(dialog, "服务日志").click();
+    const log = dialog.locator(".logs-output");
+    await expect.poll(() => log.textContent()).toBe(originalLog);
+    const logDark = await assertContrast(log);
+    await log.focus();
+    await page.emulateMedia({ colorScheme: "light" });
+    await applied(page, "light");
+    await expect(log).toBeFocused();
+    expect(await log.textContent()).toBe(originalLog);
+    expect((await assertContrast(log)).bg).not.toEqual(logDark.bg);
+    await dismiss(page, dialog);
+    const reopened = await settings(page);
+    await expect(key).toHaveValue("");
+    await expect(model).toHaveValue("");
+    await dismiss(page, reopened);
+    expect(writes).toEqual([]);
+    expect(await read(request, "/api/model-settings")).toEqual(before);
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("theme-fixture-key-only");
+  } finally {
+    await read(request, "/__test/models/reset", {});
+  }
 
   await page.getByRole("button", { name: "项目文件", exact: true }).click();
   await page.getByRole("button", { name: "preview-dir", exact: true }).click();
